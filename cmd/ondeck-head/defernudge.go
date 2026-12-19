@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -59,10 +60,12 @@ func promptTailLen(lines []string, bottom int) int {
 	return end - 1 - bottom
 }
 
-// sgrDim is the escape claude emits immediately before ghost text in the input
-// box: the `Try "fix typecheck errors"` hint of a fresh session and the
-// suggested next prompt (`/done`, "run the tests") it offers after a turn.
-// Typed text is plain, so only a wholly dim line counts as nothing typed.
+// sgrDim is the escape claude up to 2.1.352 emits immediately before ghost
+// text in the input box: the `Try "fix typecheck errors"` hint of a fresh
+// session and the suggested next prompt (`/done`, "run the tests") it offers
+// after a turn. 2.1.353 draws it in the theme's muted colour instead (see
+// footerMuted). Typed text is plain, so only a line wholly in one of those
+// styles counts as nothing typed.
 const sgrDim = "\x1b[2m"
 
 // promptEmpty reports whether a capture-pane -e (escapes kept) of the claude
@@ -71,7 +74,7 @@ const sgrDim = "\x1b[2m"
 // A wrong "true" types into someone's half-written message, so this keys on the
 // whole shape of the idle input box and nothing looser: the last two
 // horizontal rules of the capture must enclose exactly ONE line, that line
-// must be the "❯" prompt carrying either nothing or only dim ghost text (the
+// must be the "❯" prompt carrying either nothing or only ghost text (the
 // placeholder hint or a suggested prompt; a typed `Try "` is plain text and
 // is a draft), and at most promptTailLines
 // lines may follow the bottom rule. A multi-line draft or a dialog
@@ -116,22 +119,44 @@ func promptEmpty(capture string, vimMode bool) bool {
 	if rest == "" {
 		return true
 	}
-	return dimOnly(rawLines[top+1])
+	return ghostOnly(rawLines[top+1], rawLines[bottom+1:])
 }
 
-// dimOnly reports whether everything after the "❯" on a raw (escapes kept)
-// prompt line is drawn dim: the dim escape comes straight after the glyph and
-// its padding, and no other escape follows until the text has ended. Ghost
-// text typed over disappears; a draft, even one with a dim part, must not be
+// footerMutedRe matches the foreground colour the footer's own muted text is
+// drawn in: the escape directly before its mode indicator or key hint.
+var footerMutedRe = regexp.MustCompile(`(\x1b\[38;[0-9;]+m)(?:-- INSERT --|\(shift\+tab |\? for shortcuts)`)
+
+// footerMuted is the escape that sets claude's muted colour, read from the
+// raw footer lines under the input box, "" when it cannot be told. The colour
+// depends on the theme, so it is read off the screen rather than listed here.
+func footerMuted(footer []string) string {
+	if m := footerMutedRe.FindStringSubmatch(strings.Join(footer, "\n")); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// ghostOnly reports whether everything after the "❯" on a raw (escapes kept)
+// prompt line is ghost text: the dim escape, or the muted colour of the raw
+// footer lines, comes straight after the glyph and its padding, and no other
+// escape follows until the text has ended. Ghost text typed over disappears
+// (and C-u does not clear it); a draft, even one with a dim part, must not be
 // typed into, so any plain character or mid-line style change is a no.
-func dimOnly(raw string) bool {
+func ghostOnly(raw string, footer []string) bool {
 	_, after, ok := strings.Cut(raw, "❯")
 	if !ok {
 		return false
 	}
-	body, ok := strings.CutPrefix(strings.TrimLeft(after, " \u00a0"), sgrDim)
+	after = strings.TrimLeft(after, " \u00a0")
+	body, ok := strings.CutPrefix(after, sgrDim)
 	if !ok {
-		return false
+		muted := footerMuted(footer)
+		if muted == "" {
+			return false
+		}
+		if body, ok = strings.CutPrefix(after, muted); !ok {
+			return false
+		}
 	}
 	text, trailer, reset := strings.Cut(body, "\x1b")
 	if reset && strings.TrimSpace(ansi.Strip("\x1b"+trailer)) != "" {

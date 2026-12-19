@@ -1694,7 +1694,7 @@ const (
 )
 
 // vimNormalEmptyBox reports whether raw (a capture-pane -e of the claude
-// pane) shows an input box that is a single row holding only the "❯" (or dim
+// pane) shows an input box that is a single row holding only the "❯" (or
 // ghost text, as promptEmpty allows) with no "-- INSERT --" footer: an empty
 // box in vim NORMAL mode, where one "i" opens INSERT mode and loses nothing.
 // A box holding a draft, a multi-row box or an unrecognised screen is false.
@@ -1717,7 +1717,7 @@ func vimNormalEmptyBox(raw string) bool {
 	if !ok {
 		return false
 	}
-	return strings.TrimSpace(rest) == "" || dimOnly(rawLines[top+1])
+	return strings.TrimSpace(rest) == "" || ghostOnly(rawLines[top+1], rawLines[bottom+1:])
 }
 
 // vimEnterInsert presses "i" (press) and polls capture until the footer reads

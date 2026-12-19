@@ -620,19 +620,20 @@ const remoteExitMenuNote = "the command menu didn't select /exit"
 
 // promptBoxText is the text in claude's input box in a capture-pane -e (raw,
 // escapes kept): the one line between the last two rules, after the "❯",
-// with dim ghost text (a placeholder or a suggested prompt) read as "". ok is
+// with ghost text (a placeholder or a suggested prompt) read as "". ok is
 // false when there is no such box, or it holds more (or fewer) than one
 // line.
 func promptBoxText(raw string) (text string, ok bool) {
-	rows := promptBoxRows(raw)
-	if len(rows) != 1 {
+	rawLines, top, bottom := promptBoxBounds(raw)
+	if top < 0 || bottom-top != 2 {
 		return "", false
 	}
-	rest, found := strings.CutPrefix(strings.TrimSpace(ansi.Strip(rows[0])), "❯")
+	row := rawLines[top+1]
+	rest, found := strings.CutPrefix(strings.TrimSpace(ansi.Strip(row)), "❯")
 	if !found {
 		return "", false
 	}
-	if dimOnly(rows[0]) {
+	if ghostOnly(row, rawLines[bottom+1:]) {
 		return "", true
 	}
 	return strings.TrimSpace(rest), true
@@ -651,7 +652,7 @@ func promptBoxHolds(raw, text string) bool {
 }
 
 // promptBoxEmpty reports whether claude's input box reads empty: one row,
-// nothing after the "❯" but dim ghost text (see promptBoxText).
+// nothing after the "❯" but ghost text (see promptBoxText).
 func promptBoxEmpty(raw string) bool {
 	text, ok := promptBoxText(raw)
 	return ok && text == ""

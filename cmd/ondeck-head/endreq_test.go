@@ -854,9 +854,10 @@ func TestRemoteExitPromptNoteFixtures(t *testing.T) {
 		"prompt_empty.txt":      {"", ""},
 		"prompt_exit_typed.txt": {"", ""},
 		// No "-- INSERT --" footer: only vim mode makes that NORMAL.
-		"prompt_normal.txt":     {"", remoteExitVimNormalNote},
-		"prompt_suggestion.txt": {"", ""},
-		"prompt_trydraft.txt":   {"", ""},
+		"prompt_normal.txt":          {"", remoteExitVimNormalNote},
+		"prompt_suggestion.txt":      {"", ""},
+		"prompt_suggestion_grey.txt": {"", ""},
+		"prompt_trydraft.txt":        {"", ""},
 	}
 	files, err := filepath.Glob("testdata/prompt_*.txt")
 	if err != nil || len(files) == 0 {
@@ -908,6 +909,7 @@ func TestPromptBoxText(t *testing.T) {
 		{name: "dim-only placeholder reads empty",
 			screen: rule + "\n\x1b[39m❯ \x1b[2mTry \"fix typecheck errors\"\x1b[0m\n" + rule + "\n" + footer, text: "", ok: true},
 		{name: "real placeholder", screen: readFixture(t, "prompt_empty.txt"), text: "", ok: true},
+		{name: "grey suggestion reads empty", screen: readFixture(t, "prompt_suggestion_grey.txt"), text: "", ok: true},
 		{name: "NBSP after the glyph", screen: readFixture(t, "prompt_draft.txt"), text: "please look at the half typed draft", ok: true},
 		{name: "two lines in the box", screen: rule + "\n❯ first line\n  second line\n" + rule + "\n" + footer},
 		{name: "no glyph", screen: rule + "\n  1. Yes\n" + rule + "\n" + footer},

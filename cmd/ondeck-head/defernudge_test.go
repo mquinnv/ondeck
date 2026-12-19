@@ -26,6 +26,7 @@ func box(prompt, footer string) string {
 
 func TestPromptEmpty(t *testing.T) {
 	const ins = "  -- INSERT -- ⏵⏵ auto mode on"
+	const greyIns = "  \x1b[38;5;248m-- INSERT -- \x1b[38;5;220m⏵⏵ auto mode on \x1b[38;5;248m(shift+tab to cycle)\x1b[39m"
 	rule := strings.Repeat("─", 100)
 	cases := []struct {
 		name, capture string
@@ -35,6 +36,13 @@ func TestPromptEmpty(t *testing.T) {
 		{"real: bare prompt mid-session", readFixture(t, "prompt_bare.txt"), true},
 		{"real: Try draft, plain", readFixture(t, "prompt_trydraft.txt"), false},
 		{"real: dim suggested prompt after a turn", readFixture(t, "prompt_suggestion.txt"), true},
+		{"real: grey suggested prompt (claude 2.1.353)", readFixture(t, "prompt_suggestion_grey.txt"), true},
+		{"grey suggestion, another theme's grey", box("❯\u00a0\x1b[38;5;248m/done\x1b[39m", greyIns), true},
+		{"plain draft over a grey footer", box("\x1b[39m❯\u00a0fix it", greyIns), false},
+		{"coloured draft, not the footer's grey", box("❯\u00a0\x1b[38;5;63m/done\x1b[39m", greyIns), false},
+		{"grey start, plain tail", box("❯\u00a0\x1b[38;5;248m/do\x1b[39mne and more", greyIns), false},
+		{"draft with a grey tail", box("❯\u00a0/foo \x1b[38;5;248m[args]\x1b[39m", greyIns), false},
+		{"grey text, footer without colour", box("❯\u00a0\x1b[38;5;248m/done\x1b[39m", ins), false},
 		{"real: half-typed draft", readFixture(t, "prompt_draft.txt"), false},
 		{"real: question dialog", readFixture(t, "prompt_asking.txt"), false},
 		{"blank capture", "", false},
