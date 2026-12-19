@@ -1022,3 +1022,20 @@ func TestRemotePageNewSheetAccount(t *testing.T) {
 		}
 	}
 }
+
+// The Sessions sheet covers the header's + on a phone, so the sheet's own
+// head must offer New session too.
+func TestRemotePageSessionsSheetHasNewButton(t *testing.T) {
+	page := string(webRemoteHTML)
+	_, sheet, ok := strings.Cut(page, `id="sheet">`)
+	if !ok {
+		t.Fatal("webremote.html has no Sessions sheet")
+	}
+	head, _, _ := strings.Cut(sheet, `id="sheetList"`)
+	if !strings.Contains(head, `id="sheetNewBtn"`) {
+		t.Error("the Sessions sheet's head has no New session button")
+	}
+	if !strings.Contains(page, `$('sheetNewBtn').onclick = () => openNewSheet()`) {
+		t.Error("sheetNewBtn doesn't open the new-session picker")
+	}
+}

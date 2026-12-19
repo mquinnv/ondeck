@@ -313,6 +313,7 @@ kbd {
 }
 .sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; position: sticky; top: 0; background: var(--bg); padding: 6px 0; z-index: 1; }
 .sheet-title { font-weight: 700; font-size: 20px; flex: 1; }
+@media (max-width: 359px) { .sheet-head { gap: 6px; } .sheet-head .hbtn { padding: 0 9px; } }
 .pick-filter {
   width: 100%; font: 16px -apple-system, system-ui, sans-serif; /* 16px: iOS won't zoom */
   padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
@@ -874,6 +875,7 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
   <div class="sheet-head">
     <span class="sheet-title">Sessions</span>
     <div class="groupby" role="group" aria-label="Group sessions by"><button type="button" data-group="status">Status</button><button type="button" data-group="project">Project</button></div>
+    <button class="hbtn" id="sheetNewBtn" aria-label="New session" title="New session">＋</button>
     <button class="hbtn" id="sheetClose">Done</button>
   </div>
   <div id="sheetList"></div>
@@ -1230,6 +1232,7 @@ function awaitNewTick() {
     const name = S.awaitNew.name;
     S.awaitNew = null;
     goView(name);
+    closeSheet(); // started from the Sessions sheet's +: don't leave it on top
   } else if (Date.now() > S.awaitNew.until) {
     toast(listed
       ? S.awaitNew.name + ' is ready under ☰'
@@ -3536,6 +3539,10 @@ async function startNew(body, label, row) {
   }
 }
 $('newBtn').onclick = () => openNewSheet();
+// The Sessions sheet covers the header and its +, so it has its own. The
+// picker opens over the sheet: Cancel returns to the list, and a started
+// session closes both as it opens (awaitNewTick).
+$('sheetNewBtn').onclick = () => openNewSheet();
 $('newClose').onclick = closeNewSheet;
 $('newFilter').addEventListener('input', renderNewSheet);
 $('newFilter').addEventListener('keydown', e => {
