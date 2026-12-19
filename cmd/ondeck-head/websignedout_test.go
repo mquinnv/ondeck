@@ -48,7 +48,7 @@ const pollDetail = () => {}, afterAnswer = () => {};
 const S = { online: true, apiError: '', setupError: '', sessions: [], queue: [], replies: [], headless: [], budget: null, accounts: [], current: null };
 const byName = () => null;
 const applyPriorityHolds = () => {}, renderMeters = () => {}, forgetStale = () => {};
-const settleEndPending = () => {}, awaitNewTick = () => {}, conductTick = () => {};
+const settleEndPending = () => {}, pruneDrafts = () => {}, awaitNewTick = () => {}, conductTick = () => {};
 let queueSeq = 0, queueTimer = null;
 const origSetTimeout = setTimeout;
 globalThis.setTimeout = (fn, ms) => origSetTimeout(() => {}, 0);

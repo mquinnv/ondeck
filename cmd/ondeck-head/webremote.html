@@ -979,6 +979,7 @@ const S = {
   online: true,
   apiError: '',       // a non-network API failure, shown as a banner
   sending: false,     // a typed message is in flight
+  drafts: new Map(),  // session name → unsent text parked with it (parkDraft)
   setupError: hashTokenError,
   signIn: '',         // the signed-in address of this page, when that is a way in (loadSignIn)
   screenTall: false,
@@ -1103,9 +1104,33 @@ function goView(v, opts) {
     FIND.on = false; FIND.q = ''; KEYS.restart = null; KEYS.forceAt = 0;
     S.view = v;
     S.detail = null; S.detailError = ''; S.screenTall = false;
+    restoreDraft(v);
     pollDetail();
   }
   S.viewByConductor = byConductor;
+}
+
+// Parked drafts (S.drafts, session name -> text): unsent text left with the
+// session it was written for when a new session opens over it
+// (awaitNewTick), and put back in the composer when that session is next
+// shown. Text already in the composer is never overwritten.
+function parkDraft(name) {
+  S.drafts.set(name, $('input').value);
+  $('input').value = ''; autosize();
+}
+function restoreDraft(name) {
+  if (!S.drafts.has(name) || $('input').value.trim() !== '') return;
+  $('input').value = S.drafts.get(name); autosize();
+  S.drafts.delete(name);
+}
+// A session that ended takes its parked draft with it, since its name may be
+// reused; the toast quotes the text so it isn't lost unseen.
+function pruneDrafts() {
+  for (const [name, text] of [...S.drafts]) {
+    if (byName(name) || S.headless.includes(name)) continue;
+    S.drafts.delete(name);
+    toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
+  }
 }
 
 // conductTick runs the browser's conductor (the lobby's rules, in
@@ -1219,18 +1244,30 @@ function setConduct(on) {
 // awaitNewTick opens a session just started from the New sheet, or a
 // sleeper woken by the switchboard's enter, as soon as the fleet lists it
 // awake (the lobby's poll may take a moment to see it). The
-// switch waits while a reply is half-typed in the composer; Back to queue
+// text that was in the composer at Start (S.awaitNew.draft) is parked with
+// its session, so it doesn't hold the new one back. The switch does wait
+// while a send is in flight or a reply is being typed (text changed since
+// Start, or any text for a woken sleeper); Back to queue
 // or opening another session (openSession) cancels it, and it gives up
 // 30s after the launch returns (S.awaitNew.until). Opening it is a manual
 // open, as if picked from the list.
 function awaitNewTick() {
   if (!S.awaitNew) return;
-  const drafting = $('input').value.trim() !== '';
+  const draft = $('input').value;
+  const drafting = draft.trim() !== '';
+  const held = drafting && (S.sending || draft !== S.awaitNew.draft);
   const listed = byName(S.awaitNew.name);
   // A woken sleeper (enter on its row) is listed asleep until it is up.
-  if (listed && !listed.sleeping && !drafting) {
+  if (listed && !listed.sleeping && !held) {
     const name = S.awaitNew.name;
     S.awaitNew = null;
+    if (drafting && S.current && S.current !== name) {
+      toast('Your draft is kept with ' + S.current, { duration: 4000 });
+      parkDraft(S.current);
+    } else if (drafting && !S.current) {
+      // Its session is gone, so it follows you, as in conductTick.
+      toast('Your draft is kept; it will now go to ' + name, { err: true, duration: 5000 });
+    }
     goView(name);
     closeSheet(); // started from the Sessions sheet's +: don't leave it on top
   } else if (Date.now() > S.awaitNew.until) {
@@ -1340,6 +1377,7 @@ async function pollQueue() {
     renderMeters(q);
     S.online = true; S.setupError = ''; S.apiError = ''; setSignedOut(false);
     forgetStale();
+    pruneDrafts();
     // S.sessions lists every session, waiting or not: one missing from it
     // has closed or been renamed.
     if (S.current && !byName(S.current)) sessionVanished(S.current);
@@ -3489,6 +3527,7 @@ function renderNewSheet() {
 }
 async function startNew(body, label, row) {
   if (newBusy) { toast('Already starting ' + newBusy + '…', { duration: 2000 }); return; }
+  const draft = $('input').value; // what awaitNewTick may park
   newBusy = label; row.classList.add('pick-busy');
   const go = row.querySelector('.row-go'); if (go) go.textContent = 'Starting…';
   // Both a tapped project and a typed query carry the chosen account; none
@@ -3498,7 +3537,7 @@ async function startNew(body, label, row) {
     const res = await api('/api/remote/new', body, NEW_TIMEOUT_MS);
     closeNewSheet();
     toast('Started ' + res.name, { duration: 2000 });
-    S.awaitNew = { name: res.name, until: Date.now() + 30000 };
+    S.awaitNew = { name: res.name, draft, until: Date.now() + 30000 };
     pollQueue();
   } catch (e) {
     if (e.code === 'unconfirmed') {

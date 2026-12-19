@@ -29,7 +29,7 @@ const pollDetail = () => {};
 let S;
 const byName = () => null;
 const applyPriorityHolds = () => {}, renderMeters = () => {}, forgetStale = () => {};
-const settleEndPending = () => {}, awaitNewTick = () => {}, conductTick = () => {};
+const settleEndPending = () => {}, pruneDrafts = () => {}, awaitNewTick = () => {}, conductTick = () => {};
 let opened = 0;
 const openPendingNewSheet = () => { opened++; };
 let queueSeq = 0, queueTimer = null;

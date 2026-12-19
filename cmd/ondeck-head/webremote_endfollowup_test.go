@@ -332,7 +332,7 @@ function renderMeters() {} function setSignedOut() {} function forgetStale() {} 
 function pageError(e) { throw e; }
 // The conductor's own moves are tested in webconductor_test.mjs; here the
 // view only changes through goView, by the page's own vanish handling.
-function awaitNewTick() {} function conductTick() {}
+function awaitNewTick() {} function pruneDrafts() {} function restoreDraft() {} function conductTick() {}
 // confirmSheet records each sheet opened; a scenario confirms one by calling its go.
 let sheets = [];
 function confirmSheet(title, body, label, go) { sheets.push({ title, body, label, go }); }
