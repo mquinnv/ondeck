@@ -88,6 +88,8 @@ header {
 }
 .hbtn.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .hbtn { white-space: nowrap; flex: none; }
+/* Before anyone is let in there is nothing to count, conduct, start or list. */
+body.no-token :is(#count, #conductBtn, #newBtn, #listBtn) { display: none; }
 /* A phone has no room for the label: Conduct shows only its icon (its
    title and aria-pressed still say what it is). */
 @media (max-width: 430px) {

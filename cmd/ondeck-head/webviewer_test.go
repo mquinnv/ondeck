@@ -102,3 +102,14 @@ func TestWebPageViewerLinks(t *testing.T) {
 		t.Error("the status page reads the remote's saved token by this key; keep them the same")
 	}
 }
+
+// Until the lobby lets this page in, its header has no session controls.
+func TestWebRemoteHeaderHiddenUntilInside(t *testing.T) {
+	page := string(webRemoteHTML)
+	if !strings.Contains(page, "body.no-token :is(#count, #conductBtn, #newBtn, #listBtn) { display: none; }") {
+		t.Error("the header shows session controls to someone who can't use them")
+	}
+	if !strings.Contains(jsFunction(t, page, "render"), "classList.toggle('no-token', !inside)") {
+		t.Error("render no longer sets no-token, which hides them")
+	}
+}
