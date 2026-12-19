@@ -209,7 +209,8 @@ func TestWebBlockerGlyphMatchesEventInText(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	cases := []string{"@beejax-roll", "@beejax-roll clean up", "@Bad", "waiting on CI", "", "@", "@a\tb", "email@x"}
+	cases := []string{"@beejax-roll", "@beejax-roll clean up", "@Bad", "waiting on CI", "", "@", "@a\tb", "email@x",
+		"until 3:30 PM", "until Mon Dec 21 9:00 AM · roll", "until Ana replies", "until 5pm ET"}
 	in, _ := json.Marshal(cases)
 	re := regexp.MustCompile(`function blockerGlyph\(reason, other\) \{.*\}`)
 	for _, p := range []struct {
@@ -233,7 +234,7 @@ func TestWebBlockerGlyphMatchesEventInText(t *testing.T) {
 		}
 		for i, c := range cases {
 			want := "x"
-			if _, ok := eventInText(c); ok {
+			if waitsByItself(c) {
 				want = "⧗"
 			}
 			if got[i] != want {

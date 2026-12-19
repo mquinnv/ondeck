@@ -41,6 +41,8 @@ const (
 	swActEnd
 	swActOpenPR
 	swActCopyPR
+	swActDeferToday
+	swActDeferAt
 )
 
 // switcherEndValid reports whether "End session" would be taken: the head's
@@ -93,6 +95,8 @@ func (m switcherModel) sessionActions(s swSession) []switcherAction {
 		} else {
 			out = append(out, act(swActDefer, "d", "Defer…", "block", "later"))
 		}
+		out = append(out, act(swActDeferToday, "", "Defer until later today…", "time", "snooze"),
+			act(swActDeferAt, "", "Defer until a date and time…", "schedule", "snooze"))
 	}
 	if s.HeadPane != "" {
 		out = append(out, m.stayAction(s, "Stay for its next prompt"))
@@ -137,6 +141,8 @@ func (m switcherModel) currentActions(s swSession) []switcherAction {
 		} else {
 			out = append(out, act(swActDefer, "d", "Defer this session…", "block", "later"))
 		}
+		out = append(out, act(swActDeferToday, "", "Defer this session until later today…", "until", "time", "snooze"),
+			act(swActDeferAt, "", "Defer this session until a date and time…", "until", "schedule", "snooze"))
 	}
 	if s.HeadPane != "" {
 		out = append(out, m.stayAction(s, "Stay here for the next prompt"))
@@ -204,6 +210,10 @@ func (m switcherModel) runSessionAction(a switcherAction) error {
 		return m.promptFn(m.client, newRequestDefer, s.Name)
 	case swActDeferEdit:
 		return m.promptFn(m.client, newRequestDeferEdit, s.Name)
+	case swActDeferToday:
+		return m.promptFn(m.client, newRequestDeferToday, s.Name)
+	case swActDeferAt:
+		return m.promptFn(m.client, newRequestDeferAt, s.Name)
 	case swActSleep:
 		return m.promptFn(m.client, newRequestSleep, s.Name)
 	case swActSleepEdit:

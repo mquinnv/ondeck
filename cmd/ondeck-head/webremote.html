@@ -1075,7 +1075,7 @@ const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') |
 // blockerGlyph is the glyph before a blocker: ⧗ for an event wait (a reason
 // led by a valid @name, as eventInText in deferpub.go), so it reads
 // differently from free text; otherwise the caller's own.
-function blockerGlyph(reason, other) { return /^\s*@[a-z0-9][a-z0-9._-]{0,63}(\s|$)/.test(reason || '') ? '⧗' : other; }
+function blockerGlyph(reason, other) { return /^\s*@[a-z0-9][a-z0-9._-]{0,63}(\s|$)|^until ([A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} )?\d{1,2}:\d{2} [AP]M( \u00b7 |$)/.test(reason || '') ? '⧗' : other; }
 
 function endMode(s) {
   if (s.closing === 'exiting' || s.blocked) return '';

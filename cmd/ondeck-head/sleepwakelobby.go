@@ -17,7 +17,7 @@ import (
 // (keepEventSince); the lobby's rows don't carry it, so it is read here, off
 // the Update loop.
 func lobbyDeferCmd(target, editValue, input, self string, rows []fleetRow, now time.Time) tea.Cmd {
-	if _, ok := eventInText(input); !ok || editValue == "" {
+	if _, _, ev := deferSubmit(input, self, rows, now); !ev.set() || editValue == "" {
 		return deferSubmitCmd(target, editValue, input, self, rows, now, deferEvent{})
 	}
 	return func() tea.Msg {

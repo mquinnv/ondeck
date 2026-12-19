@@ -289,6 +289,14 @@ func deferNudgeText(blocker string, gone bool, reason string) string {
 // dropped when it only repeats "@name", as the blocker case drops a reason
 // that repeats the blocker.
 func deferEventNudgeText(name, note, reason string) string {
+	if when, ok := untilEventTime(name); ok {
+		out := "ondeck: it is now past " + when.Format("Mon Jan 2 3:04 PM") + ", the time this session was deferred until"
+		// By pattern, not untilInText: a date long past no longer parses.
+		if why := strings.TrimSpace(strings.TrimPrefix(reason, untilTextRE.FindString(reason))); why != "" {
+			out += " (" + why + ")"
+		}
+		return out + ". Pick up where you left off."
+	}
 	at := "@" + name
 	out := "ondeck: " + at + " happened"
 	if note != "" {
@@ -303,6 +311,9 @@ func deferEventNudgeText(name, note, reason string) string {
 
 // deferEventDoneChip is deferDoneChip for an event defer.
 func deferEventDoneChip(name string) string {
+	if when, ok := untilEventTime(name); ok {
+		return swDeferStyle.Render("◆ deferred until " + untilClock(when, time.Now()))
+	}
 	return swDeferStyle.Render("◆ @" + name + " happened")
 }
 

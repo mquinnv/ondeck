@@ -81,10 +81,11 @@ const deferMarkFields = 7
 // deferEvent names the event a defer waits on. The zero value is "no event".
 type deferEvent struct{ Name, Since string }
 
-// set reports whether the event is usable: a valid name and a positive
+// set reports whether the event is usable: a valid name (or a time,
+// untilEvent) and a positive
 // set-time stamp (an emit older than the defer must not release it).
 func (e deferEvent) set() bool {
-	if !validEventName(e.Name) {
+	if _, timed := untilEventTime(e.Name); !timed && !validEventName(e.Name) {
 		return false
 	}
 	n, err := strconv.ParseInt(e.Since, 10, 64)
@@ -448,11 +449,11 @@ func swDeferBadgeLabel(sess swSession) (label, kind string) {
 }
 
 // blockerText is a recorded blocker as the lobby's row draws it: sanitized,
-// and led by ⧗ when it is an event wait (eventInText), so one reads
+// and led by ⧗ when it waits on an event or a time (waitsByItself), so one reads
 // differently from free text. The web pages' blockerGlyph is the same rule.
 func blockerText(reason string) string {
 	reason = sanitizeDeferReason(reason)
-	if _, ok := eventInText(reason); ok {
+	if waitsByItself(reason) {
 		return "⧗ " + reason
 	}
 	return reason
@@ -474,7 +475,7 @@ func deferChip(raw, reason string) string {
 	}
 	if reason = sanitizeDeferReason(reason); reason != "" {
 		sep := ": "
-		if _, ok := eventInText(reason); ok {
+		if waitsByItself(reason) {
 			label, sep = "⧗", " "
 		}
 		return swDeferStyle.Render(label + sep + ansi.Truncate(reason, deferReasonMaxCells, "…"))
@@ -499,11 +500,14 @@ func sleepPromptText(input string, linked bool) string {
 
 func promptText(label, input string, linked bool) string {
 	text := label + input + "▌"
-	if linked {
+	now := time.Now()
+	if at, _, ok := untilInText(input, now); ok {
+		text += " ↳ " + untilClock(at, now) + ", " + untilIn(at, now)
+	} else if linked {
 		text += " ↳ links"
 	}
 	if input == "" {
-		text += "  Tab: sessions, @events"
+		text += "  Tab: sessions, @events · ^T later today · ^D date/time"
 	}
 	return text
 }

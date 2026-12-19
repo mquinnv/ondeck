@@ -47,6 +47,11 @@ A subagent inherits this session's cwd, hooks, CLAUDE.md, memory scope and workt
    ```
    `<name>` is lowercase letters, digits, `.`, `_` and `-`. Then tell the user the exact line to add to their runbook or script: `ondeck emit <name>`. When the event fires, ondeck clears the mark and prompts this session itself, so don't clear the mark when that prompt arrives; it is already cleared.
 
+   If it has to wait for a time instead, name the time and ondeck prompts this session then, waking it if it is asleep:
+   ```bash
+   ondeck-head defer --until "3:30 PM" [--reason "<goal>"]   # or "tomorrow 9:00 AM", "Dec 21 9:00 AM"; local time
+   ```
+
 ## The brief (the peer's entire knowledge)
 
 Write it with these parts, in order. The first line is a one-sentence summary, because the peer's user sees only that line in the preview.

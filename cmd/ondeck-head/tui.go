@@ -391,6 +391,7 @@ type model struct {
 	// seeds deferInput with the recorded blocker; `d` always starts empty.
 	deferPrompting bool
 	deferInput     string
+	deferUntil     untilPicker // the time selector over the prompt, when open
 	// deferClearing turns that prompt around: `d` on a deferred session asks
 	// what unblocked it rather than for a blocker, and enter clears the defer
 	// and tells the session. deferWas is the blocker recorded when it opened,
@@ -4091,6 +4092,11 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.deferInput = deferInputKey(m.deferInput, msg)
 		return m, nil
 	}
+	if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now()); ok {
+		m.deferComplete.reset()
+		m.deferInput = in
+		return m, nil
+	}
 	self, rows := m.deferScope()
 	m.deferInput = deferPromptEdit(m.deferInput, &m.deferComplete, msg, deferCandidates(self, rows, eventNamesOf(m.events)))
 	return m, nil
@@ -4100,6 +4106,7 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 // next `d` cannot inherit a stale clearing flag or blocker.
 func (m *model) closeDeferPrompt() {
 	m.deferPrompting = false
+	m.deferUntil = untilPicker{}
 	m.deferClearing = false
 	m.deferInput = ""
 	m.deferWas = ""
@@ -4225,13 +4232,13 @@ func (m model) deferChipText() string {
 		self, rows := m.deferScope()
 		_, link, ev := deferSubmit(m.deferInput, self, rows, time.Now())
 		if m.deferSleeping {
-			text := sleepPromptText(m.deferInput, link.set() || ev.set())
+			text := m.deferUntil.or(sleepPromptText(m.deferInput, link.set() || ev.set()))
 			if m.sleepNote != "" {
 				text += " (" + m.sleepNote + ")"
 			}
 			return swDeferStyle.Render(text)
 		}
-		return swDeferStyle.Render(deferPromptText(m.deferInput, link.set() || ev.set()))
+		return swDeferStyle.Render(m.deferUntil.or(deferPromptText(m.deferInput, link.set() || ev.set())))
 	}
 	if m.sleepNote != "" {
 		return swDeferStyle.Render("◆ " + m.sleepNote)
@@ -4293,7 +4300,7 @@ func (m *model) watchDefer(now time.Time, markOK bool) tea.Cmd {
 			if m.events != nil {
 				latest, ok = m.events.Latest()
 			}
-			verdict, emitted = judgeEvent(m.deferMark.Event, latest, ok)
+			verdict, emitted = judgeEvent(m.deferMark.Event, latest, ok, now)
 		}
 		act, gone = m.deferWatch.step(deferWatchInput{
 			Now: now, Mark: m.deferMark, MarkOK: markOK, Verdict: verdict,

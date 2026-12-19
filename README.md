@@ -437,6 +437,7 @@ highlighted:
 | Emit @*event* | `emit`, `event`, `@` | `ondeck emit event`, listing every known event (waited-on first) with who it releases; `@name` for a name no one knows yet offers `Emit @name (new)` |
 | Stay here for the next prompt / Cancel stay | `stay`, `#stay` | the next prompt you send here counts as `#stay`, as if you had typed it; the head's chip reads `⏸ #stay next` until then. One-shot, and forgotten after 30 minutes unused |
 | Defer / Undefer this session… | `d`, `defer` | opens the lobby's defer prompt for this session, as its `d` |
+| Defer this session until later today… / until a date and time… | `later today`, `until`, `date` | the same prompt with its time selector open (see **Deferring until a time**) |
 | Sleep this session… | `s`, `sleep` | opens the lobby's sleep prompt, as its `s` (`S`, for a deferred session, edits its blocker too) |
 | Edit this session's blocker… | `D`, `blocker` | the lobby's `D`, offered on a deferred session |
 | This session: first in line / not first | `p`, `first` | the lobby's `p` |
@@ -455,7 +456,7 @@ open.
 `→` on a session row (the highlighted one shows a faint `→`) opens that session's own actions in
 place, filtered by typing like the main list; `←` or `Esc` goes back with your search as it was:
 **First in line** / **Not first** (the lobby's `p`), **Defer…** / **Undefer…** and **Edit blocker…**
-(`d`, `D`), **Stay for its next prompt** / **Cancel stay**, **Sleep…** and **Sleep, edit
+(`d`, `D`), **Defer until later today…** and **Defer until a date and time…**, **Stay for its next prompt** / **Cancel stay**, **Sleep…** and **Sleep, edit
 blocker…** (`s`, `S`), **Wrap up (/done)** and, when the wrap-up is ready, **End session** (the
 status pane's `x`, decided by that session's head), and for a session with a pull request **Open PR
 in browser** and **Copy PR link** (macOS).
@@ -701,7 +702,7 @@ the mark itself when the peer replies, and if that reply never arrives the link 
 it as above.
 
 An agent can also defer its session on something that is not a session:
-`ondeck-head defer --reason "portal resize at 9 PM ET"` sets the same `wait` mark with no
+`ondeck-head defer --reason "the vendor's reply"` sets the same `wait` mark with no
 link. Like a free-text defer it never clears itself, not even when the session starts a
 turn: the agent runs `ondeck-head defer --clear` when the wait is over, or you press `d`.
 It replaces an earlier `--wait-on`, and like every form of the command it leaves a defer
@@ -729,6 +730,28 @@ The lobby is a dispatch point: whenever you're parked there and something waits,
 you get carried to it. To sit and watch the fleet instead, press `Space` — it
 toggles **standby**, which keeps the states live but never dispatches, until you
 press `Space` again.
+
+### Deferring until a time
+
+A session can wait for a time instead. In the `d`, `D`, `s` or `S` prompt, press `^T` for
+later today or `^D` for a day and a time:
+
+    ⧗ until today: ‹ 3:30 PM ›  in 2h 10m · reason: portal resize▌
+    ⧗ until: ‹ Mon Dec 21 ›  9:00 AM  in 1d 18h · reason: ▌
+
+`←`/`→` move the time by 15 minutes and `↑`/`↓` by an hour; on the day they move by a day and
+a week, and `Tab` changes field. Anything you type is the reason. `Enter` defers. The session
+switcher has both as actions. You can also type the blocker yourself, as
+`until 3:30 PM · portal resize`, `until tomorrow 9am` or `until Dec 21 15:00`: the prompt shows
+the time it understood, and text it can't read as a time stays a free-text blocker. A time with
+no day is the next one to come. This also works in the phone remote's blocker field. An agent
+uses `ondeck-head defer --until "3:30 PM" --reason "<goal>"`.
+
+When the time comes the session is released the way an event releases one: after the 20-second
+grace the mark clears and Claude is told to pick up where it left off (unless
+`defer.auto_nudge` is off, it is mid-turn, or its input holds a draft), and a sleeping session is
+woken first, by a running lobby. If the machine was off or asleep at the time, it happens the
+next time ondeck looks. Times are this machine's local time.
 
 ### Custom events
 

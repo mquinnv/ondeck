@@ -30,7 +30,8 @@ func newEventHint(name string) string {
 }
 
 // runDefer is `ondeck-head defer`: how an agent marks its own session as
-// waiting, on another session (--wait-on), on a named event (--on-event) or on
+// waiting, on another session (--wait-on), on a named event (--on-event), for a
+// time (--until) or on
 // anything else (--reason alone), and clears the mark again. A reason-only wait has no link, so nothing
 // releases it by itself: it stands until --clear or the user's `d`.
 //
@@ -44,6 +45,7 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	waitOn := fs.String("wait-on", "", "session this one is waiting on")
 	reason := fs.String("reason", "", "what this session is waiting for; alone, waits with no session to wait on")
 	onEvent := fs.String("on-event", "", "named event this session is waiting for (released by `ondeck emit <name>`)")
+	until := fs.String("until", "", "time this session is waiting for, e.g. \"3:30 PM\" or \"Dec 21 9:00 AM\"")
 	doClear := fs.Bool("clear", false, "clear a wait mark")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -54,9 +56,13 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	fs.Visit(func(f *flag.Flag) { waitOnGiven = waitOnGiven || f.Name == "wait-on" })
 	onEventGiven := false
 	fs.Visit(func(f *flag.Flag) { onEventGiven = onEventGiven || f.Name == "on-event" })
+	untilGiven := false
+	fs.Visit(func(f *flag.Flag) { untilGiven = untilGiven || f.Name == "until" })
 	hasReason := sanitizeDeferReason(*reason) != ""
 	usageOK := fs.NArg() == 0
 	switch {
+	case untilGiven:
+		usageOK = usageOK && !waitOnGiven && !onEventGiven && !*doClear
 	case onEventGiven:
 		usageOK = usageOK && !waitOnGiven && !*doClear && validEventName(*onEvent)
 	case *doClear:
@@ -67,8 +73,18 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		usageOK = usageOK && hasReason
 	}
 	if !usageOK {
-		fmt.Fprintln(stderr, "usage: ondeck-head defer --wait-on <session> [--reason <text>] | --on-event <name> [--reason <text>] | --reason <text> | --clear")
+		fmt.Fprintln(stderr, "usage: ondeck-head defer --wait-on <session> [--reason <text>] | --on-event <name> [--reason <text>] | --until <time> [--reason <text>] | --reason <text> | --clear")
 		return 2
+	}
+
+	var untilAt time.Time
+	if untilGiven {
+		at, ok := parseUntil(*until, now())
+		if !ok || !at.After(now()) {
+			fmt.Fprintf(stderr, "ondeck-head defer: %q is not a time to come; use \"3:30 PM\", \"tomorrow 9:00 AM\" or \"Dec 21 9:00 AM\"\n", *until)
+			return 2
+		}
+		untilAt = at
 	}
 
 	pane := getenv("TMUX_PANE")
@@ -98,6 +114,16 @@ func runDefer(args []string, stdout, stderr io.Writer, getenv func(string) strin
 			fmt.Fprintf(stderr, "ondeck-head defer: %v\n", err)
 			return 1
 		}
+		return 0
+	}
+
+	if untilGiven {
+		args := deferEventArgs(pane, deferWaitValue, untilReason(untilAt, now(), *reason), untilEvent(untilAt, now()))
+		if _, err := tmux(args...); err != nil {
+			fmt.Fprintf(stderr, "ondeck-head defer: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "deferred until %s\n", untilAt.Format("Mon Jan 2 3:04 PM"))
 		return 0
 	}
 

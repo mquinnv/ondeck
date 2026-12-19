@@ -29,7 +29,7 @@ func sleepWatchStep(r sleepRecord, w *deferWatch, rows []fleetRow, asleep sleepi
 	if mark.Link.set() {
 		verdict = judgeBlocker(mark.Link, mark.Seen, rows, true, asleep)
 	} else if mark.Event.set() {
-		verdict, _ = judgeEvent(mark.Event, latest, eventsOK)
+		verdict, _ = judgeEvent(mark.Event, latest, eventsOK, now)
 	}
 	action, _ = w.step(deferWatchInput{
 		Now: now, Mark: mark, MarkOK: true, Verdict: verdict,
@@ -135,7 +135,7 @@ func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 				m.sleepers[name] = r
 			}
 		case act == watchClearNudge && r.DeferEvent != "":
-			_, emitted := judgeEvent(deferEvent{Name: r.DeferEvent, Since: r.DeferEventSince}, latest, eventsOK)
+			_, emitted := judgeEvent(deferEvent{Name: r.DeferEvent, Since: r.DeferEventSince}, latest, eventsOK, now)
 			cmds = append(cmds, m.autoWakeStart(name, wakeNudge, deferEventNudgeText(r.DeferEvent, emitted.Note, r.DeferReason)))
 		case act == watchClearNudge:
 			link := deferLink{On: r.DeferOn, Created: r.DeferOnCreated}

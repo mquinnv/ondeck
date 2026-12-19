@@ -53,7 +53,7 @@ func TestSessionActionsLabels(t *testing.T) {
 	mp, _ := panelSwitcher(panelRows())
 	m := *mp
 	a, _ := m.session("a")
-	want := []string{"First in line", "Defer…", "Stay for its next prompt", "Sleep…", "Wrap up (/done)", "Open PR in browser", "Copy PR link"}
+	want := []string{"First in line", "Defer…", "Defer until later today…", "Defer until a date and time…", "Stay for its next prompt", "Sleep…", "Wrap up (/done)", "Open PR in browser", "Copy PR link"}
 	if got := labels(m.sessionActions(a)); !reflect.DeepEqual(got, want) {
 		t.Errorf("plain:\n got %v\nwant %v", got, want)
 	}
@@ -62,7 +62,7 @@ func TestSessionActionsLabels(t *testing.T) {
 	a.Priority, a.Deferred, a.Closing, a.State = true, true, "ready", "Idle"
 	m.stayArmed = map[string]bool{"%2": true}
 	m.clipboard = false
-	want = []string{"Not first in line", "Undefer…", "Edit blocker…", "Cancel stay", "Sleep…", "Sleep, edit blocker…", "End session", "Open PR in browser"}
+	want = []string{"Not first in line", "Undefer…", "Edit blocker…", "Defer until later today…", "Defer until a date and time…", "Cancel stay", "Sleep…", "Sleep, edit blocker…", "End session", "Open PR in browser"}
 	if got := labels(m.sessionActions(a)); !reflect.DeepEqual(got, want) {
 		t.Errorf("flipped:\n got %v\nwant %v", got, want)
 	}
@@ -169,6 +169,8 @@ func TestSwitcherCurrentSessionActions(t *testing.T) {
 		want         panelCall
 	}{
 		{"defer this", "Defer this session…", panelCall{"prompt:defer", "c1", "c"}},
+		{"later today", "Defer this session until later today…", panelCall{"prompt:defer-today", "c1", "c"}},
+		{"date and time", "Defer this session until a date and time…", panelCall{"prompt:defer-at", "c1", "c"}},
 		{"sleep this", "Sleep this session…", panelCall{"prompt:sleep", "c1", "c"}},
 		{"end this", "End this session", panelCall{"end:end", "%1", ""}},
 	} {

@@ -44,34 +44,42 @@ const (
 	newRequestDeferEdit
 	newRequestSleep
 	newRequestSleepEdit
+	// The defer prompt with its time selector open (deferuntil.go): later
+	// today, or a day and a time. A deferred session's is the edit prompt.
+	newRequestDeferToday
+	newRequestDeferAt
 )
 
 // The request's verbs, one per kind. One option carries them all: a press is
 // one request, and the newest press is the one the user means.
 const (
-	newRequestVerb         = "new"
-	newRequestAccountsVerb = "new-accounts"
-	newRequestReopenVerb   = "reopen"
-	newRequestNextVerb     = "next"
-	newRequestRestartVerb  = "restart"
-	newRequestDeferVerb    = "defer"
-	newRequestDeferEdVerb  = "defer-edit"
-	newRequestSleepVerb    = "sleep"
-	newRequestSleepEdVerb  = "sleep-edit"
+	newRequestVerb           = "new"
+	newRequestAccountsVerb   = "new-accounts"
+	newRequestReopenVerb     = "reopen"
+	newRequestNextVerb       = "next"
+	newRequestRestartVerb    = "restart"
+	newRequestDeferVerb      = "defer"
+	newRequestDeferEdVerb    = "defer-edit"
+	newRequestSleepVerb      = "sleep"
+	newRequestSleepEdVerb    = "sleep-edit"
+	newRequestDeferTodayVerb = "defer-today"
+	newRequestDeferAtVerb    = "defer-at"
 )
 
 // newRequestVerbs maps each kind to its verb; parseNewRequest reads it
 // backwards.
 var newRequestVerbs = map[newRequestKind]string{
-	newRequestProjects:  newRequestVerb,
-	newRequestAccounts:  newRequestAccountsVerb,
-	newRequestReopen:    newRequestReopenVerb,
-	newRequestNext:      newRequestNextVerb,
-	newRequestRestart:   newRequestRestartVerb,
-	newRequestDefer:     newRequestDeferVerb,
-	newRequestDeferEdit: newRequestDeferEdVerb,
-	newRequestSleep:     newRequestSleepVerb,
-	newRequestSleepEdit: newRequestSleepEdVerb,
+	newRequestProjects:   newRequestVerb,
+	newRequestAccounts:   newRequestAccountsVerb,
+	newRequestReopen:     newRequestReopenVerb,
+	newRequestNext:       newRequestNextVerb,
+	newRequestRestart:    newRequestRestartVerb,
+	newRequestDefer:      newRequestDeferVerb,
+	newRequestDeferEdit:  newRequestDeferEdVerb,
+	newRequestSleep:      newRequestSleepVerb,
+	newRequestSleepEdit:  newRequestSleepEdVerb,
+	newRequestDeferToday: newRequestDeferTodayVerb,
+	newRequestDeferAt:    newRequestDeferAtVerb,
 }
 
 func (k newRequestKind) verb() string { return newRequestVerbs[k] }
@@ -85,7 +93,7 @@ func (k newRequestKind) takesArg() bool {
 // forSession reports whether k opens a prompt for the session its arg names.
 func (k newRequestKind) forSession() bool {
 	switch k {
-	case newRequestDefer, newRequestDeferEdit, newRequestSleep, newRequestSleepEdit:
+	case newRequestDefer, newRequestDeferEdit, newRequestSleep, newRequestSleepEdit, newRequestDeferToday, newRequestDeferAt:
 		return true
 	}
 	return false
@@ -208,7 +216,7 @@ func (m *swModel) applyLobbyRequest(req lobbyRequest, now time.Time) {
 	switch req.kind {
 	case newRequestReopen:
 		m.openRequestedReopen(now)
-	case newRequestDefer, newRequestDeferEdit, newRequestSleep, newRequestSleepEdit:
+	case newRequestDefer, newRequestDeferEdit, newRequestSleep, newRequestSleepEdit, newRequestDeferToday, newRequestDeferAt:
 		m.openRequestedPrompt(req)
 	case newRequestRestart:
 		// Also on the fresh snapshot: the sweep restarts the heads it lists.
@@ -258,7 +266,7 @@ func (m *swModel) openRequestedPrompt(req lobbyRequest) {
 		return
 	}
 	sess := m.snap.Sessions[i]
-	if sess.Sleeping && (req.kind == newRequestDefer || req.kind == newRequestDeferEdit) {
+	if sess.Sleeping && req.kind != newRequestSleep && req.kind != newRequestSleepEdit {
 		return
 	}
 	if !m.closeForRequest() {
@@ -269,6 +277,10 @@ func (m *swModel) openRequestedPrompt(req lobbyRequest) {
 		m.openDeferPrompt(sess)
 	case newRequestDeferEdit:
 		m.openDeferEdit(sess)
+	case newRequestDeferToday, newRequestDeferAt:
+		m.openDeferEdit(sess)
+		m.deferUntil = openUntil(m.deferInput, req.kind == newRequestDeferAt, time.Now())
+		m.deferInput = m.deferUntil.text()
 	case newRequestSleep, newRequestSleepEdit:
 		m.openSleepPrompt(sess, req.kind == newRequestSleepEdit)
 	}

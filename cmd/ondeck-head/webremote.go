@@ -2292,7 +2292,7 @@ func (r *webRemote) handleEnd(w http.ResponseWriter, req *http.Request) {
 }
 
 // handleDefer sets or clears the session's defer mark, the same defer mark
-// the lobby's d sets (free text only: it never links to another session,
+// the lobby's d sets (free text, or "until <time>": it never links to another session,
 // and clearing it doesn't message the session): a deferred session leaves the conduct queue, here and
 // at the desk.
 func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
@@ -2335,7 +2335,12 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
 		return
 	}
-	if err := r.tmux.run(deferArgs(target, body.On, body.Reason)); err != nil {
+	args := deferArgs(target, body.On, body.Reason)
+	now := time.Now()
+	if at, why, ok := untilInText(body.Reason, now); ok && body.On {
+		args = deferEventArgs(target, deferOnValue, untilReason(at, now, why), untilEvent(at, now))
+	}
+	if err := r.tmux.run(args); err != nil {
 		teardownLogf("remote: defer=%v for %s failed: %v", body.On, s.Name, err)
 		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
 		return

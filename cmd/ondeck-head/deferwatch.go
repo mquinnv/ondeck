@@ -52,7 +52,7 @@ const (
 	blockerWorking                       // in the way AND working right now: mark it seen
 	blockerStopped                       // seen working, now waiting on a human, not Blocked, not deferred
 	blockerGone                          // no live session with that name and creation time
-	blockerEmitted                       // the named event was emitted after the defer was set
+	blockerEmitted                       // the named event was emitted after the defer was set, or its time came
 )
 
 // sleepingSet maps a sleeping session's name to its Created stamp as a
@@ -111,7 +111,16 @@ func judgeBlocker(link deferLink, seen bool, rows []fleetRow, rowsOK bool, aslee
 // emit that predates the defer (or lands in the same millisecond) never
 // releases it. An unreadable log or an unparsable stamp always holds, for the
 // same reason an unreadable fleet listing does.
-func judgeEvent(ev deferEvent, latest map[string]eventEntry, ok bool) (blockerVerdict, eventEntry) {
+//
+// A time (untilEvent) has happened once now reaches it. It needs no log, and
+// a machine that was off at the time releases it on the first look after.
+func judgeEvent(ev deferEvent, latest map[string]eventEntry, ok bool, now time.Time) (blockerVerdict, eventEntry) {
+	if at, timed := untilEventTime(ev.Name); timed {
+		if now.Before(at) {
+			return blockerHold, eventEntry{}
+		}
+		return blockerEmitted, eventEntry{}
+	}
 	if !ok {
 		return blockerHold, eventEntry{}
 	}

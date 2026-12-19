@@ -33,17 +33,17 @@ type liveDefer struct{ name, mark, event string }
 
 // eventWaitersFrom is eventWaiters over listings already read: a live
 // session waits on its event while its defer mark is set; a sleeper waits on
-// the event its record kept. The switcher popup builds the live half from
+// the event its record kept. A defer until a time waits on no named event. The switcher popup builds the live half from
 // its own poll (switcherFetch) rather than a tmux call of its own.
 func eventWaitersFrom(live []liveDefer, records []sleepRecord) map[string][]string {
 	waiters := map[string][]string{}
 	for _, l := range live {
-		if l.name != "" && l.mark != "" && l.event != "" {
+		if l.name != "" && l.mark != "" && validEventName(l.event) {
 			waiters[l.event] = append(waiters[l.event], l.name)
 		}
 	}
 	for _, r := range records {
-		if r.DeferEvent != "" {
+		if validEventName(r.DeferEvent) {
 			waiters[r.DeferEvent] = append(waiters[r.DeferEvent], r.SessionName)
 		}
 	}

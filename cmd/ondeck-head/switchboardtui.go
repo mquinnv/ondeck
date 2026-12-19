@@ -466,6 +466,7 @@ type swModel struct {
 	// (defercomplete.go).
 	deferring      bool
 	deferInput     string
+	deferUntil     untilPicker // the time selector over the prompt, when open
 	deferTarget    string
 	deferName      string
 	deferEditing   bool
@@ -1683,6 +1684,13 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// An edit answers a refused sleep: the note goes until
 				// the next enter.
 				m.sleepRefused = ""
+				if !m.deferClearing {
+					if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now()); ok {
+						m.deferComplete.reset()
+						m.deferInput = in
+						return m, nil
+					}
+				}
 				if m.deferClearing {
 					// What unblocked it is free text: no session names
 					// to complete.
@@ -2544,7 +2552,7 @@ func (m swModel) View() string {
 		statusStyled = false
 	case m.deferring && m.deferSleeping:
 		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		status = swDeferStyle.Render("sleep "+m.deferName+" ") + sleepPromptText(m.deferInput, link.set() || ev.set())
+		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.deferUntil.or(sleepPromptText(m.deferInput, link.set() || ev.set()))
 		if m.sleepRefused != "" {
 			status += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
 		}
@@ -2555,7 +2563,7 @@ func (m swModel) View() string {
 			verb = "blocker "
 		}
 		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		status = swDeferStyle.Render(verb+m.deferName+" ") + deferPromptText(m.deferInput, link.set() || ev.set())
+		status = swDeferStyle.Render(verb+m.deferName+" ") + m.deferUntil.or(deferPromptText(m.deferInput, link.set() || ev.set()))
 		statusStyled = false
 	case m.createBusy:
 		status = "creating session…"
@@ -2617,6 +2625,14 @@ func (m swModel) View() string {
 		}
 		if m.deferSleeping {
 			footerText = "enter sleep · tab session · esc cancel"
+		}
+		if !m.deferClearing {
+			if m.deferUntil.open {
+				verb, _, _ := strings.Cut(footerText, " · ")
+				footerText = verb + " · " + m.deferUntil.footer()
+			} else {
+				footerText += " · ^T until later today · ^D until a date/time"
+			}
 		}
 	}
 	footer := swStatusStyle.Render(footerText)
@@ -2868,6 +2884,7 @@ func runSwitchboard(stderr io.Writer) int {
 func (m *swModel) closeDeferPrompt() {
 	m.deferring = false
 	m.deferInput = ""
+	m.deferUntil = untilPicker{}
 	m.deferEditing = false
 	m.deferClearing = false
 	m.deferWas = ""
@@ -2922,6 +2939,7 @@ const undeferHold = 3 * time.Second
 func (m *swModel) openDeferPrompt(sess swSession) {
 	m.deferring = true
 	m.deferInput = ""
+	m.deferUntil = untilPicker{}
 	m.deferEditing = false
 	m.deferClearing = sess.Deferred
 	m.deferWas = ""
@@ -2943,6 +2961,7 @@ func (m *swModel) openDeferPrompt(sess swSession) {
 func (m *swModel) openDeferEdit(sess swSession) {
 	m.deferring = true
 	m.deferInput = ""
+	m.deferUntil = untilPicker{}
 	m.deferClearing = false
 	m.deferWas = ""
 	m.deferEditing = sess.Deferred

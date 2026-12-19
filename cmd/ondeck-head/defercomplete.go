@@ -68,7 +68,7 @@ func eventIsNew(r *eventLogReader, name string) bool {
 // is about: the new-event hint when it defers on an event the log has never
 // seen, else "".
 func newEventNote(r *eventLogReader, input, self string, rows []fleetRow) (note, name string) {
-	if _, _, ev := deferSubmit(input, self, rows, time.Now()); ev.set() && eventIsNew(r, ev.Name) {
+	if _, _, ev := deferSubmit(input, self, rows, time.Now()); validEventName(ev.Name) && ev.set() && eventIsNew(r, ev.Name) {
 		return newEventHint(ev.Name), ev.Name
 	}
 	return "", ""
@@ -142,12 +142,16 @@ func deferLinkFor(input, self string, rows []fleetRow) deferLink {
 // deferSubmit is what enter makes of the prompt's text: the reason, and the
 // link or event it names, if any. A text led by "@name" is an event defer: the
 // reason is normalized to start with the name, the event is stamped now and
-// there is no link. Otherwise the reason is as typed and the link is judged on
+// there is no link. "until <time>" is the same with the clock as the event
+// (deferuntil.go). Otherwise the reason is as typed and the link is judged on
 // the sanitized text so a trailing space after a completion still links.
 func deferSubmit(input, self string, rows []fleetRow, now time.Time) (reason string, link deferLink, ev deferEvent) {
 	if name, ok := eventInText(input); ok {
 		_, rest, _ := strings.Cut(sanitizeDeferReason(input)[1:], " ")
 		return eventReason(name, rest), deferLink{}, deferEvent{Name: name, Since: sinceNow(now)}
+	}
+	if at, rest, ok := untilInText(input, now); ok {
+		return untilReason(at, now, rest), deferLink{}, untilEvent(at, now)
 	}
 	return input, deferLinkFor(sanitizeDeferReason(input), self, rows), deferEvent{}
 }
@@ -160,6 +164,13 @@ func deferSubmit(input, self string, rows []fleetRow, now time.Time) (reason str
 func keepEventSince(ev, cur deferEvent) deferEvent {
 	if ev.set() && cur.set() && cur.Name == ev.Name {
 		ev.Since = cur.Since
+	}
+	// "until 3:30 PM" reads as tomorrow's once 3:30 has passed, so enter on
+	// unchanged text would push a defer that is just coming due back a day.
+	evAt, ok1 := untilEventTime(ev.Name)
+	curAt, ok2 := untilEventTime(cur.Name)
+	if ok1 && ok2 && evAt.Equal(curAt.AddDate(0, 0, 1)) && !curAt.After(time.Now()) {
+		return cur
 	}
 	return ev
 }

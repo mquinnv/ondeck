@@ -326,7 +326,7 @@ func TestJudgeEvent(t *testing.T) {
 		{"other name", at("other", 2001), true, blockerHold},
 	}
 	for _, c := range cases {
-		got, e := judgeEvent(ev, c.latest, c.ok)
+		got, e := judgeEvent(ev, c.latest, c.ok, time.Now())
 		if got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
 		}
@@ -334,7 +334,7 @@ func TestJudgeEvent(t *testing.T) {
 			t.Errorf("%s: entry note = %q", c.name, e.Note)
 		}
 	}
-	if got, _ := judgeEvent(deferEvent{Name: "roll", Since: "x"}, at("roll", 5), true); got != blockerHold {
+	if got, _ := judgeEvent(deferEvent{Name: "roll", Since: "x"}, at("roll", 5), true, time.Now()); got != blockerHold {
 		t.Errorf("unparsable since: got %v want hold", got)
 	}
 }
