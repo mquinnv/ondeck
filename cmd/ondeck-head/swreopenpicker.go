@@ -153,13 +153,19 @@ func swReopenBox(p *swReopenPicker, now time.Time, maxW, maxH int) []string {
 		}
 		body = append(body, t)
 	}
-	title := " closed sessions "
+	return swBoxFrame(" closed sessions ", body, inner)
+}
+
+// swBoxFrame draws a titled border around body, each line fitted to inner
+// cells.
+func swBoxFrame(title string, body []string, inner int) []string {
 	top := "┌" + title + strings.Repeat("─", max(inner-ansi.StringWidth(title), 0)) + "┐"
 	if ansi.StringWidth(title) > inner {
 		top = "┌" + strings.Repeat("─", inner) + "┐"
 	}
 	out := []string{top}
 	for _, l := range body {
+		l = ansi.Truncate(l, inner, "…")
 		if pad := inner - ansi.StringWidth(l); pad > 0 {
 			l += strings.Repeat(" ", pad)
 		}

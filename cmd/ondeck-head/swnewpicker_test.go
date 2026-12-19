@@ -436,3 +436,92 @@ func TestSwNewPickerLeastUsedText(t *testing.T) {
 		t.Errorf("least_used text = %q, want auto (least used)", got)
 	}
 }
+
+// The picker is a centered box that lists projects under their folder, with
+// names in full, and does not resize as the filter narrows.
+func TestSwNewPickerBoxGroupsByFolder(t *testing.T) {
+	long := "claude-code-google-workspace-and-then-some"
+	m := swPickModel(t, ClaudeConfig{})
+	m.width, m.height = 160, 40
+	m.creating = true
+	m.newPick.projects = []remoteProject{
+		{Name: "alpha", Group: "~/Projects"},
+		{Name: long, Group: "~/Projects"},
+		{Name: "xbee", Group: "~/Projects"},
+		{Name: "beejax", Group: "~/Projects/org"},
+	}
+	m.refilter()
+	view := ansi.Strip(m.View())
+	for _, want := range []string{long, "── ~/Projects ─", "── ~/Projects/org ─", "┌ new session ─"} {
+		if strings.Count(view, want) != 1 {
+			t.Errorf("want %q exactly once:\n%s", want, view)
+		}
+	}
+	corner := func(v string) (x, y, h int) {
+		y = -1
+		for i, l := range strings.Split(v, "\n") {
+			if before, _, ok := strings.Cut(l, "┌ new session"); ok {
+				x, y = ansi.StringWidth(before), i
+			}
+			if y >= 0 && strings.Contains(l, "└") {
+				return x, y, i - y + 1
+			}
+		}
+		t.Fatalf("no box:\n%s", v)
+		return
+	}
+	x, y, h := corner(view)
+	if boxW := ansi.StringWidth(strings.TrimSpace(strings.Split(view, "\n")[y])); x != (160-boxW)/2 || y != (40-h)/2 {
+		t.Errorf("box at %d,%d is not centered:\n%s", x, y, view)
+	}
+
+	// "bee" prefix-matches beejax only, so its folder leads.
+	m, _ = swPickPress(t, m, swRunes("bee"))
+	if got := m.newPick.projects[m.newPick.matches[0]].Name; got != "beejax" || len(m.newPick.matches) != 2 {
+		t.Errorf("first match %q of %d, want beejax of 2", got, len(m.newPick.matches))
+	}
+	if x2, y2, h2 := corner(ansi.Strip(m.View())); x2 != x || y2 != y || h2 != h {
+		t.Errorf("box moved while filtering: %d,%d h%d -> %d,%d h%d", x, y, h, x2, y2, h2)
+	}
+}
+
+func TestSwGroupMatches(t *testing.T) {
+	ps := []remoteProject{{Group: "a"}, {Group: "b"}, {Group: "a"}, {Group: "b"}}
+	if got, want := swGroupMatches(ps, []int{1, 0, 2, 3}), []int{1, 3, 0, 2}; !slices.Equal(got, want) {
+		t.Errorf("grouped = %v, want %v", got, want)
+	}
+}
+
+// Scrolled into a folder, its heading stays on screen, the cursor's row is
+// always visible, and the more counts cover exactly the hidden projects.
+func TestSwNewPickerScrolledHeading(t *testing.T) {
+	m := newSwModelFor("%9", ClaudeConfig{})
+	m.creating = true
+	for _, g := range []string{"one", "two"} {
+		for c := 'a'; c < 'k'; c++ {
+			m.newPick.projects = append(m.newPick.projects, remoteProject{Name: g + "-" + string(c), Group: g})
+		}
+	}
+	m.refilter()
+	for cursor := range m.newPick.matches {
+		m.newPick.cursor = cursor
+		name := m.newPick.projects[m.newPick.matches[cursor]].Name
+		for h := 1; h <= 30; h++ {
+			got := ansi.Strip(strings.Join(m.newPickRows(h, 40, time.Now()), "\n"))
+			if n := strings.Count(got, "\n") + 1; n > h {
+				t.Fatalf("h=%d cursor=%d: %d lines", h, cursor, n)
+			}
+			if !strings.Contains(got, "▸ "+name) {
+				t.Fatalf("h=%d: cursor row %s hidden:\n%s", h, name, got)
+			}
+			if h >= 3 && !strings.Contains(got, "── "+name[:3]) {
+				t.Errorf("h=%d: no heading for %s:\n%s", h, name, got)
+			}
+		}
+	}
+	m.newPick.cursor = 19
+	got := ansi.Strip(strings.Join(m.newPickRows(6, 40, time.Now()), "\n"))
+	if !strings.Contains(got, "↑ 16 more") || strings.Contains(got, "↓") {
+		t.Errorf("want 16 hidden above:\n%s", got)
+	}
+}

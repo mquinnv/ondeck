@@ -2243,11 +2243,12 @@ func swInlineReason(sess swSession, width, topicW int) string {
 }
 
 func (m swModel) View() string {
-	if p := m.reopen; p != nil && !m.helpVisible {
-		// The picker floats over the lobby as a fitted box, like the
+	if (m.reopen != nil || m.creating) && !m.helpVisible {
+		// The pickers float over the lobby as a fitted box, like the
 		// switcher's popup, instead of taking the screen.
 		under := m
 		under.reopen = nil
+		under.creating = false
 		maxH := 0
 		if m.height > 0 {
 			maxH = m.height - switcherPopupHMargin
@@ -2256,7 +2257,13 @@ func (m swModel) View() string {
 		if m.width > 0 {
 			maxW = m.width - swReopenBoxMargin
 		}
-		return swOverlayCenter(under.View(), swReopenBox(p, time.Now(), maxW, maxH), m.width, m.height)
+		var box []string
+		if m.reopen != nil {
+			box = swReopenBox(m.reopen, time.Now(), maxW, maxH)
+		} else {
+			box = m.newPickBox(time.Now(), maxW, maxH)
+		}
+		return swOverlayCenter(under.View(), box, m.width, m.height)
 	}
 	if m.helpVisible {
 		return renderShortcutHelp("Switchboard shortcuts", switchboardShortcuts, m.width, m.height, m.helpOffset)
@@ -2297,23 +2304,6 @@ func (m swModel) View() string {
 	// computePreviewLayout is told the row count either way.
 	if m.meterRows() > 0 {
 		b.WriteString(swMetersLine(m, now) + "\n")
-	}
-	if m.creating {
-		// The picker takes the list and preview area, like the restore
-		// picker below; the status line stays its filter and the footer its
-		// key legend, so the screen's top and bottom do not move.
-		b.WriteString("\n")
-		for _, l := range m.newPickLines(now) {
-			b.WriteString(l + "\n")
-		}
-		status := "new session: " + m.createInput + "▌"
-		footer := swStatusStyle.Render(m.newPickFooter())
-		if m.width > 0 {
-			status = clipLine(status, m.width)
-			footer = clipLine(footer, m.width)
-		}
-		b.WriteString("\n" + status + "\n" + footer)
-		return b.String()
 	}
 	if o := m.restore; o != nil {
 		if o.picking {

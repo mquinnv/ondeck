@@ -518,9 +518,10 @@ until the fleet fits again. After that, the next time the fleet outgrows the
 box, it closes again.
 
 Press `n` to start a **new session** without leaving the lobby: a project
-picker opens, listing the same projects the phone remote's New picker does
-(everything under `launch.project_dirs`, labelled with its folder). Typing
-filters it (case-insensitive, name-prefix matches first), `↑`/`↓` or
+picker opens in a box centered over the lobby, listing the same projects the
+phone remote's New picker does (everything under `launch.project_dirs`,
+grouped by folder). Typing filters it (case-insensitive, with the best match's
+folder first and name-prefix matches first in each folder), `↑`/`↓` or
 `Ctrl+P`/`Ctrl+N` move the highlight, and `Enter` runs the equivalent of
 `ondeck -n` on the highlighted project. If nothing listed matches what you
 typed, `Enter` hands the text to the launcher instead — a project directory,

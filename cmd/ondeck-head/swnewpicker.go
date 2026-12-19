@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // The lobby's new-session picker (`n`, `N`). It used to be a bare text
@@ -68,6 +69,26 @@ func swFilterProjects(projects []remoteProject, query string) []int {
 		}
 	}
 	return append(prefix, other...)
+}
+
+// swGroupMatches reorders matches so each folder's projects are together:
+// folders in the order their first match appears, projects in their order
+// within it. The first match stays first, so the best match still leads.
+func swGroupMatches(projects []remoteProject, matches []int) []int {
+	var order []string
+	byGroup := map[string][]int{}
+	for _, i := range matches {
+		g := projects[i].Group
+		if _, ok := byGroup[g]; !ok {
+			order = append(order, g)
+		}
+		byGroup[g] = append(byGroup[g], i)
+	}
+	var out []int
+	for _, g := range order {
+		out = append(out, byGroup[g]...)
+	}
+	return out
 }
 
 // swAccountMaxed reports whether an account's meters say it is at its limit
@@ -191,7 +212,7 @@ func (m *swModel) openNewPicker(accountsFirst bool, now time.Time) {
 			}
 		}
 	}
-	p.matches = swFilterProjects(p.projects, "")
+	p.matches = swGroupMatches(p.projects, swFilterProjects(p.projects, ""))
 	m.newPick = p
 }
 
@@ -206,7 +227,7 @@ func (m *swModel) closeNewPicker() {
 // highlight back on the best one: a changed filter makes the old position
 // meaningless.
 func (m *swModel) refilter() {
-	m.newPick.matches = swFilterProjects(m.newPick.projects, m.createInput)
+	m.newPick.matches = swGroupMatches(m.newPick.projects, swFilterProjects(m.newPick.projects, m.createInput))
 	m.newPick.cursor = 0
 }
 
@@ -358,21 +379,6 @@ func (m swModel) newPickAccountLine(now time.Time) string {
 	return line
 }
 
-// newPickRowsBudget is how many list rows the picker may draw below the
-// chrome View puts around it: title, meter rows, the blank line above the
-// picker, the account line, and the blank + status + footer below. An
-// unknown height gets a fixed modest window.
-func (m swModel) newPickRowsBudget() int {
-	if m.height <= 0 {
-		return 15
-	}
-	used := 1 + m.meterRows() + 1 + 3
-	if m.claude.Multi() {
-		used++
-	}
-	return max(1, m.height-used)
-}
-
 // swPickWindow is the [start, end) slice of n rows to draw in rows lines
 // with cursor visible: the cursor centred where it can be, clamped at the
 // ends. Stateless, so View needs no scroll offset kept in step with Update.
@@ -384,68 +390,159 @@ func swPickWindow(n, rows, cursor int) (start, end int) {
 	return start, start + rows
 }
 
-// newPickLines is the picker body View draws between the meters and the
-// status line: the account line (multi-account), then the account choices
-// while `N` has the focus there, else the filtered projects.
-func (m swModel) newPickLines(now time.Time) []string {
-	p := m.newPick
-	var lines []string
-	if l := m.newPickAccountLine(now); l != "" {
-		lines = append(lines, l)
-	}
-	rows := m.newPickRowsBudget()
-	cur := func(on bool) string {
-		if on {
-			return "▸ "
+// swPickLine is one line of the picker's project list: a folder heading
+// (match < 0) or the project at matches[match].
+type swPickLine struct {
+	group string
+	match int
+}
+
+// swPickList lays matches (grouped by swGroupMatches) out under their folder
+// headings, and returns the line the cursor is on.
+func swPickList(projects []remoteProject, matches []int, cursor int) (list []swPickLine, at int) {
+	for k, i := range matches {
+		g := projects[i].Group
+		if k == 0 || g != projects[matches[k-1]].Group {
+			list = append(list, swPickLine{g, -1})
 		}
-		return "  "
+		if k == cursor {
+			at = len(list)
+		}
+		list = append(list, swPickLine{g, k})
 	}
+	return list, at
+}
+
+const swNoProjectsText = "no projects under launch.project_dirs — type a path, project name or zoxide query"
+
+// newPickBox renders the picker as a bordered box no wider than maxW and no
+// taller than maxH (0 = unbounded), for View to center over the lobby: the
+// filter, the account line (multi-account), the projects under their folder
+// headings (or the account choices while `N` has the focus there), and the
+// key legend. It is sized to the whole listing rather than the current
+// matches, so it holds still while you type.
+func (m swModel) newPickBox(now time.Time, maxW, maxH int) []string {
+	p := m.newPick
+	multi := m.claude.Multi()
+	choices := swNewPickChoices(m.claude)
+	footer := m.newPickFooter()
+
+	inner := ansi.StringWidth(footer)
+	for _, pr := range p.projects {
+		inner = max(inner, 2+ansi.StringWidth(pr.Name), 4+ansi.StringWidth(pr.Group))
+	}
+	if len(p.projects) == 0 {
+		inner = max(inner, ansi.StringWidth(swNoProjectsText))
+	}
+	if multi {
+		for _, c := range choices {
+			alt := m
+			alt.newPick.account = c
+			inner = max(inner, ansi.StringWidth(alt.newPickAccountLine(now)))
+		}
+	}
+	// One column of slack each side, like the reopen picker's box.
+	inner += 2
+	if maxW > 0 {
+		inner = max(min(inner, maxW-2), 1)
+	}
+
+	// A filter too long for the box keeps its end, where the typing is.
+	input := "new session: " + m.createInput + "▌"
+	if over := ansi.StringWidth(input) - inner; over > 0 {
+		input = ansi.TruncateLeft(input, over+1, "…")
+	}
+	body := []string{input}
+	if l := m.newPickAccountLine(now); l != "" {
+		body = append(body, l)
+	}
+
+	every := make([]int, len(p.projects))
+	for i := range every {
+		every[i] = i
+	}
+	full, _ := swPickList(p.projects, swGroupMatches(p.projects, every), 0)
+	rows := max(len(full), 1)
+	if multi {
+		rows = max(rows, len(choices))
+	}
+	if maxH > 0 {
+		// Besides the list: the borders, the body so far, a blank, the footer.
+		rows = max(min(rows, maxH-2-len(body)-2), 1)
+	}
+
+	list := m.newPickRows(rows, inner, now)
+	for len(list) < rows {
+		list = append(list, "")
+	}
+	body = append(body, list...)
+	body = append(body, "", swFaint.Render(footer))
+	return swBoxFrame(" new session ", body, inner)
+}
+
+// newPickRows is the box's list, at most rows lines: the account choices
+// while they have the focus, else the matching projects or why there are none.
+func (m swModel) newPickRows(rows, inner int, now time.Time) []string {
+	p := m.newPick
+	row := func(on bool, text string) string {
+		if !on {
+			return "  " + text
+		}
+		return swHighlightRow(ansi.Truncate("▸ "+text, inner, "…"), inner)
+	}
+	var lines []string
 	if p.accountsFocus {
 		choices := swNewPickChoices(m.claude)
 		start, end := swPickWindow(len(choices), rows, p.acctCursor)
 		for i := start; i < end; i++ {
-			lines = append(lines, cur(i == p.acctCursor)+m.accountChoiceText(choices[i], now))
+			lines = append(lines, row(i == p.acctCursor, m.accountChoiceText(choices[i], now)))
 		}
-		return m.clipPickLines(lines)
+		return lines
 	}
 	switch {
 	case len(p.projects) == 0:
-		lines = append(lines, swStatusStyle.Render("no projects under launch.project_dirs — type a path, project name or zoxide query"))
+		return []string{swStatusStyle.Render(swNoProjectsText)}
 	case len(p.matches) == 0:
-		lines = append(lines, swStatusStyle.Render(fmt.Sprintf("no project matches — enter launches %q as a query", strings.TrimSpace(m.createInput))))
-	default:
-		nameW := 0
-		for _, i := range p.matches {
-			nameW = max(nameW, len([]rune(p.projects[i].Name)))
-		}
-		nameW = min(nameW, swNameColW)
-		var above, below int
-		start, end := 0, len(p.matches)
-		if len(p.matches) > rows {
-			// One row goes to the "more" line, as the fleet list does.
-			start, end = swPickWindow(len(p.matches), max(1, rows-1), p.cursor)
-			above, below = start, len(p.matches)-end
-		}
-		for k := start; k < end; k++ {
-			pr := p.projects[p.matches[k]]
-			name := swPad(truncateRunes(pr.Name, nameW), nameW)
-			if k == p.cursor {
-				name = swTitleStyle.Render(name)
-			}
-			lines = append(lines, cur(k == p.cursor)+name+"  "+swStatusStyle.Render(pr.Group))
-		}
-		if more := swMoreText(above, below); more != "" {
-			lines = append(lines, swStatusStyle.Render(more))
-		}
+		return []string{swStatusStyle.Render("no match — enter launches this as a query")}
 	}
-	return m.clipPickLines(lines)
-}
-
-func (m swModel) clipPickLines(lines []string) []string {
-	if m.width > 0 {
-		for i, l := range lines {
-			lines[i] = clipLine(l, m.width)
+	list, at := swPickList(p.projects, p.matches, p.cursor)
+	start, end := 0, len(list)
+	moreRow := false
+	if len(list) > rows {
+		// One row goes to the "more" line, as the fleet list does, unless
+		// there is only room for the cursor's own row.
+		moreRow = rows > 1
+		if moreRow {
+			rows--
 		}
+		start, end = swPickWindow(len(list), rows, at)
+	}
+	shown := append([]swPickLine(nil), list[start:end]...)
+	if shown[0].match >= 0 && start != at {
+		// The window opens partway through a folder: its heading takes the
+		// first row, so every project on screen is under its folder's name.
+		shown[0] = swPickLine{shown[0].group, -1}
+	}
+	first, last := -1, -1
+	for _, l := range shown {
+		if l.match < 0 {
+			head := "── " + l.group + " "
+			head += strings.Repeat("─", max(inner-ansi.StringWidth(head), 0))
+			lines = append(lines, swStatusStyle.Render(head))
+			continue
+		}
+		if first < 0 {
+			first = l.match
+		}
+		last = l.match
+		name := p.projects[p.matches[l.match]].Name
+		if l.match == p.cursor {
+			name = swTitleStyle.Render(name)
+		}
+		lines = append(lines, row(l.match == p.cursor, name))
+	}
+	if moreRow {
+		lines = append(lines, swStatusStyle.Render(swMoreText(first, len(p.matches)-1-last)))
 	}
 	return lines
 }
