@@ -1,6 +1,6 @@
 # Remote: the conversation as the main view (design)
 
-Date: 2026-12-19. Size: project. Status: draft, not yet approved.
+Date: 2026-12-19. Size: project. Status: awaiting Michael's approval.
 
 Supersedes the "terminal screen is the main display" decision (7932cde) and
 the narrower excerpt in `2026-12-04-remote-context-excerpt-design.md`.
@@ -51,7 +51,8 @@ Everything else below is Claude's proposal.
   the same thing twice, and was removed.
 - Page HTML built from transcript text. Nodes are made with `textContent`;
   no `innerHTML`.
-- Reading a whole transcript per poll. They run to hundreds of megabytes.
+- Reading a whole transcript per poll. They run to hundreds of megabytes. One
+  streaming read when a session is first opened is fine, as happens today.
 
 ## Approaches
 
@@ -76,12 +77,16 @@ Oldest at the top, newest at the bottom, main chain only.
 | A run of consecutive tool calls | One folded line: `▸ 6 steps · Read, Edit, Bash`. Tapped, it lists each tool with the one-line label `remoteToolLabel` already makes. |
 | AskUserQuestion | The question, then the answer once there is one |
 | A plan put up for approval | The plan, formatted |
-| A queued message | Like yours, marked "queued" |
+| A queued message | Like yours, marked "queued". Once Claude picks it up it becomes an ordinary message of yours at that point. |
+| A brief from another session | Like yours, labelled with the session it came from |
 | Compaction | A thin divider, "Conversation compacted" |
 
-Harness traffic (task notifications, cross-session messages, interrupt
-markers, meta events) is left out, by the rules `isRealPrompt` and
-`remoteQueued` already apply.
+Harness traffic (task notifications, interrupt markers, meta events) is left
+out, by the rules `isRealPrompt` and `remoteQueued` already apply.
+
+A message delivered from the queue mid-turn is recorded as an attachment of
+type `queued_command`, not as a user turn, and today's parser skips it. The
+conversation must read it, or a message sent from the phone would vanish.
 
 Formatting covers headings, bold, italic, inline code, fenced code, nested
 lists, task lists, quotes, rules, links and tables. Links open in a new tab and
@@ -91,8 +96,9 @@ is one embedded file with no dependencies, and stays so.
 
 While a session is busy, the last line says so: "Working · 2m · Bash: go test".
 A message sent from the page appears at once as "sending", until it turns up in
-the transcript or the queue. A failed send returns the text to the composer, as
-it does now.
+the transcript or the queue. Some input never turns up in either (certain
+local slash commands), so a send the lobby confirmed stops being marked after
+30 seconds. A failed send returns the text to the composer, as it does now.
 
 **Scrolling.** The view opens at the bottom. It follows new items only while
 you are at the bottom; otherwise it holds still and shows "↓ New messages".
@@ -100,12 +106,13 @@ Polls must not move what you are reading, close an opened tool line, or clear a
 text selection.
 
 **Older messages.** The view opens with recent history reaching at least to
-your last message. "Load earlier" at the top fetches more, holding your place.
+your last message, or as far as the tail reader holds (800 events) if that is
+further back. "Load earlier" at the top fetches more, holding your place.
 
 ### Decisions
 
-Dialogs are not in the transcript, so the page keeps reading them from the
-screen. The open question goes at the end of the conversation, followed by the
+Permission prompts are not in the transcript, so the page keeps reading open
+dialogs from the screen. The open question goes at the end of the conversation, followed by the
 answer buttons, suggestions and quick replies that exist today. On desktop the
 question and answers stay pinned above the composer, so digits 1-9 keep working
 without a scroll.
@@ -113,21 +120,37 @@ without a scroll.
 The terminal no longer sits above the buttons, so the question must carry what
 it is about: the dialog's whole text block from the screen (the command, the
 file and change, the question), in monospace, wrapped. If the block was cut
-short, the page says so beside the buttons, with a link to the terminal. The
-existing guards against answering a question that has changed are untouched.
+short, the page says so beside the buttons, with a link to the terminal.
+
+A dialog whose layout the page does not recognise is handled the same way: its
+text block, then the bare 1-4 and arrow keys it gets today. Only three kinds of
+permission prompt are recognised, so switching to the terminal for the rest
+would bring the width problem straight back.
+
+AskUserQuestion and plans are in the transcript as well as on screen. Each
+shows once: while the dialog is open its transcript item is held back, and it
+takes its place in the conversation when the dialog closes. An open plan shows
+its full text from the transcript, formatted, or the screen's text block when
+the transcript has none.
+
+The guards against answering a question that has changed are untouched. They
+compare `focus.text`, which is capped at 700 characters, so the full block
+travels in a field of its own.
 
 ### The terminal
 
 A `>_` button switches between conversation and terminal; on desktop a key does
-too (`v`, if free). The terminal view is today's screen card, unchanged.
+too (`v`). The terminal view is today's screen card, unchanged.
 
 The page switches to the terminal by itself, and says why in one line, when:
 
-- a dialog is open that the page cannot read, or the session is blocked;
+- the session is blocked (its arrow and Enter keys need the screen to show
+  which row is selected);
+- a dialog is open and no text can be read from it;
 - there is no transcript to show.
 
-It goes back when the cause clears. A choice you made by hand wins over both
-until you leave that session.
+It goes back when the cause clears. You can switch by hand at any time, and
+that choice holds until you leave the session or one of these newly happens.
 
 ### Header
 
@@ -163,6 +186,8 @@ opens, the conversation shrinks and the composer sits on the keyboard:
 
 - The header folds while the keyboard is up, whatever its remembered state.
 - The action row (Skip, Defer, Sleep, wrap-up, End) hides.
+- Suggestions and quick replies hide: you are writing your own. An open
+  question and its answer buttons stay.
 - Esc or Interrupt, when it applies, moves beside Send.
 - The "to <session>" line hides, since the header names the session. Its
   warnings ("question open: sending will offer to dismiss it", "busy: your
@@ -188,8 +213,13 @@ terminal view still gets the full window width.
   before a given id.
 - A different transcript in the same session (after `/clear`, say) is a new
   conversation: the page starts over instead of joining the two.
-- Recent items come from the tail reader already kept per transcript
-  (`remoteTranscriptTails`). Older pages read a bounded stretch of the file.
+- Recent items come from a tail kept per transcript, as
+  `remoteTranscriptTails` does: one streaming read on first open, then only
+  what was appended. Older pages read a bounded stretch of the file.
+- The conversation gets its own parser. The shared one in `events.go` drops
+  what it needs (AskUserQuestion's questions and answers, long plans, later
+  text blocks, images, record ids), and every session head runs that one, so it
+  stays as it is.
 - The focus payload carries the dialog's full text block and whether it was cut.
 - Claude's replies are sent whole up to a generous cap, and say when cut.
 
@@ -211,8 +241,9 @@ terminal view still gets the full window width.
 ## Verification
 
 - Go tests: each item kind; what is left out (tool results, sidechains,
-  harness traffic); paging back; a changed transcript; a large file read only
-  in bounded parts; the dialog block and its cut flag.
+  harness traffic); a queued message through delivery; a question and a plan
+  shown once; paging back in bounded reads; a poll reading only what was
+  appended; a changed transcript; the dialog block and its cut flag.
 - Script tests for the renderer, including hostile input: HTML tags,
   `javascript:` links, unclosed fences, very long lines.
 - Screenshots from the preview server at 390x844 and 1440x900, light and dark:
