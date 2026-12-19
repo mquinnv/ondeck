@@ -44,6 +44,10 @@ func eventLogPath() string {
 	return filepath.Join(home, ".claude", "claudemux", "events.log")
 }
 
+// eventLogPathFn is eventLogPath behind a var, so the suite can keep the
+// developer's real event log out of its tests (see TestMain).
+var eventLogPathFn = eventLogPath
+
 // eventEntry is one emit. At is Unix milliseconds.
 type eventEntry struct {
 	Name string

@@ -606,7 +606,7 @@ func newSwModelFor(selfPane string, cc ClaudeConfig) swModel {
 		banner:          bannerScoreboard,
 		claude:          cc,
 		swAccountMeters: meters(cc.Default()),
-		events:          eventReaderFor(eventLogPath()),
+		events:          eventReaderFor(eventLogPathFn()),
 	}
 	if multi {
 		m.others = map[string]*swAccountMeters{}

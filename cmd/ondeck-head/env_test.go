@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 	// swap these must never write or delete the real ~/.claude/claudemux.
 	sleepDirFn = func() string { return filepath.Join(xdg, "sleeping") }
 	heartbeatDirFn = func() string { return filepath.Join(xdg, "sessions") }
+	// The event log too: a real emit (@beejax-roll) would otherwise be offered
+	// as a Tab completion, and a test could append to it.
+	eventLogPathFn = func() string { return filepath.Join(xdg, "events.log") }
 	stayArmDirFn = func() string { return filepath.Join(xdg, "stay-next") }
 	// tmuxServerStart would ask the tmux server the suite runs under (often
 	// the developer's own). A start long past accepts every pane map, which

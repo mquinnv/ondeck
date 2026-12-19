@@ -122,6 +122,6 @@ func switcherEventItems(query string, events []swEvent) []switcherItem {
 // waiter listing after a good emit only says who was released, which the
 // popup, closing, has nowhere to show, so its failure is not an error here.
 func switcherEmit(name string) error {
-	_, _, err := emitEvent(eventLogPath(), name, "", time.Now(), execTmux, sleepRecordDir())
+	_, _, err := emitEvent(eventLogPathFn(), name, "", time.Now(), execTmux, sleepRecordDir())
 	return err
 }

@@ -795,7 +795,7 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 	msg.last = parseLastAttached(lastOut)
 	msg.conduct, msg.prefixKeys = parseSwitcherGlobals(lastOut)
 	// A log that cannot be read lists only the waited-on events.
-	logged, _ := readEventLog(eventLogPath())
+	logged, _ := readEventLog(eventLogPathFn())
 	recs := readSleepRecords(sleepRecordDir())
 	msg.events = switcherEventsFrom(lastOut, recs, logged)
 	msg.stayArmed = readStayArmed(stayArmDirFn(), time.Now())

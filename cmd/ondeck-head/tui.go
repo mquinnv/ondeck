@@ -844,7 +844,7 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		showFirst:          cfg.Head.ShowFirst,
 		teardownCmdText:    cfg.Teardown.Command,
 		deferAutoNudge:     cfg.Defer.AutoNudge,
-		events:             eventReaderFor(eventLogPath()),
+		events:             eventReaderFor(eventLogPathFn()),
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
 		launchLayout:       launchLayoutOf(cfg.Launch.Layout),
 		launchShellSize:    declaredShellSize("", cfg.Launch.ShellSize),

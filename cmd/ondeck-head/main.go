@@ -154,16 +154,16 @@ func main() {
 	// `defer` is run by agents (the handoff skill) to mark their own session
 	// as waiting on another one.
 	if len(os.Args) > 1 && os.Args[1] == "defer" {
-		os.Exit(runDefer(os.Args[2:], os.Stdout, os.Stderr, os.Getenv, execTmux, time.Now, eventLogPath()))
+		os.Exit(runDefer(os.Args[2:], os.Stdout, os.Stderr, os.Getenv, execTmux, time.Now, eventLogPathFn()))
 	}
 
 	// `emit` announces a named event (releasing sessions deferred on it) and
 	// `events` lists them with their waiters.
 	if len(os.Args) > 1 && os.Args[1] == "emit" {
-		os.Exit(runEmit(os.Args[2:], os.Stdout, os.Stderr, eventLogPath(), time.Now, execTmux, sleepRecordDir()))
+		os.Exit(runEmit(os.Args[2:], os.Stdout, os.Stderr, eventLogPathFn(), time.Now, execTmux, sleepRecordDir()))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "events" {
-		os.Exit(runEvents(os.Stdout, os.Stderr, eventLogPath(), execTmux, sleepRecordDir(), time.Now()))
+		os.Exit(runEvents(os.Stdout, os.Stderr, eventLogPathFn(), execTmux, sleepRecordDir(), time.Now()))
 	}
 
 	// Everything past this point is the session head. A first argument that
