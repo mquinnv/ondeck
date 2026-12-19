@@ -396,6 +396,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .confirm-btns { display: flex; flex-direction: column; gap: 8px; }
 .cbtn { height: 50px; border-radius: 14px; font-weight: 700; background: var(--chip); border: 1px solid var(--chip-line); }
 .cbtn.go { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+a.cbtn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 /* The defer-reason sheet rides above the iOS keyboard like the composer. */
 .confirm-back.lift { bottom: var(--kb); }
 .reason-input {
@@ -975,6 +976,7 @@ const S = {
   apiError: '',       // a non-network API failure, shown as a banner
   sending: false,     // a typed message is in flight
   setupError: hashTokenError,
+  signIn: '',         // the signed-in address of this page, when that is a way in (loadSignIn)
   screenTall: false,
   endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
   endStamps: new Map(),  // name → stamps of this page's earlier end requests for it (see noteEndStamp)
@@ -1451,6 +1453,13 @@ function refused(e) {
   S.setupError = why; render();
 }
 
+// loadSignIn asks where this page can be opened signed in, for the setup
+// box to offer ahead of the token. No answer just means no button.
+async function loadSignIn() {
+  try { S.signIn = (await api('/api/remote/access')).sign_in || ''; }
+  catch (e) { S.signIn = ''; console.error('access check:', e); }
+}
+
 // With no token yet, ask the lobby whether sign-in is enough. If it is, the
 // page opens with no token box. If the lobby isn't set up for remote
 // control, say so before asking for a token it can't accept. why is shown
@@ -1468,6 +1477,7 @@ async function probeSetup(why) {
   }
   // An expired login: the signed-out notice says to reload.
   if (e.code === 'signedout') { setSignedOut(true); return; }
+  if (e.code === 'token') await loadSignIn();
   checking = false;
   if (why) S.setupError = why;
   if (e.code === 'setup') { S.setupError = e.message; renderSetup(true); }
@@ -1677,7 +1687,12 @@ function renderSetup(isSetupErr) {
     box.append(el('p', null, 'Set ONDECK_REMOTE_TOKEN (16+ bytes, e.g. openssl rand -hex 16) in the lobby’s environment or in its summary.api_key_file, then restart the lobby.'));
     m.append(box); return;
   }
-  box.append(el('p', null, 'Paste the ONDECK_REMOTE_TOKEN you set for the lobby. It is kept on this phone only.'));
+  if (S.signIn) {
+    const a = el('a', 'cbtn go', 'Sign in'); a.id = 'signInBtn';
+    a.href = S.signIn + (wantNewSheet ? '#new' : '');
+    box.append(el('p', null, 'Sign in to control sessions. No token needed.'), a);
+  }
+  box.append(el('p', null, (S.signIn ? 'Or paste' : 'Paste') + ' the ONDECK_REMOTE_TOKEN you set for the lobby. It is kept on this phone only.'));
   if (S.setupError) box.append(el('p', null, S.setupError));
   if (!S.online) box.append(el('p', null, 'Lobby not reachable yet; you can still save the token.'));
   const input = el('input'); input.type = 'password'; input.placeholder = 'token'; input.autocomplete = 'current-password';

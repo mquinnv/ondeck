@@ -78,6 +78,14 @@ async function start() { if (inside) pollQueue(); else probeSetup(); await flush
   await start();
   out.anon = { inside, last: views[views.length - 1], msg: S.setupError };
 
+  // No identity, but the lobby has a sign-in address: the box offers it.
+  reset('');
+  { const f = globalThis.fetch;
+    globalThis.fetch = (path, opts) => path === '/api/remote/access'
+      ? Promise.resolve(json(200, { control: false, sign_in: 'https://fleet.example.com/remote' })) : f(path, opts);
+    await start(); globalThis.fetch = f; }
+  out.anonSignIn = { inside, last: views[views.length - 1], signIn: S.signIn };
+
   // A stale saved token, listed person: dropped, then in by sign-in.
   reset('stale'); lobby = (b) => b ? noToken() : ok();
   await start();
@@ -130,6 +138,7 @@ func TestWebRemotePageSignIn(t *testing.T) {
 		"listed":        map[string]any{"inside": true, "box": false, "bearerSent": false, "allPage": true, "opened": float64(1)},
 		"unlisted":      map[string]any{"inside": false, "last": "box", "msg": msg},
 		"anon":          map[string]any{"inside": false, "last": "box", "msg": ""},
+		"anonSignIn":    map[string]any{"inside": false, "last": "box", "signIn": "https://fleet.example.com/remote"},
 		"stale":         map[string]any{"inside": true, "token": "", "saved": "", "box": false, "last": "in"},
 		"staleAnon":     map[string]any{"inside": false, "token": "", "last": "box", "msg": "That token was refused."},
 		"staleUnlisted": map[string]any{"inside": false, "token": "", "last": "box", "msg": "That token was refused. " + msg},

@@ -153,6 +153,29 @@ func (r *webRemote) admit(req *http.Request) (int, string, string) {
 	return 0, "", ""
 }
 
+// remoteAccess is GET /api/remote/access: whether this request's sender may
+// control sessions and, when signing in could change that, where to do it.
+type remoteAccess struct {
+	Control bool   `json:"control"`
+	SignIn  string `json:"sign_in,omitempty"`
+}
+
+// access answers for req what admit would, without logging a refusal: being
+// a read-only viewer is not a refused request. SignIn is set only for
+// someone with no identity, since signing in again would not help the rest.
+func (r *webRemote) access(req *http.Request) remoteAccess {
+	if r.authorized(req) {
+		return remoteAccess{Control: true}
+	}
+	if len(r.controlUsers) == 0 {
+		return remoteAccess{}
+	}
+	if email := accessIdentity(req); email != "" {
+		return remoteAccess{Control: r.controlUsers[asciiLower(email)] && fromRemotePage(req, r.accessHost)}
+	}
+	return remoteAccess{SignIn: "https://" + asciiLower(r.accessHost) + "/remote"}
+}
+
 // fromRemotePage says whether req came from our own page: it carries the
 // page header; its Sec-Fetch-Site, if any, is same-origin; and its Origin,
 // if any, is https://<hostname>.

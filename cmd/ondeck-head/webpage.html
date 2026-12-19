@@ -146,6 +146,7 @@
   }
   #empty { color: var(--dim); }
   footer { margin-top: 24px; text-align: center; }
+  #signinlink { color: inherit; }
 </style>
 </head>
 <body>
@@ -164,7 +165,7 @@
 <div id="closing"></div>
 <div id="deferred"></div>
 <div id="empty" hidden>no ondeck sessions</div>
-<footer>read-only · served by ondeck · <button type="button" id="themebtn" title="Colour scheme: auto follows the system">theme: auto</button></footer>
+<footer>read-only · <span id="signin" hidden><a id="signinlink">sign in to control</a> · </span>served by ondeck · <button type="button" id="themebtn" title="Colour scheme: auto follows the system">theme: auto</button></footer>
 <script>
 (function () {
   'use strict';
@@ -174,19 +175,30 @@
   themeBtn.addEventListener('click', () => { claudemuxTheme.cycle(); });
   claudemuxTheme.onChange(themeLabel);
   themeLabel();
-  // The New session link leads to the phone remote's picker, which only
-  // exists when web.control is on: show it once /remote answers. A 404
-  // means web.control is off; with the glasses remote on, the probe is
-  // redirected to /remote/ and gets 401 instead. Either way the link stays
-  // hidden (expected, not logged); any other failure hides the link until
-  // reload, so warn about it.
-  fetch('/remote', { method: 'HEAD' }).then(function (r) {
-    if (r.ok) {
-      document.getElementById('newlink').hidden = false;
-    } else if (r.status !== 404 && r.status !== 401) {
-      console.warn('remote probe: unexpected status', r.status);
-    }
-  }).catch(function (e) { console.warn('remote probe failed:', e); });
+  // showViewerLinks asks the lobby what this viewer may do. Someone who may
+  // control sessions gets the New session link, which opens the phone
+  // remote's picker; someone who could by signing in gets that link instead.
+  // Everyone else sees neither. A 404 means web.control is off, and an
+  // expired sign-in is an opaque redirect the poll reports: both expected.
+  // The saved token is the remote page's (TOKEN_KEY in webremote.html).
+  async function showViewerLinks() {
+    try {
+      var headers = { 'X-Ondeck-Remote': '1' }, token = null;
+      try { token = localStorage.getItem('claudemux.remote.token'); } catch (_) {}
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      var r = await fetch('/api/remote/access', { headers: headers, redirect: 'manual' });
+      if (r.type === 'opaqueredirect' || r.status === 404) return;
+      if (!r.ok) { console.warn('access check: unexpected status', r.status); return; }
+      var a = await r.json();
+      if (a.control) {
+        document.getElementById('newlink').hidden = false;
+      } else if (a.sign_in) {
+        document.getElementById('signinlink').href = a.sign_in;
+        document.getElementById('signin').hidden = false;
+      }
+    } catch (e) { console.warn('access check failed:', e); }
+  }
+  showViewerLinks();
   var POLL_MS = 3000;
   var STALE_POLL_MS = 15000;
 

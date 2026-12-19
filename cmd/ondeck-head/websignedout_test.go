@@ -170,6 +170,7 @@ const document = {
   body: { classList: { add: c => bodyClasses.add(c), remove: c => bodyClasses.delete(c) } },
 };
 const claudemuxTheme = { pref: 'auto', cycle() {}, onChange() {} };
+const localStorage = { getItem() { return null; } };
 const location = { reload() { out.reloaded = (out.reloaded || 0) + 1; } };
 const timers = [];
 const setTimeout = (fn) => { timers.push(fn); };
@@ -184,7 +185,7 @@ const fetch = (path, opts) => {
 const redirected = { type: 'opaqueredirect', ok: false, status: 0, json: () => Promise.reject(new Error('no body')) };
 const good = { type: 'basic', ok: true, status: 200, json: async () => ({ sessions: [], counts: { sessions: 0, waiting: 0 }, taken_at: new Date().toISOString() }) };
 const tick = () => new Promise(r => setImmediate(r));
-// The HEAD probe goes first, then the first poll.
+// The access check goes first, then the first poll.
 replies = [{ ok: false, status: 404 }, redirected];
 @@SRC@@
 (async () => {

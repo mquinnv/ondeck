@@ -439,6 +439,15 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		_, _ = w.Write(webRemoteHTML)
 	})
+	// Open to everyone the guard lets in, unlike the API below: it only says
+	// what the sender may do and the sign-in address.
+	mux.HandleFunc("GET /api/remote/access", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", webContentSecurityPolicy)
+		w.Header().Set("X-Frame-Options", webFrameOptions)
+		remoteJSON(w, r.access(req))
+	})
 	api := func(pattern string, h func(http.ResponseWriter, *http.Request)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")

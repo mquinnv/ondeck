@@ -1173,7 +1173,8 @@ until the composer is empty; opening another session or tapping **Back to
 queue** cancels the switch. After 30 seconds it stops waiting and tells you
 to find the session under **☰**. A launch that times out is reported as
 possibly started (check the list), not as failed. The status page
-links to the picker (**＋ New session**) when `web.control` is on.
+links to the picker (**＋ New session**) for someone who may control sessions: signed
+in and listed, or with the token saved in that browser. Read-only viewers don't see it.
 
 Every reply carries the waiting spell it was meant for. If the session has
 moved on by the time the request arrives (someone answered it at the desk,
@@ -1252,7 +1253,8 @@ web:
 ```
 
 Sign in through Access and open `https://fleet.example.com/remote`. There is no token
-to find. The address comes from the token Access signs, never from a header. Entries
+to find. At the tailnet address you aren't signed in, so the status page's footer and
+`/remote` link to that address. The address comes from the token Access signs, never from a header. Entries
 are full addresses in plain ASCII, compared without regard to case; wildcards and bare
 domains are refused at startup. Someone who signs in but isn't listed can still read
 the status page. On `/remote` they see the address they signed in with, and the token
