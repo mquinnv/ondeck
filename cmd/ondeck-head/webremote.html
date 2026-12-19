@@ -1843,7 +1843,7 @@ function sessionRow(s, fam) {
   const why = s.deferred && s.defer_reason;
   // The topic leads (what the session is for), then what it is doing now.
   const about = [s.topic, s.summary].filter(Boolean).join(' — ') || s.prompt || '';
-  const sub = el('div', 'row-sub' + (why ? ' deferred' : ''), why ? blockerGlyph(s.defer_reason, '⏸') + ' ' + s.defer_reason : about);
+  const sub = el('div', 'row-sub' + (why ? ' deferred' : ''), why ? blockerGlyph(s.defer_reason, '◆') + ' ' + s.defer_reason : about);
   sub.title = why ? s.defer_reason : about;
   mid.append(sub);
   r.append(mid);
@@ -2069,7 +2069,7 @@ function renderSleeper(s) {
   card.append(head);
   const meta = el('div', 'meta');
   const facts = el('div', 'facts');
-  facts.append(el('span', 'defer-reason', blockerGlyph(s.defer_reason, '⏸ blocked on:') + ' ' + (s.defer_reason || 'nothing recorded')));
+  facts.append(el('span', 'defer-reason', blockerGlyph(s.defer_reason, '◆ blocked on:') + ' ' + (s.defer_reason || 'nothing recorded')));
   if (s.context_pct != null) facts.append(el('span', null, 'ctx ' + s.context_pct + '%'));
   if (s.model) facts.append(el('span', null, s.model));
   if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
@@ -2167,7 +2167,7 @@ function renderDetail() {
   if (ds.since) facts.append(el('span', null, ago(ds.since)));
   if (ds.context_pct != null) facts.append(el('span', null, 'ctx ' + ds.context_pct + '%'));
   if (ds.model) facts.append(el('span', null, ds.model));
-  if (ds.deferred) facts.append(el('span', 'defer-reason', ds.defer_reason ? blockerGlyph(ds.defer_reason, '⏸ deferred:') + ' ' + ds.defer_reason : '⏸ deferred'));
+  if (ds.deferred) facts.append(el('span', 'defer-reason', ds.defer_reason ? blockerGlyph(ds.defer_reason, '◆ deferred:') + ' ' + ds.defer_reason : '◆ deferred'));
   if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
   if (facts.childNodes.length) meta.append(facts);
   card.append(meta);
