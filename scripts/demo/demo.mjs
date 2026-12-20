@@ -281,6 +281,48 @@ function writeTranscript(s) {
   return id;
 }
 
+// A stand-in session's transcript, from the turns fleet.mjs gives it, in the
+// format Claude Code writes. The remote finds it through the pane map.
+function writeConvoTranscript(s) {
+  const dir = projectDir(s.project);
+  const id = uuidFor(s.name);
+  const file = path.join(HOME, '.claude', 'projects', dir.replace(/\//g, '-'), `${id}.jsonl`);
+  const start = Date.now() - 14 * 60 * 1000;
+  let n = 0;
+  let t = 0;
+  let parent = null;
+  const lines = [];
+  const base = (type, gap) => {
+    n += 1;
+    t += gap;
+    const uuid = uuidFor(`${s.name}:${n}`);
+    const rec = { parentUuid: parent, isSidechain: false, type, uuid, timestamp: new Date(start + t * 1000).toISOString(),
+      sessionId: id, cwd: dir, gitBranch: projects[s.project].branch, version: '2.1.226', userType: 'external', entrypoint: 'cli' };
+    parent = uuid;
+    return rec;
+  };
+  const usage = { input_tokens: 4, cache_creation_input_tokens: 2100, cache_read_input_tokens: 88400, output_tokens: 610 };
+  const assistant = (gap, content) => lines.push({ ...base('assistant', gap), message: { model: s.model, id: `msg_${n}`, type: 'message', role: 'assistant', content, stop_reason: content.some((c) => c.type === 'tool_use') ? 'tool_use' : 'end_turn', usage } });
+  const result = (gap, tid, text) => lines.push({ ...base('user', gap), message: { role: 'user', content: [{ tool_use_id: tid, type: 'tool_result', content: text, is_error: false }] } });
+  let k = 0;
+  const call = (name, input) => { k += 1; assistant(8, [{ type: 'tool_use', id: `toolu_demo_${k}`, name, input }]); return `toolu_demo_${k}`; };
+  for (const turn of s.transcript) {
+    if (turn.user) lines.push({ ...base('user', 30), message: { role: 'user', content: turn.user } });
+    else if (turn.text) assistant(6, [{ type: 'text', text: turn.text }]);
+    else if (turn.tools) for (const [name, input, out] of turn.tools) result(3, call(name, input), out);
+    else if (turn.pending) call(...turn.pending);
+  }
+  write(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  return { id, file, dir };
+}
+
+// The pane map the Claude Code hook would write, so the remote can find the
+// transcript of the session in claudePane.
+function writePaneMap(claudePane, info) {
+  write(path.join(HOME, '.claude', 'claudemux', 'panes', `${claudePane.replace(/^%/, '')}.json`),
+    JSON.stringify({ session_id: info.id, transcript_path: info.file, cwd: info.dir }));
+}
+
 function startStub() {
   const log = fs.openSync(path.join(ROOT, 'stub.log'), 'a');
   const child = spawn(process.execPath, [path.join(HERE, 'stub-anthropic.mjs'), String(STUB_PORT), path.join(ROOT, 'stub.log')], {
@@ -404,6 +446,7 @@ export async function up() {
   const panes = {};
   sessions.forEach((s, i) => {
     panes[s.name] = createSession(s, i > 0);
+    if (s.transcript) writePaneMap(panes[s.name].claudePane, writeConvoTranscript(s));
     publish(s, panes[s.name]);
   });
   for (const s of sessions) if (s.parent) linkParent(s);

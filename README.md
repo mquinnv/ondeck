@@ -150,7 +150,7 @@ conversation, directory and account.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-desktop-light.png">
-  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: the switchboard's session view, with the live screen, suggested replies and the same keys">
+  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: the switchboard's session view, with the conversation, suggested replies and the same keys">
 </picture>
 
 <picture>
@@ -160,7 +160,8 @@ conversation, directory and account.
 
 The lobby can serve a remote over your tailnet
 ([other ways in](#reaching-it-tailscale-and-what-else-works)): the same waiting queue,
-a live view of each session's screen, answer buttons for questions and permission prompts, and
+each session's conversation, laid out to read at any width, with its terminal one tap away,
+answer buttons for questions and permission prompts, and
 suggested replies drafted by Haiku. It is laid out for a phone held in one hand. On a desktop browser it shows
 the switchboard itself, with the same keys as the terminal, and announces each conductor
 move with the same arrival card. A companion app for Even G2 glasses walks the same
@@ -1089,6 +1090,34 @@ the home screen.
 
 For each waiting session it shows:
 
+- **The conversation**, as the main view: your messages, Claude's replies as
+  formatted text (headings, lists, code, tables, links), and a run of tool
+  calls folded to one line such as `6 steps · Read, Edit, Bash`, which opens
+  to list them with a short label each. Questions Claude asked you, plans put
+  up for approval, messages waiting in the queue and the point where the
+  conversation was compacted show too. It opens at the bottom and follows new
+  messages only while you are there; otherwise it holds still and offers
+  "New messages". **Load earlier** at the top goes further back. A message you
+  send appears at once, marked as sending. Tool output, diffs and Claude's
+  thinking are left out, and so is text still being written: a "Working" line
+  stands in until Claude finishes the message. A subagent shows as one line.
+  Tool output never leaves the Mac except in the terminal view. Only active
+  sessions have a conversation here, not sleeping ones. The page gets it from
+  `GET /api/remote/conversation?name=`, behind the same access check as the
+  rest of the remote.
+- **The terminal**, the session's screen, behind the `>_` button (`v` on a
+  wide screen). Permission prompts are not in the conversation, so an open one
+  is read from the screen and shown at the end of the conversation with its
+  whole text (the command, the file, the question) above its answer buttons.
+  The page switches to the terminal by itself, and says why, when the session
+  is blocked (its keys need the screen to show the selected row), when an open
+  prompt can't be read (twice in a row), or when there is no conversation to
+  show. It goes back when that clears. Switching by hand holds until you leave
+  the session or one of those happens again. While the conversation is showing,
+  a prompt the page doesn't recognise gets no answer buttons, and neither does a
+  plan whose text isn't showing: the terminal is offered instead. A prompt whose
+  top may be cut off says so, with a link to the terminal. A long question
+  opens with its top in view.
 - **Suggested replies** (from the summary model, Haiku by default). These come
   from the bottom of the session's screen, with the same API key as the summaries. On a question or a
   permission prompt, they're the options to pick, by number. When the session
@@ -1162,11 +1191,27 @@ For each waiting session it shows:
   for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
   carries on) and 503 `nolobby` before the lobby is up.
 
+**The header.** On a phone, one pinned line replaces the top bar and the session
+card: the connection dot, the session's name, its state, the number waiting, the
+list button, `>_` and a ⌄ that opens the rest (topic, activity, related sessions,
+PR, facts, usage meters, and Conduct, New and the colour scheme). It starts folded.
+When the lobby can't be reached, the line says "offline" in place of the waiting
+count. On a wide screen the session's head folds to its first line the same way,
+and starts open. Each remembers its own choice in that browser. Error banners and
+the next-waiting bar stay in view.
+
+**With the keyboard up** on a phone, the session fills the part of the window
+that is left: the header folds to one line, the action buttons, suggestions and
+quick replies hide, and the conversation shrinks to sit above the message box.
+An open question and its answers stay, and Esc (or Interrupt) moves beside Send.
+Closing the keyboard puts it all back.
+
 **On a wide screen** the same page is the switchboard instead: the lobby's rows, meters
-and preview, and a session view with the live screen. The browser runs its own conductor
+and preview, and a session view with the conversation in a column about 80
+characters wide (the terminal view gets the full width). The browser runs its own conductor
 by the lobby's rules, and the arrival card (`conductor.banner`) announces each move.
 The keys are the lobby's (`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/`, `n`/`N`). In a session view,
-`1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc` dismisses an
+`v` switches between the conversation and the terminal, `1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc` dismisses an
 open dialog or else skips, `j`/`k` step through the sessions, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice closes
 directly, and `c` restarts Claude. `?` lists the keys for the view you are in.
@@ -1174,7 +1219,7 @@ directly, and `c` restarts Claude. `?` lists the keys for the view you are in.
 **Light and dark.** The remote and the status page follow the system's color scheme. `T`
 on a wide screen, the ◐ button on a phone and the `theme:` link at the foot of the status
 page step through auto, light and dark. The choice is kept in that browser and shared by
-both pages. The remote's live screen uses a light palette too.
+both pages. The remote's terminal view uses a light palette too.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down

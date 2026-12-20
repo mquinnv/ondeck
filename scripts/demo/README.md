@@ -23,7 +23,7 @@ name, `CLAUDEMUX_DEMO_*`.
 
 - **Real:** `ondeck-head` built from this checkout runs the switchboard
   (lobby), its web server, the phone remote, and the `billing-service` session's
-  head. That head reads a fabricated transcript, the way it reads a live one.
+  head. That head reads a fabricated transcript, the way it reads a live one. `acme-api` has a fabricated transcript too (`transcript` in `fleet.mjs`), found through a pane map, so the remote has a conversation to show.
   Defers go through `ondeck-head defer`, and account folders through
   `ondeck-head account setup`.
 - **Stand-ins:** the other sessions' heads and every `claude` and shell pane run
@@ -66,7 +66,7 @@ All names, projects, PRs and accounts live in `fleet.mjs`.
 | `reopen-picker.png` | `u` in the lobby: recently closed sessions |
 | `switcher.png` | The switcher popup, through a real client attached from a second tmux server |
 | `web-status.png` | The read-only status page |
-| `remote-desktop.png` | The remote in a desktop browser, on an idle session |
-| `remote-phone.png` | The phone remote on a permission prompt |
+| `remote-desktop.png` | The remote in a desktop browser: the conversation of the session at the head of the queue, with its permission prompt |
+| `remote-phone.png` | The phone remote on that permission prompt, with the header folded to one line |
 | `web-new-session.png` | The remote's new-session picker |
 | `arrival.png` | The arrival card: a client that comes to the lobby is carried to the head of the queue, and the scoreboard popup names where it landed and who is on deck. Attached from a second tmux server, like the switcher. The stand-in head draws nothing, so the shot starts below it |

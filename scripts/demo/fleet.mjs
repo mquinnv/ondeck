@@ -45,6 +45,38 @@ export const sessions = [
     summary: 'waiting to run the region backfill migration on staging',
     prompt: 'add a migration that backfills accounts.region from the billing address, then run it on staging',
     screen: 'permitBash',
+    // What its transcript holds, for the remote's conversation view. Turns in
+    // order: text is a message of Claude's, tools a run of tool calls, and
+    // pending the call still waiting on the permission prompt.
+    transcript: [
+      { user: 'why do the region filters return nothing for older accounts?' },
+      { text: 'Accounts created before March have no `region` set: the column was added later and never backfilled, so the filter skips them.' },
+      { user: 'add a migration that backfills accounts.region from the billing address, then run it on staging' },
+      { text: "I'll read the schema first, then write the migration." },
+      { tools: [
+        ['Grep', { pattern: 'region', path: 'src' }, 'src/db/schema.ts\nsrc/api/accounts.ts'],
+        ['Read', { file_path: 'src/db/schema.ts' }, 'export const accounts = ...'],
+        ['Write', { file_path: 'migrations/0042_backfill_account_region.sql', content: '' }, 'File created successfully'],
+        ['Bash', { command: 'npm run db:migrate -- --env local', description: 'Apply the migration locally' }, 'Applied 0042_backfill_account_region'],
+      ] },
+      { text: [
+        'The migration backfills **region** for every account that has a billing address, and leaves the rest `NULL`.',
+        '',
+        '- Accounts with a billing address: **1,204** updated locally',
+        '- Accounts without one: untouched, so the filter still skips them',
+        '- Safe to re-run: it only sets rows where `region IS NULL`',
+        '',
+        '```sql',
+        'UPDATE accounts',
+        'SET region = billing_region',
+        'WHERE region IS NULL',
+        '  AND billing_region IS NOT NULL;',
+        '```',
+        '',
+        'It ran cleanly on the local database. Running it on staging next.',
+      ].join('\n') },
+      { pending: ['Bash', { command: 'npm run db:migrate -- --env staging', description: 'Run the region backfill migration on staging' }] },
+    ],
   },
   {
     name: 'docs-site', project: 'docs-site', account: 'personal', model: 'claude-sonnet-5',
