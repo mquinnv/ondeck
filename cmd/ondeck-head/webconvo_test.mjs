@@ -677,7 +677,7 @@ test('workingLine: empty unless mid-turn', () => {
 });
 
 test('viewport: open when the visual viewport is over 80 short of the layout one, unzoomed', () => {
-  assert.deepEqual(viewport({ inner: 844, height: 500, offsetTop: 0, scale: 1 }), { open: true, kb: 344, top: 0, height: 500 });
+  assert.deepEqual(viewport({ inner: 844, height: 500, offsetTop: 0, scale: 1 }), { open: true, zoomed: false, kb: 344, top: 0, height: 500 });
   assert.equal(viewport({ inner: 844, height: 764, offsetTop: 0, scale: 1 }).open, false);
   assert.equal(viewport({ inner: 844, height: 763, offsetTop: 0, scale: 1 }).open, true);
   assert.equal(viewport({ inner: 844, height: 500, offsetTop: 0, scale: 1.005 }).open, true);
@@ -685,6 +685,20 @@ test('viewport: open when the visual viewport is over 80 short of the layout one
 
 test('viewport: a pinch zoom is not a keyboard', () => {
   assert.equal(viewport({ inner: 844, height: 422, offsetTop: 0, scale: 2 }).open, false);
+});
+
+test('viewport: zoomed, it is what would be visible unzoomed', () => {
+  // The numbers iOS gives: the window's height is the layout's, and only the
+  // visual viewport shrinks and pans.
+  assert.deepEqual(viewport({ inner: 714, height: 357, offsetTop: 200, scale: 2 }), { open: false, zoomed: true, kb: 0, top: 0, height: 714 });
+  assert.deepEqual(viewport({ inner: 714, height: 190, offsetTop: 90, scale: 2 }), { open: true, zoomed: true, kb: 334, top: 0, height: 380 });
+  assert.equal(viewport({ inner: 714, height: 238.1, offsetTop: 0, scale: 3 }).height, 714);
+  assert.equal(viewport({ inner: 714, height: 714, offsetTop: 0 }).zoomed, false);
+});
+
+test('viewport: closed, an offset left over is not followed', () => {
+  assert.deepEqual(viewport({ inner: 714, height: 714, offsetTop: 24, scale: 1 }), { open: false, zoomed: false, kb: 0, top: 0, height: 714 });
+  assert.equal(viewport({ inner: 714, height: 645, offsetTop: 24, scale: 1 }).kb, 69);
 });
 
 test('viewport: kb is what is left under the visible part, never negative', () => {

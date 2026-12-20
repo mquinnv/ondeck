@@ -3677,7 +3677,13 @@ func TestWebRemoteKeyboardLayout(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "window.innerHeight - vv.height - vv.offsetTop") {
-		t.Error("the page works out the keyboard itself: WebConvo.viewport does")
+	for _, no := range []string{"window.innerHeight - vv.height - vv.offsetTop", "vv.scale - 1", "innerHeight,", "screenTall", "screen-toggle"} {
+		if strings.Contains(page, no) {
+			t.Errorf("page still has %q", no)
+		}
+	}
+	// What asks for something fits what is visible, whatever view is under it.
+	if !strings.Contains(page, ".confirm-back { position: fixed; inset: var(--kt) 0 var(--kb);") {
+		t.Error("the sheets do not keep to what is visible")
 	}
 }

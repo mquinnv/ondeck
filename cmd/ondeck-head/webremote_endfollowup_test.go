@@ -341,7 +341,7 @@ let S;
 function reset() {
   S = { sessions: [], queue: [], replies: [], headless: [], conduct: true,
     cond: WebConductor.create(), view: WebConductor.LOBBY, get current() { return this.view === WebConductor.LOBBY ? null : this.view; },
-    detail: null, detailError: '', detailAt: 0, screenTall: false, online: true, endPending: new Map(), endStamps: new Map(), queueAt: now };
+    detail: null, detailError: '', detailAt: 0, online: true, endPending: new Map(), endStamps: new Map(), queueAt: now };
   toasts = []; inputEl.value = ''; timers.clear(); queuePayload = null; queueError = null; detailError = null;
   queuePolls = 0; endAnswer = null; endThrows = false; endBodies = []; sheets = [];
 }

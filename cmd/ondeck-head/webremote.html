@@ -24,7 +24,7 @@
   --defer-reason: #00d7ff;
   --chip: #212a35; --chip-line: #334050;
   --radius: 14px;
-  --kb: 0px;
+  --kb: 0px; --kt: 0px;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --theme-color: #0e1116;
@@ -207,7 +207,6 @@ main {
   max-height: 55vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
   color: var(--scr-fg); background: var(--scr-bg);
 }
-.screen.tall { max-height: 85vh; }
 .screen .b { font-weight: 700; }
 .screen .d { opacity: .6; }
 .screen .i { font-style: italic; }
@@ -216,10 +215,6 @@ main {
 /* A rule (a run of box-drawing dashes) is as wide as the pane; on a narrow
    screen it is clipped to one line instead of wrapping into several. */
 .screen .rule { display: inline-block; max-width: 100%; overflow: hidden; white-space: pre; vertical-align: bottom; }
-.screen-toggle {
-  font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
-  padding: 4px 11px; border-radius: 999px; background: var(--scr-chip); border: 1px solid var(--scr-line); color: var(--scr-dim);
-}
 
 
 /* ---------- the conversation: the page's main view ----------
@@ -500,9 +495,12 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .toast-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .toast button { font-weight: 800; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 18%, transparent); }
 .toast-bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); border-radius: 0 0 14px 14px; }
-.confirm-back { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; }
+/* Over what is visible: above the keyboard, as the composer is. A sheet taller
+   than that scrolls. */
+.confirm-back { position: fixed; inset: var(--kt) 0 var(--kb); z-index: 60; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; }
 .confirm {
-  width: 100%; background: var(--panel); border-radius: 20px 20px 0 0; padding: 20px 16px calc(16px + var(--safe-b));
+  width: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--panel); border-radius: 20px 20px 0 0; padding: 20px 16px calc(16px + var(--safe-b));
   border-top: 1px solid var(--line);
   /* Its own theme's ink: the wide views set the body's colour to the
      terminal palette, which is unreadable on a light panel. */
@@ -514,8 +512,6 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .cbtn { height: 50px; border-radius: 14px; font-weight: 700; background: var(--chip); border: 1px solid var(--chip-line); }
 .cbtn.go { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 a.cbtn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
-/* The defer-reason sheet rides above the iOS keyboard like the composer. */
-.confirm-back.lift { bottom: var(--kb); }
 .reason-input {
   width: 100%; font: 16px -apple-system, system-ui, sans-serif; /* 16px: iOS won't zoom */
   padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
@@ -535,7 +531,13 @@ body.chat {
   display: flex; flex-direction: column;
 }
 body.chat > * { flex: none; }
-body.chat .head-extra { max-height: min(60vh, calc(var(--vvh, 100vh) - var(--safe-t) - var(--composer-h, 140px) - 180px)); }
+/* Open, the header leaves the conversation some room; but in a window too short
+   for both (a phone on its side) it takes up to 220px, and the conversation
+   has what is left, if anything. */
+body.chat .head-extra {
+  --room: calc(var(--vvh, 100vh) - var(--safe-t) - var(--composer-h, 140px));
+  max-height: max(min(60vh, var(--room) - 180px), min(220px, var(--room) - 64px));
+}
 body.chat main {
   flex: 1 1 0; min-height: 0; width: 100%; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain;
   display: flex; flex-direction: column;
@@ -544,13 +546,13 @@ body.chat main > * { flex: none; }
 body.chat main > :is(.cv-card, .screen-card) { flex: 1 1 0; min-height: min(120px, 100%); display: flex; flex-direction: column; }
 body.chat .cv-scroll { flex: 1 1 0; min-height: 0; overscroll-behavior: contain; }
 body.chat .screen-bar { flex: none; }
-body.chat .screen-toggle { display: none; }
-body.chat .screen, body.chat .screen.tall { flex: 1 1 0; min-height: 0; max-height: none; overscroll-behavior: contain; }
+body.chat .screen { flex: 1 1 0; min-height: 0; max-height: none; overscroll-behavior: contain; }
 /* Under the terminal the answers scroll by themselves. */
 body.chat main > .decision { max-height: 45%; overflow-y: auto; overscroll-behavior: contain; }
 body.chat .composer { position: static; }
+@media (max-height: 430px) { body.chat main { padding-top: 6px; padding-bottom: 6px; } }
 /* What covers the page covers the same part of it. */
-body.chat :is(.sheet, .confirm-back, .arrival) { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%); }
+body.chat :is(.sheet, .arrival) { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%); }
 /* Typing: the room goes to what is being answered. */
 body.chat.kb-open main { padding-top: 6px; padding-bottom: 6px; }
 body.chat.kb-open :is(.actions, .suggestions, .fixed-row, .section-label:has(+ :is(.suggestions, .fixed-row))) { display: none; }
@@ -635,11 +637,10 @@ body.chat.kb-open .esc-near { display: block; }
     align-items: start; justify-content: center;
   }
   body.no-token main { display: block; max-width: 640px; margin: 0 auto; }
-  .screen, .screen.tall {
+  .screen {
     max-height: max(260px, min(60vh, calc(100vh - var(--head-h, 53px) - var(--composer-h, 140px) - 260px)));
     font-size: 12.5px;
   }
-  .screen-toggle { display: none; }
   .composer { left: var(--center-l); right: var(--center-r); }
   .composer-inner { max-width: var(--center-w); }
   /* The switchboard view hides the whole header: its footer keys replace
@@ -830,7 +831,7 @@ body.chat.kb-open .esc-near { display: block; }
   body.sv main > * { flex: none; }
   body.sv main > .screen-card { flex: 1 1 0; min-height: 160px; display: flex; flex-direction: column; }
   body.sv main > .screen-card > .screen-bar { flex: none; }
-  body.sv main > .screen-card > .screen, body.sv main > .screen-card > .screen.tall {
+  body.sv main > .screen-card > .screen {
     flex: 1 1 0; min-height: 0; max-height: none;
   }
   body.sv .sv-answers { max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; }
@@ -913,7 +914,7 @@ body.chat.kb-open .esc-near { display: block; }
      (--cols, set from the capture) fits the card, and below 9px it scrolls
      sideways instead. 0.61em is a monospace advance with a little slack. */
   body.sv .screen-card { container-type: inline-size; }
-  body.sv .screen, body.sv .screen.tall {
+  body.sv .screen {
     background: var(--sw-bg); color: var(--sw-fg); padding: .25em 12px .5em;
     font-size: clamp(9px, calc((100cqw - 26px) / (var(--cols, 80) * 0.61)), 12.5px);
     white-space: pre; word-break: normal; overflow-x: auto;
@@ -1157,7 +1158,6 @@ const S = {
   drafts: new Map(),  // session name → unsent text parked with it (parkDraft)
   setupError: hashTokenError,
   signIn: '',         // the signed-in address of this page, when that is a way in (loadSignIn)
-  screenTall: false,
   endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
   endStamps: new Map(),  // name → stamps of this page's earlier end requests for it (see noteEndStamp)
   queueAt: 0,            // when the last queue poll succeeded (ms)
@@ -1278,7 +1278,7 @@ function goView(v, opts) {
     // A find, or an armed key, belongs to the view it was started in.
     FIND.on = false; FIND.q = ''; KEYS.restart = null; KEYS.forceAt = 0;
     S.view = v;
-    S.detail = null; S.detailError = ''; S.screenTall = false;
+    S.detail = null; S.detailError = '';
     openConvo(v);
     restoreDraft(v);
     pollDetail();
@@ -1922,9 +1922,18 @@ function foldHead() {
   measureHead();
 }
 HEAD.more.onclick = () => {
-  // There is no room to open it over the keyboard, so put that away.
-  if (typing()) { if (document.activeElement) document.activeElement.blur(); return; }
-  setHeadOpen(!headOpen());
+  const open = headOpen();
+  if (typing()) {
+    // There is no room to open it over the keyboard, so put that away.
+    const f = document.activeElement;
+    if (f && f.matches('input, textarea')) { f.blur(); return; }
+    // With nothing to type in there is none, whatever was last heard.
+    fitView(FIT.chat);
+    FIT.kb = false;
+    document.body.classList.remove('kb-open');
+    setComposerHeight();
+  }
+  setHeadOpen(!open);
 };
 
 // fillKept makes nodes the children of host, but leaves each one that is
@@ -2244,7 +2253,7 @@ function openSession(name) {
 // The screen card survives re-renders: rebuilding it every poll killed a
 // scroll in progress (iOS drops the gesture when its element is replaced)
 // and snapped it back. While a finger or wheel is on it, re-renders wait.
-const SCR = { card: null, pre: null, tog: null, name: null, text: null, until: 0, touching: false, pending: false, flush: null };
+const SCR = { card: null, pre: null, name: null, text: null, until: 0, touching: false, pending: false, flush: null };
 function screenBusy() { return SCR.touching || Date.now() < SCR.until; }
 function screenActivity(ms) {
   SCR.until = Math.max(SCR.until, Date.now() + ms);
@@ -2258,9 +2267,6 @@ function makeScreenCard() {
   SCR.card = el('div', 'card screen-card');
   const bar = el('div', 'screen-bar');
   bar.append(el('span', null, 'Screen'));
-  SCR.tog = el('button', 'screen-toggle');
-  SCR.tog.onclick = () => { S.screenTall = !S.screenTall; renderDetail(); };
-  bar.append(SCR.tog);
   SCR.pre = el('pre', 'screen mono');
   const p = SCR.pre;
   p.addEventListener('touchstart', () => { SCR.touching = true; screenActivity(800); }, { passive: true });
@@ -2485,10 +2491,7 @@ function renderScreen(name, d) {
   if (!reuse) makeScreenCard();
   const pre = SCR.pre;
   const text = d.screen_color || d.screen;
-  SCR.tog.textContent = S.screenTall ? 'Less' : 'More';
-  const tallChanged = pre.classList.contains('tall') !== S.screenTall;
-  pre.classList.toggle('tall', S.screenTall);
-  if (!reuse || SCR.text !== text || tallChanged) {
+  if (!reuse || SCR.text !== text) {
     // Follow the bottom only if you were already there (or it's new).
     const atBottom = !reuse || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
     const top = pre.scrollTop;
@@ -2862,7 +2865,7 @@ function convoRest() {
   if (!CV.dialog) CV.asked = '';
   if (ask && CV.ask !== CV.asked) { CV.asked = CV.ask; CV.moved = !CV.stick; CV.size = ''; }
   const max = sc.scrollHeight - sc.clientHeight, size = convoSize();
-  let to = sc.scrollTop, gone = false;
+  let to = sc.scrollTop, gone = false, kept = null;
   if (ask && !CV.moved && sc.scrollHeight - ask.offsetTop > sc.clientHeight) { to = ask.offsetTop; CV.fresh.hidden = true; }
   else if (CV.stick) { if (size !== CV.size) to = max; CV.fresh.hidden = true; }
   else {
@@ -2870,7 +2873,7 @@ function convoRest() {
     // Their place may be out of reach while the question is (not read this
     // time, or shown elsewhere). Keep the marks, to go back to when it returns.
     gone = m ? m[0].offsetTop - m[1] > max + 1 : CV.marks.some(([n]) => n === DEC.node);
-    if (m) to = m[0].offsetTop - m[1];
+    if (m) { to = m[0].offsetTop - m[1]; kept = m; }
   }
   if (Math.abs(sc.scrollTop - to) >= 1) sc.scrollTop = to;
   CV.top = sc.scrollTop;
@@ -2880,6 +2883,9 @@ function convoRest() {
   // With no question to return, the end is where they are now.
   if (gone) CV.stick = convoAtEnd();
   convoMark();
+  // With no room to have anything in view (a header open in a short window),
+  // what was is still their place.
+  if (!CV.stick && !CV.marks.length && kept) CV.marks = [kept];
 }
 
 // renderConvo brings the card up to date with CV.cv, d and the answers (dec).
@@ -4541,7 +4547,7 @@ function confirmSheet(title, body, goLabel, onGo) {
 const DEFER_REASON_MAX = 200; // remoteDeferReasonMaxRunes in webremote.go
 function reasonSheet({ title, body, goLabel }, prefill, onGo) {
   const host = $('confirmHost'); host.textContent = '';
-  const back = el('div', 'confirm-back lift');
+  const back = el('div', 'confirm-back');
   const c = el('div', 'confirm');
   c.append(el('div', 'confirm-title', title), el('div', 'confirm-body', body));
   const box = el('textarea', 'reason-input');
@@ -5172,16 +5178,16 @@ $('conductBtn').onclick = () => { setConduct(!S.conduct); pollQueue(); render();
 // viewport. fitView keeps the page to what is visible: an open session on a
 // phone fills just that (body.chat), and elsewhere what is fixed to the bottom
 // is lifted by --kb, as much of the window as is covered there.
-const FIT = { chat: false, kb: false, size: '' };
+const FIT = { chat: false, kb: false, size: '', pan: '' };
 // typing is whether the keyboard is up over a phone's open session.
 function typing() { return FIT.chat && FIT.kb; }
 // fitView runs on every change of the visual viewport, and from each view as
-// it is drawn: chat is whether that is an open session on a phone.
-function fitView(chat) {
-  const vv = window.visualViewport;
-  // A pinch makes less visible too, and pans: go by what would be without it.
-  const zoomed = !!vv && Math.abs(vv.scale - 1) > 0.01;
-  const v = WebConvo.viewport({ inner: window.innerHeight, height: vv ? vv.height * (zoomed ? vv.scale : 1) : window.innerHeight, offsetTop: vv && !zoomed ? vv.offsetTop : 0, scale: 1 });
+// it is drawn: chat is whether that is an open session on a phone, and heard
+// that it is the viewport's own event.
+function fitView(chat, heard) {
+  // Not window.innerHeight: on iOS a pinch zoom shrinks that too.
+  const vv = window.visualViewport, inner = document.documentElement.clientHeight;
+  const v = WebConvo.viewport(vv ? { inner, height: vv.height, offsetTop: vv.offsetTop, scale: vv.scale } : { inner, height: inner, offsetTop: 0 });
   const size = [chat, v.open, v.kb, v.top, v.height].join(' ');
   if (size !== FIT.size) {
     // Where the reader is, before anything moves; the terminal only has an end.
@@ -5192,16 +5198,25 @@ function fitView(chat) {
     document.body.classList.toggle('chat', chat);
     document.body.classList.toggle('kb-open', v.open);
     root.setProperty('--kb', v.kb + 'px');
+    root.setProperty('--kt', v.top + 'px');
     if (chat && vv) { root.setProperty('--vvt', v.top + 'px'); root.setProperty('--vvh', v.height + 'px'); }
     else { root.removeProperty('--vvt'); root.removeProperty('--vvh'); }
     if (typing() !== was) renderHead(byName(S.current));
     setComposerHeight();
-    settleView();
-    if (atEnd) pre.scrollTop = pre.scrollHeight;
-    if (typing() !== was) requestAnimationFrame(settleView);
+    const settle = () => { settleView(); if (atEnd) pre.scrollTop = pre.scrollHeight; };
+    settle();
+    if (typing() !== was) requestAnimationFrame(settle);
+    // A sheet that got shorter keeps the line being typed in view.
+    const f = document.activeElement;
+    if (f && f.closest && f.closest('.confirm')) f.scrollIntoView({ block: 'nearest' });
   }
   // iOS pans the page to show the field being typed in; it is in view already.
-  if (chat && !zoomed && (window.scrollY || v.top)) window.scrollTo(0, 0);
+  // An event asks once for each pan, as the answer may be another event; the
+  // next drawing asks again, as iOS may not listen while the keyboard moves.
+  const pan = chat && vv && !v.zoomed && (window.scrollY || vv.offsetTop) ? [size, window.scrollY, vv.offsetTop].join(' ') : '';
+  if (heard && pan === FIT.pan) return;
+  FIT.pan = pan;
+  if (pan) window.scrollTo(0, 0);
 }
 // settleView puts the conversation's reader back after a change of room.
 function settleView() {
@@ -5210,7 +5225,7 @@ function settleView() {
   convoRest();
 }
 if (window.visualViewport) {
-  const onVV = () => fitView(FIT.chat);
+  const onVV = () => fitView(FIT.chat, true);
   ['resize', 'scroll'].forEach(ev => window.visualViewport.addEventListener(ev, onVV));
   window.addEventListener('resize', onVV);
   onVV();

@@ -6,20 +6,21 @@ import (
 )
 
 // kbWindow is a phone's window, 390x844 with its scroll position, and the
-// visual viewport in it, which the keyboard makes shorter. Variables set on
+// visual viewport in it, which the keyboard makes shorter. It has no
+// innerHeight, which on iOS shrinks with a zoom. Variables set on
 // the page are kept in vars.
 const kbWindow = `
 const vars = {};
-document.documentElement = { style: { setProperty(k, v) { vars[k] = v; }, removeProperty(k) { delete vars[k]; } } };
+document.documentElement = { clientHeight: 844, style: { setProperty(k, v) { vars[k] = v; }, removeProperty(k) { delete vars[k]; } } };
 document.body = el('body');
 const vv = { height: 844, offsetTop: 0, scale: 1 };
-const window = { innerHeight: 844, scrollY: 0, visualViewport: vv, scrollTo(x, y) { this.scrollY = y; } };
+const window = { scrollY: 0, visualViewport: vv, scrollTo(x, y) { this.scrollY = y; } };
 let frames = [];
 const requestAnimationFrame = f => { frames.push(f); };
 const frame = () => { const l = frames; frames = []; l.forEach(f => f()); };
 const is = c => document.body.classList.contains(c);
 // see is a viewport event: what is visible changed to this.
-const see = v => { Object.assign(vv, v); fitView(FIT.chat); };
+const see = v => { Object.assign(vv, v); fitView(FIT.chat, true); };
 `
 
 // The session view fills what is visible, tells the keyboard from everything
@@ -45,13 +46,21 @@ see({ offsetTop: 0, height: 844 }); out.shut = now(); out.headsShut = heads;
 // None of these is a keyboard: the bar over a hardware one, the browser's own
 // bar, a pinch (which pans, and is not panned back), a turn of the phone.
 see({ height: 775 }); out.hardware = now();
-window.innerHeight = 760; see({ height: 760 }); out.urlBar = now(); window.innerHeight = 844;
+document.documentElement.clientHeight = 760; see({ height: 760 }); out.urlBar = now(); document.documentElement.clientHeight = 844;
 window.scrollY = 50; see({ height: 422, offsetTop: 200, scale: 2 }); out.pinch = [now(), window.scrollY];
 see({ height: 240, offsetTop: 100, scale: 2 }); out.pinchTyping = now();
-window.scrollY = 0; window.innerHeight = 390; see({ height: 390, offsetTop: 0, scale: 1 }); out.turned = now(); window.innerHeight = 844;
+window.scrollY = 0; document.documentElement.clientHeight = 390; see({ height: 390, offsetTop: 0, scale: 1 }); out.turned = now(); document.documentElement.clientHeight = 844;
 // Left with the keyboard up: to another view, and to a wide window.
 see({ height: 480 }); fitView(false); out.left = now();
 window.scrollY = 70; see({ height: 480 }); out.otherView = window.scrollY;
+fitView(true); out.leftOver = (see({ height: 480, offsetTop: 60 }), see({ height: 844, offsetTop: 24 }), now());
+// Asking for no pan can bring another event at once, with the pan still there:
+// it is asked for once, and again when it has changed or the view is drawn, as
+// iOS can ignore it while the keyboard moves.
+let asks = 0;
+window.scrollTo = () => { asks++; if (asks < 50) fitView(FIT.chat, true); };
+see({ height: 480, offsetTop: 60 }); out.asks = [asks]; fitView(true); out.asks.push(asks);
+see({ offsetTop: 61 }); out.asks.push(asks); see({ offsetTop: 0 }); out.asks.push(asks); see({ offsetTop: 61 }); out.asks.push(asks); see({ offsetTop: 0 });
 // A browser with no visual viewport gets the style sheet's own sizes.
 window.visualViewport = undefined; fitView(true); out.none = now();
 console.log(JSON.stringify(out));
@@ -67,6 +76,7 @@ console.log(JSON.stringify(out));
 		"pinchTyping": row(true, true, "0px", "480px", "364px", true),
 		"turned":      row(true, false, "0px", "390px", "0px", false),
 		"left":        row(false, true, "", "", "364px", false), "otherView": 70.0,
+		"leftOver": row(true, false, "0px", "844px", "0px", false), "asks": row(1.0, 2.0, 3.0, 3.0, 4.0),
 		"none": row(true, false, "", "", "0px", false),
 	})
 }
@@ -83,7 +93,11 @@ func TestWebRemoteKeyboardFoldsHead(t *testing.T) {
 	got := runPageHarness(t, headSource(t)+handler+`
 };
 let blurs = 0;
-document.activeElement = { blur() { blurs++; } };
+document.activeElement = { tag: 'textarea', matches() { return this.tag === 'textarea'; }, blur() { blurs++; } };
+const fitView = () => { reread++; if (!short) { FIT.kb = false; renderHead(row); } };
+const setComposerHeight = () => {};
+let reread = 0, short = true;
+document.body = el('body');
 const look = () => [headOpen(), shown($('headExtra')), $('headMore').attrs['aria-expanded'], shown($('headState')), JSON.stringify(kept)];
 load(); HEAD.more.onclick(); out.open = look();
 FIT.chat = true; FIT.kb = true; renderHead(row); out.typing = look();
@@ -92,6 +106,16 @@ FIT.kb = false; renderHead(row); out.back = look();
 HEAD.more.onclick(); FIT.kb = true; renderHead(row); HEAD.more.onclick(); FIT.kb = false; renderHead(row); out.folded = look();
 // A wide screen's is its own matter.
 FIT.kb = true; FIT.chat = false; WIDE.matches = true; out.wide = headOpen();
+WIDE.matches = false;
+// No field has the focus, so it is no keyboard, or none any more: a tap opens
+// the header as ever, whatever was stored, and whether the viewport has
+// recovered or not.
+document.activeElement.tag = 'body'; blurs = 0;
+out.stuck = [[false, true], [true, true], [false, false], [true, false]].map(([stored, still]) => {
+  FIT.chat = true; FIT.kb = false; setHeadOpen(stored); FIT.kb = true; renderHead(row); short = still; reread = 0;
+  HEAD.more.onclick(); const l = [shown($('headExtra')), reread]; HEAD.more.onclick(); return l.concat(shown($('headExtra')));
+});
+out.stuckBlurs = blurs;
 console.log(JSON.stringify(out));
 `)
 	open, folded := `{"ondeck.remote.head.phone":"open"}`, `{"ondeck.remote.head.phone":"folded"}`
@@ -99,6 +123,7 @@ console.log(JSON.stringify(out));
 	wantHarness(t, got, map[string]any{
 		"open": []any{true, true, "true", true, open}, "typing": up, "tapped": up, "blurs": 1.0,
 		"back": []any{true, true, "true", true, open}, "folded": []any{false, false, "false", true, folded}, "wide": true,
+		"stuck": []any{[]any{true, 1.0, false}, []any{true, 1.0, false}, []any{true, 1.0, false}, []any{true, 1.0, false}}, "stuckBlurs": 0.0,
 	})
 }
 
@@ -140,15 +165,60 @@ begin(); open(); read(100); read(end()); shut(); out.movedToEnd = gap();
 // The terminal stays at its end too.
 begin(); toggleView(); frame(); const pre = SCR.pre; pre.append(...Array.from({ length: 60 }, () => el('p', null, 'x')));
 pre.scrollTop = 1e6; open(); out.term = pre.scrollHeight - pre.clientHeight - pre.scrollTop;
+see({ height: 844 }); see({ height: 480 }); pre.scrollTop -= 30; frame(); out.termFrame = pre.scrollHeight - pre.clientHeight - pre.scrollTop;
 pre.scrollTop = 40; shut(); out.termUp = pre.scrollTop;
+if (CV.view.view === 'term') toggleView();
+// A header open in a short window leaves the conversation no room at all, and
+// a scroll bar that comes with that can wrap a line above anew.
+let wrapped = null;
+const tall = Object.getOwnPropertyDescriptor(N.prototype, 'offsetHeight').get;
+Object.defineProperty(N.prototype, 'offsetHeight', { get() { return tall.call(this) + (this === wrapped ? 25 : 0); } });
+const squeeze = f => { const was = ROOM; ROOM = 0; wrapped = CV.rows.values().next().value.node; events(); poll(f); say(); load(); poll(f); ROOM = was; wrapped = null; events(); };
+begin(); squeeze(); out.none = [gap()];
+begin(); read(100); squeeze(); out.none.push(top());
+begin(); read(117); squeeze(); out.none.push(top());
+begin(); poll(permit(30)); squeeze(permit(30)); out.none.push(askAt());
 console.log(JSON.stringify(out));
 `)
 	same := func(v float64) []any { return []any{v, v, v, v, v} }
 	wantHarness(t, got, map[string]any{
 		"end": []any{same(0), 500.0}, "near": []any{30.0, 0.0, 0.0, 0.0, 0.0}, "up": same(100), "placed": same(0), "buttons": same(0),
 		"fits": []any{0.0, true}, "fitsNot": 0.0, "fitsAgain": 0.0, "reach": 0.0, "reachAgain": 0.0,
-		"moved": 60.0, "movedToEnd": 0.0, "term": 0.0, "termUp": 40.0,
+		"moved": 60.0, "movedToEnd": 0.0, "term": 0.0, "termUp": 40.0, "termFrame": 0.0, "none": []any{0.0, 100.0, 117.0, 0.0},
 	})
+}
+
+// Left with the keyboard up, whatever the page goes to has none of the open
+// session's layout, and the header is as it was chosen again.
+func TestWebRemoteKeyboardLeaves(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := headSource(t)
+	for _, f := range []string{"fitView", "settleView", "renderChecking", "renderSetup", "renderEmpty", "renderSleeper", "renderSwitchboard"} {
+		src += jsWhole(t, page, f) + "\n"
+	}
+	got := runPageHarness(t, string(webConvoJS)+src+kbWindow+`
+const CV = { card: null }, SCR = { card: null, pre: null }, inside = true, swShown = () => WIDE.matches;
+const setComposerHeight = () => {}, convoScrolled = () => {}, apiBanner = () => {}, nextBar = () => {}, swPickSel = () => {}, swMode = () => 'standby', swRenderPreview = () => {}, pollPreview = () => {};
+const answeredHeld = () => false, FIND = { on: false }, SW_NAME_COL_W = 1, SW_TOPIC_COL_W = 1, SW_STATE_COL_W = 1, SW_AGE_COL_W = 1, SW_CTX_COL_W = 1, SW_MODEL_COL_W = 1, SW_BADGE_COL_W = 1;
+const SW = { root: el('div'), title: el('div'), meters: el('div'), list: el('div'), status: el('div'), find: el('div') };
+Object.assign(WebConductor, { snapFor: () => ({ queue: [], sessions: [] }) });
+Object.assign(S, { conduct: false, cond: {}, sessions: [], setupError: '', signIn: '', detailError: '' });
+load();
+const asleep = { ...row, sleeping: true, slept_at: new Date().toISOString() };
+const views = { checking: renderChecking, setup: () => renderSetup(false), empty: renderEmpty, sleeper: () => renderSleeper(asleep),
+  switchboard: () => { WIDE.matches = true; renderSwitchboard(); WIDE.matches = false; } };
+for (const [name, draw] of Object.entries(views)) {
+  Object.assign(vv, { height: 844 }); fitView(true); setHeadOpen(true);
+  see({ height: 480 }); const up = [is('chat'), vars['--vvh'], headOpen()];
+  draw(); out[name] = [up, is('chat'), '--vvt' in vars, '--vvh' in vars, typing(), headOpen(), kept['ondeck.remote.head.phone']];
+}
+console.log(JSON.stringify(out));
+`)
+	want := map[string]any{}
+	for _, v := range []string{"checking", "setup", "empty", "sleeper", "switchboard"} {
+		want[v] = []any{[]any{true, "480px", false}, false, false, false, false, true, "open"}
+	}
+	wantHarness(t, got, want)
 }
 
 // On a phone the header names the session, so the composer has only its

@@ -691,19 +691,24 @@ const WebConvo = (() => {
   // ---- the on-screen keyboard ----
 
   // viewport reads the visual viewport: v = { inner, height, offsetTop, scale },
-  // window.innerHeight and visualViewport's height, offsetTop and scale. The
-  // keyboard is open when the visible part is over 80 short of the window and
-  // the page is not pinch-zoomed (zoom shrinks height too). kb is how much of
-  // the window the keyboard and what sits above it cover below the visible
-  // part.
+  // the window's height, which must not change with a pinch zoom (on iOS
+  // innerHeight does), and visualViewport's height, offsetTop and scale. A
+  // zoom shrinks what is visible and pans over it; the answer is what would be
+  // visible without it, so a pinch alone is never a keyboard, and one while
+  // the keyboard is up leaves it open. zoomed says there is one.
+  //
+  // The keyboard is open when the visible part is over 80 short of the window.
+  // kb is how much of the window the keyboard and what sits above it cover
+  // below the visible part. top is where that part starts: only the open
+  // keyboard moves it, and an offset iOS leaves behind after closing does not
+  // count.
   function viewport(v) {
     const scale = v.scale === undefined ? 1 : v.scale;
-    return {
-      open: v.inner - v.height > 80 && Math.abs(scale - 1) <= 0.01,
-      kb: Math.max(0, v.inner - v.height - v.offsetTop),
-      top: v.offsetTop,
-      height: v.height,
-    };
+    const zoomed = Math.abs(scale - 1) > 0.01;
+    const height = zoomed ? Math.round(v.height * scale) : v.height;
+    const open = v.inner - height > 80;
+    const top = open && !zoomed ? v.offsetTop : 0;
+    return { open, zoomed, kb: Math.max(0, v.inner - height - top), top, height };
   }
 
   return { markdown, create, apply, rows, heldBack, openPlan, pickView, setManual, settlePending, workingLine, viewport };
