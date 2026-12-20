@@ -1093,21 +1093,23 @@ For each waiting session it shows:
 - **The conversation**, the main view. It shows your messages, Claude's replies
   as formatted text (headings, lists, code, tables, links), questions Claude
   asked you with your answers, plans put up for approval, messages waiting in
-  the queue, and the point where the conversation was compacted. A run of tool
-  calls folds to one line such as `6 steps · Read, Edit, Bash`, which opens to
-  list them with a short label each: a command's first line, a file name or a
-  search pattern. A subagent shows as one line.
-- **What the conversation leaves out, and what it sends.** The conversation
-  does not carry tool output, diffs or Claude's thinking, and the raw
-  transcript never goes to the page. The page is sent your messages, Claude's
-  replies, plans, your answers to its questions, and the tool labels above.
-  An open prompt's text comes from the screen, so an edit's prompt can show its
-  diff. While a session is busy, a "Working" line ends the conversation, with
-  how long it has been going and the last tool; Claude's text appears once a
-  message is finished. A sleeping session has no conversation and no screen,
-  only its record. The page gets the conversation from
-  `GET /api/remote/conversation?name=`, behind the same access check as the
-  rest of the remote.
+  the queue, briefs from other sessions, and the point where the conversation
+  was compacted. A run of tool calls folds to one line such as
+  `6 steps · Read, Edit, Bash`, which opens to list them with a short label
+  each: a command's first line, a file name, a search pattern or query, a web
+  host, or a subagent's description. A subagent shows as one line. While a
+  session is busy, a "Working" line follows the conversation, with how long
+  the session has been busy and, when the newest item is a tool call, that
+  tool. Messages waiting or being sent come after it.
+- **What the page is sent.** The conversation carries no tool output, diffs or
+  Claude's thinking, and the raw transcript never goes to the page. It is sent
+  the items above, and nothing else from the transcript. But the session's
+  screen is sent too, with every refresh of an open session, whichever view is
+  showing; the page only draws it in the terminal view. Whatever is on the
+  screen, tool output and diffs included, reaches the browser in both views.
+  A sleeping session has no conversation and no screen, only its record. The
+  page gets the conversation from `GET /api/remote/conversation?name=`, behind
+  the same access check as the rest of the remote.
 - **Scrolling and sending.** The conversation opens at the bottom and follows
   new messages only while you are there; otherwise it holds still and offers
   "New messages". **Load earlier** at the top goes further back. A message you
@@ -1124,11 +1126,12 @@ For each waiting session it shows:
   and shown at the end of the conversation with its whole text (the command,
   the file, the question) above its answer buttons. On a phone, a long question
   opens with its top in view. A prompt whose top may be cut off says so, with a
-  link to the terminal. While the conversation is showing, there are no answer
+  link to the terminal. The answer Enter would pick is marked. While the conversation is showing, there are no answer
   buttons for a prompt that can't be read, for a plan whose text isn't showing,
   or, while the conversation is still catching up, for a prompt of a kind the
-  page doesn't recognise; the terminal is offered instead. Any other
-  unrecognised prompt shows its text with the bare `1`-`4` keys.
+  page doesn't recognise; the terminal is offered instead. A question whose
+  choices couldn't be read shows the screen's own text, with its rows, above
+  the bare `1`-`4` keys, and so does any other unrecognised prompt.
 - **Suggested replies** (from the summary model, Haiku by default). These come
   from the bottom of the session's screen, with the same API key as the summaries. On a question or a
   permission prompt, they're the options to pick, by number. When the session
@@ -2572,10 +2575,11 @@ each only when that feature is in use:
 - **Cloudflare**, with `web.cloudflare_access`: its public signing keys, to check
   sign-ins.
 - **Your own web page**, to whoever can reach `web.listen`. The status page shows
-  prompts, topics and summaries. The remote shows each session's conversation (your messages,
-  Claude's replies, plans, your answers to its questions, a short label for each tool call,
-  and the text of an open prompt, which can include an edit's diff), and the session's screen
-  in the terminal view. See
+  prompts, topics and summaries. The remote is sent each session's conversation (your messages,
+  Claude's replies, questions and your answers, plans, queued messages, briefs from other
+  sessions, and a short label for each tool call) and, with every refresh of an open session
+  in either view, its screen. The screen carries whatever is on it, tool output and an edit's
+  diff included. See
   [Reaching it](#reaching-it-tailscale-and-what-else-works).
 
 ## Billing
