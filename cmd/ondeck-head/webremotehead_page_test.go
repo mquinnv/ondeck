@@ -34,11 +34,11 @@ func headSource(t *testing.T) string {
 	t.Helper()
 	page := string(webRemoteHTML)
 	src := fakeDOM + headHarness
-	for _, f := range []string{"storedHead", "headOpen", "setHeadOpen", "foldHead", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
+	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "foldHead", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
 		"familyLine", "prChip", "stateText", "stateClass", "swatch", "ago", "blockerGlyph"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
-	return src + jsLine(t, page, "PR_CHECKS") + "\n" + jsBlock(t, page, "const store = {") + jsBlock(t, page, "const HEAD_KEYS = {") +
+	return src + jsLine(t, page, "PR_CHECKS") + "\n" + jsLine(t, page, "FIT") + "\n" + jsBlock(t, page, "const store = {") + jsBlock(t, page, "const HEAD_KEYS = {") +
 		jsBlock(t, page, "const HEAD = {") + `
 const load = () => { HEAD.open = { phone: storedHead('phone'), wide: storedHead('wide') }; };
 const both = () => [false, true].map(w => { WIDE.matches = w; const o = headOpen(); WIDE.matches = false; return o; });

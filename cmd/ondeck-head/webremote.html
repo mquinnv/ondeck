@@ -227,8 +227,7 @@ main {
    table scroll sideways (.cv-x); everything else breaks to fit. */
 .cv-card { position: relative; }
 .cv-scroll {
-  /* Ends above the composer, under the header; 30px is main's padding and the card's border. */
-  position: relative; max-height: max(260px, calc(100vh - var(--head-h, 49px) - var(--composer-h, 140px) - 30px)); overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
+  position: relative; overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
 }
 .cv-col {
@@ -457,7 +456,8 @@ kbd {
   border-top: 1px solid var(--line);
   padding: 8px 12px calc(8px + var(--safe-b));
 }
-body.kb-open .composer { padding-bottom: 8px; }
+/* The keyboard covers the home bar. */
+body.kb-open { --safe-b: 0px; }
 .composer-inner { max-width: 640px; margin: 0 auto; }
 .actions { display: flex; gap: 8px; margin-bottom: 8px; overflow-x: auto; scrollbar-width: none; }
 .actions::-webkit-scrollbar { display: none; }
@@ -480,6 +480,8 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   height: 44px; min-width: 44px; padding: 0 16px; border-radius: 22px; flex: none;
   background: var(--accent); color: var(--accent-ink); font-weight: 750;
 }
+/* The action row's Esc or Interrupt, while the keyboard has that row hidden. */
+.esc-near { display: none; flex: none; height: 44px; min-width: 44px; padding: 0 12px; border-radius: 22px; background: var(--chip); border: 1px solid var(--chip-line); font-size: 14px; font-weight: 650; }
 .target { font-size: 12px; color: var(--faint); margin: 0 4px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .target b { color: var(--dim); }
 
@@ -523,6 +525,36 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
 .reason-meta { display: flex; gap: 8px; font-size: 12px; color: var(--dim); margin-bottom: 14px; min-height: 16px; }
 .reason-meta .reason-err { flex: 1; color: var(--bad); font-weight: 600; }
 .reason-meta .reason-count { margin-left: auto; }
+
+/* ---------- an open session on a phone (body.chat) ----------
+   It fills what is visible of the window, the keyboard left out (fitView sets
+   --vvt and --vvh): header, conversation or terminal, composer. Only the
+   conversation scrolls; main does only if the banners leave it no room. */
+body.chat {
+  position: fixed; top: var(--vvt, 0px); left: 0; right: 0; height: var(--vvh, 100%);
+  display: flex; flex-direction: column;
+}
+body.chat > * { flex: none; }
+body.chat .head-extra { max-height: min(60vh, calc(var(--vvh, 100vh) - var(--safe-t) - var(--composer-h, 140px) - 180px)); }
+body.chat main {
+  flex: 1 1 0; min-height: 0; width: 100%; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column;
+}
+body.chat main > * { flex: none; }
+body.chat main > :is(.cv-card, .screen-card) { flex: 1 1 0; min-height: min(120px, 100%); display: flex; flex-direction: column; }
+body.chat .cv-scroll { flex: 1 1 0; min-height: 0; overscroll-behavior: contain; }
+body.chat .screen-bar { flex: none; }
+body.chat .screen-toggle { display: none; }
+body.chat .screen, body.chat .screen.tall { flex: 1 1 0; min-height: 0; max-height: none; overscroll-behavior: contain; }
+/* Under the terminal the answers scroll by themselves. */
+body.chat main > .decision { max-height: 45%; overflow-y: auto; overscroll-behavior: contain; }
+body.chat .composer { position: static; }
+/* What covers the page covers the same part of it. */
+body.chat :is(.sheet, .confirm-back, .arrival) { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%); }
+/* Typing: the room goes to what is being answered. */
+body.chat.kb-open main { padding-top: 6px; padding-bottom: 6px; }
+body.chat.kb-open :is(.actions, .suggestions, .fixed-row, .section-label:has(+ :is(.suggestions, .fixed-row))) { display: none; }
+body.chat.kb-open .esc-near { display: block; }
 
 /* ---------- setup ---------- */
 .setup { padding: 40px 4px; }
@@ -1006,6 +1038,7 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
     <div class="target" id="target"></div>
     <div class="inputrow" id="inputRow">
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
+      <button class="esc-near" id="escNear">Esc</button>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
     </div>
     <div class="sv-footer" id="svFooter"></div>
@@ -1869,8 +1902,9 @@ const HEAD = {
   more: $('headMore'), // held here too: on a wide screen it is out of the page while the switchboard shows
   top: null, over: null, head: null, first: null, line: null, rest: null, // svTop's nodes
 };
-// headOpen is the one answer to whether the header is open now.
-function headOpen() { return HEAD.open[WIDE.matches ? 'wide' : 'phone']; }
+// headOpen is the one answer to whether the header is open now. The keyboard
+// folds a phone's, whatever was chosen.
+function headOpen() { return HEAD.open[WIDE.matches ? 'wide' : 'phone'] && !typing(); }
 function setHeadOpen(on) {
   const layout = WIDE.matches ? 'wide' : 'phone';
   HEAD.open[layout] = on;
@@ -1887,7 +1921,11 @@ function foldHead() {
   if (HEAD.rest) HEAD.rest.hidden = !open;
   measureHead();
 }
-HEAD.more.onclick = () => setHeadOpen(!headOpen());
+HEAD.more.onclick = () => {
+  // There is no room to open it over the keyboard, so put that away.
+  if (typing()) { if (document.activeElement) document.activeElement.blur(); return; }
+  setHeadOpen(!headOpen());
+};
 
 // fillKept makes nodes the children of host, but leaves each one that is
 // already there and looks the same: a button keeps its focus, a press that a
@@ -1986,6 +2024,7 @@ function sessionInfo(ds) {
 
 // renderChecking is the page while the lobby is asked about sign-in.
 function renderChecking() {
+  fitView(false);
   $('composer').classList.add('hidden');
   const m = $('main'); m.textContent = '';
   const box = el('div', 'setup');
@@ -1994,6 +2033,7 @@ function renderChecking() {
 }
 
 function renderSetup(isSetupErr) {
+  fitView(false);
   $('composer').classList.add('hidden');
   const m = $('main'); m.textContent = '';
   const box = el('div', 'setup');
@@ -2029,6 +2069,7 @@ function renderSetup(isSetupErr) {
 
 function renderEmpty() {
   if (inside && swShown()) { renderSwitchboard(); return; }
+  fitView(false);
   $('composer').classList.add('hidden');
   setComposerHeight();
   const m = $('main'); m.textContent = '';
@@ -2320,6 +2361,7 @@ function renderAnsi(pre, text) {
 // "asleep"): the record's summary, blocker and last prompt, and the three
 // ways out, Wake, Undefer and Edit blocker.
 function renderSleeper(s) {
+  fitView(false);
   const m = document.createDocumentFragment();
   const wide = WIDE.matches;
   const over = wide ? document.createDocumentFragment() : m;
@@ -2357,6 +2399,7 @@ function renderSleeper(s) {
 function renderDetail() {
   const s = byName(S.current);
   if (!s) { renderEmpty(); return; }
+  if (!s.sleeping) fitView(!WIDE.matches);
   // Hold the whole re-render while the screen is being scrolled: it is
   // replayed once the finger lifts and momentum settles.
   const scrolling = SCR.card && SCR.card.isConnected && SCR.name === s.name;
@@ -2832,7 +2875,8 @@ function convoRest() {
   if (Math.abs(sc.scrollTop - to) >= 1) sc.scrollTop = to;
   CV.top = sc.scrollTop;
   CV.size = size;
-  if (gone && CV.dialog) return;
+  // The same goes for what the keyboard hides.
+  if (gone && (CV.dialog || typing())) return;
   // With no question to return, the end is where they are now.
   if (gone) CV.stick = convoAtEnd();
   convoMark();
@@ -3255,14 +3299,17 @@ function attachLongPress(node, fn) {
 function renderComposer(s) {
   const c = $('composer');
   c.classList.remove('hidden');
-  const tgt = $('target'); tgt.textContent = '';
-  tgt.append(document.createTextNode('to '), el('b', null, s.name));
+  // Whom it goes to, and what will happen to it. A phone's header has the name.
+  const tgt = $('target'), wide = WIDE.matches; tgt.textContent = '';
+  if (wide) tgt.append(document.createTextNode('to '), el('b', null, s.name));
+  const warn = text => tgt.append(document.createTextNode((wide ? ' · ' : '') + text));
   // A blocked session takes no typed text at all: no input row, and the
   // target line says why (the card above has the keys that do work).
   $('inputRow').classList.toggle('hidden', !!s.blocked);
-  if (s.blocked) tgt.append(document.createTextNode(' · blocked: nothing can be typed into this dialog'));
-  else if (s.dialog) tgt.append(document.createTextNode(' · question open: sending will offer to dismiss it'));
-  else if (!s.waiting) tgt.append(document.createTextNode(' · busy: your message queues behind the turn'));
+  if (s.blocked) warn('blocked: nothing can be typed into this dialog');
+  else if (s.dialog) warn('question open: sending will offer to dismiss it');
+  else if (!s.waiting) warn('busy: your message queues behind the turn');
+  tgt.classList.toggle('hidden', !tgt.textContent);
   // Skip on a conductor-driven view, Back to queue on one you opened: both
   // go to the switchboard, where the conductor takes the view on.
   $('skipBtn').classList.toggle('hidden', !S.viewByConductor || !s.waiting);
@@ -3282,8 +3329,10 @@ function renderComposer(s) {
   renderEndBtn($('endBtn'), s);
   // (A blocked session is waiting and not a dialog, so its Esc is hidden
   // here too: on the account dialog Esc exits Claude Code.)
-  $('escBtn').classList.toggle('hidden', s.waiting && !s.dialog);
-  $('escBtn').textContent = s.waiting ? 'Esc' : 'Interrupt';
+  ['escBtn', 'escNear'].forEach(id => {
+    $(id).classList.toggle('hidden', s.waiting && !s.dialog);
+    $(id).textContent = s.waiting ? 'Esc' : 'Interrupt';
+  });
   svChips(s);
   setComposerHeight();
 }
@@ -3973,6 +4022,7 @@ function swMode() {
   return S.cond.phase === 'paused' ? 'paused' : 'conducting';
 }
 function renderSwitchboard() {
+  fitView(false);
   $('composer').classList.add('hidden');
   setComposerHeight();
   document.body.classList.add('sw');
@@ -4611,6 +4661,8 @@ $('escBtn').onclick = () => {
   const s = byName(S.current); if (!s) return;
   doKey(s.name, '', 'Escape', false, s.waiting ? 'Dismissed' : 'Interrupted ' + s.name);
 };
+$('escNear').onclick = () => $('escBtn').click();
+$('escNear').addEventListener('mousedown', e => e.preventDefault()); // the keyboard stays up
 // doneBtn types the configured wrap-up command (teardown.command, from the
 // queue payload's done_command): confirmed first, then sent like any reply,
 // inside the Undo window. The episode is captured now, so a session that
@@ -5116,19 +5168,51 @@ function editSleeperBlocker(name) {
 $('conductBtn').onclick = () => { setConduct(!S.conduct); pollQueue(); render(); };
 
 // ---------- keyboard / viewport (iOS) ----------
-// iOS Safari doesn't resize the layout viewport for the keyboard, so the
-// composer is lifted by however much of the window the visual viewport
-// lost. That keeps the input glued to the top of the keyboard.
-if (window.visualViewport) {
+// iOS Safari doesn't resize the window for the keyboard, only the visual
+// viewport. fitView keeps the page to what is visible: an open session on a
+// phone fills just that (body.chat), and elsewhere what is fixed to the bottom
+// is lifted by --kb, as much of the window as is covered there.
+const FIT = { chat: false, kb: false, size: '' };
+// typing is whether the keyboard is up over a phone's open session.
+function typing() { return FIT.chat && FIT.kb; }
+// fitView runs on every change of the visual viewport, and from each view as
+// it is drawn: chat is whether that is an open session on a phone.
+function fitView(chat) {
   const vv = window.visualViewport;
-  const onVV = () => {
-    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    document.documentElement.style.setProperty('--kb', kb + 'px');
-    document.body.classList.toggle('kb-open', kb > 80);
+  // A pinch makes less visible too, and pans: go by what would be without it.
+  const zoomed = !!vv && Math.abs(vv.scale - 1) > 0.01;
+  const v = WebConvo.viewport({ inner: window.innerHeight, height: vv ? vv.height * (zoomed ? vv.scale : 1) : window.innerHeight, offsetTop: vv && !zoomed ? vv.offsetTop : 0, scale: 1 });
+  const size = [chat, v.open, v.kb, v.top, v.height].join(' ');
+  if (size !== FIT.size) {
+    // Where the reader is, before anything moves; the terminal only has an end.
+    convoScrolled();
+    const pre = SCR.pre, atEnd = !!pre && pre.isConnected && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+    const was = typing(), root = document.documentElement.style;
+    FIT.size = size; FIT.chat = chat; FIT.kb = v.open;
+    document.body.classList.toggle('chat', chat);
+    document.body.classList.toggle('kb-open', v.open);
+    root.setProperty('--kb', v.kb + 'px');
+    if (chat && vv) { root.setProperty('--vvt', v.top + 'px'); root.setProperty('--vvh', v.height + 'px'); }
+    else { root.removeProperty('--vvt'); root.removeProperty('--vvh'); }
+    if (typing() !== was) renderHead(byName(S.current));
     setComposerHeight();
-  };
-  vv.addEventListener('resize', onVV);
-  vv.addEventListener('scroll', onVV);
+    settleView();
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+    if (typing() !== was) requestAnimationFrame(settleView);
+  }
+  // iOS pans the page to show the field being typed in; it is in view already.
+  if (chat && !zoomed && (window.scrollY || v.top)) window.scrollTo(0, 0);
+}
+// settleView puts the conversation's reader back after a change of room.
+function settleView() {
+  if (!CV.card || !CV.card.isConnected) return;
+  convoScrolled();
+  convoRest();
+}
+if (window.visualViewport) {
+  const onVV = () => fitView(FIT.chat);
+  ['resize', 'scroll'].forEach(ev => window.visualViewport.addEventListener(ev, onVV));
+  window.addEventListener('resize', onVV);
   onVV();
 }
 

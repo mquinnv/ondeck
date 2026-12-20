@@ -39,7 +39,7 @@ let ROOM = 400, LIVE = null;
 class N {
   constructor(tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.dataset = {}; this.style = { setProperty() {}, removeProperty() {} }; this.attrs = {}; this.className = ''; this.own = ''; this.hidden = false; this.at = 0;
     const self = this, has = c => self.className.split(' ').includes(c);
-    this.classList = { contains: has, add(c) { if (!has(c)) self.className = (self.className + ' ' + c).trim(); },
+    this.classList = { contains: has, add(c) { if (!has(c)) self.className = (self.className + ' ' + c).trim(); }, remove(c) { this.toggle(c, false); },
       toggle(c, on) { self.className = self.className.split(' ').filter(x => x && x !== c).concat(on ? [c] : []).join(' '); } }; }
   insertBefore(x, ref) {
     if (x.tag === '#frag') { x.childNodes.slice().forEach(c => this.insertBefore(c, ref)); return; }
@@ -285,6 +285,7 @@ LIVE = main;
 const $ = () => main, byName = n => ({ name: n }), requestAnimationFrame = f => f();
 let resized = () => {};
 class ResizeObserver { constructor(f) { resized = f; } observe() {} }
+const fitView = () => {};
 const nop = () => {}, none = () => null;
 const loadEarlier = nop, apiBanner = nop, nextBar = nop, renderComposer = nop, attachLongPress = nop, prChip = none, familyLine = none;
 const TOP = el('div'), svTop = () => TOP, swatch = () => el('i'), stateClass = () => '', stateText = () => '', screenBusy = () => false;
@@ -308,24 +309,32 @@ const start = () => { openConvo('a'); items = []; extra = {}; S.suggestOn = fals
 const top = () => CV.scroll.scrollTop, end = () => CV.scroll.scrollHeight - ROOM, gap = () => end() - top();
 // askAt is where the question's top is in the scroller.
 const askAt = () => classed(main, 'ask')[0].offsetTop - top();
+const sg = n => ({ suggestions: { status: 'ok', items: Array.from({ length: n }, (_, i) => ({ label: 'l' + i, text: 't' + i })), question: S.q } });
+const sgs = n => ({ suggestions: n < 0 ? { status: 'pending' } : sg(n).suggestions });
 const read = y => { CV.scroll.scrollTop = y; convoScrolled(); };
 const out = {};
 `
 
+// placingSource is the page's own drawing of an open session, and the
+// functions in more.
+func placingSource(t *testing.T, more ...string) string {
+	t.Helper()
+	page := string(webRemoteHTML)
+	src := ""
+	for _, f := range append(more, "renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
+		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "typing", "renderConvo", "convoState", "convoTail",
+		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip") {
+		src += jsWhole(t, page, f) + "\n"
+	}
+	return src + jsLine(t, page, "FIT") + "\n" + jsLine(t, page, "CONVO_NEAR_PX") + "\n" + jsLine(t, page, "CUT_MSG") + "\n" +
+		jsBlock(t, page, "const CV = {") + jsBlock(t, page, "const DEC = {") + jsBlock(t, page, "const CONVO_WHY = {")
+}
+
 // Where the reader is put, and left: the page's own drawing over a fake
 // layout.
 func TestWebRemoteConversationPlacing(t *testing.T) {
-	page := string(webRemoteHTML)
-	src := string(webConvoJS) + fakeDOM
-	for _, f := range []string{"renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
-		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "renderConvo", "convoState", "convoTail",
-		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip"} {
-		src += jsWhole(t, page, f) + "\n"
-	}
-	src += jsLine(t, page, "CONVO_NEAR_PX") + "\n" + jsLine(t, page, "CUT_MSG") + "\n" + jsBlock(t, page, "const CV = {") + jsBlock(t, page, "const DEC = {") +
-		jsBlock(t, page, "const CONVO_WHY = {") + placingHarness
+	src := string(webConvoJS) + fakeDOM + placingSource(t) + placingHarness
 	got := runPageHarness(t, src+`
-const sg = n => ({ suggestions: { status: 'ok', items: Array.from({ length: n }, (_, i) => ({ label: 'l' + i, text: 't' + i })), question: S.q } });
 // A long question that comes up while the reader is at the end: its top.
 start(); load(); poll(); out.opensAtEnd = gap();
 poll(permit(30)); out.long = askAt();
@@ -380,7 +389,6 @@ extra = {};
 poll({ kind: 'plan', text: 'proceed?', block: 'proceed?', options }); out.plan = times();
 // What may happen to a long question while it is open, for a reader who was
 // placed at its top, went down to the buttons, scrolled up, or read on into it.
-const sgs = n => ({ suggestions: n < 0 ? { status: 'pending' } : sg(n).suggestions });
 const happens = {
   miss1: f => { miss(); },
   miss3: f => { miss(); miss(); miss(); },

@@ -3667,3 +3667,17 @@ func TestRemoteSendRevalidatesAfterI(t *testing.T) {
 		t.Errorf("calls = %q, want the i only", got)
 	}
 }
+
+// The phone's session view fills what is visible, so that the conversation and
+// the message box both fit above the keyboard.
+func TestWebRemoteKeyboardLayout(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, want := range []string{"WebConvo.viewport(", "body.chat", "--vvh", "--vvt", `id="escNear"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "window.innerHeight - vv.height - vv.offsetTop") {
+		t.Error("the page works out the keyboard itself: WebConvo.viewport does")
+	}
+}
