@@ -228,9 +228,9 @@ type webRemote struct {
 	vimFresh func() bool
 	// sleep is time.Sleep, swapped out by tests.
 	sleep func(time.Duration)
-	// transcript is a pane's last assistant message and context excerpt,
-	// zero when unknown; nil skips the read (tests).
-	transcript func(pane string) remoteTranscriptView
+	// convo reads the conversations in the panes' transcripts; nil skips the
+	// read (tests).
+	convo *convoStore
 	// writeMu serializes everything that types: two phones (or a double
 	// tap) must not interleave their keystrokes in one prompt.
 	writeMu sync.Mutex
@@ -378,9 +378,12 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 			v, a, _ := remoteExitVimMode()
 			return v && !a
 		},
-		sleep:      time.Sleep,
-		answered:   map[string]remoteAnswered{},
-		transcript: webRemoteTranscript(),
+		sleep:    time.Sleep,
+		answered: map[string]remoteAnswered{},
+		// A pane's transcript is found the way the glasses remote does.
+		convo: newConvoStore(func(pane string) (string, bool) {
+			return remoteTranscriptPath(paneMapDir(), claudeProjectsPath(), pane)
+		}),
 
 		projectDirs: slices.Clone(cfg.Launch.ProjectDirs),
 		claude:      cfg.Claude,
@@ -471,6 +474,7 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	}
 	api("GET /api/remote/queue", r.handleQueue)
 	api("GET /api/remote/session", r.handleSession)
+	api("GET /api/remote/conversation", r.handleConversation)
 	api("POST /api/remote/send", r.handleSend)
 	api("POST /api/remote/key", r.handleKey)
 	api("POST /api/remote/defer", r.handleDefer)
@@ -894,9 +898,10 @@ type remoteSessionView struct {
 	ScreenError string `json:"screen_error,omitempty"`
 	// Focus is what the session is asking, for the top of the page.
 	Focus *remoteFocus `json:"focus,omitempty"`
-	// Context is what happened since the last prompt, built from the
-	// transcript. Absent when there is nothing to show.
-	Context *remoteContextView `json:"context,omitempty"`
+	// Conversation moves when the transcript has something new, which the
+	// page then fetches (handleConversation). Absent when there is nothing to
+	// show.
+	Conversation *convoStamp `json:"conversation,omitempty"`
 }
 
 // remoteFocus is what the session wants from you, read so the page can lead
@@ -1004,219 +1009,6 @@ func dialogBlockText(plain string) string {
 // dialogBlockLines caps dialogBlockText.
 const dialogBlockLines = 30
 
-// remoteTranscriptView is everything the session view takes from a pane's
-// transcript in one read.
-type remoteTranscriptView struct {
-	LastText string // newest main-chain assistant text, "" if none
-	Context  remoteContextView
-}
-
-// webRemoteTranscriptEvents is how far back the web remote reads the
-// transcript. Deeper than the glasses remote's remoteTranscriptEvents: the
-// context excerpt anchors on the newest real prompt, and long tool-heavy
-// turns often put it more than 200 events back.
-const webRemoteTranscriptEvents = 800
-
-// readRemoteTranscriptN reads the transcript at path once, seeded from its
-// end, keeping its last n events. remoteTranscriptTails gives the same view
-// without re-reading the file on every change.
-func readRemoteTranscriptN(path string, n int) remoteTranscriptView {
-	r := newEventReader(path)
-	r.SeedFromEnd(n)
-	events, err := r.Seeded()
-	if err != nil {
-		return remoteTranscriptView{}
-	}
-	return remoteViewOf(events)
-}
-
-// remoteViewOf is the session view of a transcript's last events.
-func remoteViewOf(events []Event) remoteTranscriptView {
-	v := remoteTranscriptView{Context: remoteContext(events)}
-	for i := len(events) - 1; i >= 0; i-- {
-		if mainChainText(events[i]) {
-			v.LastText = events[i].UserText
-			break
-		}
-	}
-	return v
-}
-
-// remoteTranscriptTails keeps a reader per transcript the web remote shows, so
-// a page polling a busy session costs a read of what was appended, not of the
-// whole file (which runs to hundreds of megabytes). The view is what
-// readRemoteTranscriptN gives over the same file.
-//
-//   - A transcript that shrank, or a different file now at the path, is read
-//     again from the start.
-//   - One nobody has asked about for remoteTailIdle is let go, as is one that
-//     is gone, and at most remoteTailMax are held: the least recently used
-//     goes first.
-type remoteTranscriptTails struct {
-	n   int // events kept per transcript
-	now func() time.Time
-
-	mu    sync.Mutex
-	m     map[string]*remoteTail
-	seeds int // full reads, for tests
-}
-
-type remoteTail struct {
-	mu     sync.Mutex
-	r      *EventReader
-	fi     os.FileInfo
-	events []Event
-	used   time.Time // under remoteTranscriptTails.mu
-}
-
-const (
-	remoteTailIdle = 10 * time.Minute
-	remoteTailMax  = 16
-)
-
-func newRemoteTranscriptTails(n int) *remoteTranscriptTails {
-	return &remoteTranscriptTails{n: n, now: time.Now, m: map[string]*remoteTail{}}
-}
-
-func (t *remoteTranscriptTails) view(path string) remoteTranscriptView {
-	fi, err := os.Stat(path)
-	now := t.now()
-	t.mu.Lock()
-	t.evictLocked(now)
-	if err != nil {
-		delete(t.m, path)
-		t.mu.Unlock()
-		return remoteTranscriptView{}
-	}
-	e, ok := t.m[path]
-	if !ok {
-		e = &remoteTail{}
-		t.m[path] = e
-		t.capLocked(path)
-	}
-	e.used = now
-	t.mu.Unlock()
-
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	fresh := e.r == nil || !os.SameFile(e.fi, fi) || fi.Size() < e.r.offset
-	if !fresh {
-		more, err := e.r.Tail()
-		if err != nil {
-			fresh = true
-		} else if len(more) > 0 {
-			e.events = append(e.events, more...)
-			if len(e.events) > 2*t.n {
-				e.events = slices.Clone(e.events[len(e.events)-t.n:])
-			}
-		}
-	}
-	if fresh {
-		r := newEventReader(path)
-		r.SeedFromEnd(t.n)
-		events, err := r.Seeded()
-		t.mu.Lock()
-		t.seeds++
-		t.mu.Unlock()
-		if err != nil {
-			e.r, e.events = nil, nil
-			return remoteTranscriptView{}
-		}
-		e.r, e.events = r, events
-	}
-	e.fi = fi
-	events := e.events
-	if len(events) > t.n {
-		events = events[len(events)-t.n:]
-	}
-	return remoteViewOf(events)
-}
-
-// evictLocked lets go of the transcripts nobody asked about lately.
-func (t *remoteTranscriptTails) evictLocked(now time.Time) {
-	for p, e := range t.m {
-		if now.Sub(e.used) >= remoteTailIdle {
-			delete(t.m, p)
-		}
-	}
-}
-
-// capLocked drops the least recently used transcripts other than keep while
-// more than remoteTailMax are held.
-func (t *remoteTranscriptTails) capLocked(keep string) {
-	for len(t.m) > remoteTailMax {
-		oldest, at := "", time.Time{}
-		for p, e := range t.m {
-			if p != keep && (oldest == "" || e.used.Before(at)) {
-				oldest, at = p, e.used
-			}
-		}
-		delete(t.m, oldest)
-	}
-}
-
-func (t *remoteTranscriptTails) holds(path string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	_, ok := t.m[path]
-	return ok
-}
-
-func (t *remoteTranscriptTails) count() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return len(t.m)
-}
-
-// remoteTranscriptCache keeps the view per transcript, keyed by the file's
-// size and mtime: a poll of an unchanged transcript costs one os.Stat.
-type remoteTranscriptCache struct {
-	mu   sync.Mutex
-	m    map[string]remoteTranscriptEntry
-	read func(path string) remoteTranscriptView
-}
-
-type remoteTranscriptEntry struct {
-	size int64
-	mod  time.Time
-	view remoteTranscriptView
-}
-
-func (c *remoteTranscriptCache) get(path string) remoteTranscriptView {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return remoteTranscriptView{}
-	}
-	c.mu.Lock()
-	e, ok := c.m[path]
-	c.mu.Unlock()
-	if ok && e.size == fi.Size() && e.mod.Equal(fi.ModTime()) {
-		return e.view
-	}
-	view := c.read(path)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.m == nil || len(c.m) >= remoteTextCacheMax {
-		c.m = map[string]remoteTranscriptEntry{}
-	}
-	c.m[path] = remoteTranscriptEntry{size: fi.Size(), mod: fi.ModTime(), view: view}
-	return view
-}
-
-// webRemoteTranscript finds a pane's transcript the way the glasses remote
-// does and reads it, cached on the file's size and mtime, and tailed when it
-// grows.
-func webRemoteTranscript() func(pane string) remoteTranscriptView {
-	cache := &remoteTranscriptCache{read: newRemoteTranscriptTails(webRemoteTranscriptEvents).view}
-	return func(pane string) remoteTranscriptView {
-		path, ok := remoteTranscriptPath(paneMapDir(), claudeProjectsPath(), pane)
-		if !ok {
-			return remoteTranscriptView{}
-		}
-		return cache.get(path)
-	}
-}
-
 func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	name := req.URL.Query().Get("name")
 	// preview=1 is the switchboard's preview box: the screen only, as the
@@ -1254,11 +1046,10 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	captured := false
 	question := "" // dialogQuestion of the captured screen
 	if s.ClaudePane != "" {
-		var tv remoteTranscriptView
-		if r.transcript != nil && !preview {
-			tv = r.transcript(s.ClaudePane)
-			if len(tv.Context.Items) > 0 {
-				v.Context = &tv.Context
+		lastText := ""
+		if r.convo != nil && !preview {
+			if st, text, ok := r.convo.stamp(s.ClaudePane); ok {
+				v.Conversation, lastText = &st, text
 			}
 		}
 		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)
@@ -1270,7 +1061,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			var full string
 			full, v.Screen, v.PromptEmpty = remoteScreenFrom(raw, r.vimMode)
 			v.ScreenColor = remoteScreenColor(raw, v.Screen)
-			v.Focus = buildRemoteFocus(full, tv.LastText)
+			v.Focus = buildRemoteFocus(full, lastText)
 			question = dialogQuestion(full)
 		}
 	}

@@ -335,7 +335,7 @@ func newTestRemoteWith(t *testing.T, fleet *webFleet, gen remoteSuggester, token
 	r.vimAssumed = false
 	r.vimFresh = func() bool { return true }
 	r.sleep = ft.sleep
-	r.transcript = nil
+	r.convo = nil
 	h := webHandlerWith(fleet, webAllow{}, nil, func(mux *http.ServeMux) { r.register(mux, tokenErr) })
 	return r, ft, h
 }
@@ -408,6 +408,7 @@ func remoteRoutes(s swSession) []remoteRoute {
 	return []remoteRoute{
 		{"GET", "/api/remote/queue", nil},
 		{"GET", "/api/remote/session?name=a", nil},
+		{"GET", "/api/remote/conversation?name=a", nil},
 		{"POST", "/api/remote/send", remoteSendReq{Name: "a", Episode: ep, Text: "hello"}},
 		{"POST", "/api/remote/key", remoteKeyReq{Name: "a", Episode: ep, Key: "1"}},
 		{"POST", "/api/remote/defer", remoteDeferReq{Name: "a", On: true, Reason: "x"}},
@@ -2932,80 +2933,14 @@ func TestBuildRemoteFocus(t *testing.T) {
 	}
 }
 
-func TestRemoteTranscriptCache(t *testing.T) {
-	path := t.TempDir() + "/t.jsonl"
-	if err := os.WriteFile(path, []byte("a\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reads := 0
-	c := &remoteTranscriptCache{read: func(string) remoteTranscriptView {
-		reads++
-		return remoteTranscriptView{LastText: fmt.Sprint("read ", reads)}
-	}}
-	for i := 0; i < 3; i++ {
-		c.get(path)
-	}
-	if reads != 1 {
-		t.Fatalf("unchanged file: %d reads, want 1", reads)
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteString("more\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if v := c.get(path); reads != 2 || v.LastText != "read 2" {
-		t.Fatalf("appended file: %d reads, view %+v", reads, v)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if v := c.get(path); reads != 2 || v.LastText != "" || len(v.Context.Items) != 0 {
-		t.Fatalf("deleted file: %d reads, view %+v", reads, v)
-	}
-}
-
-func TestRemoteSessionContext(t *testing.T) {
-	r, ft, h := newTestRemote(t, testFleet(idleSession()), nil)
-	ft.screens["%1"] = idleScreen("")
-	r.transcript = func(pane string) remoteTranscriptView {
-		if pane != "%1" {
-			t.Errorf("pane %q", pane)
-		}
-		return remoteTranscriptView{Context: remoteContextView{Items: []remoteContextItem{
-			{Kind: "prompt", Text: "fix it"}, {Kind: "text", Text: "done"},
-		}}}
-	}
-	v := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil))
-	if v.Context == nil || len(v.Context.Items) != 2 || v.Context.Items[1].Text != "done" {
-		t.Fatalf("context: %+v", v.Context)
-	}
-}
-
 // With no dialog on screen, the transcript's LastText becomes the message focus.
 func TestRemoteSessionMessageFocus(t *testing.T) {
 	r, ft, h := newTestRemote(t, testFleet(idleSession()), nil)
 	ft.screens["%1"] = idleScreen("")
-	r.transcript = func(string) remoteTranscriptView {
-		return remoteTranscriptView{LastText: "Tests pass. Merge it?"}
-	}
+	r.convo = newConvoStore(convoOnePane(writeTranscriptLines(t, userLine("run them"), assistantLine("Tests pass. Merge it?"))))
 	v := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil))
 	if v.Focus == nil || v.Focus.Kind != "message" || v.Focus.Text != "Tests pass. Merge it?" {
 		t.Fatalf("focus = %+v, want message %q", v.Focus, "Tests pass. Merge it?")
-	}
-}
-
-func TestRemoteSessionNoContext(t *testing.T) {
-	r, ft, h := newTestRemote(t, testFleet(idleSession()), nil)
-	ft.screens["%1"] = idleScreen("")
-	r.transcript = func(string) remoteTranscriptView {
-		return remoteTranscriptView{Context: remoteContextView{Truncated: true}}
-	}
-	rec := remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil)
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"context"`) {
-		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
 }
 

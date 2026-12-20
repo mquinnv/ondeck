@@ -6,97 +6,13 @@ import (
 	"strings"
 )
 
-// The remote's context excerpt: what happened since the user's last message,
-// built from transcript events as plain display text. Only built item text is
-// produced here — never raw JSON and never tool results, which can hold file
-// contents and secrets.
+// What the conversation view (remoteconvo.go) shows beside the messages
+// themselves: a tool call's one-line label, and the messages still queued.
 const (
-	remoteContextMaxItems    = 40
-	remoteContextMaxRunes    = 6000
-	remoteContextTextRunes   = 2000
-	remoteContextPromptRunes = 1500
-	remoteToolLabelRunes     = 120
-	remoteQueuedRunes        = 500
-	remoteQueuedMax          = 10
+	remoteToolLabelRunes = 120
+	remoteQueuedRunes    = 500
+	remoteQueuedMax      = 10
 )
-
-type remoteContextItem struct {
-	Kind string `json:"kind"` // prompt | text | tool | queued
-	Text string `json:"text"`
-	Tool string `json:"tool,omitempty"`
-}
-
-type remoteContextView struct {
-	Items     []remoteContextItem `json:"items"`
-	Truncated bool                `json:"truncated"`
-}
-
-// isRealPrompt is a typed user turn. genuinePrompt also accepts the
-// last-prompt bookkeeping events Claude Code writes mid-turn and at turn end;
-// anchoring on those would collapse the excerpt to just the prompt. The
-// "[Request interrupted by user" marker Claude Code writes as a user turn is
-// not something the user typed, so it is neither an anchor nor an item.
-func isRealPrompt(e Event) bool {
-	return e.Type == "user" && genuinePrompt(e) &&
-		!strings.HasPrefix(strings.TrimSpace(e.UserText), "[Request interrupted by user")
-}
-
-// remoteContext builds the excerpt from the newest genuine prompt onward.
-// The newest-first caps (items, total runes) cover the prompt, text and tool
-// items; queued messages are appended afterwards, outside them. Any drop
-// sets Truncated.
-func remoteContext(events []Event) remoteContextView {
-	start, truncated := 0, true
-	for i := len(events) - 1; i >= 0; i-- {
-		if isRealPrompt(events[i]) {
-			start, truncated = i, false
-			break
-		}
-	}
-
-	var items []remoteContextItem
-	for _, e := range events[start:] {
-		switch {
-		case isRealPrompt(e):
-			text := e.UserText
-			if r := []rune(text); len(r) > remoteContextPromptRunes {
-				text = string(r[:remoteContextPromptRunes]) // keep the head: a huge paste must not drop the anchor
-				// not a drop: nothing earlier is missing, so truncated stays as is
-			}
-			items = append(items, remoteContextItem{Kind: "prompt", Text: text})
-		case mainChainText(e):
-			text := e.UserText
-			if r := []rune(text); len(r) > remoteContextTextRunes {
-				text = string(r[len(r)-remoteContextTextRunes:])
-				truncated = true
-			}
-			items = append(items, remoteContextItem{Kind: "text", Text: text})
-		}
-		if e.Type == "assistant" && !e.IsSidechain {
-			for _, u := range e.ToolUses {
-				items = append(items, remoteContextItem{Kind: "tool", Text: remoteToolLabel(u), Tool: u.Name})
-			}
-		}
-	}
-
-	// Newest-first caps.
-	keep, runes := 0, 0
-	for i := len(items) - 1; i >= 0; i-- {
-		n := len([]rune(items[i].Text))
-		if keep >= remoteContextMaxItems || runes+n > remoteContextMaxRunes {
-			truncated = true
-			break
-		}
-		keep++
-		runes += n
-	}
-	items = append([]remoteContextItem(nil), items[len(items)-keep:]...)
-
-	for _, q := range convoQueued(queueRecs(events)) {
-		items = append(items, remoteContextItem{Kind: "queued", Text: q})
-	}
-	return remoteContextView{Items: items, Truncated: truncated}
-}
 
 // remoteToolLabel is the one-line detail a tool chip shows beside the tool
 // name; empty when the tool has no useful one or its input is not shaped as
@@ -133,18 +49,6 @@ func remoteToolLabel(u ToolUse) string {
 		label = string(r[:remoteToolLabelRunes])
 	}
 	return label
-}
-
-// queueRecs reduces events to the queue-operation records convoQueued reads.
-// The old remoteContext still reads Events; Task 2 removes it.
-func queueRecs(events []Event) []convoRec {
-	var recs []convoRec
-	for _, e := range events {
-		if e.Type == "queue-operation" {
-			recs = append(recs, convoRec{QueueOp: e.QueueOp, QueueText: e.QueueText})
-		}
-	}
-	return recs
 }
 
 // convoQueued replays queue-operation records into the messages still waiting

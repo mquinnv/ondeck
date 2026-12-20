@@ -146,7 +146,7 @@ func newControlTest(t *testing.T, users []string, token string, tokenErr error) 
 	r.vimMode, r.vimAssumed = false, false
 	r.vimFresh = func() bool { return true }
 	r.sleep = ft.sleep
-	r.transcript = nil
+	r.convo = nil
 	allow := webAllow{Suffix: "example.ts.net", Access: newAccessVerifier(cfg.Web.CloudflareAccess, srv.URL)}
 	h := webHandlerWith(fleet, allow, nil, func(mux *http.ServeMux) { r.register(mux, tokenErr) })
 	return &controlTest{t: t, h: h, ft: ft, srvURL: srv.URL, sign: func(email string) string {
