@@ -1,0 +1,497 @@
+// The web remote's conversation view: what turns a session's transcript into
+// page text. Spliced into webremote.html at its marker (see webremote.go) and
+// loaded directly by node for tests (webconvo_test.mjs).
+//
+// markdown(src) is the parser: GitHub-style markdown in, plain objects out.
+// It makes no HTML and touches no DOM; the page builds nodes from the result
+// with textContent, so nothing a reply says can become markup. Only http and
+// https links become links; every other construct, tags and odd schemes
+// included, stays text.
+//
+//   block:  {t:'p', c} | {t:'h', level, c} | {t:'code', lang, text}
+//         | {t:'list', ordered, start, items:[{task, c:block[]}]}
+//         | {t:'quote', c:block[]} | {t:'hr'}
+//         | {t:'table', align, head:inline[][], rows:inline[][][]}
+//   inline: {t:'text', v} | {t:'code', v} | {t:'b'|'i'|'s', c} | {t:'a', href, c}
+//         | {t:'br'}
+//
+// Two rules shape the code. Nothing is dropped: whatever a construct does not
+// claim comes out as text. And the run time is linear: a scanner, never a
+// regex with nested quantifiers, and every search that can fail is cached or
+// capped so hostile input cannot make it quadratic.
+const WebConvo = (() => {
+  // MAXD caps nesting (quotes, list items, emphasis); past it the rest is text.
+  const MAXD = 20;
+  const MAXDEST = 2000;
+
+  const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v';
+  const isAlnum = (c) => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  const isAsciiPunct = (c) => c.length === 1 && '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~'.includes(c);
+  const PUNCT = /[\p{P}\p{S}]/u;
+  const isPunct = (c) => c !== '' && PUNCT.test(c);
+
+  // ---- inline ----
+
+  // bracketMatches maps each '[' in s to its ']' (-1 when it has none), in one
+  // pass, so a link search never rescans.
+  function bracketMatches(s) {
+    const m = new Int32Array(s.length).fill(-1);
+    const st = [];
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === '\\') i++;
+      else if (c === '[') st.push(i);
+      else if (c === ']' && st.length) m[st.pop()] = i;
+    }
+    return m;
+  }
+
+  // linkDest reads "(dest "title")" with p just past the '('. It returns
+  // {href, end} with end at the ')', or null. Reads stop at whitespace or
+  // MAXDEST so a run of "[a](" cannot rescan the tail.
+  function linkDest(s, p) {
+    const n = s.length;
+    while (p < n && s[p] === ' ') p++;
+    let href = '';
+    const stop = Math.min(n, p + MAXDEST);
+    if (s[p] === '<') {
+      let q = p + 1;
+      while (q < stop && s[q] !== '>' && s[q] !== '\n' && s[q] !== '<') q++;
+      if (s[q] !== '>') return null;
+      href = s.slice(p + 1, q);
+      p = q + 1;
+    } else {
+      let q = p, nest = 0;
+      for (; q < stop && !isSpace(s[q]); q++) {
+        if (s[q] === '(') nest++;
+        else if (s[q] === ')') { if (nest === 0) break; nest--; }
+      }
+      href = s.slice(p, q);
+      p = q;
+    }
+    while (p < n && s[p] === ' ') p++;
+    if (s[p] === '"' || s[p] === "'") {
+      const e = s.indexOf(s[p], p + 1);
+      if (e < 0 || e - p > MAXDEST) return null;
+      p = e + 1;
+      while (p < n && s[p] === ' ') p++;
+    }
+    if (s[p] !== ')' || href === '') return null;
+    return { href, end: p };
+  }
+
+  const isHttp = (h) => {
+    const l = h.slice(0, 8).toLowerCase();
+    return (l.startsWith('http://') && h.length > 7) || (l.startsWith('https://') && h.length > 8);
+  };
+
+  // bareURL reads an http(s) address at i: it runs to whitespace or one of
+  // < > ` *, minus trailing .,;:!?) . Returns its end, or -1.
+  function bareURL(s, i) {
+    const l = s.slice(i, i + 8).toLowerCase();
+    const hl = l.startsWith('https://') ? 8 : l.startsWith('http://') ? 7 : 0;
+    if (!hl) return -1;
+    let e = i + hl;
+    while (e < s.length && !isSpace(s[e]) && '<>`*'.indexOf(s[e]) < 0) e++;
+    while (e > i + hl && '.,;:!?)'.includes(s[e - 1])) e--;
+    return e > i + hl ? e : -1;
+  }
+
+  // inline parses s into inline nodes. Emphasis is found in two passes: the
+  // scan lays out text, finished nodes and delimiter runs; the matching pass
+  // pairs runs with one stack per delimiter, which is linear.
+  function inline(s, depth, inLink) {
+    const n = s.length;
+    const items = [];
+    const brk = s.indexOf('[') >= 0 ? bracketMatches(s) : null;
+    const noTick = {}; // backtick-run lengths with no closer left in s
+    let buf = '', from = 0, i = 0;
+    const flush = (to) => { buf += s.slice(from, to); };
+    const emitText = () => { if (buf) { items.push({ k: 't', v: buf }); buf = ''; } };
+    const emit = (node) => { emitText(); items.push({ k: 'n', node }); };
+
+    while (i < n) {
+      const c = s[i];
+      if (c === '\\') {
+        if (s[i + 1] === '\n') { flush(i); emit({ t: 'br' }); i += 2; from = i; }
+        else if (i + 1 < n && isAsciiPunct(s[i + 1])) { flush(i); i++; from = i; i++; }
+        else i++;
+      } else if (c === '\n') {
+        flush(i); emit({ t: 'br' }); i++; from = i;
+      } else if (c === '`') {
+        let k = 1;
+        while (s[i + k] === '`') k++;
+        let close = -1;
+        if (!noTick[k]) {
+          let p = i + k;
+          while (p < n) {
+            const q = s.indexOf('`', p);
+            if (q < 0) break;
+            let r = q + 1;
+            while (s[r] === '`') r++;
+            if (r - q === k) { close = q; break; }
+            p = r;
+          }
+          if (close < 0) noTick[k] = true;
+        }
+        if (close < 0) { i += k; continue; }
+        flush(i);
+        let v = s.slice(i + k, close).replace(/\n/g, ' ');
+        if (v.length > 2 && v[0] === ' ' && v[v.length - 1] === ' ' && v.trim() !== '') v = v.slice(1, -1);
+        emit({ t: 'code', v });
+        i = close + k; from = i;
+      } else if (c === '*' || c === '_' || c === '~') {
+        let k = 1;
+        while (s[i + k] === c) k++;
+        const prev = i > 0 ? s[i - 1] : '', next = i + k < n ? s[i + k] : '';
+        const ws0 = prev === '' || isSpace(prev), ws1 = next === '' || isSpace(next);
+        const p0 = isPunct(prev), p1 = isPunct(next);
+        const left = !ws1 && (!p1 || ws0 || p0);
+        const right = !ws0 && (!p0 || ws1 || p1);
+        let open = left, close = right;
+        if (c === '_') { open = left && (!right || p0); close = right && (!left || p1); }
+        if ((c === '~' && k < 2) || (!open && !close)) { i += k; continue; }
+        flush(i); emitText();
+        items.push({ k: 'd', ch: c, n: k, open, close });
+        i += k; from = i;
+      } else if (c === '[' && !inLink && brk && brk[i] >= 0 && s[brk[i] + 1] === '(') {
+        const j = brk[i];
+        const d = linkDest(s, j + 2);
+        if (!d) { i++; continue; }
+        flush(i);
+        if (isHttp(d.href)) {
+          emit({ t: 'a', href: d.href, c: inline(s.slice(i + 1, j), depth + 1, true) });
+          i = d.end + 1; from = i;
+        } else {
+          i = d.end + 1; // the whole construct stays as source text
+          buf += s.slice(from, i); from = i;
+        }
+      } else if ((c === 'h' || c === 'H') && !inLink && (i === 0 || !isAlnum(s[i - 1])) && bareURL(s, i) > 0) {
+        const e = bareURL(s, i);
+        flush(i);
+        const href = s.slice(i, e);
+        emit({ t: 'a', href, c: [{ t: 'text', v: href }] });
+        i = e; from = i;
+      } else i++;
+    }
+    flush(n); emitText();
+    return emphasis(items, depth);
+  }
+
+  // emphasis pairs the delimiter runs in items and builds the node tree.
+  function emphasis(items, depth) {
+    const stacks = { '*': [], _: [], '~': [] };
+    const all = [stacks['*'], stacks._, stacks['~']];
+    for (let k = 0; k < items.length; k++) {
+      const it = items[k];
+      if (it.k !== 'd') continue;
+      it.rem = it.n; it.cl = []; it.op = []; it.idx = k;
+      const st = stacks[it.ch];
+      const min = it.ch === '~' ? 2 : 1;
+      if (it.close) {
+        while (it.rem >= min && st.length) {
+          const o = st[st.length - 1];
+          if (o.rem < min) { st.pop(); continue; }
+          const use = o.rem >= 2 && it.rem >= 2 ? 2 : 1;
+          if (use < min) break;
+          o.op.push(use); it.cl.push(use);
+          o.rem -= use; it.rem -= use;
+          // whatever opened between o and here can no longer match
+          for (const a of all) while (a.length && a[a.length - 1].idx > o.idx) a.pop();
+          if (o.rem <= 0) st.pop();
+        }
+      }
+      if (it.open && it.rem >= min) st.push(it);
+    }
+
+    const limit = MAXD - depth;
+    const frames = [{ c: [], trans: false, chars: '' }];
+    const cur = () => frames[frames.length - 1].c;
+    const text = (v) => {
+      if (!v) return;
+      const a = cur(), l = a[a.length - 1];
+      if (l && l.t === 'text') l.v += v; else a.push({ t: 'text', v });
+    };
+    const kind = (ch, use) => (ch === '~' ? 's' : use === 2 ? 'b' : 'i');
+    for (const it of items) {
+      if (it.k === 't') text(it.v);
+      else if (it.k === 'n') cur().push(it.node);
+      else {
+        for (const use of it.cl) {
+          if (frames.length < 2) { text(it.ch.repeat(use)); continue; }
+          const f = frames.pop();
+          if (f.trans) text(f.chars);
+          else cur().push({ t: kind(it.ch, use), c: f.c });
+        }
+        text(it.ch.repeat(it.rem));
+        for (let k = it.op.length - 1; k >= 0; k--) {
+          const chars = it.ch.repeat(it.op[k]);
+          if (frames.length > limit) { frames.push({ c: cur(), trans: true, chars }); text(chars); }
+          else frames.push({ c: [], trans: false, chars });
+        }
+      }
+    }
+    while (frames.length > 1) { // not reached when matching is sound; never lose text
+      const f = frames.pop();
+      text(f.chars);
+      if (!f.trans) for (const x of f.c) cur().push(x);
+    }
+    return frames[0].c;
+  }
+
+  // ---- blocks ----
+
+  const indentOf = (l) => { let k = 0; while (l[k] === ' ') k++; return k; };
+  const isBlank = (l) => l.trim() === '';
+
+  // fenceAt reads an opening fence: {ch, len, ind, lang} or null.
+  function fenceAt(l) {
+    const ind = indentOf(l);
+    if (ind > 3) return null;
+    const ch = l[ind];
+    if (ch !== '`' && ch !== '~') return null;
+    let k = ind;
+    while (l[k] === ch) k++;
+    const len = k - ind;
+    if (len < 3) return null;
+    const info = l.slice(k).trim();
+    if (ch === '`' && info.includes('`')) return null;
+    return { ch, len, ind, lang: info.split(' ')[0] };
+  }
+  function closesFence(l, f) {
+    const t = l.trim();
+    if (t.length < f.len) return false;
+    for (let k = 0; k < t.length; k++) if (t[k] !== f.ch) return false;
+    return true;
+  }
+
+  function headingAt(l) {
+    const ind = indentOf(l);
+    if (ind > 3 || l[ind] !== '#') return null;
+    let k = ind;
+    while (l[k] === '#') k++;
+    const level = k - ind;
+    if (level > 6 || (k < l.length && l[k] !== ' ' && l[k] !== '\t')) return null;
+    let t = l.slice(k).trim();
+    let e = t.length;
+    while (e > 0 && t[e - 1] === '#') e--;
+    if (e < t.length && (e === 0 || t[e - 1] === ' ')) t = t.slice(0, e).trim();
+    return { level, text: t };
+  }
+
+  function isHr(l) {
+    if (indentOf(l) > 3) return false;
+    const t = l.trim();
+    const ch = t[0];
+    if (ch !== '-' && ch !== '*' && ch !== '_') return false;
+    let cnt = 0;
+    for (let k = 0; k < t.length; k++) {
+      if (t[k] === ch) cnt++;
+      else if (t[k] !== ' ' && t[k] !== '\t') return false;
+    }
+    return cnt >= 3;
+  }
+
+  // markerAt reads a list marker: {ordered, start, ind, w, rest} where w is
+  // the content column, or null.
+  function markerAt(l) {
+    const ind = indentOf(l);
+    if (ind > 3) return null;
+    const c = l[ind];
+    let k = ind, ordered = false, start = 1;
+    if (c === '-' || c === '*' || c === '+') k++;
+    else if (c >= '0' && c <= '9') {
+      while (l[k] >= '0' && l[k] <= '9') k++;
+      if (k - ind > 9 || (l[k] !== '.' && l[k] !== ')')) return null;
+      ordered = true; start = parseInt(l.slice(ind, k), 10); k++;
+    } else return null;
+    if (k < l.length && l[k] !== ' ' && l[k] !== '\t') return null;
+    let sp = 0;
+    while (l[k + sp] === ' ') sp++;
+    if (sp > 4 || k + sp >= l.length) sp = 1;
+    return { ordered, start, ind, w: k + sp, rest: l.slice(k + sp) };
+  }
+
+  const isQuote = (l) => indentOf(l) <= 3 && l[indentOf(l)] === '>';
+
+  // splitRow splits a table row into cell sources.
+  function splitRow(l) {
+    let t = l.trim();
+    if (t[0] === '|') t = t.slice(1);
+    const cells = [];
+    let cur = '';
+    for (let k = 0; k < t.length; k++) {
+      const c = t[k];
+      if (c === '\\' && t[k + 1] === '|') { cur += '|'; k++; }
+      else if (c === '|') { cells.push(cur); cur = ''; }
+      else cur += c;
+    }
+    if (cur.trim() !== '' || !t.endsWith('|')) cells.push(cur);
+    return cells.map((x) => x.trim());
+  }
+  const alignOf = (c) => {
+    if (c.length < 1 || c.indexOf('-') < 0) return false;
+    const a = c[0] === ':', b = c[c.length - 1] === ':';
+    const mid = c.slice(a ? 1 : 0, b && c.length > 1 ? -1 : undefined);
+    if (mid === '') return false;
+    for (let k = 0; k < mid.length; k++) if (mid[k] !== '-') return false;
+    return a && b ? 'center' : a ? 'left' : b ? 'right' : null;
+  };
+  // tableAt: a '|' row over a delimiter row with as many cells.
+  function tableAt(lines, i) {
+    if (i + 1 >= lines.length || !lines[i].includes('|') || !lines[i + 1].includes('-')) return null;
+    const head = splitRow(lines[i]), delim = splitRow(lines[i + 1]);
+    if (head.length !== delim.length) return null;
+    const align = [];
+    for (const d of delim) {
+      const a = alignOf(d);
+      if (a === false) return null;
+      align.push(a);
+    }
+    return { head, align };
+  }
+
+  function startsBlock(lines, j) {
+    const l = lines[j];
+    return fenceAt(l) || headingAt(l) || isHr(l) || isQuote(l) || markerAt(l) || tableAt(lines, j);
+  }
+
+  // blocks parses lines (already split, tabs expanded) into block nodes.
+  function blocks(lines, depth) {
+    if (depth >= MAXD) {
+      const t = lines.map((l) => l.trim()).filter((l) => l).join('\n');
+      return t ? [{ t: 'p', c: textLines(t) }] : [];
+    }
+    const out = [];
+    const n = lines.length;
+    let i = 0;
+    while (i < n) {
+      const l = lines[i];
+      if (isBlank(l)) { i++; continue; }
+
+      const f = fenceAt(l);
+      if (f) {
+        const body = [];
+        i++;
+        while (i < n && !closesFence(lines[i], f)) {
+          let x = lines[i];
+          const strip = Math.min(indentOf(x), f.ind);
+          body.push(x.slice(strip));
+          i++;
+        }
+        if (i < n) i++; // the closing fence
+        out.push({ t: 'code', lang: f.lang, text: body.join('\n') });
+        continue;
+      }
+      const h = headingAt(l);
+      if (h) { out.push({ t: 'h', level: h.level, c: inline(h.text, 0, false) }); i++; continue; }
+      if (isHr(l)) { out.push({ t: 'hr' }); i++; continue; }
+
+      if (isQuote(l)) {
+        const body = [];
+        while (i < n && isQuote(lines[i])) {
+          const x = lines[i], k = indentOf(x) + 1;
+          body.push(x.slice(x[k] === ' ' ? k + 1 : k));
+          i++;
+        }
+        out.push({ t: 'quote', c: blocks(body, depth + 1) });
+        continue;
+      }
+
+      const m = markerAt(l);
+      if (m) { i = list(lines, i, m, depth, out); continue; }
+
+      const tb = tableAt(lines, i);
+      if (tb) {
+        const w = tb.head.length;
+        const rows = [];
+        i += 2;
+        while (i < n && !isBlank(lines[i]) && lines[i].includes('|')) {
+          const cells = splitRow(lines[i]).map((c) => inline(c, 0, false));
+          while (cells.length < w) cells.push([]);
+          rows.push(cells);
+          i++;
+        }
+        out.push({ t: 'table', align: tb.align, head: tb.head.map((c) => inline(c, 0, false)), rows });
+        continue;
+      }
+
+      const para = [l.trim()];
+      i++;
+      while (i < n && !isBlank(lines[i]) && !startsBlock(lines, i)) { para.push(lines[i].trim()); i++; }
+      out.push({ t: 'p', c: inline(para.join('\n'), 0, false) });
+    }
+    return out;
+  }
+
+  // textLines is text with a br at each newline, for blocks past the depth cap.
+  function textLines(t) {
+    const out = [];
+    t.split('\n').forEach((x, k) => { if (k) out.push({ t: 'br' }); out.push({ t: 'text', v: x }); });
+    return out;
+  }
+
+  // list reads the list starting at lines[i] into out and returns the index
+  // after it. An item owns the lines indented under its marker (a little less
+  // indent is forgiven), the blank lines between them, a fence to its end, and
+  // an unindented line that just continues its paragraph.
+  function list(lines, i, first, depth, out) {
+    const n = lines.length;
+    const items = [];
+    let m = first;
+    for (;;) {
+      const thresh = Math.min(m.w, 2);
+      const body = [m.rest];
+      let fence = fenceAt(m.rest);
+      i++;
+      while (i < n) {
+        const x = lines[i];
+        if (fence) {
+          const y = x.slice(Math.min(indentOf(x), m.w));
+          if (closesFence(y, fence)) fence = null;
+          body.push(y); i++;
+        } else if (isBlank(x)) {
+          let k = i;
+          while (k < n && isBlank(lines[k])) k++;
+          if (k >= n || indentOf(lines[k]) < thresh) break;
+          while (i < k) { body.push(''); i++; }
+        } else if (indentOf(x) >= thresh) {
+          const y = x.slice(Math.min(indentOf(x), m.w));
+          fence = fenceAt(y);
+          body.push(y); i++;
+        } else if (!isBlank(body[body.length - 1]) && !startsBlock(lines, i)) {
+          body.push(x.trim()); i++;
+        } else break;
+      }
+      let task = null;
+      const b = body[0];
+      if (b.length >= 3 && b[0] === '[' && b[2] === ']' && (b[1] === ' ' || b[1] === 'x' || b[1] === 'X') && (b.length === 3 || b[3] === ' ')) {
+        task = b[1] !== ' ';
+        body[0] = b.slice(4);
+      }
+      items.push({ task, c: blocks(body, depth + 1) });
+      let k = i;
+      while (k < n && isBlank(lines[k])) k++;
+      const nm = k < n ? markerAt(lines[k]) : null;
+      if (!nm || nm.ordered !== first.ordered) break;
+      m = nm; i = k;
+    }
+    out.push({ t: 'list', ordered: first.ordered, start: first.start, items });
+    return i;
+  }
+
+  // markdown parses src into blocks. Never throws; anything it does not
+  // recognise comes out as text.
+  function markdown(src) {
+    if (typeof src !== 'string') src = src == null ? '' : String(src);
+    const lines = src.replace(/\r\n?/g, '\n').split('\n').map((l) => {
+      let k = 0;
+      while (l[k] === '\t' || l[k] === ' ') k++;
+      return k && l.indexOf('\t') >= 0 && l.indexOf('\t') < k ? l.slice(0, k).replace(/\t/g, '    ') + l.slice(k) : l;
+    });
+    return blocks(lines, 0);
+  }
+
+  return { markdown };
+})();
+if (typeof module !== 'undefined') module.exports = WebConvo;
