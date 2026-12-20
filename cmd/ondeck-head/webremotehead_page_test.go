@@ -83,11 +83,18 @@ out.info = ['a', '#7', 'the topic', 'the work', 'the project', 'boss', 'kid', 'o
 out.notBoth = info.includes('the prompt');
 renderHead(null); out.none = [line(), shown($('headInfo'))];
 S.queue = []; renderHead(null); out.clear = $('count').textContent; renderHead(row); out.zero = $('count').textContent;
-S.online = false; renderHead(null); out.offline = $('count').textContent; S.online = true;
+const asleep = { ...row, sleeping: true, slept_at: new Date(Date.now() - 7500000).toISOString(), deferred: true, defer_reason: 'the review' };
+S.queue = ['b']; S.online = false;
+out.offline = [row, asleep, null].map(s => { renderHead(s); return [$('count').textContent, $('count').classList.contains('hot')]; });
+S.online = true; renderHead(row); out.onlineAgain = $('count').textContent;
+// The line cuts a long state, so the whole of it is in what opens.
+renderHead({ ...row, state: 'Tool:AskUserQuestion', state_emoji: '🔧' }); out.wholeState = $('headInfo').textContent.includes('🔧 Tool:AskUserQuestion');
+out.wholeSleep = sessionInfo(asleep).map(n => n.textContent).join(' ').includes('SLEEP · 2h05');
 // The newest detail answer is what is shown.
 S.detail = { session: { ...row, topic: 'a newer topic' } }; renderHead(row); out.newer = $('headInfo').textContent.includes('a newer topic');
 S.detail = { session: { ...row, name: 'z', topic: 'another' } }; renderHead(row); out.other = $('headInfo').textContent.includes('another');
-const asleep = { ...row, sleeping: true, deferred: true, defer_reason: 'the review' };
+// The queue's row says whether it sleeps, as for the view under the header.
+S.detail = { session: asleep }; renderHead(row); out.notYetAsleep = [$('headState').textContent, shown($('viewBtn'))]; S.detail = null;
 renderHead(asleep); out.sleeping = [$('headState').textContent, $('headState').className, shown($('viewBtn')), shown($('headInfo'))];
 const about = sessionInfo(asleep).map(n => n.textContent).join(' ');
 out.sleepInfo = ['the topic', 'the work', 'the prompt', 'the review', 'opus'].filter(x => !about.includes(x));
@@ -101,8 +108,9 @@ console.log(JSON.stringify(out));
 		"session": []any{"📞 a", "Awaiting", "3", true, true}, "folded": false, "aria": "false", "ariaOpen": "true",
 		"info": []any{}, "notBoth": false,
 		"none":  []any{[]any{"ondeck", nil, "3 waiting", false, true}, false},
-		"clear": "all clear", "zero": "0", "offline": "offline", "newer": true, "other": false,
-		"sleeping": []any{"SLEEP", "pill sleep", false, false}, "sleepInfo": []any{},
+		"clear": "all clear", "zero": "0", "onlineAgain": "1", "notYetAsleep": []any{"Awaiting", true}, "wholeState": true, "wholeSleep": true,
+		"offline": []any{[]any{"offline", false}, []any{"offline", false}, []any{"offline", false}}, "newer": true, "other": false,
+		"sleeping": []any{"SLEEP · 2h05", "pill sleep", false, false}, "sleepInfo": []any{},
 		"wide": []any{true, true}, "back": true,
 	})
 }
@@ -141,5 +149,23 @@ console.log(JSON.stringify(out));
 		"phone": []any{true, true, 0.0, true}, "changed": []any{true, false},
 		"wideSame": []any{true, true, 0.0, true}, "wideOpen": []any{true, true},
 		"wideFolded": []any{false, "false", "svRest"}, "outside": []any{0.0, 1.0, 1.0, 0.0},
+	})
+}
+
+// A PR is a link only to the web, and never hands the new page this one.
+func TestWebRemotePRLink(t *testing.T) {
+	got := runPageHarness(t, headSource(t)+`
+const chip = url => { const c = prChip({ ...row, pr_url: url }, true); return [c.tag, c.href || '', c.rel || '', c.target || '', c.textContent, c.className]; };
+out.web = chip('https://example.com/7'); out.plain = chip('http://example.com/7');
+out.script = chip('javascript:alert(1)'); out.hidden = chip(' javascript:alert("https://example.com")'); out.none = chip('');
+console.log(JSON.stringify(out));
+`)
+	link := func(url string) any {
+		return []any{"a", url, "noopener noreferrer", "_blank", "#7", "prchip pr-open"}
+	}
+	text := []any{"span", "", "", "", "#7", "prchip pr-open"}
+	wantHarness(t, got, map[string]any{
+		"web": link("https://example.com/7"), "plain": link("http://example.com/7"),
+		"script": text, "hidden": text, "none": text,
 	})
 }

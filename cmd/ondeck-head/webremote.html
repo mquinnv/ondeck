@@ -77,11 +77,13 @@ header {
 }
 .head-line { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 4px 0 14px; }
 .head-name { flex: 0 1 auto; min-width: 0; font-weight: 700; font-size: 16px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A long state is cut too, so that some of the name is left. */
-.head-line .pill { max-width: 40%; overflow: hidden; text-overflow: ellipsis; padding: 3px 8px; }
-.head-line .count { margin-left: auto; }
+/* What the count and the buttons leave. A long state is cut before the name
+   is: it gets at most what is left beside 92px of name. */
+.head-who { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.head-who .pill { max-width: calc(100% - 98px); overflow: hidden; text-overflow: ellipsis; padding: 3px 7px; }
+.head-line .count { padding: 3px 7px; }
 /* Icons with no frame, a finger wide, so that the name gets the room. */
-.head-btns { display: flex; flex: none; margin-left: -6px; }
+.head-btns { display: flex; flex: none; margin-left: -8px; }
 .head-line .head-btn, .head-line #viewBtn {
   height: 44px; min-width: 40px; padding: 0 4px; border: 0; border-radius: 10px; background: none; color: var(--text);
   font-size: 17px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
@@ -174,7 +176,9 @@ main {
 /* A sleeping session (only its record is left): the defer colors, solid. */
 .pill.sleep { background: var(--defer); color: var(--bg); }
 .sleep-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
-.facts { color: var(--faint); font-size: 12px; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
+.facts { color: var(--faint); font-size: 12px; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.facts > span { min-width: 0; }
+.fact-state { color: var(--dim); font-weight: 650; }
 
 .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .opt {
@@ -953,8 +957,10 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
 <header>
   <div class="head-line" id="headLine">
     <span class="conn" id="conn" title="connection"></span>
-    <span class="head-name" id="headName">ondeck</span>
-    <span class="pill hidden" id="headState"></span>
+    <div class="head-who">
+      <span class="head-name" id="headName">ondeck</span>
+      <span class="pill hidden" id="headState"></span>
+    </div>
     <span class="count" id="count">…</span>
     <div class="head-btns" id="headBtns">
       <button class="head-btn" id="listBtn" aria-label="All sessions">☰</button>
@@ -1900,17 +1906,20 @@ function fillKept(host, nodes) {
 // null for none.
 function renderHead(s) {
   const wide = WIDE.matches;
-  const ds = s && !s.sleeping && S.detail && S.detail.session.name === s.name ? S.detail.session : s;
+  // As in renderDetail, the queue's row decides whether it is asleep.
+  const d = S.detail && S.detail.session;
+  const ds = s && !s.sleeping && d && d.name === s.name && !d.sleeping ? d : s;
   const name = $('headName'), st = $('headState'), c = $('count'), view = $('viewBtn');
   name.textContent = name.title = ds ? (ds.emoji ? ds.emoji + ' ' : '') + ds.name : 'ondeck';
   st.className = 'pill ' + (ds ? stateClass(ds) : 'hidden');
   // In words only: its colour says the rest, and the name needs the room.
   st.textContent = ds ? (ds.sleeping ? stateText(ds) : ds.state) : '';
   st.title = ds ? stateText(ds) : '';
-  // Beside a session there is room for the number only.
+  // Beside a session there is room for the number only, but never a number
+  // that may be old.
   const n = S.queue.length;
   const says = S.online ? (n ? n + ' waiting' : 'all clear') : 'offline';
-  c.textContent = ds ? String(n) : says;
+  c.textContent = ds && S.online ? String(n) : says;
   c.title = says;
   c.classList.toggle('hot', S.online && n > 0);
 
@@ -1936,7 +1945,8 @@ function renderHead(s) {
 }
 
 // sessionInfo is what a session is for and how it stands, as nodes: its whole
-// name and PR, topic, activity, description, family and facts. The open header
+// name and PR, topic, activity, description, family, and facts, the first of
+// them its whole state, which the line may cut. The open header
 // shows it on a phone, and a sleeping session's card.
 function sessionInfo(ds) {
   const out = [];
@@ -1960,6 +1970,7 @@ function sessionInfo(ds) {
   if (fam) out.push(fam);
   const facts = el('div', 'facts');
   const fact = (text, cls) => facts.append(el('span', cls, text));
+  fact(stateText(ds), 'fact-state');
   if (ds.sleeping) fact(blockerGlyph(ds.defer_reason, '◆ blocked on:') + ' ' + (ds.defer_reason || 'nothing recorded'), 'defer-reason');
   else {
     if (ds.queue) fact(ds.queue + ' of ' + S.queue.length + ' in queue');
@@ -1969,7 +1980,7 @@ function sessionInfo(ds) {
   if (ds.model) fact(ds.model);
   if (!ds.sleeping && ds.deferred) fact(ds.defer_reason ? blockerGlyph(ds.defer_reason, '◆ deferred:') + ' ' + ds.defer_reason : '◆ deferred', 'defer-reason');
   if (!S.viewByConductor) fact('📌 opened from list');
-  if (facts.childNodes.length) out.push(facts);
+  out.push(facts);
   return out;
 }
 
@@ -2048,8 +2059,9 @@ function apiBanner(m) {
 const PR_CHECKS = { pass: ['✓', 'checks pass'], pending: ['●', 'checks running'], fail: ['✗', 'checks failing'] };
 function prChip(s, link) {
   if (!s.pr) return null;
-  const a = el(link && s.pr_url ? 'a' : 'span', 'prchip' + (s.pr_state ? ' pr-' + s.pr_state : ''), s.pr);
-  if (link && s.pr_url) { a.href = s.pr_url; a.target = '_blank'; a.rel = 'noopener'; }
+  const web = link && /^https?:/i.test(s.pr_url || '');
+  const a = el(web ? 'a' : 'span', 'prchip' + (s.pr_state ? ' pr-' + s.pr_state : ''), s.pr);
+  if (web) { a.href = s.pr_url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
   const ck = PR_CHECKS[s.pr_checks];
   if (ck) a.append(el('span', 'ck-' + s.pr_checks, ' ' + ck[0]));
   const tip = [s.pr_state, ck && ck[1]].filter(Boolean).join(', ');
