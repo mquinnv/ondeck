@@ -227,6 +227,17 @@ test('a link whose scheme is not http or https becomes its source text', () => {
     assert.ok(!JSON.stringify(r).includes('"href"'), href);
     assert.equal(flat(r).trim(), `[label](${href})`);
   }
+  // text on both sides of the link appears once, in place
+  assert.deepEqual(markdown('see the docs [x](ftp://a.com) for more'), [P(T('see the docs [x](ftp://a.com) for more'))]);
+  assert.deepEqual(markdown('a **b [x](javascript:1) c** d'), [P(
+    T('a '), { t: 'b', c: [T('b [x](javascript:1) c')] }, T(' d'),
+  )]);
+  assert.deepEqual(markdown('mail [m](mailto:a@example.com) now'), [P(T('mail [m](mailto:a@example.com) now'))]);
+  assert.deepEqual(markdown('go to [r](/docs/x) then'), [P(T('go to [r](/docs/x) then'))]);
+  assert.deepEqual(markdown('one [a](ftp://a.com) two [b](/b) three'), [P(T('one [a](ftp://a.com) two [b](/b) three'))]);
+  assert.deepEqual(markdown('one [a](ftp://a.com) two [b](https://example.com/b) three'), [P(
+    T('one [a](ftp://a.com) two '), { t: 'a', href: 'https://example.com/b', c: [T('b')] }, T(' three'),
+  )]);
   // the scheme test is case-insensitive for the real ones
   assert.equal(markdown('[l](HTTPS://example.com)')[0].c[0].t, 'a');
 });
@@ -265,12 +276,25 @@ const SAMPLES = [
   '- [x] write the parser\n- [ ] write the renderer\n- [ ] ask for review\n  - [x] sketch the layout',
   '| alpha | beta | gamma |\n|-------|------|\n| one | two | three |\n\nThat table lost a column, but the words remain.',
   '> Careful: the cache is cold.\n> Rebuild before measuring.\n\nAnd then, plainly, the next paragraph continues here\nacross two lines, with a [link](https://example.com/docs) and `inline code`.',
+  'Before the link [odd](ftp://files.example.com/x) and after it, **bold [rel](/relative/path) tail** end.',
   'Final summary\n\n---\n\nEverything above passed; nothing else is pending.\n\n```\nunclosed fence with words inside',
 ];
 
+// hrefExtra: a link's href is also counted by flat, so words that sit in a
+// link's address may legitimately appear once more than in the visible text.
+const hrefExtra = (src, w) => (src.match(/https?:\/\/[^\s)]*/g) || []).filter((u) => u.includes(w)).length;
+
 test('no text is lost', () => {
   for (const src of SAMPLES) {
-    for (const w of src.match(/[A-Za-z0-9]{3,}/g)) assert.ok(flat(markdown(src)).includes(w), w);
+    // every word appears in the parse exactly as often as in the source
+    const count = (text) => {
+      const m = new Map();
+      for (const w of text.match(/[A-Za-z0-9]{3,}/g) || []) m.set(w, (m.get(w) || 0) + 1);
+      return m;
+    };
+    const want = count(src), got = count(flat(markdown(src)));
+    for (const [w, c] of want) assert.ok((got.get(w) || 0) >= c, 'lost ' + w);
+    for (const [w, c] of got) if (want.has(w)) assert.ok(c <= want.get(w) + hrefExtra(src, w), 'repeated ' + w);
   }
 });
 

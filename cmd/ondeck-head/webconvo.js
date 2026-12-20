@@ -163,8 +163,10 @@ const WebConvo = (() => {
           emit({ t: 'a', href: d.href, c: inline(s.slice(i + 1, j), depth + 1, true) });
           i = d.end + 1; from = i;
         } else {
-          i = d.end + 1; // the whole construct stays as source text
-          buf += s.slice(from, i); from = i;
+          // the whole construct stays as source text; flush(i) already took
+          // what came before it
+          buf += s.slice(i, d.end + 1);
+          i = d.end + 1; from = i;
         }
       } else if ((c === 'h' || c === 'H') && !inLink && (i === 0 || !isAlnum(s[i - 1])) && bareURL(s, i) > 0) {
         const e = bareURL(s, i);
