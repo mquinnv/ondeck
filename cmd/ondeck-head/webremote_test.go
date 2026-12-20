@@ -2980,6 +2980,33 @@ func TestRemoteFocusBlock(t *testing.T) {
 		t.Errorf("fetch focus = %+v", f)
 	}
 
+	// The block reaches up to the nearest rule, which can be one inside the
+	// command: with another rule above it, the block may lack its top.
+	rule := strings.Repeat("─", 40)
+	tail := "\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend · ctrl+e to explain\n"
+	one := "x\n" + rule + "\n Tool use\n echo hi" + tail
+	inside := "x\n" + rule + "\n Bash command\n echo start\n" + rule + "\n echo end" + tail
+	far := "x\n" + rule + strings.Repeat("\n line", remoteBlockLines) + "\n" + rule + "\n Tool use\n echo hi" + tail
+	for name, c := range map[string]struct {
+		screen string
+		cut    bool
+	}{
+		"single rule":             {one, false},
+		"rule inside command":     {inside, true},
+		"other rule out of reach": {far, false},
+	} {
+		f := buildRemoteFocus(c.screen, "")
+		if f == nil || f.Kind != "dialog" || f.BlockCut != c.cut {
+			t.Errorf("%s: focus = %+v, want a dialog with block_cut %v", name, f, c.cut)
+		}
+	}
+	// The recognised kinds know their own top.
+	for _, name := range []string{"dialog_permit_bash_ansi.txt", "dialog_permit_edit_ansi.txt", "dialog_ask_single_ansi.txt", "dialog_plan_ansi.txt"} {
+		if f := buildRemoteFocus("x\n"+rule+"\n y\n"+screen(name), ""); f == nil || f.Kind == "dialog" || f.BlockCut {
+			t.Errorf("%s under another rule: focus = %+v", name, f)
+		}
+	}
+
 	// An ask keeps Text at its cap and sends the whole question in Block.
 	long := strings.Repeat("Which colour do you choose? ", 33)[:900]
 	ask := strings.Replace(screen("dialog_ask_single_ansi.txt"), "Which colour do you choose?", long, 1)
@@ -3438,16 +3465,6 @@ func TestWebRemoteWideHasSessionView(t *testing.T) {
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
-		}
-	}
-	// The conversation and the terminal are two views, never stacked: the page
-	// draws one card or the other.
-	if n := strings.Count(page, "const card = chat ? CV.card : SCR.card"); n != 1 {
-		t.Errorf("the page picks its one card %d times, want 1", n)
-	}
-	for _, both := range []string{"m.append(SCR.card", "m.append(CV.card", "append(SCR.card, CV.card", "append(CV.card, SCR.card"} {
-		if strings.Contains(page, both) {
-			t.Errorf("page has %q: a card must go in through the one that was picked", both)
 		}
 	}
 }

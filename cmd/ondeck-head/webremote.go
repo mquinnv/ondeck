@@ -928,8 +928,9 @@ type remoteFocus struct {
 	// approving it without the terminal: a permit's whole command or diff, a
 	// question in full. Text stays the short form the answer guards compare.
 	Block string `json:"block,omitempty"`
-	// BlockCut says the dialog's top is not in Block: it was longer than the
-	// capture or than remoteBlockLines.
+	// BlockCut says the dialog's top is not in Block, as it was longer than
+	// the capture or than remoteBlockLines, or may not be: an unrecognised
+	// dialog with another rule line above its block.
 	BlockCut bool `json:"block_cut,omitempty"`
 }
 
@@ -990,6 +991,10 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 			// Head, not tail: the title and question sit at the top.
 			f := &remoteFocus{Kind: "dialog", Text: headRunes(t, remoteFocusRunes)}
 			f.Block, f.BlockCut = dialogBlock(plain, remoteBlockLines)
+			// The rule it stopped at can be one inside the dialog (a command
+			// with a divider in it). A rule left in the scrollback says the
+			// same: better one note too many.
+			f.BlockCut = f.BlockCut || ruleAboveBlock(plain, remoteBlockLines)
 			return f
 		}
 	}
@@ -1042,6 +1047,28 @@ func dialogBlock(plain string, maxLines int) (text string, cut bool) {
 	}
 	text = strings.TrimSpace(strings.Join(out, "\n"))
 	return text, cut && text != ""
+}
+
+// ruleAboveBlock reports whether another rule line lies above the one
+// dialogBlock stops at, within the same maxLines lines of the capture's end.
+func ruleAboveBlock(plain string, maxLines int) bool {
+	lines := strings.Split(strings.TrimRight(plain, " \t\r\n"), "\n")
+	nonBlank, stopped := 0, false
+	for i, n := len(lines)-1, 0; i >= 0 && n < maxLines; i-- {
+		l := strings.TrimRight(lines[i], " \t\r")
+		if isRuleLine(l) {
+			if stopped {
+				return true
+			}
+			stopped = nonBlank >= 3
+			continue
+		}
+		if strings.TrimSpace(l) != "" {
+			nonBlank++
+		}
+		n++
+	}
+	return false
 }
 
 // dialogBlockLines caps dialogBlockText.

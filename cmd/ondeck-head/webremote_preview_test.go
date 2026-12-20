@@ -86,8 +86,9 @@ func TestRemotePreviewServer(t *testing.T) {
 	fetch := mk("fetch-prompt", "Awaiting", "%10")
 	account := mk("other-account", blockedPublishPrefix+blockedAccount, "%11")
 	fresh := mk("brand-new", "Idle", "%12")
+	planOdd := mk("plan-reworded", "Asking", "%13")
 	fleet := newWebFleet()
-	fleet.publish(swSnapshot{Sessions: []swSession{api, schema, docsS, build, old, long, guide, trip, plan, fetch, account, fresh}}, rl, true, windows, now, accounts...)
+	fleet.publish(swSnapshot{Sessions: []swSession{api, schema, docsS, build, old, long, guide, trip, plan, fetch, account, fresh, planOdd}}, rl, true, windows, now, accounts...)
 	r, ft, h := newTestRemote(t, fleet, &fakeSuggester{out: []remoteSuggestion{
 		{Label: "Continue", Text: "Continue with the plan"},
 		{Label: "Hold", Text: "No, stop and wait for me"},
@@ -106,6 +107,8 @@ func TestRemotePreviewServer(t *testing.T) {
 	ft.screens["%10"] = strings.Replace(readFixture(t, "dialog_permit_bash.txt"), "\n Bash command\n", "\n Fetch\n", 1)
 	ft.screens["%11"] = readFixture(t, "dialog_account.txt")
 	ft.screens["%12"] = idleScreen("")
+	// A plan's prompt in words the page has no layout for.
+	ft.screens["%13"] = strings.Replace(readFixture(t, "dialog_plan.txt"), "is ready to execute. Would you like to proceed?", "can start now. Go ahead?", 1)
 	r.convo = newConvoStore(previewTranscripts(t))
 
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,8 +128,8 @@ func TestRemotePreviewServer(t *testing.T) {
 // whose last text is the focus message (docs-pass), a busy one that gains a
 // line every 3 seconds (phenix-build), one with every kind of formatting over
 // 300 older turns (style-guide), and ones up to a two-question ask
-// (trip-plan), a plan (readme-plan) and an unrecognised prompt
-// (fetch-prompt). brand-new has none.
+// (trip-plan), a plan (readme-plan), an unrecognised prompt
+// (fetch-prompt) and one about a plan (plan-reworded). brand-new has none.
 func previewTranscripts(t *testing.T) func(pane string) (string, bool) {
 	tool := func(name string, input map[string]any) string {
 		b, err := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
@@ -241,7 +244,7 @@ func previewTranscripts(t *testing.T) func(pane string) (string, bool) {
 	)
 
 	byPane := map[string]string{"%1": api, "%2": writeTranscriptLines(t, long...), "%3": docs, "%4": busy,
-		"%7": writeTranscriptLines(t, guide...), "%8": trip, "%9": plan, "%10": fetch}
+		"%7": writeTranscriptLines(t, guide...), "%8": trip, "%9": plan, "%10": fetch, "%13": plan}
 	return func(pane string) (string, bool) {
 		path, ok := byPane[pane]
 		return path, ok

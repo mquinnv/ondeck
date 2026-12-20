@@ -268,6 +268,7 @@ main {
 .ask-head { font-size: 12px; font-weight: 650; color: var(--dim); margin-bottom: 4px; }
 .ask-text { white-space: pre-wrap; font-weight: 600; }
 .ask-block { margin: 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+.ask.cv-md > .ask-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .ask-block .rule { display: block; overflow: hidden; white-space: pre; color: var(--faint); }
 .ask-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
 .cv-col .act, .ask-note .act { color: var(--text); }
@@ -2357,6 +2358,10 @@ const CV = {
   drawn: '',           // the conversation id the rows are from
   stick: true,         // at the bottom, so follow it
   top: 0,              // scrollTop as last seen
+  size: '',            // the text's height and the room's, as last settled
+  ask: '',             // the open question at the end of the text (DEC.key); '' when none, or it is elsewhere
+  asked: '',           // the question the reader has been placed for, or had come up while reading above
+  held: false,         // placed at the top of CV.asked, and not moved since
   seq: 0,              // moves with the session: an answer from before is dropped
   busy: false,         // a fetch is out: one at a time
   again: false,        // the stamp moved meanwhile
@@ -2375,7 +2380,7 @@ const CUT_MSG = 'Cut here: the rest is in the terminal';
 function openConvo(name) {
   if (CV.card) CV.card.remove();
   Object.assign(CV, { cv: WebConvo.create(name), view: WebConvo.pickView(null, { name, loaded: false }), card: null, rows: new Map(), open: new Set(),
-    drawn: '', stick: true, top: 0, seq: CV.seq + 1, busy: false, again: false, earlier: false, err: '', at: 0 });
+    drawn: '', stick: true, top: 0, size: '', ask: '', asked: '', held: false, seq: CV.seq + 1, busy: false, again: false, earlier: false, err: '', at: 0 });
 }
 
 // pickConvoView decides the view from a detail poll's answer: once per poll,
@@ -2636,15 +2641,15 @@ function makeConvoCard() {
   CV.tail.append(el('div', 'cv-row cv-work'), el('div'));
   CV.fresh = el('button', 'cv-new', '↓ New messages');
   CV.fresh.hidden = true;
-  CV.fresh.onclick = () => { CV.stick = true; convoFollow(); };
+  CV.fresh.onclick = () => { CV.stick = true; CV.asked = ''; CV.size = ''; convoRest(); };
   CV.col.append(CV.more, CV.state, CV.tail);
   CV.scroll.append(CV.col);
   CV.card.append(CV.scroll, CV.fresh);
   CV.scroll.addEventListener('scroll', convoScrolled, { passive: true });
   // The room or the text changes size without a scroll (the answers grow, the
-  // composer does, the window turns): keep the end in view if it was.
+  // composer does, the window turns): keep in view what was.
   const card = CV.card;
-  const ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected && CV.stick) convoFollow(); });
+  const ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) convoRest(); });
   ro.observe(CV.scroll); ro.observe(CV.col);
 }
 const CONVO_NEAR_PX = 40;
@@ -2655,12 +2660,32 @@ function convoScrolled() {
   if (!CV.card || !CV.card.isConnected || CV.scroll.scrollTop === CV.top) return;
   CV.top = CV.scroll.scrollTop;
   CV.stick = convoAtEnd();
+  CV.held = false;
   if (CV.stick) CV.fresh.hidden = true;
 }
 function convoFollow() {
   CV.scroll.scrollTop = CV.scroll.scrollHeight;
   CV.top = CV.scroll.scrollTop;
   CV.fresh.hidden = true;
+}
+// convoRest puts a reader who is at the end back there when the text or the
+// room changed size (not otherwise: they may be a line or two short of it). A
+// question that does not fit with its answers is the exception: they get its
+// top, once, and stay there until they move or it closes.
+function convoRest() {
+  const sc = CV.scroll, ask = CV.ask ? DEC.box[0] : null;
+  if (CV.held && CV.ask !== CV.asked) { CV.held = false; CV.stick = true; CV.size = ''; }
+  if (ask && CV.stick && CV.ask !== CV.asked && sc.scrollHeight - ask.offsetTop > sc.clientHeight) {
+    CV.held = true; CV.stick = false; CV.asked = CV.ask;
+  }
+  const size = sc.scrollHeight + ' ' + sc.clientHeight;
+  if (CV.held) {
+    sc.scrollTop = ask.offsetTop;
+    CV.top = sc.scrollTop;
+    CV.fresh.hidden = true;
+  } else if (CV.stick && size !== CV.size) convoFollow();
+  else if (!CV.stick) CV.asked = CV.ask;
+  CV.size = size;
 }
 
 // renderConvo brings the card up to date with CV.cv, d and the answers (dec),
@@ -2672,7 +2697,7 @@ function renderConvo(ds, d, dec) {
   if (CV.drawn !== cv.id) {
     // Another conversation (after /clear, say): start over at its end.
     CV.rows.forEach(o => o.node.remove());
-    CV.rows = new Map(); CV.open = new Set(); CV.stick = true; CV.drawn = cv.id;
+    CV.rows = new Map(); CV.open = new Set(); CV.stick = true; CV.held = false; CV.asked = ''; CV.size = ''; CV.drawn = cv.id;
   }
   const live = CV.card.isConnected;
   if (live) convoScrolled();
@@ -2681,7 +2706,7 @@ function renderConvo(ds, d, dec) {
   const marks = [];
   if (live && !CV.stick) {
     const end = CV.scroll.scrollTop + CV.scroll.clientHeight;
-    for (const { node } of CV.rows.values()) {
+    for (const node of [...Array.from(CV.rows.values(), o => o.node), ...(CV.ask ? DEC.box : [])]) {
       if (node.offsetTop >= end) break;
       if (node.offsetTop + node.offsetHeight > CV.scroll.scrollTop) marks.push([node, node.offsetTop]);
     }
@@ -2725,6 +2750,7 @@ function renderConvo(ds, d, dec) {
     if (dec.node.parentNode !== col) col.append(dec.node);
     if (dec.asks) added = true;
   }
+  CV.ask = WIDE.matches ? '' : DEC.key;
   if (added && !CV.stick) CV.fresh.hidden = false;
   return { live, marks };
 }
@@ -2765,24 +2791,31 @@ function convoTail(ds) {
     return n;
   }));
 }
-// settleConvo puts the reader back: at the end if that is where they were, at
-// the same row otherwise.
+// settleConvo puts the reader back: at the same row if they are reading
+// further up, else where convoRest has it.
 function settleConvo({ live, marks }) {
-  if (CV.stick) { convoFollow(); return; }
   if (!live) CV.scroll.scrollTop = CV.top;
-  const mark = marks.find(([n]) => n.isConnected);
-  const by = mark ? mark[0].offsetTop - mark[1] : 0;
-  if (by) CV.scroll.scrollTop += by;
-  CV.top = CV.scroll.scrollTop;
+  if (!CV.stick && !CV.held) {
+    const mark = marks.find(([n]) => n.isConnected);
+    const by = mark ? mark[0].offsetTop - mark[1] : 0;
+    if (by) CV.scroll.scrollTop += by;
+    CV.top = CV.scroll.scrollTop;
+  }
+  convoRest();
 }
 
 // ---------- what is asked, and the answers ----------
-// DEC is the answers as drawn. Their node stays in the page and is refilled
-// only when what it shows changes, so a selection in it survives a poll.
+// DEC is the question and its answers as drawn. The node stays in the page,
+// and the question's part and the answers' are each refilled only when what
+// they show changes, so a selection or the scroll position in the question
+// survives a poll and new suggestions.
 const DEC = {
   node: null,
-  sig: '',
-  asked: '', // the question last drawn
+  box: [],    // the question's part: what is asked, then its notes
+  boxSig: '',
+  sig: '',    // the answers'
+  key: '',    // which question is in box; '' for none
+  asked: '',  // the last one the conversation had
 };
 // termButton goes to the terminal, for what is not shown here.
 function termButton() {
@@ -2797,13 +2830,14 @@ function termNote(text, link) {
   return n;
 }
 // askNodes is what the open prompt asks: the plan formatted, a question as
-// text, or the dialog as it is on the screen.
+// text, or the dialog as it is on the screen (under its plan, if it has one).
 function askNodes(fc, plan, text) {
   const kind = plan ? 'cv-md' : fc.kind === 'ask' ? '' : 'mono';
   const box = el('div', ('ask ' + kind).trim());
   if (fc.header) box.append(el('div', 'ask-head', fc.header));
   if (plan) box.append(mdNodes(WebConvo.markdown(plan.text)));
-  else if (fc.kind === 'ask') box.append(el('div', 'ask-text', text));
+  if (plan && fc.kind === 'plan') return box;
+  if (fc.kind === 'ask') box.append(el('div', 'ask-text', text));
   else {
     const pre = el('pre', 'ask-block');
     text.split('\n').forEach((l, i, all) => {
@@ -2821,35 +2855,48 @@ function askNodes(fc, plan, text) {
 // it itself), then the answer buttons, suggestions and quick replies. Nothing
 // is approved blind: the buttons are drawn only under the question or the
 // screen. It returns { node, holds, asks }: holds says the open question or
-// plan is shown here, so the conversation leaves it out; asks that a question
-// came up since the last call.
+// plan itself is shown here, so the conversation leaves it out; asks that a
+// question came up since the last call.
 function renderDecision(ds, d) {
   const wide = WIDE.matches, term = CV.view.view === 'term';
   const fc = d && d.focus;
   const detailErr = !d && !!S.detailError;
   const open = !term && ds.dialog && fc && fc.kind !== 'message';
   // The plan's own text is only in the transcript: the dialog on the screen
-  // ends with the question alone. A conversation that is behind may still
-  // hold an earlier plan, so that one is not shown.
-  const planText = open && fc.kind === 'plan' && !convoStale(d) ? WebConvo.openPlan(CV.cv) : '';
+  // ends with the question alone, and may be one the parser has no layout for
+  // (kind dialog). A conversation that is behind may still hold an earlier
+  // plan, so that one is not shown, or lack the plan being asked about.
+  const stale = open && convoStale(d);
+  const planText = open && !stale && (fc.kind === 'plan' || fc.kind === 'dialog') ? WebConvo.openPlan(CV.cv) : '';
   const plan = planText ? { text: planText, cut: CV.cv.items.some(i => i.kind === 'plan' && i.cut && i.text === planText) } : null;
-  const asked = open ? planText || fc.block || fc.text || '' : '';
-  const can = term ? !!(d && d.screen) : fc && fc.kind === 'plan' ? !!plan : !!asked;
-  const res = { node: DEC.node, holds: !!asked && can && fc.kind !== 'permit', asks: !!asked && asked !== DEC.asked };
-  DEC.asked = asked;
-  const sig = JSON.stringify([wide, term, can, asked, plan, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, !!d, !!(d && d.screen), detailErr,
-    fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.replies]);
-  if (DEC.node && sig === DEC.sig) return res;
-  DEC.sig = sig;
+  const planOpen = open && CV.cv.items.some(i => i.kind === 'plan' && (CV.cv.open || []).includes(i.tool_id));
+  const block = open ? fc.block || fc.text || '' : '';
+  const asked = planText || block;
+  const can = term ? !!(d && d.screen) : !!fc && !!asked && (fc.kind === 'plan' ? !!plan : fc.kind === 'dialog' ? !!plan || !planOpen && !stale : true);
+  // The same question with the marker on another row is not a new one.
+  const key = asked ? JSON.stringify([ds.name, ds.episode, fc.kind, block.replace(/[❯☐☒✔]/g, ' ')]) : '';
+  const res = { node: DEC.node, holds: !!plan || !!asked && fc.kind === 'ask', asks: key !== '' && key !== DEC.asked };
+  DEC.key = key;
+  if (!term) DEC.asked = key;
   if (!DEC.node) res.node = DEC.node = el('div');
   DEC.node.className = wide ? 'sv-answers' : 'decision';
-  const after = document.createDocumentFragment();
-  if (asked) {
-    after.append(askNodes(fc, plan, asked));
-    if (plan ? plan.cut : fc.block_cut) after.append(termNote(plan ? CUT_MSG : 'The top of this prompt is cut off.', true));
+
+  const boxSig = asked && JSON.stringify([asked, plan, fc.kind, fc.header, block, fc.block_cut]);
+  if (boxSig !== DEC.boxSig) {
+    DEC.boxSig = boxSig;
+    DEC.box.forEach(n => n.remove());
+    DEC.box = asked ? [askNodes(fc, plan, block)] : [];
+    if (plan && plan.cut) DEC.box.push(termNote(CUT_MSG, true));
+    if (asked && fc.block_cut && fc.kind !== 'plan') DEC.box.push(termNote('The top of this prompt may be cut off.', true));
+    const first = DEC.node.firstChild;
+    DEC.box.forEach(n => DEC.node.insertBefore(n, first));
   }
-  after.append(answerNodes(ds, d, fc, term, can));
-  DEC.node.replaceChildren(after);
+  const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, !!d, !!(d && d.screen), detailErr,
+    fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.replies]);
+  if (sig === DEC.sig) return res;
+  DEC.sig = sig;
+  Array.from(DEC.node.childNodes).forEach(n => { if (!DEC.box.includes(n)) n.remove(); });
+  DEC.node.append(answerNodes(ds, d, fc, term, can));
   return res;
 }
 
@@ -2863,7 +2910,7 @@ function answerNodes(ds, d, fc, term, can) {
   // what they answer.
   if (ds.dialog && !can) {
     if (d) after.append(termNote(term ? 'The screen can’t be read from here, so no keys are offered: answer it at the desk.'
-      : fc && fc.kind === 'plan' ? 'The plan itself can’t be shown here yet.' : 'This prompt can’t be read here.', !term));
+      : fc && fc.kind === 'plan' ? 'The plan itself can’t be shown here yet.' : fc && fc.kind === 'dialog' ? 'This prompt may be about a plan that can’t be shown here yet.' : 'This prompt can’t be read here.', !term));
     else after.append(el('div', 'note', 'Reading the screen…'));
   } else if (ds.dialog) {
     after.append(el('div', 'section-label', 'Answer'));

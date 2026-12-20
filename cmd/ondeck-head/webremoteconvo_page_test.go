@@ -29,17 +29,44 @@ func TestWebRemoteConversationView(t *testing.T) {
 	}
 }
 
-// fakeDOM is as much of a DOM as the page's drawing functions need. text is a
-// node's whole text.
+// fakeDOM is as much of a DOM as the page's drawing functions need, with a
+// layout: a node with no children is 20 high, any other as high as its
+// children, and the conversation's scroller shows ROOM of what is in it.
 const fakeDOM = `
+let ROOM = 400, LIVE = null;
 class N {
-  constructor(tag) { this.tag = tag; this.childNodes = []; this.dataset = {}; this.style = {}; this.attrs = {}; this.className = ''; this.own = '';
-    const self = this; this.classList = { add(c) { self.className = (self.className + ' ' + c).trim(); } }; }
-  append(...xs) { xs.forEach(x => { if (x instanceof N && x.tag === '#frag') this.append(...x.childNodes.splice(0)); else this.childNodes.push(x instanceof N ? x : text(String(x))); }); }
-  replaceChildren(...xs) { this.childNodes = []; this.append(...xs); }
+  constructor(tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.dataset = {}; this.style = { setProperty() {} }; this.attrs = {}; this.className = ''; this.own = ''; this.hidden = false; this.at = 0;
+    const self = this, has = c => self.className.split(' ').includes(c);
+    this.classList = { contains: has, add(c) { if (!has(c)) self.className = (self.className + ' ' + c).trim(); },
+      toggle(c, on) { self.className = self.className.split(' ').filter(x => x && x !== c).concat(on ? [c] : []).join(' '); } }; }
+  insertBefore(x, ref) {
+    if (x.tag === '#frag') { x.childNodes.slice().forEach(c => this.insertBefore(c, ref)); return; }
+    x.remove();
+    this.childNodes.splice(ref ? this.childNodes.indexOf(ref) : this.childNodes.length, 0, x);
+    x.parentNode = this;
+  }
+  append(...xs) { xs.forEach(x => this.insertBefore(x instanceof N ? x : text(String(x)), null)); }
+  remove() { if (this.parentNode) { const l = this.parentNode.childNodes; l.splice(l.indexOf(this), 1); this.parentNode = null; } }
+  replaceChildren(...xs) { this.childNodes.slice().forEach(c => c.remove()); this.own = ''; this.append(...xs); }
   setAttribute(k, v) { this.attrs[k] = v; }
-  set textContent(v) { this.childNodes = []; this.own = v; }
+  addEventListener() {}
+  get children() { return this.childNodes.filter(c => c.tag !== '#text'); }
+  get firstChild() { return this.childNodes[0] || null; }
+  get nextSibling() { const l = this.parentNode.childNodes; return l[l.indexOf(this) + 1] || null; }
+  get isConnected() { for (let n = this; n; n = n.parentNode) if (n === LIVE) return true; return false; }
+  set textContent(v) { this.replaceChildren(); this.own = v; }
   get textContent() { return this.own + this.childNodes.map(c => c.textContent).join(''); }
+  get offsetHeight() { return this.hidden ? 0 : this.childNodes.length ? this.childNodes.reduce((h, c) => h + c.offsetHeight, 0) : this.own || this.tag !== 'div' ? 20 : 0; }
+  get offsetTop() {
+    let y = 0;
+    for (let n = this; n.parentNode && !n.classList.contains('cv-scroll'); n = n.parentNode)
+      for (const c of n.parentNode.childNodes) { if (c === n) break; y += c.offsetHeight; }
+    return y;
+  }
+  get scrollHeight() { return Math.max(this.offsetHeight, ROOM); }
+  get clientHeight() { return ROOM; }
+  get scrollTop() { return this.isConnected ? this.at = Math.min(this.at, this.scrollHeight - ROOM) : 0; }
+  set scrollTop(v) { if (this.isConnected) this.at = Math.max(0, Math.min(v, this.scrollHeight - ROOM)); }
   all(f) { return this.childNodes.flatMap(c => [...(f(c) ? [c] : []), ...c.all(f)]); }
 }
 function text(v) { const n = new N('#text'); n.own = v; return n; }
@@ -175,30 +202,207 @@ out.unreadTerm = keys(d({ kind: 'message', text: 'hi' }), 'term');
 out.loading = keys(null, 'chat');
 out.loadingTerm = keys(null, 'term');
 out.noScreen = keys({ session: ds, screen: '', screen_error: 'x' }, 'term');
-out.unknown = keys(d({ kind: 'dialog', text: 't', block: 'Fetch?' }), 'chat');
+// A prompt the parser has no layout for: its block and the bare keys, and a
+// note when the block may lack its top.
+const notes = () => classed(DEC.node, 'ask-note').map(n => [n.childNodes[0].textContent, tags(n, 'button').length]);
+const odd = { kind: 'dialog', text: 'Fetch?', block: 'Fetch?' };
+out.odd = [keys(d(odd), 'chat'), notes()];
+out.oddCut = [keys(d({ ...odd, block_cut: true }), 'chat'), notes()];
+out.oddCutOrder = DEC.node.children.slice(0, 3).map(n => n.className);
+out.oddTerm = [keys(d({ ...odd, block_cut: true }), 'term'), notes()];
 // A plan's screen block has the question, not the plan.
 const plan = { kind: 'plan', text: 'proceed?', block: 'proceed?', options };
 out.planMissing = keys(d(plan), 'chat');
 CV.cv = { ...CV.cv, id: 'c', rev: 5, items: [{ id: '5-0', kind: 'plan', text: 'Do **it**', tool_id: 't' }], open: ['t'] };
 out.planStale = keys({ ...d(plan), conversation: { id: 'c', rev: 9 } }, 'chat');
 out.plan = keys({ ...d(plan), conversation: { id: 'c', rev: 5 } }, 'chat');
+// The same over an open plan is that plan's prompt: the plan is shown with it,
+// or there are no keys.
+const current = f => ({ ...d(f), conversation: { id: 'c', rev: 5 } });
+out.oddPlan = keys(current(odd), 'chat');
+const said = classed(DEC.node, 'ask')[0].textContent;
+out.oddPlanSays = [said.indexOf('Do it') >= 0, said.indexOf('Fetch?') > said.indexOf('Do it')];
+out.oddPlanTerm = keys(current(odd), 'term');
+out.oddPlanStale = [keys({ ...d(odd), conversation: { id: 'c', rev: 9 } }, 'chat'), notes().length];
+const holds = f => (CV.view.view = 'chat', !!renderDecision(ds, f).holds);
+out.holds = [current(plan), current(odd), { ...d(odd), conversation: { id: 'c', rev: 9 } }, current({ kind: 'ask', text: 'q?', block: 'q?', options }), current(permit)].map(holds);
+const cv = CV.cv;
+CV.cv = { ...cv, items: [{ ...cv.items[0], text: '' }] };
+out.oddPlanEmpty = [keys(current(odd), 'chat'), holds(current(odd))];
+// A conversation still on its way may have a plan in it.
+CV.cv = WebConvo.create('a');
+out.oddUnloaded = keys(current(odd), 'chat');
+CV.cv = { ...cv, open: [] };
+out.oddAfterPlan = [keys(current(odd), 'chat'), holds(current(odd))];
+CV.cv = cv;
 const blocked = { name: 'a', episode: 'e', waiting: true, blocked: 'on a dialog' };
 out.blocked = keys({ session: blocked, screen: 'x' }, 'chat', blocked);
 out.blockedTerm = keys({ session: blocked, screen: 'x' }, 'term', blocked);
-// Unchanged input keeps the nodes, so a selection in them survives.
+// Unchanged input keeps the nodes, and new suggestions keep the question's,
+// so a selection and the scroll position in it survive.
 CV.view.view = 'chat';
-const a = renderDecision(ds, d(permit)).node.childNodes[0];
-out.kept = a === renderDecision(ds, d({ ...permit })).node.childNodes[0];
+const box = f => classed(renderDecision(ds, f).node, 'ask')[0];
+const cut = { ...permit, block_cut: true };
+const a = box(d(cut)), b1 = classed(DEC.node, 'opt')[0];
+out.kept = a === box(d({ ...cut })) && b1 === classed(DEC.node, 'opt')[0];
+S.suggestOn = true;
+out.keptOnSuggest = a === box({ ...d(cut), suggestions: { status: 'pending' } }) && classed(DEC.node, 'shimmer').length === 2;
+out.order = DEC.node.children[0] === a && DEC.node.children[1].className === 'ask-note';
+S.suggestOn = false;
+out.replaced = a !== box(d(permit)) && classed(DEC.node, 'ask').length === 1 && classed(DEC.node, 'ask-note').length === 0;
 console.log(JSON.stringify(out));
 `
 	pair := func(a, b float64) any { return []any{a, b} }
+	pairAny := func(a, b any) any { return []any{a, b} }
 	wantHarness(t, runPageHarness(t, src), map[string]any{
 		"permit": pair(6, 1), "permitTerm": pair(6, 0), "command": true,
 		"unread": pair(0, 0), "unreadTerm": pair(8, 0), "loading": pair(0, 0), "loadingTerm": pair(0, 0),
-		"noScreen": pair(0, 0), "unknown": pair(8, 1),
+		"noScreen": pair(0, 0), "odd": []any{pair(8, 1), []any{}},
+		"oddCut":      []any{pair(8, 1), []any{pairAny("The top of this prompt may be cut off.", 1.0)}},
+		"oddCutOrder": []any{"ask mono", "ask-note", "section-label"},
+		"oddTerm":     []any{pair(8, 0), []any{}},
+		"oddPlan":     pair(8, 1), "oddPlanSays": []any{true, true}, "oddPlanTerm": pair(8, 0),
+		"oddPlanStale": []any{pair(0, 1), 1.0}, "holds": []any{true, true, false, true, false},
+		"oddPlanEmpty": []any{pair(0, 1), false}, "oddUnloaded": pair(0, 1), "oddAfterPlan": []any{pair(8, 1), false},
 		"planMissing": pair(0, 1), "planStale": pair(0, 1), "plan": pair(6, 1),
 		"blocked": pair(0, 0), "blockedTerm": pair(3, 0), "kept": true,
+		"keptOnSuggest": true, "order": true, "replaced": true,
 	})
+}
+
+// placingHarness is what the page's real renderDetail needs around it.
+const placingHarness = `
+const WIDE = { matches: false };
+const S = { current: 'a', detail: null, detailError: '', suggestOn: false, replies: [], queue: [], viewByConductor: true };
+const window = { scrollY: 0 }, main = new N('main');
+LIVE = main;
+const $ = () => main, byName = n => ({ name: n }), requestAnimationFrame = f => f();
+let resized = () => {};
+class ResizeObserver { constructor(f) { resized = f; } observe() {} }
+const nop = () => {}, none = () => null;
+const loadEarlier = nop, apiBanner = nop, nextBar = nop, renderComposer = nop, attachLongPress = nop, prChip = none, familyLine = none;
+const svHead = () => el('div'), swatch = () => el('i'), stateClass = () => '', stateText = () => '', screenBusy = () => false;
+const svNumberChips = chips => chips;
+const SCR = { card: null };
+const renderScreen = () => { if (!SCR.card) { SCR.card = el('div', 'screen-card'); SCR.pre = el('pre'); SCR.card.append(SCR.pre); } };
+const words = n => Array.from({ length: n }, (_, i) => 'line ' + i).join('\n');
+let items = [], rev = 0, extra = {};
+const say = () => { rev += 10; items = items.concat({ id: rev + '-0', kind: 'text', text: 'reply ' + rev }); };
+const load = () => { CV.cv = { ...CV.cv, id: 'c', rev, items }; };
+// poll is a detail answer drawn: focus is the open dialog, if any.
+const poll = focus => { S.detail = { session: { name: 'a', episode: 'e', waiting: true, dialog: !!focus }, screen: 'x', focus, conversation: { id: 'c', rev }, ...extra }; pickConvoView(S.detail); renderDetail(); };
+const options = [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }];
+const permit = n => ({ kind: 'permit', text: 'q' + n, block: words(n), options });
+const start = () => { openConvo('a'); items = []; extra = {}; S.suggestOn = false; for (let i = 0; i < 30; i++) say(); };
+const top = () => CV.scroll.scrollTop, end = () => CV.scroll.scrollHeight - ROOM, gap = () => end() - top();
+// askAt is where the question's top is in the scroller.
+const askAt = () => classed(main, 'ask')[0].offsetTop - top();
+const read = y => { CV.scroll.scrollTop = y; convoScrolled(); };
+const out = {};
+`
+
+// Where the reader is put, and left: the page's own drawing over a fake
+// layout.
+func TestWebRemoteConversationPlacing(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := string(webConvoJS) + fakeDOM
+	for _, f := range []string{"renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
+		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoScrolled", "convoFollow", "renderConvo", "convoState", "convoTail", "settleConvo",
+		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip"} {
+		src += jsWhole(t, page, f) + "\n"
+	}
+	// What the fix for the long question added.
+	for _, f := range []string{"convoRest"} {
+		if strings.Contains(page, "\nfunction "+f+"(") {
+			src += jsWhole(t, page, f) + "\n"
+		}
+	}
+	src += jsLine(t, page, "CONVO_NEAR_PX") + "\n" + jsLine(t, page, "CUT_MSG") + "\n" + jsBlock(t, page, "const CV = {") + jsBlock(t, page, "const DEC = {") +
+		jsBlock(t, page, "const CONVO_WHY = {") + placingHarness
+	got := runPageHarness(t, src+`
+const sg = n => ({ suggestions: { status: 'ok', items: Array.from({ length: n }, (_, i) => ({ label: 'l' + i, text: 't' + i })), question: S.q } });
+// A long question that comes up while the reader is at the end: its top.
+start(); load(); poll(); out.opensAtEnd = gap();
+poll(permit(30)); out.long = askAt();
+poll(permit(30)); resized(); out.longPolled = askAt();
+S.suggestOn = true; S.q = 'q30'; extra = sg(3);
+poll(permit(30)); resized(); out.longSuggested = askAt();
+say(); load(); poll(permit(30)); out.longMoreText = askAt();
+ROOM = 200; resized(); poll(permit(30)); out.longLessRoom = askAt();
+ROOM = 400; resized(); out.longMoreRoom = askAt();
+// The next question, long and then short.
+poll(permit(31)); out.nextLong = askAt();
+S.suggestOn = false; poll(permit(4)); out.nextShort = gap();
+// The reader goes down to the buttons: nothing pulls them back up.
+poll(permit(30)); read(end()); poll(permit(30)); resized(); out.atButtons = gap();
+// It closes: the end again.
+poll(permit(31)); poll(); out.closed = gap();
+// Opening on one: the question is known before the conversation is.
+start(); poll(permit(30)); load(); poll(permit(30)); out.opensOnLong = askAt();
+// Suggestions that come later are what makes it too long.
+start(); load(); S.suggestOn = true; S.q = 'q4'; extra = { suggestions: { status: 'pending' } }; poll(permit(4)); const fits = gap() === 0 && askAt() >= 0;
+extra = sg(8); poll(permit(4)); out.grew = [fits, askAt()];
+// A short one: the end, whole.
+start(); load(); poll(); poll(permit(4)); out.short = [gap(), askAt() >= 0];
+// Scrolled up: not moved, and the button goes to the question.
+start(); load(); poll(); read(100); poll(permit(30)); resized(); out.up = [top(), CV.fresh.hidden];
+CV.fresh.onclick(); out.upTapped = askAt();
+// Scrolled up, then down to the buttons by hand: left there.
+start(); load(); poll(); read(100); poll(permit(30)); read(end()); poll(permit(30)); out.upThenDown = gap();
+// Near the end: moved only when something changed size.
+start(); load(); poll(); read(end() - 30); poll(); poll(); resized(); out.near = gap();
+say(); load(); poll(); out.nearNew = gap();
+// The screen's selection marker moving is not another question.
+const at = k => ({ kind: 'dialog', text: 'pick', block: words(30) + (k ? '\\n  1. Yes\\n❯ 2. No' : '\\n❯ 1. Yes\\n  2. No') });
+start(); load(); poll(at(0)); out.oddLong = askAt(); read(end()); poll(at(1)); out.cursor = gap();
+// One live card in main, whichever view; and back to the same place.
+const cards = () => [classed(main, 'cv-card').length, classed(main, 'screen-card').length, main.childNodes.filter(n => n === CV.card || n === SCR.card).length].join();
+start(); load(); poll(); read(140); out.cards = [cards()];
+const card = CV.card; poll(); out.cards.push(cards());
+toggleView(); out.cards.push(cards()); poll(); out.cards.push(cards());
+toggleView(); out.cards.push(cards()); out.sameCard = card === CV.card; out.back = top();
+WIDE.matches = true; poll(permit(30)); out.cards.push(cards()); toggleView(); out.cards.push(cards()); poll(permit(30)); out.cards.push(cards());
+WIDE.matches = false; toggleView();
+// A long question's top is still there after a look at the terminal.
+start(); load(); poll(); poll(permit(30)); toggleView(); poll(permit(30)); toggleView(); out.backLong = askAt();
+// A plan is in the page once: in the box, or as its row.
+start(); items = items.concat({ id: '99999-0', kind: 'plan', text: 'Do it', tool_id: 't' }); rev = 99999; load(); CV.cv.open = ['t'];
+const times = () => [classed(main, 'cv-plan').length, classed(main, 'ask')[0].textContent.includes('Do it')];
+poll({ kind: 'dialog', text: 'proceed?', block: 'proceed?' }); out.planOdd = times();
+extra = { conversation: { id: 'c', rev: 1e6 } };
+poll({ kind: 'dialog', text: 'proceed?', block: 'proceed?' }); out.planOddStale = times();
+extra = {};
+poll({ kind: 'plan', text: 'proceed?', block: 'proceed?', options }); out.plan = times();
+console.log(JSON.stringify(out));
+`)
+	chat, term := "1,0,1", "0,1,1"
+	wantHarness(t, got, map[string]any{
+		"opensAtEnd": 0.0, "long": 0.0, "longPolled": 0.0, "longSuggested": 0.0, "longMoreText": 0.0, "longLessRoom": 0.0, "longMoreRoom": 0.0,
+		"nextLong": 0.0, "nextShort": 0.0, "atButtons": 0.0, "closed": 0.0, "opensOnLong": 0.0, "grew": []any{true, 0.0}, "short": []any{0.0, true},
+		"up": []any{100.0, false}, "upTapped": 0.0, "upThenDown": 0.0, "near": 30.0, "nearNew": 0.0, "oddLong": 0.0, "cursor": 0.0,
+		"cards": []any{chat, chat, term, term, chat, chat, term, term}, "sameCard": true, "back": 140.0, "backLong": 0.0,
+		"planOdd": []any{0.0, true}, "planOddStale": []any{1.0, false}, "plan": []any{0.0, true},
+	})
+}
+
+// jsWhole is the page's top-level function name up to the brace that closes it
+// at the start of a line, which jsFunction gets wrong when a parameter is a
+// pattern.
+func jsWhole(t *testing.T, page, name string) string {
+	t.Helper()
+	i := strings.Index(page, "\nfunction "+name+"(")
+	if i < 0 {
+		t.Fatalf("function %s not found in the page", name)
+	}
+	src := page[i+1:]
+	if line, _, _ := strings.Cut(src, "\n"); strings.HasSuffix(line, "}") {
+		return line
+	}
+	n := strings.Index(src, "\n}\n")
+	if n < 0 {
+		t.Fatalf("function %s never closes", name)
+	}
+	return src[:n+2]
 }
 
 // jsBlock is the page's top-level declaration that starts with head, up to
