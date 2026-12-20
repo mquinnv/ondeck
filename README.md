@@ -1105,8 +1105,10 @@ For each waiting session it shows:
   Claude's thinking, and the raw transcript never goes to the page. It is sent
   the items above, and nothing else from the transcript. But the session's
   screen is sent too, with every refresh of an open session, whichever view is
-  showing; the page only draws it in the terminal view. Whatever is on the
-  screen, tool output and diffs included, reaches the browser in both views.
+  showing. The page draws it whole only in the terminal view; in the conversation
+  it draws an open prompt's text from it, which can include an edit's diff.
+  Whatever is on the screen, tool output and diffs included, reaches the browser
+  in both views.
   A sleeping session has no conversation and no screen, only its record. The
   page gets the conversation from `GET /api/remote/conversation?name=`, behind
   the same access check as the rest of the remote.
@@ -1126,10 +1128,11 @@ For each waiting session it shows:
   and shown at the end of the conversation with its whole text (the command,
   the file, the question) above its answer buttons. On a phone, a long question
   opens with its top in view. A prompt whose top may be cut off says so, with a
-  link to the terminal. The answer Enter would pick is marked. While the conversation is showing, there are no answer
-  buttons for a prompt that can't be read, for a plan whose text isn't showing,
-  or, while the conversation is still catching up, for a prompt of a kind the
-  page doesn't recognise; the terminal is offered instead. A question whose
+  link to the terminal. The answer Enter would pick is marked. While the
+  conversation is showing, there are no answer buttons for a prompt that can't
+  be read, for a plan whose text isn't showing, or, while the conversation is
+  still catching up, for a prompt of a kind the page doesn't recognise; the
+  terminal is offered instead. A question whose
   choices couldn't be read shows the screen's own text, with its rows, above
   the bare `1`-`4` keys, and so does any other unrecognised prompt.
 - **Suggested replies** (from the summary model, Haiku by default). These come
