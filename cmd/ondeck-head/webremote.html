@@ -2282,9 +2282,13 @@ function renderDetail() {
   // The main display, under the session's card: the conversation, or the
   // terminal in its place. The live card of either stays in the document.
   const chat = CV.view.view === 'chat';
+  // Before anything in the conversation changes.
+  convoScrolled();
+  CV.dialog = !!ds.dialog;
+  if (!CV.dialog) CV.asked = '';
   const dec = renderDecision(ds, d);
-  let mark = null;
-  if (chat) mark = renderConvo(ds, d, dec);
+  const live = !!CV.card && CV.card.isConnected;
+  if (chat) renderConvo(ds, d, dec);
   else {
     if (CV.view.reason) m.append(el('div', 'cv-why', CONVO_WHY[CV.view.reason]));
     if (d && d.screen_error) {
@@ -2306,8 +2310,11 @@ function renderDetail() {
   if (hasCard && !keep) m.append(card);
   main.insertBefore(m, keep || (under && under.parentNode === main ? under : null));
   if (under && under.parentNode !== main) main.append(under);
-  if (mark) settleConvo(mark);
-  else if (hasCard && !keep) requestAnimationFrame(() => { SCR.pre.scrollTop = SCR.pre.scrollHeight; });
+  if (chat) {
+    // Out of the page, the scroller lost its place.
+    if (!live) CV.scroll.scrollTop = CV.top;
+    convoRest();
+  } else if (hasCard && !keep) requestAnimationFrame(() => { SCR.pre.scrollTop = SCR.pre.scrollHeight; });
   if (window.scrollY !== winY) window.scrollTo(0, winY);
 
   renderComposer(ds);
@@ -2357,11 +2364,13 @@ const CV = {
   open: new Set(),     // ids of the opened tool runs' items
   drawn: '',           // the conversation id the rows are from
   stick: true,         // at the bottom, so follow it
-  top: 0,              // scrollTop as last seen
+  top: 0,              // scrollTop as last set or seen: anything else is the reader's doing, or a clamp
   size: '',            // the text's height and the room's, as last settled
   ask: '',             // the open question at the end of the text (DEC.key); '' when none, or it is elsewhere
-  asked: '',           // the question the reader has been placed for, or had come up while reading above
-  held: false,         // placed at the top of CV.asked, and not moved since
+  asked: '',           // the last question there, until its dialog closes: it may be unread for a poll, or elsewhere
+  moved: false,        // the reader has moved since CV.asked came up, or was reading further up
+  dialog: false,       // the session has a dialog open, read or not
+  marks: [],           // what a reader further up has in view: [node, its place in the room]
   seq: 0,              // moves with the session: an answer from before is dropped
   busy: false,         // a fetch is out: one at a time
   again: false,        // the stamp moved meanwhile
@@ -2380,7 +2389,7 @@ const CUT_MSG = 'Cut here: the rest is in the terminal';
 function openConvo(name) {
   if (CV.card) CV.card.remove();
   Object.assign(CV, { cv: WebConvo.create(name), view: WebConvo.pickView(null, { name, loaded: false }), card: null, rows: new Map(), open: new Set(),
-    drawn: '', stick: true, top: 0, size: '', ask: '', asked: '', held: false, seq: CV.seq + 1, busy: false, again: false, earlier: false, err: '', at: 0 });
+    drawn: '', stick: true, top: 0, size: '', ask: '', asked: '', moved: false, dialog: false, marks: [], seq: CV.seq + 1, busy: false, again: false, earlier: false, err: '', at: 0 });
 }
 
 // pickConvoView decides the view from a detail poll's answer: once per poll,
@@ -2604,7 +2613,7 @@ function toolRun(r) {
     fillRun(n, CV.rows.get(n.dataset.row).r);
     // What was opened stays in view: opening it at the end is not a reason
     // to follow the end.
-    CV.stick = convoAtEnd(); CV.top = CV.scroll.scrollTop;
+    convoTook();
   };
   fillRun(n, r);
   return n;
@@ -2649,69 +2658,83 @@ function makeConvoCard() {
   // The room or the text changes size without a scroll (the answers grow, the
   // composer does, the window turns): keep in view what was.
   const card = CV.card;
-  const ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) convoRest(); });
+  const ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) { convoScrolled(); convoRest(); } });
   ro.observe(CV.scroll); ro.observe(CV.col);
 }
 const CONVO_NEAR_PX = 40;
 function convoAtEnd() { return CV.scroll.scrollHeight - CV.scroll.scrollTop - CV.scroll.clientHeight <= CONVO_NEAR_PX; }
-// convoScrolled notes where the reader is. Only a move counts: the room
-// shrinking around a still reader does not mean they left the end.
+// convoSize is the text's height and the room's.
+function convoSize() { return CV.scroll.scrollHeight + ' ' + CV.scroll.clientHeight; }
+// convoScrolled notes where the reader is, if they moved. It runs on a scroll
+// and before anything is redrawn. The browser moves them too, when the text
+// gets shorter or the room taller, perhaps over several layouts; but then the
+// size is not the one convoRest last saw, and the observer calls it in the same
+// frame to put them back. Touch scrolling runs on after the finger lifts, so
+// nothing here relies on touch events.
 function convoScrolled() {
-  if (!CV.card || !CV.card.isConnected || CV.scroll.scrollTop === CV.top) return;
+  if (!CV.card || !CV.card.isConnected || Math.abs(CV.scroll.scrollTop - CV.top) < 1 || convoSize() !== CV.size) return;
+  convoTook();
+}
+// convoTook is the reader being where they chose to be.
+function convoTook() {
   CV.top = CV.scroll.scrollTop;
   CV.stick = convoAtEnd();
-  CV.held = false;
+  CV.moved = true;
   if (CV.stick) CV.fresh.hidden = true;
+  convoMark();
 }
-function convoFollow() {
-  CV.scroll.scrollTop = CV.scroll.scrollHeight;
-  CV.top = CV.scroll.scrollTop;
-  CV.fresh.hidden = true;
+// convoMark notes what a reader further up has in view. The question and its
+// answers count as one node, which stays while they are redrawn.
+function convoMark() {
+  CV.marks = [];
+  if (CV.stick) return;
+  const at = CV.scroll.scrollTop, end = at + CV.scroll.clientHeight;
+  const nodes = Array.from(CV.rows.values(), o => o.node);
+  if (DEC.node && DEC.node.parentNode === CV.col) nodes.push(DEC.node);
+  for (const n of nodes) {
+    if (n.offsetTop >= end) break;
+    if (n.offsetTop + n.offsetHeight > at) CV.marks.push([n, n.offsetTop - at]);
+  }
 }
-// convoRest puts a reader who is at the end back there when the text or the
-// room changed size (not otherwise: they may be a line or two short of it). A
-// question that does not fit with its answers is the exception: they get its
-// top, once, and stay there until they move or it closes.
+// convoRest puts the reader where they belong, after a redraw or a change of
+// size. One who has not moved since the question came up gets its top, if it
+// does not fit with its answers. One at the end gets the end again if
+// something changed size (not otherwise: they may be a line or two short of
+// it). One further up keeps what they had in view.
 function convoRest() {
   const sc = CV.scroll, ask = CV.ask ? DEC.box[0] : null;
-  if (CV.held && CV.ask !== CV.asked) { CV.held = false; CV.stick = true; CV.size = ''; }
-  if (ask && CV.stick && CV.ask !== CV.asked && sc.scrollHeight - ask.offsetTop > sc.clientHeight) {
-    CV.held = true; CV.stick = false; CV.asked = CV.ask;
+  if (!CV.dialog) CV.asked = '';
+  if (ask && CV.ask !== CV.asked) { CV.asked = CV.ask; CV.moved = !CV.stick; CV.size = ''; }
+  const max = sc.scrollHeight - sc.clientHeight, size = convoSize();
+  let to = sc.scrollTop, gone = false;
+  if (ask && !CV.moved && sc.scrollHeight - ask.offsetTop > sc.clientHeight) { to = ask.offsetTop; CV.fresh.hidden = true; }
+  else if (CV.stick) { if (size !== CV.size) to = max; CV.fresh.hidden = true; }
+  else {
+    const m = CV.marks.find(([n]) => n.parentNode === CV.col);
+    // Their place may be out of reach while the question is (not read this
+    // time, or shown elsewhere). Keep the marks, to go back to when it returns.
+    gone = m ? m[0].offsetTop - m[1] > max + 1 : CV.marks.some(([n]) => n === DEC.node);
+    if (m) to = m[0].offsetTop - m[1];
   }
-  const size = sc.scrollHeight + ' ' + sc.clientHeight;
-  if (CV.held) {
-    sc.scrollTop = ask.offsetTop;
-    CV.top = sc.scrollTop;
-    CV.fresh.hidden = true;
-  } else if (CV.stick && size !== CV.size) convoFollow();
-  else if (!CV.stick) CV.asked = CV.ask;
+  if (Math.abs(sc.scrollTop - to) >= 1) sc.scrollTop = to;
+  CV.top = sc.scrollTop;
   CV.size = size;
+  if (gone && CV.dialog) return;
+  // With no question to return, the end is where they are now.
+  if (gone) CV.stick = convoAtEnd();
+  convoMark();
 }
 
-// renderConvo brings the card up to date with CV.cv, d and the answers (dec),
-// and returns what settleConvo needs to hold the reader's place once the card
-// is in the page.
+// renderConvo brings the card up to date with CV.cv, d and the answers (dec).
+// Once the card is in the page, convoRest puts the reader back.
 function renderConvo(ds, d, dec) {
   if (!CV.card) makeConvoCard();
   const cv = CV.cv, col = CV.col;
   if (CV.drawn !== cv.id) {
     // Another conversation (after /clear, say): start over at its end.
     CV.rows.forEach(o => o.node.remove());
-    CV.rows = new Map(); CV.open = new Set(); CV.stick = true; CV.held = false; CV.asked = ''; CV.size = ''; CV.drawn = cv.id;
+    CV.rows = new Map(); CV.open = new Set(); CV.stick = true; CV.asked = ''; CV.size = ''; CV.drawn = cv.id;
   }
-  const live = CV.card.isConnected;
-  if (live) convoScrolled();
-  // The rows in view, and where they are: the first of them still there
-  // afterwards is what must not move.
-  const marks = [];
-  if (live && !CV.stick) {
-    const end = CV.scroll.scrollTop + CV.scroll.clientHeight;
-    for (const node of [...Array.from(CV.rows.values(), o => o.node), ...(CV.ask ? DEC.box : [])]) {
-      if (node.offsetTop >= end) break;
-      if (node.offsetTop + node.offsetHeight > CV.scroll.scrollTop) marks.push([node, node.offsetTop]);
-    }
-  }
-
   const had = CV.rows, rows = new Map();
   WebConvo.rows(cv.items, WebConvo.heldBack(cv, dec.holds)).forEach(r => {
     let o = had.get(r.id);
@@ -2752,7 +2775,6 @@ function renderConvo(ds, d, dec) {
   }
   CV.ask = WIDE.matches ? '' : DEC.key;
   if (added && !CV.stick) CV.fresh.hidden = false;
-  return { live, marks };
 }
 // convoState is what stands in for the rows before there are any.
 function convoState(d) {
@@ -2791,19 +2813,6 @@ function convoTail(ds) {
     return n;
   }));
 }
-// settleConvo puts the reader back: at the same row if they are reading
-// further up, else where convoRest has it.
-function settleConvo({ live, marks }) {
-  if (!live) CV.scroll.scrollTop = CV.top;
-  if (!CV.stick && !CV.held) {
-    const mark = marks.find(([n]) => n.isConnected);
-    const by = mark ? mark[0].offsetTop - mark[1] : 0;
-    if (by) CV.scroll.scrollTop += by;
-    CV.top = CV.scroll.scrollTop;
-  }
-  convoRest();
-}
-
 // ---------- what is asked, and the answers ----------
 // DEC is the question and its answers as drawn. The node stays in the page,
 // and the question's part and the answers' are each refilled only when what
@@ -2877,7 +2886,7 @@ function renderDecision(ds, d) {
   const key = asked ? JSON.stringify([ds.name, ds.episode, fc.kind, block.replace(/[❯☐☒✔]/g, ' ')]) : '';
   const res = { node: DEC.node, holds: !!plan || !!asked && fc.kind === 'ask', asks: key !== '' && key !== DEC.asked };
   DEC.key = key;
-  if (!term) DEC.asked = key;
+  if (!term && key || !ds.dialog) DEC.asked = key;
   if (!DEC.node) res.node = DEC.node = el('div');
   DEC.node.className = wide ? 'sv-answers' : 'decision';
 

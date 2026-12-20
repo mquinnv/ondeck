@@ -31,7 +31,9 @@ func TestWebRemoteConversationView(t *testing.T) {
 
 // fakeDOM is as much of a DOM as the page's drawing functions need, with a
 // layout: a node with no children is 20 high, any other as high as its
-// children, and the conversation's scroller shows ROOM of what is in it.
+// children, and the conversation's scroller shows ROOM of what is in it. As in
+// a browser, reading scrollTop clamps it to what there is, for good, and a node
+// taken out of the page loses it.
 const fakeDOM = `
 let ROOM = 400, LIVE = null;
 class N {
@@ -46,7 +48,7 @@ class N {
     x.parentNode = this;
   }
   append(...xs) { xs.forEach(x => this.insertBefore(x instanceof N ? x : text(String(x)), null)); }
-  remove() { if (this.parentNode) { const l = this.parentNode.childNodes; l.splice(l.indexOf(this), 1); this.parentNode = null; } }
+  remove() { if (this.isConnected) [this, ...this.all(() => true)].forEach(n => { n.at = 0; }); if (this.parentNode) { const l = this.parentNode.childNodes; l.splice(l.indexOf(this), 1); this.parentNode = null; } }
   replaceChildren(...xs) { this.childNodes.slice().forEach(c => c.remove()); this.own = ''; this.append(...xs); }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener() {}
@@ -290,7 +292,12 @@ let items = [], rev = 0, extra = {};
 const say = () => { rev += 10; items = items.concat({ id: rev + '-0', kind: 'text', text: 'reply ' + rev }); };
 const load = () => { CV.cv = { ...CV.cv, id: 'c', rev, items }; };
 // poll is a detail answer drawn: focus is the open dialog, if any.
-const poll = focus => { S.detail = { session: { name: 'a', episode: 'e', waiting: true, dialog: !!focus }, screen: 'x', focus, conversation: { id: 'c', rev }, ...extra }; pickConvoView(S.detail); renderDetail(); };
+const poll = focus => { S.detail = { session: { name: 'a', episode: 'e', waiting: true, dialog: !!focus }, screen: 'x', focus, conversation: { id: 'c', rev }, ...extra }; pickConvoView(S.detail); renderDetail(); events(); };
+// events are what the browser sends after a layout: a scroll event if it
+// clamped, and the observer's call.
+const events = () => { if (CV.card && CV.card.isConnected) { convoScrolled(); resized(); convoScrolled(); } };
+// miss is a poll that could not read the dialog that is still open.
+const miss = () => { extra = { ...extra, session: { name: 'a', episode: 'e', waiting: true, dialog: true } }; poll({ kind: 'message', text: 'hi' }); delete extra.session; };
 const options = [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }];
 const permit = n => ({ kind: 'permit', text: 'q' + n, block: words(n), options });
 const start = () => { openConvo('a'); items = []; extra = {}; S.suggestOn = false; for (let i = 0; i < 30; i++) say(); };
@@ -307,15 +314,9 @@ func TestWebRemoteConversationPlacing(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConvoJS) + fakeDOM
 	for _, f := range []string{"renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
-		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoScrolled", "convoFollow", "renderConvo", "convoState", "convoTail", "settleConvo",
+		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "renderConvo", "convoState", "convoTail",
 		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip"} {
 		src += jsWhole(t, page, f) + "\n"
-	}
-	// What the fix for the long question added.
-	for _, f := range []string{"convoRest"} {
-		if strings.Contains(page, "\nfunction "+f+"(") {
-			src += jsWhole(t, page, f) + "\n"
-		}
 	}
 	src += jsLine(t, page, "CONVO_NEAR_PX") + "\n" + jsLine(t, page, "CUT_MSG") + "\n" + jsBlock(t, page, "const CV = {") + jsBlock(t, page, "const DEC = {") +
 		jsBlock(t, page, "const CONVO_WHY = {") + placingHarness
@@ -373,8 +374,49 @@ extra = { conversation: { id: 'c', rev: 1e6 } };
 poll({ kind: 'dialog', text: 'proceed?', block: 'proceed?' }); out.planOddStale = times();
 extra = {};
 poll({ kind: 'plan', text: 'proceed?', block: 'proceed?', options }); out.plan = times();
+// What may happen to a long question while it is open, for a reader who was
+// placed at its top, went down to the buttons, scrolled up, or read on into it.
+const sgs = n => ({ suggestions: n < 0 ? { status: 'pending' } : sg(n).suggestions });
+const happens = {
+  miss1: f => { miss(); },
+  miss3: f => { miss(); miss(); miss(); },
+  missText: f => { miss(); say(); load(); miss(); },
+  shrink: f => { extra = sgs(-1); poll(f); poll(f); },
+  shrinkMiss: f => { extra = sgs(0); poll(f); miss(); },
+  wide: f => { WIDE.matches = true; poll(f); poll(f); WIDE.matches = false; },
+  wideMiss: f => { WIDE.matches = true; poll(f); miss(); WIDE.matches = false; },
+  term: f => { toggleView(); poll(f); toggleView(); },
+  // Two layouts before we look: the first clamps, the second has more room to
+  // scroll again, so the place is neither the old one nor the end.
+  relaid: f => { ROOM = 900; top(); ROOM = 500; events(); ROOM = 900; top(); ROOM = 400; events(); },
+  relaidWide: f => { ROOM = 900; top(); ROOM = 300; WIDE.matches = true; poll(f); ROOM = 900; top(); ROOM = 400; WIDE.matches = false; },
+};
+out.through = {};
+for (const [name, go] of Object.entries(happens)) {
+  out.through[name] = [0, 1, 2, 3].map(who => {
+    start(); load(); S.suggestOn = true; S.q = 'q6'; extra = sgs(8); const f = permit(6);
+    if (who === 2) { poll(); read(100); }
+    poll(f);
+    if (who === 1) read(end());
+    if (who === 3) read(top() + 60);
+    for (let i = 0; i < 2; i++) { go(f); extra = sgs(8); poll(f); poll(f); }
+    return who === 1 ? gap() : who === 2 ? top() : askAt();
+  });
+}
+// Asked again after it really closed: afresh for a reader at the end.
+const again = (shut, who) => {
+  start(); load(); poll(); if (who === 2) read(100);
+  poll(permit(30)); if (who === 1) read(end()); if (who === 3) read(top() + 60);
+  shut(); poll(permit(30)); if (CV.view.view === 'term') toggleView();
+  return who === 2 ? top() : askAt();
+};
+out.again = [0, 1, 2, 3].map(w => again(() => poll(), w));
+out.againInTerm = [0, 1, 2].map(w => again(() => { toggleView(); poll(); }, w));
+// A question already known does not count as new messages.
+start(); load(); poll(); read(100); poll(permit(30)); CV.fresh.hidden = true; miss(); poll(permit(30)); out.notNew = CV.fresh.hidden;
 console.log(JSON.stringify(out));
 `)
+	stays := []any{0.0, 0.0, 100.0, -60.0}
 	chat, term := "1,0,1", "0,1,1"
 	wantHarness(t, got, map[string]any{
 		"opensAtEnd": 0.0, "long": 0.0, "longPolled": 0.0, "longSuggested": 0.0, "longMoreText": 0.0, "longLessRoom": 0.0, "longMoreRoom": 0.0,
@@ -382,6 +424,9 @@ console.log(JSON.stringify(out));
 		"up": []any{100.0, false}, "upTapped": 0.0, "upThenDown": 0.0, "near": 30.0, "nearNew": 0.0, "oddLong": 0.0, "cursor": 0.0,
 		"cards": []any{chat, chat, term, term, chat, chat, term, term}, "sameCard": true, "back": 140.0, "backLong": 0.0,
 		"planOdd": []any{0.0, true}, "planOddStale": []any{1.0, false}, "plan": []any{0.0, true},
+		"through": map[string]any{"miss1": stays, "miss3": stays, "missText": stays, "shrink": stays, "shrinkMiss": stays,
+			"wide": stays, "wideMiss": stays, "term": stays, "relaid": stays, "relaidWide": stays},
+		"again": []any{0.0, 0.0, 100.0, 0.0}, "againInTerm": []any{0.0, 0.0, 100.0}, "notNew": true,
 	})
 }
 
