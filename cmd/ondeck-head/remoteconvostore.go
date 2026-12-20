@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -54,6 +55,11 @@ type convoPage struct {
 	Queued []string    `json:"queued,omitempty"`
 }
 
+// errNoConvo is the answer for a pane with no conversation to show: no
+// transcript, or nothing in it yet. Any other error is a transcript that
+// exists and could not be read.
+var errNoConvo = errors.New("no conversation")
+
 // convoFile is the part of *os.File the store reads with; tests count through it.
 type convoFile interface {
 	io.ReaderAt
@@ -76,6 +82,9 @@ type convoStore struct {
 	open  func(path string) (convoFile, error)
 	now   func() time.Time
 	seeds atomic.Int64 // full reads, for tests
+	// between runs once an entry is marked held and before it is locked, which
+	// is where another request may evict it. Tests set it.
+	between func()
 
 	mu sync.Mutex
 	// m keeps an entry for good once a transcript was shown: eviction only
@@ -117,10 +126,11 @@ func newConvoStore(path func(pane string) (string, bool)) *convoStore {
 }
 
 // stamp is the pane's conversation as it stands, and its newest assistant
-// text. Not ok when there is no transcript, or nothing in it yet.
+// text. Not ok when there is no transcript, or nothing in it yet, or when it
+// could not be read (which is logged).
 func (c *convoStore) stamp(pane string) (st convoStamp, lastText string, ok bool) {
-	e, path, ok := c.acquire(pane)
-	if !ok {
+	e, path, err := c.acquire(pane)
+	if err != nil {
 		return convoStamp{}, "", false
 	}
 	defer e.mu.Unlock()
@@ -130,11 +140,12 @@ func (c *convoStore) stamp(pane string) (st convoStamp, lastText string, ok bool
 // page is part of the pane's conversation: what came after the record at
 // after, what is above before, or the newest of it when both are negative. An
 // id other than the current one, or an after too old to continue from, gives
-// the newest page marked Reset. Not ok when stamp is not.
-func (c *convoStore) page(pane, id string, after, before int64) (convoPage, bool) {
-	e, path, ok := c.acquire(pane)
-	if !ok {
-		return convoPage{}, false
+// the newest page marked Reset. errNoConvo when stamp is not ok for want of a
+// conversation; any other error is a transcript that could not be read.
+func (c *convoStore) page(pane, id string, after, before int64) (convoPage, error) {
+	e, path, err := c.acquire(pane)
+	if err != nil {
+		return convoPage{}, err
 	}
 	defer e.mu.Unlock()
 	recs := e.newest()
@@ -147,10 +158,10 @@ func (c *convoStore) page(pane, id string, after, before int64) (convoPage, bool
 		older, start, err := c.readBefore(path, e, min(before, e.offset))
 		if err != nil {
 			teardownLogf("remote: reading back in %s: %v", path, err)
-			return convoPage{}, false
+			return convoPage{}, err
 		}
 		p.Items, p.Start, p.More = convoItemsFrom(older, 0), start, start > 0
-		return p, true
+		return p, nil
 	}
 	cut := 0
 	if after >= 0 && !p.Reset {
@@ -167,15 +178,16 @@ func (c *convoStore) page(pane, id string, after, before int64) (convoPage, bool
 	p.More = p.Start > 0
 	p.Items = convoItemsFrom(recs, cut)
 	p.Open, p.Queued = convoOpen(recs), convoQueued(recs)
-	return p, true
+	return p, nil
 }
 
 // acquire brings the pane's transcript up to date and returns it locked, with
-// at least one record; the caller unlocks it.
-func (c *convoStore) acquire(pane string) (*convoTail, string, bool) {
+// at least one record; the caller unlocks it. The error is errNoConvo when
+// there is nothing to show, else why the transcript could not be read.
+func (c *convoStore) acquire(pane string) (*convoTail, string, error) {
 	path, ok := c.path(pane)
 	if !ok {
-		return nil, "", false
+		return nil, "", errNoConvo
 	}
 	now := c.now()
 	c.mu.Lock()
@@ -187,22 +199,36 @@ func (c *convoStore) acquire(pane string) (*convoTail, string, bool) {
 	e.used, e.held = now, true
 	c.evictLocked(now, e)
 	c.mu.Unlock()
+	if c.between != nil {
+		c.between()
+	}
 
 	e.mu.Lock()
-	if err := c.refresh(path, e); err != nil {
+	err := c.refresh(path, e)
+	if err != nil {
 		if !os.IsNotExist(err) {
 			teardownLogf("remote: reading %s: %v", path, err)
 		}
 		e.release()
-		c.mu.Lock()
-		e.held = false
-		c.mu.Unlock()
 	}
-	if len(e.recs) == 0 {
+	// Another request may have evicted e before it was locked above; what is
+	// loaded now is held again. Taking c.mu under e.mu is the order evictLocked
+	// allows, as it only TryLocks e.mu under c.mu.
+	c.mu.Lock()
+	e.held = err == nil
+	if e.held {
+		c.evictLocked(now, e)
+	}
+	c.mu.Unlock()
+	switch {
+	case err != nil && !os.IsNotExist(err):
 		e.mu.Unlock()
-		return nil, "", false
+		return nil, "", err
+	case len(e.recs) == 0:
+		e.mu.Unlock()
+		return nil, "", errNoConvo
 	}
-	return e, path, true
+	return e, path, nil
 }
 
 // evictLocked lets go of the transcripts nobody asked about lately, then of
@@ -472,7 +498,8 @@ func convoItemsFrom(recs []convoRec, cut int) []convoItem {
 
 // handleConversation is GET /api/remote/conversation?name=&id=&after=|before=:
 // a page of the session's conversation (convoStore.page). A session with
-// nothing to read gives an empty page with no id.
+// nothing to read (asleep, no pane, no transcript) gives an empty page with no
+// id; a transcript that can't be read is an error.
 func (r *webRemote) handleConversation(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	s, ok := r.lookup(q.Get("name"))
@@ -488,8 +515,13 @@ func (r *webRemote) handleConversation(w http.ResponseWriter, req *http.Request)
 	}
 	p := convoPage{Items: []convoItem{}}
 	if r.convo != nil && !s.Sleeping && s.ClaudePane != "" {
-		if got, ok := r.convo.page(s.ClaudePane, q.Get("id"), after, before); ok {
+		switch got, err := r.convo.page(s.ClaudePane, q.Get("id"), after, before); {
+		case err == nil:
 			p = got
+		case !errors.Is(err, errNoConvo):
+			// The cause is in the log; it names files.
+			remoteError(w, http.StatusInternalServerError, "read", "can't read the conversation")
+			return
 		}
 	}
 	remoteJSON(w, p)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -26,9 +27,9 @@ func convoOnePane(path string) func(string) (string, bool) {
 
 func mustPage(t *testing.T, c *convoStore, pane, id string, after, before int64) convoPage {
 	t.Helper()
-	p, ok := c.page(pane, id, after, before)
-	if !ok {
-		t.Fatalf("no page for after=%d before=%d", after, before)
+	p, err := c.page(pane, id, after, before)
+	if err != nil {
+		t.Fatalf("no page for after=%d before=%d: %v", after, before, err)
 	}
 	return p
 }
@@ -440,8 +441,8 @@ func TestConvoStoreNoRecords(t *testing.T) {
 	if st, _, ok := c.stamp(path); ok {
 		t.Errorf("stamp %+v for a transcript with no records", st)
 	}
-	if _, ok := c.page(path, "", -1, -1); ok {
-		t.Error("a page for a transcript with no records")
+	if _, err := c.page(path, "", -1, -1); !errors.Is(err, errNoConvo) {
+		t.Errorf("page for a transcript with no records: %v", err)
 	}
 	if _, _, ok := c.stamp(""); ok {
 		t.Error("a stamp for a pane with no transcript")
@@ -464,14 +465,14 @@ func TestConvoStoreConcurrent(t *testing.T) {
 					t.Errorf("stamp %+v %v, want id %s", st, ok, first.ID)
 					return
 				}
-				p, ok := c.page(path, first.ID, rev, -1)
-				if !ok || p.Reset {
-					t.Errorf("page ok %v reset %v", ok, p.Reset)
+				p, err := c.page(path, first.ID, rev, -1)
+				if err != nil || p.Reset {
+					t.Errorf("page err %v reset %v", err, p.Reset)
 					return
 				}
 				got, rev = got+len(p.Items), p.Rev
-				if _, ok := c.page(path, first.ID, -1, p.Rev); !ok {
-					t.Error("no older page")
+				if _, err := c.page(path, first.ID, -1, p.Rev); err != nil {
+					t.Errorf("no older page: %v", err)
 					return
 				}
 				time.Sleep(time.Millisecond)
@@ -580,5 +581,51 @@ func TestRemoteSessionCarriesStamp(t *testing.T) {
 	r.convo = newConvoStore(func(string) (string, bool) { return "", false })
 	if body := get(""); strings.Contains(body, `"conversation"`) || strings.Contains(body, `"context"`) {
 		t.Errorf("no transcript: body %s", body)
+	}
+}
+
+// A transcript that exists but can't be read is an error, not an empty
+// conversation; a session poll just leaves the conversation out.
+func TestRemoteConversationReadFailure(t *testing.T) {
+	r, ft, h := newTestRemote(t, testFleet(idleSession()), nil)
+	ft.screens["%1"] = idleScreen("")
+	path := writeTranscriptLines(t, userLine("fix it"), assistantLine("done"))
+	r.convo = newConvoStore(convoOnePane(path))
+	r.convo.open = func(string) (convoFile, error) {
+		return nil, fmt.Errorf("open %s: permission denied", path)
+	}
+	if _, err := r.convo.page("%1", "", -1, -1); err == nil || errors.Is(err, errNoConvo) {
+		t.Errorf("page error %v, want a read error", err)
+	}
+	rec := remoteDo(t, h, "GET", "/api/remote/conversation?name=a", testRemoteToken, nil)
+	var e remoteErrorBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if rec.Code != http.StatusInternalServerError || e.Code != "read" || e.Message == "" || strings.Contains(rec.Body.String(), path) || strings.Contains(rec.Body.String(), "denied") {
+		t.Errorf("conversation: %d %s", rec.Code, rec.Body)
+	}
+	rec = remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"conversation"`) {
+		t.Errorf("session: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// An entry evicted after it was marked held but before it was locked is held
+// again once read, so that it counts toward the cap and can go idle.
+func TestConvoStoreEvictedBeforeLocked(t *testing.T) {
+	c := testConvoStore()
+	now := time.Unix(1_800_000_000, 0)
+	c.now = func() time.Time { return now }
+	a := writeTranscriptLines(t, assistantLine("a"))
+	b := writeTranscriptLines(t, assistantLine("b"))
+	c.between = func() {
+		c.between = nil
+		now = now.Add(remoteTailIdle + time.Second)
+		c.stamp(b) // a is idle now, and nobody holds its lock
+	}
+	if _, _, ok := c.stamp(a); !ok {
+		t.Fatal("no stamp")
+	}
+	if !c.holds(a) || !c.holds(b) || c.count() != 2 {
+		t.Errorf("holds a %v, b %v, count %d", c.holds(a), c.holds(b), c.count())
 	}
 }
