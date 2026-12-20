@@ -3428,7 +3428,7 @@ func TestWebRemoteWideHasSessionView(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{
 		"function renderSessionView(",
-		"? keys · space conduct/standby · esc skip · tab reply · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart",
+		"? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart",
 		// Digits are unique in the view: a key suggestion marks the option
 		// (or bare key) it would press instead of taking a chip of its own,
 		// and text suggestions number on after every digit already shown.
@@ -3440,11 +3440,14 @@ func TestWebRemoteWideHasSessionView(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	// The context excerpt stays out (7932cde removed it; the terminal has
-	// none).
-	for _, gone := range []string{"svExcerpt", "sv-ctx-", "since your last message"} {
-		if strings.Contains(page, gone) {
-			t.Errorf("page still has %q", gone)
+	// The conversation and the terminal are two views, never stacked: the page
+	// draws one card or the other.
+	if n := strings.Count(page, "const card = chat ? CV.card : SCR.card"); n != 1 {
+		t.Errorf("the page picks its one card %d times, want 1", n)
+	}
+	for _, both := range []string{"m.append(SCR.card", "m.append(CV.card", "append(SCR.card, CV.card", "append(CV.card, SCR.card"} {
+		if strings.Contains(page, both) {
+			t.Errorf("page has %q: a card must go in through the one that was picked", both)
 		}
 	}
 }

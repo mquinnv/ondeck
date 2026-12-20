@@ -44,7 +44,7 @@ let renders = 0;
 const render = () => { renders++; };
 const renderSetup = () => {};
 const sessionVanished = () => false;
-const pollDetail = () => {}, afterAnswer = () => {};
+const pollDetail = () => {}, afterAnswer = () => {}, pendSend = () => {}, pendSettle = () => {};
 const S = { online: true, apiError: '', setupError: '', sessions: [], queue: [], replies: [], headless: [], budget: null, accounts: [], current: null };
 const byName = () => null;
 const applyPriorityHolds = () => {}, renderMeters = () => {}, forgetStale = () => {};

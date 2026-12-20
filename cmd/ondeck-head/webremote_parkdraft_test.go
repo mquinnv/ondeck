@@ -12,7 +12,7 @@ const FIND = {}, KEYS = {};
 let S, toasts = [];
 const byName = n => S.sessions.find(s => s.name === n);
 const toast = m => toasts.push(m);
-const autosize = () => {}, pollDetail = () => {}, closeSheet = () => {};
+const autosize = () => {}, pollDetail = () => {}, closeSheet = () => {}, openConvo = () => {};
 function start(view, atLaunch, now, extra) {
   toasts = [];
   els.input.value = now;

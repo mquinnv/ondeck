@@ -79,8 +79,15 @@ func TestRemotePreviewServer(t *testing.T) {
 			{Name: "personal", Color: "#ffd24d", RL: other, RLOK: true, Windows: windows},
 		}
 	}
+	// The conversation view's own cases (previewTranscripts has their text).
+	guide := mk("style-guide", "Idle", "%7")
+	trip := mk("trip-plan", "Asking", "%8")
+	plan := mk("readme-plan", "Asking", "%9")
+	fetch := mk("fetch-prompt", "Awaiting", "%10")
+	account := mk("other-account", blockedPublishPrefix+blockedAccount, "%11")
+	fresh := mk("brand-new", "Idle", "%12")
 	fleet := newWebFleet()
-	fleet.publish(swSnapshot{Sessions: []swSession{api, schema, docsS, build, old, long}}, rl, true, windows, now, accounts...)
+	fleet.publish(swSnapshot{Sessions: []swSession{api, schema, docsS, build, old, long, guide, trip, plan, fetch, account, fresh}}, rl, true, windows, now, accounts...)
 	r, ft, h := newTestRemote(t, fleet, &fakeSuggester{out: []remoteSuggestion{
 		{Label: "Continue", Text: "Continue with the plan"},
 		{Label: "Hold", Text: "No, stop and wait for me"},
@@ -92,6 +99,13 @@ func TestRemotePreviewServer(t *testing.T) {
 	ft.screens["%4"] = "● Running the build...\n"
 	ft.screens["%5"] = idleScreen("")
 	ft.screens["%6"] = idleScreen("")
+	ft.screens["%7"] = idleScreen("")
+	ft.screens["%8"] = readFixture(t, "dialog_ask_two_questions_ansi.txt")
+	ft.screens["%9"] = readFixture(t, "dialog_plan_ansi.txt")
+	// A prompt whose title the page has no layout for.
+	ft.screens["%10"] = strings.Replace(readFixture(t, "dialog_permit_bash.txt"), "\n Bash command\n", "\n Fetch\n", 1)
+	ft.screens["%11"] = readFixture(t, "dialog_account.txt")
+	ft.screens["%12"] = idleScreen("")
 	r.convo = newConvoStore(previewTranscripts(t))
 
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,8 +121,12 @@ func TestRemotePreviewServer(t *testing.T) {
 
 // previewTranscripts writes the preview's conversations as transcripts and
 // finds them by pane: a run up to a permission with messages queued
-// (api-refactor), a long one up to a question (schema-pick), and an idle one
-// whose last text is the focus message (docs-pass).
+// (api-refactor), a long one up to a question (schema-pick), an idle one
+// whose last text is the focus message (docs-pass), a busy one that gains a
+// line every 3 seconds (phenix-build), one with every kind of formatting over
+// 300 older turns (style-guide), and ones up to a two-question ask
+// (trip-plan), a plan (readme-plan) and an unrecognised prompt
+// (fetch-prompt). brand-new has none.
 func previewTranscripts(t *testing.T) func(pane string) (string, bool) {
 	tool := func(name string, input map[string]any) string {
 		b, err := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
@@ -161,9 +179,78 @@ func previewTranscripts(t *testing.T) func(pane string) (string, bool) {
 		assistantLine("The docs index is rebuilt: 120 pages, no broken links. Want me to publish it?"),
 	)
 
-	byPane := map[string]string{"%1": api, "%2": writeTranscriptLines(t, long...), "%3": docs}
+	busyLines := []string{
+		userLine("Run the whole build and tell me what is slow."),
+		assistantLine("Starting with the module graph, then each package in turn."),
+	}
+	for i := 1; i <= 20; i++ {
+		busyLines = append(busyLines, tool("Bash", in("command", fmt.Sprintf("go vet ./internal/pkg%03d", i))),
+			tool("Read", in("file_path", fmt.Sprintf("/work/app/internal/pkg%03d/doc.go", i))),
+			assistantLine(fmt.Sprintf("Package %d vets clean. Its tests come next, once the graph is warm.", i)))
+	}
+	busy := writeTranscriptLines(t, busyLines...)
+	go func() {
+		for i := 1; ; i++ {
+			time.Sleep(3 * time.Second)
+			line := tool("Bash", in("command", fmt.Sprintf("go build ./internal/pkg%03d", i)))
+			if i%2 == 0 {
+				line = assistantLine(fmt.Sprintf("Package %d built in %d ms. Nothing stands out yet.", i/2, 180+i*7%90))
+			}
+			f, err := os.OpenFile(busy, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return // the test's directory is gone
+			}
+			fmt.Fprintln(f, line)
+			f.Close()
+		}
+	}()
+
+	var guide []string
+	for i := 1; i <= 300; i++ {
+		guide = append(guide, userLine(fmt.Sprintf("Older question %d: does section %d still hold?", i, i)))
+		if i%3 == 0 {
+			guide = append(guide, tool("Read", in("file_path", fmt.Sprintf("/work/guide/section_%03d.md", i))), tool("Grep", in("pattern", "deprecated")))
+		}
+		guide = append(guide, assistantLine(fmt.Sprintf("Section %d still holds. It was last changed in release %d, and nothing since touches it.", i, i/10+1)))
+	}
+	guide = append(guide,
+		`{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}`,
+		userLine("Show me every kind of formatting the guide uses,\non one page."),
+		tool("Read", in("file_path", "/work/guide/formatting.md")),
+		tool("Grep", in("pattern", "^#+ ")),
+		tool("Bash", in("command", "wc -l guide/*.md | sort -n | tail -5")),
+		assistantLine(previewMarkdown),
+		userLine("And one very long line?"),
+		assistantLine(strings.Repeat("abcdefghij", 500)),
+		assistantLine("That is all of it. Want it as a page in the guide?"),
+	)
+
+	trip := writeTranscriptLines(t,
+		userLine("Order the sample parts. Ask me if anything is unclear."),
+		assistantLine("The order form needs a size and a shape, and the request has neither."),
+		tool("AskUserQuestion", map[string]any{"questions": []any{in("question", "Which size do you want?"), in("question", "Which shape do you want?")}}),
+	)
+	plan := writeTranscriptLines(t,
+		userLine("Add a line to the README. Plan it first."),
+		tool("Read", in("file_path", "/work/app/README.md")),
+		tool("ExitPlanMode", in("plan", "# Add one line to README.md\n\n1. Enter a worktree named `readme-add-line`.\n2. Append **one line** to the end of `README.md`, creating the file if it doesn't exist.\n3. Verify:\n\n   ```sh\n   tail -n 1 README.md\n   git diff README.md\n   ```\n\n## Not in this plan\n\n- Any other file\n- Pushing the branch")),
+	)
+	fetch := writeTranscriptLines(t,
+		userLine("Read the release notes and tell me what changed."),
+		assistantLine("I'll fetch the page."),
+	)
+
+	byPane := map[string]string{"%1": api, "%2": writeTranscriptLines(t, long...), "%3": docs, "%4": busy,
+		"%7": writeTranscriptLines(t, guide...), "%8": trip, "%9": plan, "%10": fetch}
 	return func(pane string) (string, bool) {
 		path, ok := byPane[pane]
 		return path, ok
 	}
 }
+
+// previewMarkdown uses every construct the page formats.
+const previewMarkdown = "# Formatting in the guide\n\nA paragraph with **bold**, *italic*, ~~struck~~ and `inline code`, a [link](https://example.com/guide) and a bare one: https://example.com/a/rather/long/path/that/has/to/break/somewhere/on/a/phone.\n\n" +
+	"## Lists\n\n- First point, long enough that it wraps on a phone and shows how the second line hangs under the first\n- Second point\n  - Nested under it\n  - And another\n- Third point\n\n1. Build\n2. Test\n3. Ship\n\n- [x] Write the draft\n- [ ] Review it\n\n" +
+	"### Code\n\n```go\nfunc (c *convoStore) stamp(pane string) (st convoStamp, lastText string, ok bool) { return c.read(pane, time.Now()) }\n\nvar held = 800\n```\n\n" +
+	"> Quoted text, with a second sentence so that it runs on to another line when the page is narrow.\n\n" +
+	"| Package | Tests | Time | Notes |\n|---|--:|:-:|---|\n| cmd/ondeck-head | 812 | 80 s | The slow one; most of it is the terminal fixtures |\n| internal/state | 64 | 1 s | Fine | an extra cell |\n\n---\n\n#### What is not formatted\n\nTags stay text: <b>not bold</b>, and [this](javascript:alert(1)) is no link.\n"

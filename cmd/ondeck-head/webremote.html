@@ -191,6 +191,87 @@ main {
 }
 
 
+/* ---------- the conversation: the page's main view ----------
+   One card, a scroller in it and a column in that. Only a code block and a
+   table scroll sideways (.cv-x); everything else breaks to fit. */
+.cv-card { margin-top: 14px; position: relative; }
+.cv-scroll {
+  /* Ends above the composer, under a header and a session card of usual size. */
+  position: relative; max-height: max(260px, calc(100vh - var(--head-h, 80px) - var(--composer-h, 140px) - 270px)); overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
+  -webkit-overflow-scrolling: touch;
+}
+.cv-col {
+  padding: 16px 14px; font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  color: var(--text); overflow-wrap: anywhere; white-space: normal;
+}
+.cv-row { margin: 0 0 18px; }
+.cv-md > :first-child, .cv-md li > :first-child, .cv-md blockquote > :first-child { margin-top: 0; }
+.cv-md > :last-child, .cv-md li > :last-child, .cv-md blockquote > :last-child { margin-bottom: 0; }
+.cv-md p { margin: 0 0 .75em; }
+.cv-md :is(h1, h2, h3, h4, h5, h6) { margin: 1.35em 0 .45em; line-height: 1.3; font-weight: 700; font-size: 1em; letter-spacing: -.01em; }
+.cv-md h1 { font-size: 1.3em; }
+.cv-md h2 { font-size: 1.18em; }
+.cv-md h3 { font-size: 1.06em; }
+.cv-md :is(ul, ol) { margin: 0 0 .75em; padding-left: 1.5em; }
+.cv-md li { margin: 0 0 .3em; }
+.cv-md li > p { margin-bottom: .3em; }
+.cv-md li > :is(ul, ol) { margin: .3em 0 0; }
+.cv-md li.task { list-style: none; position: relative; }
+.cv-box { position: absolute; left: -1.4em; color: var(--dim); }
+.cv-md blockquote { margin: 0 0 .75em; padding: 2px 0 2px 14px; border-left: 3px solid var(--chip-line); color: var(--dim); }
+.cv-md hr { border: 0; border-top: 1px solid var(--line); margin: 1.4em 0; }
+.cv-md a { color: var(--busy); text-decoration: underline; text-underline-offset: 2px; }
+.cv-md code { font: .875em/1.5 ui-monospace, "SF Mono", Menlo, monospace; background: var(--chip); border-radius: 5px; padding: .12em .35em; }
+.cv-x { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 0 .9em; border: 1px solid var(--line); border-radius: 10px; }
+.cv-x pre { margin: 0; padding: 10px 13px; width: max-content; min-width: 100%; background: var(--panel2); }
+.cv-md .cv-x pre code { display: block; background: none; padding: 0; font-size: 13px; white-space: pre; overflow-wrap: normal; }
+.cv-x table { border-collapse: collapse; font-size: .9em; line-height: 1.4; min-width: 100%; }
+.cv-x :is(th, td) { padding: 7px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); max-width: 24em; overflow-wrap: break-word; }
+.cv-x th { background: var(--panel2); font-weight: 650; }
+.cv-x tr:last-child td { border-bottom: 0; }
+/* Yours: tinted, as typed. */
+.cv-prompt {
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel)); border-radius: 12px; padding: 10px 14px; white-space: pre-wrap;
+}
+.cv-prompt.out { border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.cv-lab { display: block; font-size: 12px; font-weight: 650; color: var(--dim); margin-bottom: 2px; }
+.cv-cut { font-size: 13px; font-style: italic; color: var(--dim); margin-top: 8px; }
+.cv-run > button { color: var(--dim); font-size: 14px; text-align: left; padding: 3px 0; max-width: 100%; }
+.cv-run > button::before { content: '▸'; display: inline-block; width: 1.2em; }
+.cv-run > button[aria-expanded="true"]::before { content: '▾'; }
+.cv-steps { margin: 4px 0 0 .4em; padding-left: 1em; border-left: 2px solid var(--line); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--dim); }
+.cv-steps > div { padding: 2px 0; }
+.cv-steps b { color: var(--text); font-weight: 600; }
+.cv-plan, .cv-qa { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.cv-q { font-weight: 600; }
+.cv-a { color: var(--dim); white-space: pre-wrap; }
+.cv-a::before { content: '→ '; }
+.cv-a + .cv-q { margin-top: 10px; }
+.cv-divider { display: flex; align-items: center; gap: 12px; color: var(--dim); font-size: 12px; }
+.cv-divider::before, .cv-divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.cv-work { color: var(--dim); font-size: 14px; }
+.cv-work::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--busy); margin-right: 9px; vertical-align: 1px; animation: cv-pulse 1.6s ease-in-out infinite; }
+@keyframes cv-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .cv-work::before { animation: none; } }
+.cv-state { color: var(--dim); text-align: center; padding: 24px 0; }
+.cv-state button { display: block; margin: 12px auto 0; }
+.cv-more { text-align: center; margin: 0 0 16px; }
+.cv-new {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; white-space: nowrap;
+  padding: 8px 16px; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
+  font: 650 14px/1.3 -apple-system, system-ui, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.3);
+}
+.cv-why { color: var(--dim); font-size: 13px; margin: 14px 2px 0; }
+.cv-why + .screen-card { margin-top: 8px; }
+/* What an open prompt asks, over its answer buttons. */
+.ask { border: 1px solid color-mix(in srgb, var(--wait) 50%, var(--line)); border-radius: 12px; padding: 12px 14px; color: var(--text); overflow-wrap: anywhere; }
+.ask-head { font-size: 12px; font-weight: 650; color: var(--dim); margin-bottom: 4px; }
+.ask-text { white-space: pre-wrap; font-weight: 600; }
+.ask-block { margin: 0; white-space: pre-wrap; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+.ask-block .rule { display: block; overflow: hidden; white-space: pre; color: var(--faint); }
+.ask-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.cv-col .act, .ask-note .act { color: var(--text); }
+
 /* ---------- replies ---------- */
 .section-label {
   display: flex; align-items: center; gap: 6px;
@@ -745,6 +826,26 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
   /* The live screen: the preview box's frame, as the main body. */
   body.sv .screen-card { margin: 0; border: 1px solid var(--sw-border); border-radius: 0; background: var(--sw-bg); }
   body.sv .screen-bar { border: 0; padding: 0 1ch; font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sw-unknown); }
+  /* The conversation takes the screen card's place: the window's height, a
+     centred column of prose in it. */
+  body.sv main > .cv-card { flex: 1 1 0; min-height: 160px; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; background: none; }
+  body.sv .cv-scroll { flex: 1 1 0; min-height: 0; max-height: none; overscroll-behavior: contain; }
+  body.sv .cv-col { max-width: 80ch; margin: 0 auto; padding: 10px 12px 14px; font-size: 15px; }
+  body.sv .cv-why { font-size: inherit; color: var(--sw-wait); margin: 0 1ch .5em; }
+  /* The question scrolls inside itself when it is long, so its answers stay
+     in sight; the shade at its foot says there is more. */
+  body.sv .sv-answers:has(> .ask) { display: flex; flex-direction: column; max-height: 55vh; }
+  body.sv .sv-answers:has(> .ask) > * { flex: none; }
+  body.sv .sv-answers > .ask {
+    flex: 0 1 auto; min-height: 9em; overflow-y: auto; width: 100%; max-width: 756px; margin: 0 auto; border-radius: 0;
+    background: linear-gradient(var(--sw-bg) 30%, transparent) 0 0 / 100% 36px no-repeat local,
+      linear-gradient(transparent, var(--sw-bg) 70%) 0 100% / 100% 36px no-repeat local,
+      linear-gradient(color-mix(in srgb, var(--sw-fg) 28%, transparent), transparent) 0 0 / 100% 10px no-repeat scroll,
+      linear-gradient(transparent, color-mix(in srgb, var(--sw-fg) 28%, transparent)) 0 100% / 100% 10px no-repeat scroll;
+  }
+  body.sv .ask:not(.mono) { font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  body.sv .ask-note { margin: 6px 1ch 0; }
+  body.sv .ask-note .act, body.sv .cv-col .act { border-bottom: 1px solid var(--sw-border); }
   /* Room under it for the head and the answers, so a dialog's options show
      without a scroll; the screen scrolls inside itself. */
   /* The screen never wraps: its font shrinks until the pane's widest line
@@ -853,6 +954,7 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
 <div class="composer hidden" id="composer">
   <div class="composer-inner">
     <div class="actions" id="actions">
+      <button class="act primary" id="viewBtn" title="Conversation or terminal (v)">&gt;_</button>
       <button class="act primary" id="skipBtn">Skip ⏭</button>
       <button class="act" id="deferBtn">Defer</button>
       <button class="act" id="sleepBtn" title="Defer it and shut its tmux session down; wake it from the list">Sleep</button>
@@ -1105,6 +1207,7 @@ function goView(v, opts) {
     FIND.on = false; FIND.q = ''; KEYS.restart = null; KEYS.forceAt = 0;
     S.view = v;
     S.detail = null; S.detailError = ''; S.screenTall = false;
+    openConvo(v);
     restoreDraft(v);
     pollDetail();
   }
@@ -1436,7 +1539,7 @@ async function pollDetail() {
   }
   // Rendering sits outside the fetch's try: a render bug is a page error,
   // not a failed refresh.
-  try { renderDetail(); } catch (e) { pageError(e); }
+  try { pickConvoView(S.detail); renderDetail(); pollConvo(); } catch (e) { pageError(e); }
 }
 
 const OFF_MSG = 'Remote control is off or this device isn’t allowed';
@@ -1556,8 +1659,10 @@ function sendWithUndo(label, fn) {
 }
 
 async function doSend(name, episode, text, opts = {}) {
+  const pend = pendSend(name, text);
   try {
     await api('/api/remote/send', { name, episode, text, replace: !!opts.replace, escape: !!opts.escape });
+    pendSettle(pend, true);
     afterAnswer(name, episode);
     if (opts.clearInput) { $('input').value = ''; autosize(); }
     toast('Sent to ' + name, { duration: 1400 });
@@ -1566,6 +1671,7 @@ async function doSend(name, episode, text, opts = {}) {
     if (opts.onSent) await opts.onSent();
     return true;
   } catch (e) {
+    pendSettle(pend, false);
     if (e.code === 'dismissed_draft') {
       // The Esc has already landed and the dialog is gone, so the session
       // is on a new episode. Never offer Esc again in this chain: on a
@@ -2110,11 +2216,10 @@ function renderDetail() {
   if (s.sleeping) { renderSleeper(s); return; }
   const main = $('main');
   const winY = window.scrollY;
-  // Everything but the screen card is rebuilt into fragments and swapped in
-  // one go, so the page never collapses (which threw the window to the top):
-  // m goes above the screen, after below it.
+  // What is over the card is rebuilt into a fragment and swapped in one go,
+  // so the page never collapses (which threw the window to the top):
+  // m goes above the card, the answers (renderDecision) below it.
   const m = document.createDocumentFragment();
-  const after = document.createDocumentFragment();
   const wide = WIDE.matches;
   // Wide: the banners, the next-waiting bar and the session head stay
   // pinned to the top of the window (.sv-top) while the rest scrolls.
@@ -2124,14 +2229,15 @@ function renderDetail() {
   // says how old; with none it says we're retrying.
   if (S.detailError) {
     const when = d && S.detailAt ? new Date(S.detailAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
-    top.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the screen from ' + when : ' — retrying')));
+    top.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the ' + (CV.view.view === 'chat' ? 'conversation' : 'screen') + ' from ' + when : ' — retrying')));
+  } else if (CV.err && CV.cv.id && CV.view.view === 'chat') {
+    top.append(el('div', 'banner', 'Refresh failed: ' + CV.err + ' — showing the conversation from ' + new Date(CV.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
   }
-  const detailErr = !d && !!S.detailError;
   nextBar(top, s);
   // Wide: the session head's lines over the screen, in place of the card.
   if (wide) { top.append(svHead(ds)); m.append(top); }
 
-  const card = el('div', 'card');
+  const about = el('div', 'card');
   const head = el('div', 'sess-head');
   head.append(swatch(ds.color));
   const t = el('div', 'sess-title');
@@ -2155,13 +2261,10 @@ function renderDetail() {
   if (famLine) t.append(famLine);
   head.append(t);
   head.append(el('span', 'pill ' + stateClass(ds), stateText(ds)));
-  card.append(head);
+  about.append(head);
 
-  // What the session says or asks is not restated here: the screen under
-  // this card shows it whole, where it sits. The focus (an open dialog's
-  // question and rows, read off that screen) only labels the answer buttons.
-  const fc = d && d.focus;
-
+  // What the session says or asks is not restated here: the conversation or
+  // the screen under this card shows it whole (renderDecision).
   const meta = el('div', 'meta');
   const facts = el('div', 'facts');
   if (ds.queue) facts.append(el('span', null, ds.queue + ' of ' + S.queue.length + ' in queue'));
@@ -2171,18 +2274,601 @@ function renderDetail() {
   if (ds.deferred) facts.append(el('span', 'defer-reason', ds.defer_reason ? blockerGlyph(ds.defer_reason, '◆ deferred:') + ' ' + ds.defer_reason : '◆ deferred'));
   if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
   if (facts.childNodes.length) meta.append(facts);
-  card.append(meta);
+  about.append(meta);
 
-  if (!wide) m.append(card);
+  if (!wide) m.append(about);
 
+  // The main display, under the session's card: the conversation, or the
+  // terminal in its place. The live card of either stays in the document.
+  const chat = CV.view.view === 'chat';
+  const dec = renderDecision(ds, d);
+  let mark = null;
+  if (chat) mark = renderConvo(ds, d, dec);
+  else {
+    if (CV.view.reason) m.append(el('div', 'cv-why', CONVO_WHY[CV.view.reason]));
+    if (d && d.screen_error) {
+      const sc = el('div', 'card screen-card');
+      sc.append(el('div', 'note bad', 'Couldn’t read the terminal: ' + d.screen_error));
+      m.append(sc);
+    } else if (d && d.screen) renderScreen(s.name, d);
+  }
+  const card = chat ? CV.card : SCR.card;
+  const hasCard = chat || !!(d && d.screen && !d.screen_error);
+
+  // Swap: drop everything but the kept card and the answers, put the new
+  // content around them, then hold the window where it was. The answers sit
+  // under the card, pinned on a wide screen (see body.sv .sv-answers); on a
+  // phone's conversation they are its last row (renderConvo).
+  const keep = hasCard && card.parentNode === main ? card : null;
+  const under = wide || !chat ? dec.node : null;
+  Array.from(main.childNodes).forEach(n => { if (n !== keep && n !== under) n.remove(); });
+  if (hasCard && !keep) m.append(card);
+  main.insertBefore(m, keep || (under && under.parentNode === main ? under : null));
+  if (under && under.parentNode !== main) main.append(under);
+  if (mark) settleConvo(mark);
+  else if (hasCard && !keep) requestAnimationFrame(() => { SCR.pre.scrollTop = SCR.pre.scrollHeight; });
+  if (window.scrollY !== winY) window.scrollTo(0, winY);
+
+  renderComposer(ds);
+}
+
+// renderScreen brings the screen card up to date with d, in the pane's own
+// colors when the lobby sent them. A new card is put in the page by
+// renderDetail, which then scrolls it to its end.
+function renderScreen(name, d) {
+  // Reuse the live card for the same session; a new one otherwise.
+  const reuse = SCR.card && SCR.card.isConnected && SCR.card.parentNode === $('main') && SCR.name === name;
+  if (!reuse) makeScreenCard();
+  const pre = SCR.pre;
+  const text = d.screen_color || d.screen;
+  SCR.tog.textContent = S.screenTall ? 'Less' : 'More';
+  const tallChanged = pre.classList.contains('tall') !== S.screenTall;
+  pre.classList.toggle('tall', S.screenTall);
+  if (!reuse || SCR.text !== text || tallChanged) {
+    // Follow the bottom only if you were already there (or it's new).
+    const atBottom = !reuse || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+    const top = pre.scrollTop;
+    if (SCR.text !== text) {
+      if (d.screen_color) renderAnsi(pre, text); else pre.textContent = text;
+      pre.style.setProperty('--cols', screenCols(d.screen || ''));
+    }
+    SCR.text = text; SCR.name = name;
+    if (reuse) pre.scrollTop = atBottom ? pre.scrollHeight : top;
+  }
+}
+
+// ---------- the conversation ----------
+// The main view: the session's transcript as formatted text, fetched when its
+// stamp moves (pollConvo) and drawn row by row, so that a poll leaves every
+// unchanged row, a selection in it and the scroll position alone. What it
+// shows is decided in WebConvo (webconvo.js); this is only the fetching and
+// the nodes.
+//
+//   .cv-card > .cv-scroll > .cv-col: more (Load earlier), state (nothing to
+//   show yet), the rows, tail (working line, queued and sending), and on a
+//   phone the answers.
+const CV = {
+  cv: WebConvo.create(''),
+  view: null,          // WebConvo.pickView's last answer; .view is 'chat' or 'term'
+  pending: [],         // sends, all sessions: { name, text, rev, state, at }
+  card: null, scroll: null, col: null, more: null, state: null, tail: null, fresh: null,
+  rows: new Map(),     // what is drawn: row id -> { r, node }
+  open: new Set(),     // ids of the opened tool runs' items
+  drawn: '',           // the conversation id the rows are from
+  stick: true,         // at the bottom, so follow it
+  top: 0,              // scrollTop as last seen
+  seq: 0,              // moves with the session: an answer from before is dropped
+  busy: false,         // a fetch is out: one at a time
+  again: false,        // the stamp moved meanwhile
+  earlier: false,      // Load earlier was tapped and has not finished
+  err: '',             // why the last fetch failed
+  at: 0,               // when the last one did not
+};
+const CONVO_WHY = {
+  blocked: 'Showing the terminal: this prompt can only be answered there.',
+  unreadable: 'Showing the terminal: this prompt couldn’t be read.',
+  none: 'Showing the terminal: there is no conversation to show yet.',
+};
+const CUT_MSG = 'Cut here: the rest is in the terminal';
+
+// openConvo starts over for the session now on screen. Sends in flight stay.
+function openConvo(name) {
+  if (CV.card) CV.card.remove();
+  Object.assign(CV, { cv: WebConvo.create(name), view: WebConvo.pickView(null, { name, loaded: false }), card: null, rows: new Map(), open: new Set(),
+    drawn: '', stick: true, top: 0, seq: CV.seq + 1, busy: false, again: false, earlier: false, err: '', at: 0 });
+}
+
+// pickConvoView decides the view from a detail poll's answer: once per poll,
+// as it counts the polls a prompt could not be read on. A conversation
+// already held counts as one until a fetch says it is gone, since the stamp
+// is also missing when the transcript could not be read.
+function pickConvoView(d) {
+  const ds = d.session;
+  CV.view = WebConvo.pickView(CV.view, { name: ds.name, loaded: true, blocked: !!ds.blocked, dialog: !!ds.dialog, focus: d.focus, hasConvo: !!d.conversation || CV.cv.id !== '' });
+}
+
+// showView is the reader's own choice. A scroll of the screen that is still
+// settling must not hold the switch back.
+function showView(view) {
+  const s = byName(S.current);
+  if (!s || s.sleeping || !CV.view) return false;
+  CV.view = WebConvo.setManual(CV.view, view);
+  SCR.touching = false; SCR.until = 0;
+  renderDetail();
+}
+function toggleView() { return showView(CV.view && CV.view.view === 'term' ? 'chat' : 'term'); }
+
+// convoStale: d is of another conversation, or a later point in it, than the
+// one held.
+function convoStale(d) {
+  const st = d.conversation;
+  return st ? st.id !== CV.cv.id || st.rev !== CV.cv.rev : CV.cv.id !== '';
+}
+
+// fetchConvo asks for part of the conversation and folds it in. It returns
+// { page } or { err }, or null once another session is on screen.
+async function fetchConvo(req) {
+  const seq = CV.seq;
+  CV.busy = true;
+  let path = '/api/remote/conversation?name=' + encodeURIComponent(req.name);
+  if (req.id) path += '&id=' + encodeURIComponent(req.id);
+  if (req.after !== undefined) path += '&after=' + req.after;
+  if (req.before !== undefined) path += '&before=' + req.before;
+  let page = null, err = null;
+  try { page = await api(path); } catch (e) { err = e; }
+  if (seq !== CV.seq) return null;
+  CV.busy = false;
+  if (page) CV.cv = WebConvo.apply(CV.cv, req, page);
+  return { page, err };
+}
+
+// pollConvo fetches what the last detail poll says is new. A failure keeps
+// what is drawn (renderDetail says so) and the next detail poll tries again.
+async function pollConvo() {
+  const d = S.detail, cv = CV.cv;
+  if (!inside || !d || d.session.name !== cv.name) return;
+  if (!convoStale(d)) {
+    if (CV.err) { CV.err = ''; renderDetail(); }
+    return;
+  }
+  if (CV.busy) { CV.again = true; return; }
+  const got = await fetchConvo(cv.id ? { name: cv.name, id: cv.id, after: cv.rev } : { name: cv.name });
+  if (!got) return;
+  try {
+    const again = CV.again;
+    CV.again = false;
+    if (got.err) {
+      // The session's own poll says it is gone; here that is no failure.
+      if (got.err.code === 'gone') return;
+      CV.err = got.err.message;
+      if (isGlobalFailure(got.err)) handleApiFailure(got.err);
+      else console.error('conversation fetch failed:', got.err);
+    } else { CV.err = ''; CV.at = Date.now(); }
+    renderDetail();
+    if (CV.earlier) earlierConvo();
+    else if (again && !got.err) pollConvo();
+  } catch (e) { pageError(e); }
+}
+
+// loadEarlier fetches the page above the oldest item held, after any fetch
+// that is out.
+function loadEarlier() {
+  if (CV.earlier || !CV.cv.more) return;
+  CV.earlier = true;
+  renderDetail();
+  if (!CV.busy) earlierConvo();
+}
+async function earlierConvo() {
+  let got;
+  // A stretch of transcript can hold nothing to show: go on up to one that does.
+  do {
+    const cv = CV.cv;
+    got = await fetchConvo({ name: cv.name, id: cv.id, before: cv.start });
+    if (!got) return;
+  } while (got.page && got.page.id === CV.cv.id && !(got.page.items || []).length && CV.cv.more);
+  try {
+    CV.earlier = false;
+    if (got.err) toast('Couldn’t load earlier messages: ' + got.err.message, { err: true });
+    renderDetail();
+    if (CV.again) { CV.again = false; pollConvo(); }
+  } catch (e) { pageError(e); }
+}
+
+// pendSend shows a message in the conversation as it is sent; pendSettle says
+// how that went. It stays until it turns up there (WebConvo.settlePending).
+function pendSend(name, text) {
+  const held = CV.cv.name === name && CV.cv.id;
+  const p = { name, text, rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
+  CV.pending.push(p);
+  drawSends(name);
+  return p;
+}
+function pendSettle(p, ok) {
+  if (p.state === 'sent') return; // it landed; what failed came after
+  if (ok) { p.state = 'sent'; p.at = Date.now(); return; }
+  CV.pending = CV.pending.filter(x => x !== p);
+  drawSends(p.name);
+}
+// drawSends: a render bug must not stop a send, or hide why one failed.
+function drawSends(name) {
+  if (S.current !== name) return;
+  try { renderDetail(); } catch (e) { pageError(e); }
+}
+
+// inlineNodes and mdNodes turn WebConvo.markdown's result into nodes. Text
+// only ever goes in as text. A table's rows may be longer than its head.
+function inlineNodes(list) {
+  const f = document.createDocumentFragment();
+  list.forEach(n => {
+    if (n.t === 'text') f.append(document.createTextNode(n.v));
+    else if (n.t === 'br') f.append(el('br'));
+    else if (n.t === 'code') f.append(el('code', null, n.v));
+    else {
+      const e = el(n.t === 'a' ? 'a' : n.t === 'b' ? 'strong' : n.t === 'i' ? 'em' : 's');
+      if (n.t === 'a') { e.href = n.href; e.target = '_blank'; e.rel = 'noopener noreferrer'; }
+      e.append(inlineNodes(n.c));
+      f.append(e);
+    }
+  });
+  return f;
+}
+function mdNodes(blocks) {
+  const f = document.createDocumentFragment();
+  // A code block and a table scroll sideways in a box of their own.
+  const boxed = node => { const b = el('div', 'cv-x'); b.append(node); f.append(b); };
+  blocks.forEach(b => {
+    if (b.t === 'hr') f.append(el('hr'));
+    else if (b.t === 'code') {
+      const pre = el('pre');
+      pre.append(el('code', null, b.text));
+      boxed(pre);
+    } else if (b.t === 'list') {
+      const l = el(b.ordered ? 'ol' : 'ul');
+      if (b.ordered) l.start = b.start;
+      b.items.forEach(it => {
+        const li = el('li', it.task === null ? '' : 'task');
+        if (it.task !== null) {
+          const box = el('span', 'cv-box', it.task ? '☑' : '☐');
+          box.setAttribute('role', 'img');
+          box.setAttribute('aria-label', it.task ? 'done' : 'to do');
+          li.append(box);
+        }
+        li.append(mdNodes(it.c));
+        l.append(li);
+      });
+      f.append(l);
+    } else if (b.t === 'table') {
+      const t = el('table'), w = Math.max(b.head.length, ...b.rows.map(r => r.length));
+      const row = (tag, cells) => {
+        const tr = el('tr');
+        for (let i = 0; i < w; i++) {
+          const c = el(tag);
+          if (b.align[i]) c.style.textAlign = b.align[i];
+          c.append(inlineNodes(cells[i] || []));
+          tr.append(c);
+        }
+        t.append(tr);
+      };
+      row('th', b.head);
+      b.rows.forEach(r => row('td', r));
+      boxed(t);
+    } else if (b.t === 'quote') {
+      const q = el('blockquote');
+      q.append(mdNodes(b.c));
+      f.append(q);
+    } else {
+      const p = el(b.t === 'h' ? 'h' + b.level : 'p');
+      p.append(inlineNodes(b.c));
+      f.append(p);
+    }
+  });
+  return f;
+}
+
+// convoRow draws one of WebConvo.rows' rows.
+function convoRow(r) {
+  if (r.kind === 'tools') return toolRun(r);
+  const it = r.item;
+  const n = el('div', 'cv-row cv-' + it.kind);
+  if (it.kind === 'prompt') {
+    if (it.from) n.append(el('span', 'cv-lab', 'from ' + it.from));
+    n.append(it.text);
+  } else if (it.kind === 'question') {
+    n.classList.add('cv-qa');
+    (it.qa || []).forEach(q => {
+      n.append(el('div', 'cv-q', q.question));
+      if (q.answer) n.append(el('div', 'cv-a', q.answer));
+    });
+  } else if (it.kind === 'divider') n.textContent = it.text;
+  else {
+    n.classList.add('cv-md');
+    if (it.kind === 'plan') n.append(el('span', 'cv-lab', 'Plan'));
+    n.append(mdNodes(WebConvo.markdown(it.text)));
+  }
+  if (it.cut) n.append(el('div', 'cv-cut', CUT_MSG));
+  return n;
+}
+// toolRun is a run of tool calls on one line, its steps listed once opened.
+function toolRun(r) {
+  const n = el('div', 'cv-row cv-run');
+  const b = el('button', null, r.label), steps = el('div', 'cv-steps');
+  n.append(b, steps);
+  b.onclick = () => {
+    const open = steps.hidden;
+    CV.rows.get(n.dataset.row).r.items.forEach(i => { if (open) CV.open.add(i.id); else CV.open.delete(i.id); });
+    fillRun(n, CV.rows.get(n.dataset.row).r);
+    // What was opened stays in view: opening it at the end is not a reason
+    // to follow the end.
+    CV.stick = convoAtEnd(); CV.top = CV.scroll.scrollTop;
+  };
+  fillRun(n, r);
+  return n;
+}
+// fillRun brings a run's line and steps up to date, adding to what is there.
+function fillRun(n, r) {
+  const [b, steps] = n.children;
+  const open = r.items.some(i => CV.open.has(i.id));
+  n.dataset.row = r.id;
+  if (b.textContent !== r.label) b.textContent = r.label;
+  b.setAttribute('aria-expanded', String(open));
+  steps.hidden = !open;
+  if (!open) { steps.replaceChildren(); return; }
+  // Earlier steps joined the front: list them all again.
+  if (steps.firstChild && steps.firstChild.dataset.id !== r.items[0].id) steps.replaceChildren();
+  r.items.slice(steps.children.length).forEach(i => {
+    const l = el('div');
+    l.dataset.id = i.id;
+    l.append(el('b', null, i.tool), i.text ? ' ' + i.text : '');
+    steps.append(l);
+  });
+}
+
+function makeConvoCard() {
+  CV.card = el('div', 'card cv-card');
+  CV.scroll = el('div', 'cv-scroll');
+  CV.col = el('div', 'cv-col');
+  CV.more = el('div', 'cv-more');
+  const b = el('button', 'act', 'Load earlier');
+  b.onclick = loadEarlier;
+  CV.more.append(b);
+  CV.state = el('div', 'cv-state');
+  CV.tail = el('div', 'cv-tail');
+  CV.tail.append(el('div', 'cv-row cv-work'), el('div'));
+  CV.fresh = el('button', 'cv-new', '↓ New messages');
+  CV.fresh.hidden = true;
+  CV.fresh.onclick = () => { CV.stick = true; convoFollow(); };
+  CV.col.append(CV.more, CV.state, CV.tail);
+  CV.scroll.append(CV.col);
+  CV.card.append(CV.scroll, CV.fresh);
+  CV.scroll.addEventListener('scroll', convoScrolled, { passive: true });
+  // The room or the text changes size without a scroll (the answers grow, the
+  // composer does, the window turns): keep the end in view if it was.
+  const card = CV.card;
+  const ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected && CV.stick) convoFollow(); });
+  ro.observe(CV.scroll); ro.observe(CV.col);
+}
+const CONVO_NEAR_PX = 40;
+function convoAtEnd() { return CV.scroll.scrollHeight - CV.scroll.scrollTop - CV.scroll.clientHeight <= CONVO_NEAR_PX; }
+// convoScrolled notes where the reader is. Only a move counts: the room
+// shrinking around a still reader does not mean they left the end.
+function convoScrolled() {
+  if (!CV.card || !CV.card.isConnected || CV.scroll.scrollTop === CV.top) return;
+  CV.top = CV.scroll.scrollTop;
+  CV.stick = convoAtEnd();
+  if (CV.stick) CV.fresh.hidden = true;
+}
+function convoFollow() {
+  CV.scroll.scrollTop = CV.scroll.scrollHeight;
+  CV.top = CV.scroll.scrollTop;
+  CV.fresh.hidden = true;
+}
+
+// renderConvo brings the card up to date with CV.cv, d and the answers (dec),
+// and returns what settleConvo needs to hold the reader's place once the card
+// is in the page.
+function renderConvo(ds, d, dec) {
+  if (!CV.card) makeConvoCard();
+  const cv = CV.cv, col = CV.col;
+  if (CV.drawn !== cv.id) {
+    // Another conversation (after /clear, say): start over at its end.
+    CV.rows.forEach(o => o.node.remove());
+    CV.rows = new Map(); CV.open = new Set(); CV.stick = true; CV.drawn = cv.id;
+  }
+  const live = CV.card.isConnected;
+  if (live) convoScrolled();
+  // The rows in view, and where they are: the first of them still there
+  // afterwards is what must not move.
+  const marks = [];
+  if (live && !CV.stick) {
+    const end = CV.scroll.scrollTop + CV.scroll.clientHeight;
+    for (const { node } of CV.rows.values()) {
+      if (node.offsetTop >= end) break;
+      if (node.offsetTop + node.offsetHeight > CV.scroll.scrollTop) marks.push([node, node.offsetTop]);
+    }
+  }
+
+  const had = CV.rows, rows = new Map();
+  WebConvo.rows(cv.items, WebConvo.heldBack(cv, dec.holds)).forEach(r => {
+    let o = had.get(r.id);
+    if (r.kind === 'tools') {
+      // A run that earlier steps joined is the same run under a new id.
+      const was = o ? null : r.items.find(i => had.has(i.id) && had.get(i.id).r.kind === 'tools');
+      if (was) o = had.get(was.id);
+      if (o && o.r.kind !== 'tools') o = null;
+      if (o && o.r.items.length !== r.items.length) {
+        if (o.r.items.some(i => CV.open.has(i.id))) CV.open.add(r.items[0].id);
+        fillRun(o.node, r);
+      }
+      rows.set(r.id, { r, node: o ? o.node : convoRow(r) });
+      return;
+    }
+    const same = o && (o.r.item === r.item || JSON.stringify(o.r.item) === JSON.stringify(r.item));
+    rows.set(r.id, { r, node: same ? o.node : convoRow(r) });
+  });
+  const keep = new Set(Array.from(rows.values(), o => o.node));
+  had.forEach(o => { if (!keep.has(o.node)) o.node.remove(); });
+  let at = CV.state.nextSibling, added = false;
+  rows.forEach(o => {
+    if (o.node === at) { at = at.nextSibling; return; }
+    if (at === CV.tail && had.size) added = true;
+    col.insertBefore(o.node, at);
+  });
+  CV.rows = rows;
+
+  CV.more.hidden = !cv.more;
+  const mb = CV.more.firstChild;
+  mb.disabled = CV.earlier;
+  mb.textContent = CV.earlier ? 'Loading…' : 'Load earlier';
+  convoState(d);
+  convoTail(ds);
+  if (!WIDE.matches) {
+    if (dec.node.parentNode !== col) col.append(dec.node);
+    if (dec.asks) added = true;
+  }
+  if (added && !CV.stick) CV.fresh.hidden = false;
+  return { live, marks };
+}
+// convoState is what stands in for the rows before there are any.
+function convoState(d) {
+  const st = CV.state;
+  const none = d && !d.conversation && !CV.cv.id;
+  const text = CV.cv.id ? '' : CV.err || (!d && S.detailError) ? 'Couldn’t load the conversation' : none ? 'There is no conversation to show yet.' : 'Loading the conversation…';
+  st.hidden = !text;
+  if (st.dataset.text === text) return;
+  st.dataset.text = text;
+  st.textContent = text;
+  if (text && !none && (CV.err || S.detailError)) {
+    const b = el('button', 'act', 'Retry');
+    b.onclick = () => pollDetail();
+    st.append(b);
+  }
+}
+// convoTail is what is not in the transcript yet: the working line, the
+// messages Claude has queued, and yours on their way.
+function convoTail(ds) {
+  const [work, outs] = CV.tail.children;
+  const now = Date.now();
+  const line = WebConvo.workingLine(ds, CV.cv, now);
+  work.hidden = !line;
+  if (work.textContent !== line) work.textContent = line;
+  // A settled send stays listed until it is old, so that the same text sent
+  // twice settles once each.
+  CV.pending = WebConvo.settlePending(CV.pending, WebConvo.create(''), now);
+  const list = CV.cv.queued.map(t => ['queued', t]).concat(WebConvo.settlePending(CV.pending, CV.cv, now)
+    .filter(p => p.name === ds.name).map(p => ['sending', p.text]));
+  const sig = JSON.stringify(list);
+  if (outs.dataset.sig === sig) return;
+  outs.dataset.sig = sig;
+  outs.replaceChildren(...list.map(([lab, t]) => {
+    const n = el('div', 'cv-row cv-prompt out');
+    n.append(el('span', 'cv-lab', lab), t);
+    return n;
+  }));
+}
+// settleConvo puts the reader back: at the end if that is where they were, at
+// the same row otherwise.
+function settleConvo({ live, marks }) {
+  if (CV.stick) { convoFollow(); return; }
+  if (!live) CV.scroll.scrollTop = CV.top;
+  const mark = marks.find(([n]) => n.isConnected);
+  const by = mark ? mark[0].offsetTop - mark[1] : 0;
+  if (by) CV.scroll.scrollTop += by;
+  CV.top = CV.scroll.scrollTop;
+}
+
+// ---------- what is asked, and the answers ----------
+// DEC is the answers as drawn. Their node stays in the page and is refilled
+// only when what it shows changes, so a selection in it survives a poll.
+const DEC = {
+  node: null,
+  sig: '',
+  asked: '', // the question last drawn
+};
+// termButton goes to the terminal, for what is not shown here.
+function termButton() {
+  const b = el('button', 'act', 'See it in the terminal');
+  b.onclick = () => showView('term');
+  return b;
+}
+function termNote(text, link) {
+  const n = el('div', 'ask-note');
+  n.append(el('span', 'note', text));
+  if (link) n.append(termButton());
+  return n;
+}
+// askNodes is what the open prompt asks: the plan formatted, a question as
+// text, or the dialog as it is on the screen.
+function askNodes(fc, plan, text) {
+  const kind = plan ? 'cv-md' : fc.kind === 'ask' ? '' : 'mono';
+  const box = el('div', ('ask ' + kind).trim());
+  if (fc.header) box.append(el('div', 'ask-head', fc.header));
+  if (plan) box.append(mdNodes(WebConvo.markdown(plan.text)));
+  else if (fc.kind === 'ask') box.append(el('div', 'ask-text', text));
+  else {
+    const pre = el('pre', 'ask-block');
+    text.split('\n').forEach((l, i, all) => {
+      // A rule is as wide as the pane: clip it to one line.
+      const t = l.trim();
+      if (t.length > 8 && t === t[0].repeat(t.length)) pre.append(el('span', 'rule', l));
+      else pre.append(l + (i < all.length - 1 ? '\n' : ''));
+    });
+    box.append(pre);
+  }
+  return box;
+}
+
+// renderDecision draws what is asked (in the conversation; the terminal shows
+// it itself), then the answer buttons, suggestions and quick replies. Nothing
+// is approved blind: the buttons are drawn only under the question or the
+// screen. It returns { node, holds, asks }: holds says the open question or
+// plan is shown here, so the conversation leaves it out; asks that a question
+// came up since the last call.
+function renderDecision(ds, d) {
+  const wide = WIDE.matches, term = CV.view.view === 'term';
+  const fc = d && d.focus;
+  const detailErr = !d && !!S.detailError;
+  const open = !term && ds.dialog && fc && fc.kind !== 'message';
+  // The plan's own text is only in the transcript: the dialog on the screen
+  // ends with the question alone. A conversation that is behind may still
+  // hold an earlier plan, so that one is not shown.
+  const planText = open && fc.kind === 'plan' && !convoStale(d) ? WebConvo.openPlan(CV.cv) : '';
+  const plan = planText ? { text: planText, cut: CV.cv.items.some(i => i.kind === 'plan' && i.cut && i.text === planText) } : null;
+  const asked = open ? planText || fc.block || fc.text || '' : '';
+  const can = term ? !!(d && d.screen) : fc && fc.kind === 'plan' ? !!plan : !!asked;
+  const res = { node: DEC.node, holds: !!asked && can && fc.kind !== 'permit', asks: !!asked && asked !== DEC.asked };
+  DEC.asked = asked;
+  const sig = JSON.stringify([wide, term, can, asked, plan, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, !!d, !!(d && d.screen), detailErr,
+    fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.replies]);
+  if (DEC.node && sig === DEC.sig) return res;
+  DEC.sig = sig;
+  if (!DEC.node) res.node = DEC.node = el('div');
+  DEC.node.className = wide ? 'sv-answers' : 'decision';
+  const after = document.createDocumentFragment();
+  if (asked) {
+    after.append(askNodes(fc, plan, asked));
+    if (plan ? plan.cut : fc.block_cut) after.append(termNote(plan ? CUT_MSG : 'The top of this prompt is cut off.', true));
+  }
+  after.append(answerNodes(ds, d, fc, term, can));
+  DEC.node.replaceChildren(after);
+  return res;
+}
+
+// answerNodes is the answer buttons, then the suggestions and quick replies.
+// can is whether what they answer is in view.
+function answerNodes(ds, d, fc, term, can) {
+  const wide = WIDE.matches;
+  const detailErr = !d && !!S.detailError;
+  const after = document.createDocumentFragment();
   // Dialog: its choices as labelled buttons, then the raw keys, right under
-  // the screen whose bottom shows the dialog, like the terminal's own input.
-  if (ds.dialog) {
+  // what they answer.
+  if (ds.dialog && !can) {
+    if (d) after.append(termNote(term ? 'The screen can’t be read from here, so no keys are offered: answer it at the desk.'
+      : fc && fc.kind === 'plan' ? 'The plan itself can’t be shown here yet.' : 'This prompt can’t be read here.', !term));
+    else after.append(el('div', 'note', 'Reading the screen…'));
+  } else if (ds.dialog) {
     after.append(el('div', 'section-label', 'Answer'));
     // With the dialog's rows read, each choice is a labelled button that
-    // presses its digit; otherwise the bare 1-4 keys. Until a detail poll
-    // has succeeded (no d) neither, just a note: the page has not looked at
-    // the screen yet, so it has no question to send.
+    // presses its digit; otherwise the bare 1-4 keys.
     const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
       const opts = el('div', 'opts');
@@ -2198,7 +2884,6 @@ function renderDetail() {
       });
       after.append(opts);
     }
-    if (!d && !rows.length) after.append(el('div', 'note', 'Reading the screen…'));
     const keys = el('div', 'keys');
     if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
@@ -2212,6 +2897,9 @@ function renderDetail() {
       keys.append(b);
     });
     after.append(keys);
+  } else if (ds.blocked && !term && d && d.screen) {
+    // Its keys need the screen, which shows the row Enter would confirm.
+    after.append(el('div', 'section-label', 'Blocked'), termNote(ds.name + ' is ' + ds.blocked + '. It can only be answered in the terminal view.', true));
   } else if (ds.blocked && d && d.screen) {
     // Blocked on a dialog nothing may type into (the account dialog): say
     // so, and offer only the keys that answer it. No Esc (there it exits
@@ -2235,8 +2923,8 @@ function renderDetail() {
       : '. Loading its screen…')));
   }
 
-  // Summary-model suggestions, under the screen.
-  if (ds.waiting && !ds.blocked) {
+  // Summary-model suggestions.
+  if (ds.waiting && !ds.blocked && (!ds.dialog || can)) {
     const lab = el('div', 'section-label');
     lab.append(el('span', 'spark', '✦'), document.createTextNode(' Suggested'));
     after.append(lab);
@@ -2319,50 +3007,7 @@ function renderDetail() {
     });
     after.append(row);
   }
-  // The terminal itself: the main display, under the session's card and
-  // over everything you answer with (after). It is drawn in the pane's own
-  // colors when the lobby sent them.
-  let keep = null;
-  if (d && d.screen_error) {
-    const sc = el('div', 'card screen-card');
-    sc.append(el('div', 'note bad', 'Couldn’t read the terminal: ' + d.screen_error));
-    m.append(sc);
-  } else if (d && d.screen) {
-    // Reuse the live card for the same session; a new one otherwise.
-    const reuse = SCR.card && SCR.card.isConnected && SCR.card.parentNode === main && SCR.name === s.name;
-    if (!reuse) makeScreenCard();
-    const pre = SCR.pre;
-    const text = d.screen_color || d.screen;
-    SCR.tog.textContent = S.screenTall ? 'Less' : 'More';
-    const tallChanged = pre.classList.contains('tall') !== S.screenTall;
-    pre.classList.toggle('tall', S.screenTall);
-    if (!reuse || SCR.text !== text || tallChanged) {
-      // Follow the bottom only if you were already there (or it's new).
-      const atBottom = !reuse || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-      const top = pre.scrollTop;
-      if (SCR.text !== text) {
-        if (d.screen_color) renderAnsi(pre, text); else pre.textContent = text;
-        pre.style.setProperty('--cols', screenCols(d.screen || ''));
-      }
-      SCR.text = text; SCR.name = s.name;
-      if (reuse) pre.scrollTop = atBottom ? pre.scrollHeight : top;
-      else requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
-    }
-    if (reuse) keep = SCR.card;
-    else m.append(SCR.card);
-  }
-
-  // Swap: drop everything but the kept screen card, put the new content
-  // around it, then hold the window where it was.
-  Array.from(main.childNodes).forEach(n => { if (n !== keep) n.remove(); });
-  main.insertBefore(m, keep);
-  // Wide: the answers sit in one block pinned under the screen, scrolling
-  // inside itself when they outgrow it (see body.sv .sv-answers).
-  if (wide) { const ans = el('div', 'sv-answers'); ans.append(after); main.append(ans); }
-  else main.append(after);
-  if (window.scrollY !== winY) window.scrollTo(0, winY);
-
-  renderComposer(ds);
+  return after;
 }
 
 // The question the page's focus shows for an open dialog ('' for none): the
@@ -2481,7 +3126,7 @@ function renderComposer(s) {
 // composer with its action key chips, and the key footer. renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
 // hold replays, and they branch on WIDE for the head and the chips.
-const SV_FOOTER = '? keys · space conduct/standby · esc skip · tab reply · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
+const SV_FOOTER = '? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
 function renderSessionView() {
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
@@ -2643,6 +3288,8 @@ function svChips(s) {
   chip('endBtn', mode === 'end' ? 'x' : 'X', 'close');
   chip('escBtn', '⎋', s.waiting ? 'send Esc' : 'interrupt');
   chip('helpBtn', '?', 'keys', '?');
+  const view = CV.view && CV.view.view === 'term' ? 'Chat' : '>_';
+  chip('viewBtn', 'v', view, view);
 }
 
 // renderEndBtn shows End session only once the wrap-up says ready, and
@@ -3711,6 +4358,7 @@ input.addEventListener('keydown', e => {
   else if (e.key === 'Escape' && WIDE.matches && !e.isComposing) { e.preventDefault(); input.blur(); }
 });
 $('sendBtn').onclick = sendTyped;
+$('viewBtn').onclick = () => toggleView();
 // Keep focus in the textarea when the send button is tapped, so the
 // keyboard stays up for the next message.
 $('sendBtn').addEventListener('mousedown', e => e.preventDefault());
@@ -4486,6 +5134,7 @@ const SESSION_KEYS = [
     if (!cur || cur.blocked || cur.sleeping) return false;
     $('input').focus();
   }],
+  [['v'], 'Conversation / terminal', () => toggleView()],
   [['1-9'], 'Choose an option or a suggestion', k => {
     // The dialog's own option button first (it names its row), then a
     // suggestion chip or a bare key.
