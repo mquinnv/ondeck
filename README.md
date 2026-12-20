@@ -1090,34 +1090,45 @@ the home screen.
 
 For each waiting session it shows:
 
-- **The conversation**, as the main view: your messages, Claude's replies as
-  formatted text (headings, lists, code, tables, links), and a run of tool
-  calls folded to one line such as `6 steps · Read, Edit, Bash`, which opens
-  to list them with a short label each. Questions Claude asked you, plans put
-  up for approval, messages waiting in the queue and the point where the
-  conversation was compacted show too. It opens at the bottom and follows new
-  messages only while you are there; otherwise it holds still and offers
-  "New messages". **Load earlier** at the top goes further back. A message you
-  send appears at once, marked as sending. Tool output, diffs and Claude's
-  thinking are left out, and so is text still being written: a "Working" line
-  stands in until Claude finishes the message. A subagent shows as one line.
-  Tool output never leaves the Mac except in the terminal view. Only active
-  sessions have a conversation here, not sleeping ones. The page gets it from
+- **The conversation**, the main view. It shows your messages, Claude's replies
+  as formatted text (headings, lists, code, tables, links), questions Claude
+  asked you with your answers, plans put up for approval, messages waiting in
+  the queue, and the point where the conversation was compacted. A run of tool
+  calls folds to one line such as `6 steps · Read, Edit, Bash`, which opens to
+  list them with a short label each: a command's first line, a file name or a
+  search pattern. A subagent shows as one line.
+- **What the conversation leaves out, and what it sends.** The conversation
+  does not carry tool output, diffs or Claude's thinking, and the raw
+  transcript never goes to the page. The page is sent your messages, Claude's
+  replies, plans, your answers to its questions, and the tool labels above.
+  An open prompt's text comes from the screen, so an edit's prompt can show its
+  diff. While a session is busy, a "Working" line ends the conversation, with
+  how long it has been going and the last tool; Claude's text appears once a
+  message is finished. A sleeping session has no conversation and no screen,
+  only its record. The page gets the conversation from
   `GET /api/remote/conversation?name=`, behind the same access check as the
   rest of the remote.
+- **Scrolling and sending.** The conversation opens at the bottom and follows
+  new messages only while you are there; otherwise it holds still and offers
+  "New messages". **Load earlier** at the top goes further back. A message you
+  send appears at once, marked as sending.
 - **The terminal**, the session's screen, behind the `>_` button (`v` on a
-  wide screen). Permission prompts are not in the conversation, so an open one
-  is read from the screen and shown at the end of the conversation with its
-  whole text (the command, the file, the question) above its answer buttons.
-  The page switches to the terminal by itself, and says why, when the session
-  is blocked (its keys need the screen to show the selected row), when an open
-  prompt can't be read (twice in a row), or when there is no conversation to
-  show. It goes back when that clears. Switching by hand holds until you leave
-  the session or one of those happens again. While the conversation is showing,
-  a prompt the page doesn't recognise gets no answer buttons, and neither does a
-  plan whose text isn't showing: the terminal is offered instead. A prompt whose
-  top may be cut off says so, with a link to the terminal. A long question
-  opens with its top in view.
+  wide screen). In the terminal view the button reads "Chat" and takes you back.
+  The page shows the terminal by itself, and says why, when the session is
+  blocked (its keys need the screen to show the selected row), when an open
+  prompt can't be read (twice in a row), or when the session has no
+  conversation yet. It goes back to the conversation when that clears. If you
+  switch by hand, the page stays where you put it until you leave the session
+  or a new reason to show the terminal comes up.
+- **An open prompt** is not in the conversation, so it is read from the screen
+  and shown at the end of the conversation with its whole text (the command,
+  the file, the question) above its answer buttons. On a phone, a long question
+  opens with its top in view. A prompt whose top may be cut off says so, with a
+  link to the terminal. While the conversation is showing, there are no answer
+  buttons for a prompt that can't be read, for a plan whose text isn't showing,
+  or, while the conversation is still catching up, for a prompt of a kind the
+  page doesn't recognise; the terminal is offered instead. Any other
+  unrecognised prompt shows its text with the bare `1`-`4` keys.
 - **Suggested replies** (from the summary model, Haiku by default). These come
   from the bottom of the session's screen, with the same API key as the summaries. On a question or a
   permission prompt, they're the options to pick, by number. When the session
@@ -2561,7 +2572,10 @@ each only when that feature is in use:
 - **Cloudflare**, with `web.cloudflare_access`: its public signing keys, to check
   sign-ins.
 - **Your own web page**, to whoever can reach `web.listen`. The status page shows
-  prompts, topics and summaries, and the remote shows each session's screen. See
+  prompts, topics and summaries. The remote shows each session's conversation (your messages,
+  Claude's replies, plans, your answers to its questions, a short label for each tool call,
+  and the text of an open prompt, which can include an edit's diff), and the session's screen
+  in the terminal view. See
   [Reaching it](#reaching-it-tailscale-and-what-else-works).
 
 ## Billing
