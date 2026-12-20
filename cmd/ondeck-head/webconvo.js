@@ -15,7 +15,13 @@
 //   inline: {t:'text', v} | {t:'code', v} | {t:'b'|'i'|'s', c} | {t:'a', href, c}
 //         | {t:'br'}
 //
-// Two rules shape the code. Nothing is dropped: whatever a construct does not
+// The rest are the page's decisions, as pure functions: create, apply,
+// rows, heldBack, openPlan, pickView, setManual, settlePending, workingLine
+// and viewport. They take what the server sent (convoPage, remoteSession,
+// remoteFocus) and return new values, never changing an argument. Time comes
+// in as `now` in milliseconds; nothing reads a clock or the DOM.
+//
+// Two rules shape the markdown code. Nothing is dropped: whatever a construct does not
 // claim comes out as text. And the run time is linear: a scanner, never a
 // regex with nested quantifiers, and every search that can fail is cached or
 // capped so hostile input cannot make it quadratic.
@@ -494,6 +500,212 @@ const WebConvo = (() => {
     return blocks(lines, 0);
   }
 
-  return { markdown };
+  // ---- the conversation as the page holds it ----
+  //
+  // cv = { name, id, rev, start, more, items, open, queued } is one session's
+  // conversation. Item ids are "<line offset>-<n>", so they sort by position.
+
+  const create = (name) => ({ name, id: '', rev: 0, start: 0, more: false, items: [], open: [], queued: [] });
+
+  // merge joins the items of `have` with the new ones of `add`, which sit
+  // after them (atEnd) or before. Ids already held are skipped. A question
+  // with a tool_id already held is the same dialog seen twice: the copy from
+  // the newer part of the transcript wins whatever its answer says, and takes
+  // the older copy's place and id, so the row does not jump or re-key.
+  function merge(have, add, atEnd) {
+    const out = have.slice();
+    const ids = new Set(have.map((x) => x.id));
+    const at = new Map();
+    out.forEach((x, i) => { if (x.kind === 'question' && x.tool_id) at.set(x.tool_id, i); });
+    const fresh = [];
+    for (const it of add) {
+      if (ids.has(it.id)) continue;
+      ids.add(it.id);
+      const i = it.kind === 'question' && it.tool_id ? at.get(it.tool_id) : undefined;
+      if (i === undefined) { fresh.push(it); continue; }
+      if (atEnd) { out[i] = { ...it, id: out[i].id }; continue; }
+      // The held copy is the newer one: it moves to the older copy's place.
+      fresh.push({ ...out[i], id: it.id });
+      out[i] = null;
+      at.delete(it.tool_id);
+    }
+    return atEnd ? out.concat(fresh) : fresh.concat(out.filter(Boolean));
+  }
+
+  // apply folds a server answer into cv. req is the request as it was sent:
+  // { name, id, after? , before? }. An answer for another session, or a
+  // `before` answer for a conversation that is no longer the one held (after
+  // /clear), changes nothing; the next poll fetches again. An empty page id
+  // means the session has no conversation.
+  function apply(cv, req, page) {
+    if (!req || req.name !== cv.name) return cv;
+    const before = req.before !== undefined && req.before !== null;
+    if (before && page.id !== cv.id) return cv;
+    if (!page.id) return create(cv.name);
+    const items = page.items || [];
+    if (before) {
+      return { ...cv, start: page.start, more: !!page.more, items: merge(cv.items, items, false) };
+    }
+    if (page.reset || page.id !== cv.id || cv.id === '') {
+      return { name: cv.name, id: page.id, rev: page.rev, start: page.start, more: !!page.more, items: merge([], items, true), open: page.open || [], queued: page.queued || [] };
+    }
+    return { ...cv, rev: page.rev, items: merge(cv.items, items, true), open: page.open || [], queued: page.queued || [] };
+  }
+
+  // rows folds consecutive tool items into one row, keyed by its first item so
+  // a run the reader opened stays open as it grows. Items in `hidden` (a Set
+  // of ids) are left out first.
+  function rows(items, hidden) {
+    const out = [];
+    let run = null;
+    for (const item of items) {
+      if (hidden && hidden.has(item.id)) continue;
+      if (item.kind !== 'tool') { run = null; out.push({ id: item.id, kind: item.kind, item }); continue; }
+      if (run) { run.items.push(item); continue; }
+      run = { id: item.id, kind: 'tools', items: [item], label: '' };
+      out.push(run);
+    }
+    for (const r of out) if (r.kind === 'tools') r.label = toolLabel(r.items);
+    return out;
+  }
+
+  // toolLabel is "6 steps · Read, Edit, Bash": distinct names in first-seen
+  // order, at most 4, then an ellipsis.
+  function toolLabel(items) {
+    const names = [];
+    for (const it of items) if (it.tool && !names.includes(it.tool)) names.push(it.tool);
+    const head = items.length + (items.length === 1 ? ' step' : ' steps');
+    if (!names.length) return head;
+    return head + ' · ' + names.slice(0, 4).join(', ') + (names.length > 4 ? ', …' : '');
+  }
+
+  // heldBack is the ids of the question and plan items an open dialog is
+  // asking right now: the dialog's own card shows them, so the thread waits.
+  function heldBack(cv, dialogOpen) {
+    const held = new Set();
+    if (!dialogOpen) return held;
+    const open = new Set(cv.open || []);
+    for (const it of cv.items) if ((it.kind === 'question' || it.kind === 'plan') && open.has(it.tool_id)) held.add(it.id);
+    return held;
+  }
+
+  // openPlan is the text of the plan awaiting approval, the newest if there
+  // are several; '' when there is none or it has no text.
+  function openPlan(cv) {
+    const open = new Set(cv.open || []);
+    for (let i = cv.items.length - 1; i >= 0; i--) {
+      const it = cv.items[i];
+      if (it.kind === 'plan' && open.has(it.tool_id)) return it.text || '';
+    }
+    return '';
+  }
+
+  // ---- chat or terminal ----
+
+  // readable: whether the page can show an open dialog's question itself. A
+  // message focus, or none, with a dialog open is a prompt the page cannot
+  // read (a subagent's permission prompt, for one).
+  function unreadable(inp) {
+    if (!inp.dialog) return false;
+    const f = inp.focus;
+    if (!f || f.kind === 'message') return true;
+    return !f.block && !(f.options && f.options.length);
+  }
+
+  // pickView decides chat or terminal. prev is the last result (or null) and
+  // inp = { name, loaded, blocked, dialog, focus, hasConvo }. Reasons, in
+  // order: blocked; unreadable, which needs two polls in a row so one odd
+  // capture does not flip the page; none, no conversation. A reason that was
+  // not there on the last call takes back a manual choice. A new name starts
+  // over. Before loaded there is no reason: the page does not know yet.
+  function pickView(prev, inp) {
+    if (!prev || prev.name !== inp.name) prev = { name: inp.name, view: 'chat', reason: '', manual: null, misses: 0 };
+    let reason = '';
+    let misses = 0;
+    if (inp.loaded) {
+      misses = unreadable(inp) ? prev.misses + 1 : 0;
+      if (inp.blocked) reason = 'blocked';
+      else if (misses >= 2) reason = 'unreadable';
+      else if (!inp.hasConvo) reason = 'none';
+    }
+    const manual = reason && reason !== prev.reason ? null : prev.manual;
+    return { name: inp.name, view: manual || (reason ? 'term' : 'chat'), reason, manual, misses };
+  }
+
+  // setManual records the reader's own choice of view.
+  function setManual(prev, view) {
+    return { ...prev, manual: view, view };
+  }
+
+  // ---- sends not yet in the transcript ----
+
+  const squash = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  const QUEUED_CAP = 500;
+
+  // settlePending returns the pending sends still to draw. pending is
+  // [{ name, text, rev, state: 'sending'|'sent', at }]; rev is cv.rev when the
+  // text was sent. An entry goes once a prompt item past that offset, or any
+  // queued message, carries the same text (whitespace runs collapsed), or
+  // once it is `sent` and 30 s have passed since `at`. Each item settles one
+  // entry, so two identical sends in a row settle one each. Queued text is
+  // capped at 500 characters, so that much is compared.
+  function settlePending(pending, cv, now) {
+    const prompts = [];
+    for (const it of cv.items) {
+      if (it.kind === 'prompt') prompts.push({ off: parseInt(it.id, 10), text: squash(it.text), used: false });
+    }
+    const queued = (cv.queued || []).map((q) => ({ text: squash(q).slice(0, QUEUED_CAP), used: false }));
+    return pending.filter((p) => {
+      if (p.state === 'sent' && now - p.at >= 30000) return false;
+      if (p.name !== cv.name) return true;
+      const want = squash(p.text);
+      const hit = prompts.find((x) => !x.used && x.off > p.rev && x.text === want)
+        || queued.find((x) => !x.used && x.text === want.slice(0, QUEUED_CAP));
+      if (!hit) return true;
+      hit.used = true;
+      return false;
+    });
+  }
+
+  // ---- the working line ----
+
+  // age is how long, in the page's own style: 45s, 2m, 1h05m.
+  function age(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    if (sec < 60) return sec + 's';
+    if (sec < 3600) return Math.floor(sec / 60) + 'm';
+    return Math.floor(sec / 3600) + 'h' + String(Math.floor(sec % 3600 / 60)).padStart(2, '0') + 'm';
+  }
+
+  // workingLine is "Working · 2m · Bash: go test" while the session is
+  // mid-turn: not waiting, blocked, asleep or booting. '' otherwise.
+  function workingLine(session, cv, now) {
+    if (!session || session.waiting || session.blocked || session.sleeping || session.booting) return '';
+    const parts = ['Working'];
+    if (session.since_unix > 0) parts.push(age((now - session.since_unix * 1000) / 1000));
+    const last = cv.items[cv.items.length - 1];
+    if (last && last.kind === 'tool' && last.tool) parts.push(last.tool + (last.text ? ': ' + last.text : ''));
+    return parts.join(' · ');
+  }
+
+  // ---- the on-screen keyboard ----
+
+  // viewport reads the visual viewport: v = { inner, height, offsetTop, scale },
+  // window.innerHeight and visualViewport's height, offsetTop and scale. The
+  // keyboard is open when the visible part is over 80 short of the window and
+  // the page is not pinch-zoomed (zoom shrinks height too). kb is how much of
+  // the window the keyboard and what sits above it cover below the visible
+  // part.
+  function viewport(v) {
+    const scale = v.scale === undefined ? 1 : v.scale;
+    return {
+      open: v.inner - v.height > 80 && Math.abs(scale - 1) <= 0.01,
+      kb: Math.max(0, v.inner - v.height - v.offsetTop),
+      top: v.offsetTop,
+      height: v.height,
+    };
+  }
+
+  return { markdown, create, apply, rows, heldBack, openPlan, pickView, setManual, settlePending, workingLine, viewport };
 })();
 if (typeof module !== 'undefined') module.exports = WebConvo;

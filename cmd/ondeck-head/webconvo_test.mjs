@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { markdown } = require('./webconvo.js');
+const WebConvo = require('./webconvo.js');
+const { markdown, create, apply, rows, heldBack, openPlan, pickView, setManual, settlePending, workingLine, viewport } = WebConvo;
 
 const T = (v) => ({ t: 'text', v });
 const P = (...c) => ({ t: 'p', c });
@@ -320,4 +321,374 @@ test('other long and hostile shapes stay quick', () => {
 test('non-strings do not throw', () => {
   assert.deepEqual(markdown(undefined), []);
   assert.deepEqual(markdown(null), []);
+});
+
+// ---- conversation logic ----
+// Pure functions over invented transcript pages: no DOM, no clock.
+
+const frozen = (x) => { // deep-freeze, so a mutation throws (the test files are modules, so strict)
+  if (x && typeof x === 'object' && !Object.isFrozen(x)) { Object.freeze(x); Object.values(x).forEach(frozen); }
+  return x;
+};
+const pr = (id, text) => ({ id, kind: 'prompt', text });
+const tx = (id, text) => ({ id, kind: 'text', text });
+const tl = (id, tool, text) => ({ id, kind: 'tool', tool, text });
+const qn = (id, tool_id, answer) => ({ id, kind: 'question', tool_id, qa: [{ question: 'Which?', ...(answer ? { answer } : {}) }] });
+const pl = (id, tool_id, text) => ({ id, kind: 'plan', tool_id, text });
+const pg = (o) => ({ id: 'c1', rev: 100, start: 0, more: false, items: [], ...o });
+const ids = (cv) => cv.items.map((i) => i.id);
+
+test('create starts empty and named', () => {
+  assert.deepEqual(create('alpha'), { name: 'alpha', id: '', rev: 0, start: 0, more: false, items: [], open: [], queued: [] });
+});
+
+test('apply: a first load takes the whole page', () => {
+  const cv = frozen(create('alpha'));
+  const page = frozen(pg({ rev: 40, start: 10, more: true, items: [pr('10-0', 'hi'), tx('20-0', 'yo')], open: ['t1'], queued: ['later'] }));
+  assert.deepEqual(apply(cv, { name: 'alpha', id: '' }, page), {
+    name: 'alpha', id: 'c1', rev: 40, start: 10, more: true, items: [pr('10-0', 'hi'), tx('20-0', 'yo')], open: ['t1'], queued: ['later'],
+  });
+});
+
+test('apply: missing optional fields read as empty', () => {
+  const out = apply(create('alpha'), { name: 'alpha', id: '' }, { id: 'c1', rev: 5, start: 0, more: false, items: [{ id: '1-0', kind: 'tool', tool: 'Read' }] });
+  assert.deepEqual(out.open, []);
+  assert.deepEqual(out.queued, []);
+  assert.deepEqual(out.items, [{ id: '1-0', kind: 'tool', tool: 'Read' }]);
+});
+
+test('apply: an answer for another session changes nothing', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ items: [pr('1-0', 'a')] })));
+  const late = pg({ id: 'c9', reset: true, items: [pr('2-0', 'zzz')] });
+  assert.equal(apply(cv, { name: 'beta', id: 'c1', after: 100 }, late), cv);
+});
+
+test('apply: a late before after /clear is ignored, even carrying reset', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ id: 'c2', rev: 7, items: [pr('5-0', 'new')] })));
+  const late = frozen(pg({ id: 'c1', reset: true, start: 0, items: [pr('1-0', 'old')] }));
+  assert.equal(apply(cv, { name: 'alpha', id: 'c1', before: 5 }, late), cv);
+});
+
+test('apply: reset or a new id replaces everything on an after answer', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ items: [pr('1-0', 'a')], open: ['t'], queued: ['q'] })));
+  const r = apply(cv, { name: 'alpha', id: 'c1', after: 100 }, frozen(pg({ reset: true, rev: 9, start: 3, more: true, items: [tx('3-0', 'b')] })));
+  assert.deepEqual(r, { name: 'alpha', id: 'c1', rev: 9, start: 3, more: true, items: [tx('3-0', 'b')], open: [], queued: [] });
+  const n = apply(cv, { name: 'alpha', id: 'c1', after: 100 }, frozen(pg({ id: 'c2', rev: 2, items: [tx('2-0', 'c')] })));
+  assert.equal(n.id, 'c2');
+  assert.deepEqual(ids(n), ['2-0']);
+});
+
+test('apply: an empty id means no conversation and empties the view', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ items: [pr('1-0', 'a')] })));
+  assert.deepEqual(apply(cv, { name: 'alpha', id: 'c1', after: 100 }, { id: '', rev: 0, start: 0, more: false, items: [] }), create('alpha'));
+});
+
+test('apply: after appends, skips held ids, and leaves start and more alone', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ rev: 10, start: 4, more: true, items: [pr('4-0', 'a'), tx('9-0', 'b')], open: ['t1'], queued: ['q1'] })));
+  const r = apply(cv, { name: 'alpha', id: 'c1', after: 10 }, frozen(pg({ rev: 30, start: 0, more: false, items: [tx('9-0', 'b'), tx('20-0', 'c')], open: [], queued: ['q2'] })));
+  assert.deepEqual(ids(r), ['4-0', '9-0', '20-0']);
+  assert.equal(r.rev, 30);
+  assert.equal(r.start, 4);
+  assert.equal(r.more, true);
+  assert.deepEqual(r.open, []);
+  assert.deepEqual(r.queued, ['q2']);
+});
+
+test('apply: before prepends, skips held ids, and leaves rev, open and queued alone', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ rev: 50, start: 20, more: true, items: [pr('20-0', 'a'), tx('30-0', 'b')], open: ['t1'], queued: ['q1'] })));
+  const r = apply(cv, { name: 'alpha', id: 'c1', before: 20 }, frozen(pg({ rev: 99, start: 5, more: false, items: [pr('5-0', 'x'), tx('20-0', 'a')], open: ['zz'], queued: ['zz'] })));
+  assert.deepEqual(ids(r), ['5-0', '20-0', '30-0']);
+  assert.equal(r.rev, 50);
+  assert.equal(r.start, 5);
+  assert.equal(r.more, false);
+  assert.deepEqual(r.open, ['t1']);
+  assert.deepEqual(r.queued, ['q1']);
+});
+
+test('apply: a newer question wins over a held one with the same tool_id, in its place and id', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ items: [pr('1-0', 'a'), qn('2-0', 'tq'), tx('3-0', 'b')] })));
+  const r = apply(cv, { name: 'alpha', id: 'c1', after: 100 }, frozen(pg({ rev: 200, items: [qn('8-0', 'tq', 'Red'), tx('9-0', 'c')] })));
+  assert.deepEqual(r.items, [pr('1-0', 'a'), { ...qn('2-0', 'tq', 'Red') }, tx('3-0', 'b'), tx('9-0', 'c')]);
+});
+
+test('apply: a newer question wins even when its answer text is empty', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ items: [qn('2-0', 'tq', 'Red')] })));
+  const r = apply(cv, { name: 'alpha', id: 'c1', after: 100 }, frozen(pg({ rev: 200, items: [qn('8-0', 'tq')] })));
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].id, '2-0');
+  assert.equal(r.items[0].qa[0].answer, undefined);
+});
+
+test('apply: before keeps the held newer question, at the older copy\'s place and id', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ start: 20, more: true, items: [tx('20-0', 'k'), qn('25-0', 'tq', 'Red'), tx('30-0', 'b')] })));
+  const r = apply(cv, { name: 'alpha', id: 'c1', before: 20 }, frozen(pg({ start: 5, items: [pr('5-0', 'a'), qn('6-0', 'tq'), tx('7-0', 'm')] })));
+  assert.deepEqual(r.items, [pr('5-0', 'a'), { ...qn('6-0', 'tq', 'Red') }, tx('7-0', 'm'), tx('20-0', 'k'), tx('30-0', 'b')]);
+});
+
+test('apply: does not mutate its inputs', () => {
+  const cv = frozen(apply(create('alpha'), { name: 'alpha', id: '' }, pg({ items: [qn('2-0', 'tq')], open: ['tq'] })));
+  const page = frozen(pg({ rev: 200, items: [qn('8-0', 'tq', 'Red'), tx('9-0', 'c')], open: [], queued: ['q'] }));
+  assert.doesNotThrow(() => apply(cv, { name: 'alpha', id: 'c1', after: 100 }, page));
+  assert.doesNotThrow(() => apply(cv, { name: 'alpha', id: 'c1', before: 2 }, page));
+});
+
+test('rows: consecutive tools fold into one row, id of the first, so an open run stays open', () => {
+  const items = frozen([pr('1-0', 'go'), tl('2-0', 'Read', 'a.go'), tl('2-1', 'Edit', 'a.go'), tx('3-0', 'done')]);
+  const out = rows(items);
+  assert.deepEqual(out.map((r) => [r.id, r.kind]), [['1-0', 'prompt'], ['2-0', 'tools'], ['3-0', 'text']]);
+  assert.deepEqual(out[0].item, items[0]);
+  assert.deepEqual(out[1].items, [items[1], items[2]]);
+  const grown = rows([...items.slice(0, 3), tl('2-2', 'Bash', 'ls'), items[3]]);
+  assert.equal(grown[1].id, '2-0');
+  assert.equal(grown[1].items.length, 3);
+});
+
+test('rows: labels count steps and name distinct tools in first-seen order', () => {
+  assert.equal(rows([tl('1-0', 'Read')])[0].label, '1 step · Read');
+  const six = [tl('1-0', 'Read'), tl('1-1', 'Edit'), tl('1-2', 'Read'), tl('1-3', 'Bash'), tl('1-4', 'Edit'), tl('1-5', 'Bash')];
+  assert.equal(rows(six)[0].label, '6 steps · Read, Edit, Bash');
+});
+
+test('rows: past four distinct names the label ends in an ellipsis', () => {
+  const five = ['A', 'B', 'C', 'D', 'E'].map((n, i) => tl('1-' + i, n));
+  assert.equal(rows(five)[0].label, '5 steps · A, B, C, D, …');
+  const four = ['A', 'B', 'C', 'D'].map((n, i) => tl('1-' + i, n));
+  assert.equal(rows(four)[0].label, '4 steps · A, B, C, D');
+});
+
+test('rows: hidden ids are not drawn, and a missing hidden set draws all', () => {
+  const items = frozen([pr('1-0', 'a'), qn('2-0', 'tq'), tx('3-0', 'b')]);
+  assert.deepEqual(rows(items, new Set(['2-0'])).map((r) => r.id), ['1-0', '3-0']);
+  assert.deepEqual(rows(items).map((r) => r.id), ['1-0', '2-0', '3-0']);
+  assert.deepEqual(rows([]), []);
+});
+
+test('heldBack: while a dialog is open, the open question and plan items', () => {
+  const cv = frozen({ ...create('a'), open: ['tq', 'tp'], items: [qn('1-0', 'tq'), pl('2-0', 'tp', 'x'), qn('3-0', 'old'), tx('4-0', 'k')] });
+  assert.deepEqual([...heldBack(cv, true)].sort(), ['1-0', '2-0']);
+  assert.equal(heldBack(cv, true) instanceof Set, true);
+});
+
+test('heldBack: nothing when no dialog is open', () => {
+  const cv = frozen({ ...create('a'), open: ['tq'], items: [qn('1-0', 'tq')] });
+  assert.equal(heldBack(cv, false).size, 0);
+});
+
+test('openPlan: the open plan\'s text, empty when none or empty', () => {
+  const cv = (open, items) => frozen({ ...create('a'), open, items });
+  assert.equal(openPlan(cv(['tp'], [pl('1-0', 'tp', '# Steps\n1. go')])), '# Steps\n1. go');
+  assert.equal(openPlan(cv([], [pl('1-0', 'tp', 'x')])), '');
+  assert.equal(openPlan(cv(['tp'], [pl('1-0', 'tp')])), '');
+  assert.equal(openPlan(cv(['tp'], [pl('1-0', 'other', 'x')])), '');
+  assert.equal(openPlan(cv(['t1', 't2'], [pl('1-0', 't1', 'old'), pl('2-0', 't2', 'newer')])), 'newer');
+});
+
+const inp = (o) => ({ name: 'alpha', loaded: true, blocked: '', dialog: false, focus: null, hasConvo: true, ...o });
+const ask = { kind: 'ask', text: 'Which?', options: [{ n: 1, label: 'Red' }] };
+const permit = { kind: 'permit', text: 'Run?', block: 'go test ./...' };
+
+test('pickView: chat when nothing is wrong', () => {
+  assert.deepEqual(pickView(null, inp()), { name: 'alpha', view: 'chat', reason: '', manual: null, misses: 0 });
+});
+
+test('pickView: blocked gives the terminal at once', () => {
+  const r = pickView(null, inp({ blocked: "on Claude Code's account dialog" }));
+  assert.equal(r.reason, 'blocked');
+  assert.equal(r.view, 'term');
+});
+
+test('pickView: a dialog with options or a block is readable', () => {
+  assert.equal(pickView(null, inp({ dialog: true, focus: ask })).reason, '');
+  assert.equal(pickView(null, inp({ dialog: true, focus: permit })).reason, '');
+});
+
+test('pickView: unreadable needs two polls in a row', () => {
+  const a = pickView(null, inp({ dialog: true, focus: null }));
+  assert.deepEqual([a.reason, a.view, a.misses], ['', 'chat', 1]);
+  const b = pickView(a, inp({ dialog: true, focus: null }));
+  assert.deepEqual([b.reason, b.view, b.misses], ['unreadable', 'term', 2]);
+});
+
+test('pickView: one unreadable poll between two good ones stays chat', () => {
+  let r = pickView(null, inp({ dialog: true, focus: ask }));
+  r = pickView(r, inp({ dialog: true, focus: null }));
+  assert.equal(r.view, 'chat');
+  r = pickView(r, inp({ dialog: true, focus: ask }));
+  assert.deepEqual([r.view, r.misses], ['chat', 0]);
+  r = pickView(r, inp({ dialog: true, focus: null }));
+  assert.equal(r.view, 'chat');
+});
+
+test('pickView: a message focus, or none, with a dialog open is unreadable; one without block or options too', () => {
+  for (const focus of [undefined, { kind: 'message', text: 'hello' }, { kind: 'dialog', text: 'x' }, { kind: 'ask', text: 'x', options: [] }]) {
+    let r = pickView(null, inp({ dialog: true, focus }));
+    r = pickView(r, inp({ dialog: true, focus }));
+    assert.equal(r.reason, 'unreadable', JSON.stringify(focus));
+  }
+});
+
+test('pickView: no dialog means focus is never unreadable', () => {
+  let r = pickView(null, inp({ focus: { kind: 'message', text: 'hi' } }));
+  r = pickView(r, inp({ focus: { kind: 'message', text: 'hi' } }));
+  assert.equal(r.reason, '');
+});
+
+test('pickView: no conversation gives the terminal', () => {
+  const r = pickView(null, inp({ hasConvo: false }));
+  assert.deepEqual([r.reason, r.view], ['none', 'term']);
+});
+
+test('pickView: reasons rank blocked, then unreadable, then none', () => {
+  let r = pickView(null, inp({ hasConvo: false, dialog: true }));
+  r = pickView(r, inp({ hasConvo: false, dialog: true }));
+  assert.equal(r.reason, 'unreadable');
+  assert.equal(pickView(r, inp({ hasConvo: false, dialog: true, blocked: 'x' })).reason, 'blocked');
+});
+
+test('pickView: before loaded there is no reason and no unreadable count', () => {
+  const r = pickView(null, inp({ loaded: false, blocked: 'x', hasConvo: false, dialog: true }));
+  assert.deepEqual(r, { name: 'alpha', view: 'chat', reason: '', manual: null, misses: 0 });
+});
+
+test('pickView: a manual choice holds while the reason stays', () => {
+  let r = pickView(null, inp({ hasConvo: false }));
+  r = setManual(r, 'chat');
+  assert.equal(r.view, 'chat');
+  r = pickView(r, inp({ hasConvo: false }));
+  assert.deepEqual([r.view, r.manual, r.reason], ['chat', 'chat', 'none']);
+});
+
+test('pickView: a manual choice holds with no reason at all', () => {
+  const r = pickView(setManual(pickView(null, inp()), 'term'), inp());
+  assert.deepEqual([r.view, r.manual], ['term', 'term']);
+});
+
+test('pickView: a reason that was not there before clears manual', () => {
+  let r = setManual(pickView(null, inp()), 'term');
+  r = pickView(r, inp({ blocked: 'x' }));
+  assert.deepEqual([r.view, r.manual, r.reason], ['term', null, 'blocked']);
+  r = setManual(r, 'chat');
+  r = pickView(r, inp({ hasConvo: false }));
+  assert.deepEqual([r.manual, r.reason], [null, 'none']);
+});
+
+test('pickView: a new name starts over', () => {
+  const prev = frozen(setManual(pickView(pickView(null, inp({ dialog: true })), inp({ dialog: true })), 'chat'));
+  const r = pickView(prev, inp({ name: 'beta', dialog: true }));
+  assert.deepEqual(r, { name: 'beta', view: 'chat', reason: '', manual: null, misses: 1 });
+});
+
+test('setManual: records the choice and shows it, leaving the rest', () => {
+  const prev = frozen({ name: 'a', view: 'term', reason: 'none', manual: null, misses: 0 });
+  assert.deepEqual(setManual(prev, 'chat'), { name: 'a', view: 'chat', reason: 'none', manual: 'chat', misses: 0 });
+});
+
+const ent = (o) => ({ name: 'alpha', text: 'run the tests', rev: 100, state: 'sending', at: 1000, ...o });
+const cvOf = (o) => frozen({ ...create('alpha'), id: 'c1', ...o });
+
+test('settlePending: stays while nothing matches', () => {
+  const p = frozen([ent()]);
+  assert.deepEqual(settlePending(p, cvOf({ items: [pr('50-0', 'run the tests')] }), 2000), p);
+});
+
+test('settlePending: a prompt past rev with the same text settles it, whitespace collapsed', () => {
+  const p = frozen([ent({ text: '  run   the\ntests ' })]);
+  assert.deepEqual(settlePending(p, cvOf({ items: [pr('150-0', 'run the  tests')] }), 2000), []);
+});
+
+test('settlePending: a prompt at or below rev does not settle it', () => {
+  const p = frozen([ent()]);
+  assert.equal(settlePending(p, cvOf({ items: [pr('100-0', 'run the tests')] }), 2000).length, 1);
+});
+
+test('settlePending: only prompts settle; other kinds with the same text do not', () => {
+  const p = frozen([ent()]);
+  assert.equal(settlePending(p, cvOf({ items: [tx('150-0', 'run the tests')] }), 2000).length, 1);
+});
+
+test('settlePending: a queued message with the same text settles it, at any rev', () => {
+  const p = frozen([ent()]);
+  assert.deepEqual(settlePending(p, cvOf({ queued: ['run the tests'] }), 2000), []);
+});
+
+test('settlePending: queued text is capped at 500 characters, so that much is compared', () => {
+  const long = 'x'.repeat(700);
+  const p = frozen([ent({ text: long })]);
+  assert.deepEqual(settlePending(p, cvOf({ queued: ['x'.repeat(500)] }), 2000), []);
+  assert.equal(settlePending(p, cvOf({ queued: ['x'.repeat(499) + 'y'] }), 2000).length, 1);
+});
+
+test('settlePending: a sent entry goes after 30 seconds; a sending one never does', () => {
+  const sent = frozen([ent({ state: 'sent', at: 1000 })]);
+  assert.equal(settlePending(sent, cvOf(), 30999).length, 1);
+  assert.deepEqual(settlePending(sent, cvOf(), 31000), []);
+  const sending = frozen([ent({ state: 'sending', at: 1000 })]);
+  assert.equal(settlePending(sending, cvOf(), 10 ** 9).length, 1);
+});
+
+test('settlePending: two identical messages in a row each settle once', () => {
+  const p = frozen([ent({ at: 1 }), ent({ at: 2 })]);
+  const one = settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')] }), 2000);
+  assert.deepEqual(one, [p[1]]);
+  const two = settlePending(p, cvOf({ items: [pr('150-0', 'run the tests'), pr('160-0', 'run the tests')] }), 2000);
+  assert.deepEqual(two, []);
+  const q = settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')], queued: ['run the tests'] }), 2000);
+  assert.deepEqual(q, []);
+});
+
+test('settlePending: a late answer for another session settles nothing of this one', () => {
+  const p = frozen([ent({ name: 'beta' })]);
+  assert.deepEqual(settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')], queued: ['run the tests'] }), 2000), p);
+});
+
+const sess = (o) => ({ name: 'alpha', state: 'working', waiting: false, blocked: '', sleeping: false, booting: false, since_unix: 1000, ...o });
+const NOW = 1000 * 1000 + 120000;
+
+test('workingLine: working, elapsed, and the last tool with its label', () => {
+  const cv = frozen({ ...create('alpha'), items: [pr('1-0', 'go'), tl('2-0', 'Bash', 'go test')] });
+  assert.equal(workingLine(sess(), cv, NOW), 'Working · 2m · Bash: go test');
+});
+
+test('workingLine: a tool with no label shows its name alone', () => {
+  assert.equal(workingLine(sess(), frozen({ ...create('a'), items: [tl('2-0', 'Read')] }), NOW), 'Working · 2m · Read');
+});
+
+test('workingLine: no tool at the end leaves just the elapsed time', () => {
+  assert.equal(workingLine(sess(), frozen({ ...create('a'), items: [tl('2-0', 'Read'), tx('3-0', 'ok')] }), NOW), 'Working · 2m');
+  assert.equal(workingLine(sess(), create('a'), NOW), 'Working · 2m');
+});
+
+test('workingLine: elapsed is written like the page\'s other ages', () => {
+  const at = (s) => workingLine(sess(), create('a'), 1000 * 1000 + s * 1000);
+  assert.equal(at(45), 'Working · 45s');
+  assert.equal(at(0), 'Working · 0s');
+  assert.equal(at(59), 'Working · 59s');
+  assert.equal(at(60), 'Working · 1m');
+  assert.equal(at(3599), 'Working · 59m');
+  assert.equal(at(3900), 'Working · 1h05m');
+  assert.equal(at(7200), 'Working · 2h00m');
+});
+
+test('workingLine: empty unless mid-turn', () => {
+  for (const o of [{ waiting: true }, { blocked: 'on a dialog' }, { sleeping: true }, { booting: true }]) {
+    assert.equal(workingLine(sess(o), create('a'), NOW), '', JSON.stringify(o));
+  }
+  assert.equal(workingLine(null, create('a'), NOW), '');
+});
+
+test('viewport: open when the visual viewport is over 80 short of the layout one, unzoomed', () => {
+  assert.deepEqual(viewport({ inner: 844, height: 500, offsetTop: 0, scale: 1 }), { open: true, kb: 344, top: 0, height: 500 });
+  assert.equal(viewport({ inner: 844, height: 764, offsetTop: 0, scale: 1 }).open, false);
+  assert.equal(viewport({ inner: 844, height: 763, offsetTop: 0, scale: 1 }).open, true);
+  assert.equal(viewport({ inner: 844, height: 500, offsetTop: 0, scale: 1.005 }).open, true);
+});
+
+test('viewport: a pinch zoom is not a keyboard', () => {
+  assert.equal(viewport({ inner: 844, height: 422, offsetTop: 0, scale: 2 }).open, false);
+});
+
+test('viewport: kb is what is left under the visible part, never negative', () => {
+  assert.equal(viewport({ inner: 844, height: 500, offsetTop: 100, scale: 1 }).kb, 244);
+  assert.equal(viewport({ inner: 844, height: 500, offsetTop: 100, scale: 1 }).top, 100);
+  assert.equal(viewport({ inner: 700, height: 800, offsetTop: 0, scale: 1 }).kb, 0);
 });
