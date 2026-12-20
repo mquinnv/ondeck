@@ -411,8 +411,9 @@ kbd {
   background: var(--chip); border: 1px solid var(--chip-line);
 }
 .group-label { font-size: 12px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; margin: 16px 2px 8px; }
+/* Over what is visible, as .confirm-back. */
 .sheet {
-  position: fixed; inset: 0; z-index: 40; background: var(--bg);
+  position: fixed; inset: var(--kt) 0 var(--kb); z-index: 40; background: var(--bg);
   padding: calc(var(--safe-t) + 8px) 16px calc(var(--safe-b) + 16px);
   overflow-y: auto; -webkit-overflow-scrolling: touch;
   color: var(--text);
@@ -550,9 +551,13 @@ body.chat .screen { flex: 1 1 0; min-height: 0; max-height: none; overscroll-beh
 /* Under the terminal the answers scroll by themselves. */
 body.chat main > .decision { max-height: 45%; overflow-y: auto; overscroll-behavior: contain; }
 body.chat .composer { position: static; }
-@media (max-height: 430px) { body.chat main { padding-top: 6px; padding-bottom: 6px; } }
-/* What covers the page covers the same part of it. */
-body.chat :is(.sheet, .arrival) { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%); }
+@media (max-height: 430px) {
+  body.chat main { padding-top: 6px; padding-bottom: 6px; }
+  /* Two lines of a draft, so that an open header has its room. */
+  body.chat #input { max-height: 68px; }
+}
+/* The arrival card covers the same part of it. */
+body.chat .arrival { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%); }
 /* Typing: the room goes to what is being answered. */
 body.chat.kb-open main { padding-top: 6px; padding-bottom: 6px; }
 body.chat.kb-open :is(.actions, .suggestions, .fixed-row, .section-label:has(+ :is(.suggestions, .fixed-row))) { display: none; }
@@ -2253,7 +2258,7 @@ function openSession(name) {
 // The screen card survives re-renders: rebuilding it every poll killed a
 // scroll in progress (iOS drops the gesture when its element is replaced)
 // and snapped it back. While a finger or wheel is on it, re-renders wait.
-const SCR = { card: null, pre: null, name: null, text: null, until: 0, touching: false, pending: false, flush: null };
+const SCR = { card: null, pre: null, end: true, name: null, text: null, until: 0, touching: false, pending: false, flush: null };
 function screenBusy() { return SCR.touching || Date.now() < SCR.until; }
 function screenActivity(ms) {
   SCR.until = Math.max(SCR.until, Date.now() + ms);
@@ -2273,10 +2278,15 @@ function makeScreenCard() {
   const up = () => { SCR.touching = false; screenActivity(800); };
   p.addEventListener('touchend', up, { passive: true });
   p.addEventListener('touchcancel', up, { passive: true });
-  p.addEventListener('scroll', () => screenActivity(600), { passive: true });
+  p.addEventListener('scroll', () => {
+    SCR.end = p.scrollTop + p.clientHeight >= p.scrollHeight - 8;
+    screenActivity(600);
+  }, { passive: true });
   p.addEventListener('wheel', () => screenActivity(600), { passive: true });
+  // Less room (a longer draft, say) is not a scroll: the end stays in view.
+  new ResizeObserver(() => { if (p === SCR.pre && SCR.end) p.scrollTop = p.scrollHeight; }).observe(p);
   SCR.card.append(bar, p);
-  SCR.name = null; SCR.text = null;
+  SCR.name = null; SCR.text = null; SCR.end = true;
 }
 
 
@@ -3556,6 +3566,19 @@ function setComposerHeight() {
   const c = $('composer');
   const h = c.classList.contains('hidden') ? 0 : c.offsetHeight;
   document.documentElement.style.setProperty('--composer-h', h + 'px');
+  settleRoom();
+}
+// settleRoom puts the reader back after a change of the composer's height. An
+// open header takes the room the composer gives up, or gives it some: two
+// layouts, the first of which may scroll what is between them, while the room
+// ends up as it was. So there is no change of size to tell it from the
+// reader's own move by, nor for the observers to see. Whoever calls this has
+// noted the reader's last move (convoScrolled).
+function settleRoom() {
+  if (SCR.end && SCR.pre && SCR.pre.isConnected) SCR.pre.scrollTop = SCR.pre.scrollHeight;
+  if (!CV.card || !CV.card.isConnected) return;
+  if (convoSize() === CV.size) CV.scroll.scrollTop = CV.top;
+  convoRest();
 }
 
 // How long until iso, as the lobby writes it: 45m, 3h10m, 2d4h. '' once past
@@ -4592,9 +4615,17 @@ function reasonSheet({ title, body, goLabel }, prefill, onGo) {
 
 // ---------- composer wiring ----------
 const input = $('input');
+// autosize makes the draft's field as tall as its text. It has to be let go of
+// to be measured; its row keeps its height meanwhile, so that the conversation
+// never has the room for a moment, which would scroll it.
 function autosize() {
+  convoScrolled();
+  const row = $('inputRow');
+  row.style.height = row.offsetHeight + 'px';
   input.style.height = 'auto';
-  input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  const h = Math.min(input.scrollHeight, 160);
+  input.style.height = h + 'px';
+  row.style.height = '';
   setComposerHeight();
 }
 input.addEventListener('input', autosize);

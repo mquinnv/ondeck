@@ -3683,7 +3683,9 @@ func TestWebRemoteKeyboardLayout(t *testing.T) {
 		}
 	}
 	// What asks for something fits what is visible, whatever view is under it.
-	if !strings.Contains(page, ".confirm-back { position: fixed; inset: var(--kt) 0 var(--kb);") {
-		t.Error("the sheets do not keep to what is visible")
+	for _, want := range []string{".confirm-back { position: fixed; inset: var(--kt) 0 var(--kb);", ".sheet {\n  position: fixed; inset: var(--kt) 0 var(--kb);"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("a sheet does not keep to what is visible: no %q", want)
+		}
 	}
 }

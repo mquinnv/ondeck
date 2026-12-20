@@ -243,3 +243,93 @@ console.log(JSON.stringify(out));
 		"blocked": []any{false, blocked, true, true, "Esc"}, "blockedWide": []any{false, "to a · " + blocked},
 	})
 }
+
+// typingWindow is a short window whose parts share its height as the style
+// sheet has it: the composer (its target line, the row the draft is in), the
+// open header, which takes what --composer-h leaves of it, and the
+// conversation with the rest. Asking for any height is a layout, and a layout
+// moves a scroller that is past its end.
+const typingWindow = `
+let V = 600, HEAD_OPEN = false, WARN = false, LINES = 1, laid = null;
+const row = new N('div'), input = new N('textarea'), composer = new N('div');
+const px = v => parseInt(v) || 0;
+const rowH = () => row.style.height ? px(row.style.height) : Math.max(44, px(input.style.height));
+const composerH = () => 40 + (WARN ? 23 : 0) + rowH();
+const headH = () => HEAD_OPEN ? Math.min(232, V - px(vars['--composer-h']) - 64) : 0;
+Object.defineProperty(globalThis, 'ROOM', { configurable: true, get() {
+  const r = Math.max(0, V - 64 - composerH() - headH());
+  if (CV.scroll && CV.scroll.isConnected) CV.scroll.at = Math.min(CV.scroll.at, Math.max(0, CV.scroll.offsetHeight - r));
+  return r;
+} });
+Object.defineProperty(composer, 'offsetHeight', { get() { ROOM; return composerH(); } });
+Object.defineProperty(row, 'offsetHeight', { get() { ROOM; return rowH(); } });
+Object.defineProperty(input, 'scrollHeight', { get() { ROOM; return Math.max(22 + 22 * LINES, px(input.style.height)); } });
+const vars = { '--composer-h': '84px' };
+document.documentElement = { style: { setProperty(k, v) { vars[k] = v; } } };
+const boxes = { composer, inputRow: row, input };
+`
+
+// What is typed changes the height of the composer, not where the reader is:
+// at the end, further up, or at the top of a long question; and what arrives
+// after that is still followed from the end.
+func TestWebRemoteTypingKeepsPlace(t *testing.T) {
+	harness := strings.Replace(placingHarness, "const $ = () => main,", "const $ = id => boxes[id] || main,", 1)
+	harness = strings.Replace(harness, "renderComposer = nop", "renderComposer = d => { WARN = !!d.dialog; setComposerHeight(); }", 1)
+	src := string(webConvoJS) + strings.Replace(fakeDOM, "let ROOM = 400, LIVE", "let LIVE", 1) + typingWindow +
+		placingSource(t, "settleRoom", "setComposerHeight", "autosize") + harness
+	got := runPageHarness(t, src+`
+const type = n => { LINES = n; autosize(); };
+// worst is the furthest at() gets from where it was, over a draft typed to
+// eight lines, deleted again, pasted and sent; seen at once and in the frame.
+const worst = at => { const was = at(); let w = 0; const note = () => { w = Math.max(w, Math.abs(at() - was)); };
+  for (const n of [1, 1, 2, 3, 4, 5, 6, 7, 8, 8, 7, 6, 5, 4, 3, 2, 1, 6, 6, 1]) { type(n); note(); events(); note(); } return w; };
+const begin = f => { type(1); start(); load(); poll(); if (f) poll(f); };
+const pos = {
+  end: [() => begin(), gap], up: [() => { begin(); read(100); }, top],
+  placed: [() => begin(permit(30)), askAt], buttons: [() => { begin(permit(30)); read(end()); }, gap],
+};
+for (const wide of [false, true]) for (const [k, [set, at]] of Object.entries(pos)) {
+  if (wide && k !== 'end' && k !== 'up') continue;
+  WIDE.matches = wide; set(); const f = k === 'placed' || k === 'buttons' ? permit(30) : undefined;
+  const l = [worst(at)], was = at(); type(6); type(6); say(); load(); poll(f); l.push(at() - was);
+  out[k + (wide ? 'Wide' : '')] = l;
+}
+WIDE.matches = false;
+// A header open on a phone on its side takes the room the composer gives up.
+V = 340; HEAD_OPEN = true; begin(permit(4)); read(end()); out.short = [ROOM, gap()]; poll(); out.closed = [ROOM, gap()];
+begin(); out.headEnd = worst(gap); begin(); HEAD_OPEN = false; setComposerHeight(); events(); read(100); HEAD_OPEN = true; events(); worst(top); HEAD_OPEN = false; events(); out.headUp = top();
+console.log(JSON.stringify(out));
+`)
+	still := []any{0.0, 0.0}
+	wantHarness(t, got, map[string]any{
+		"end": still, "up": still, "placed": still, "buttons": still, "endWide": still, "upWide": still,
+		"short": still, "closed": still, "headEnd": 0.0, "headUp": 100.0,
+	})
+}
+
+// The terminal's end stays in view as the composer grows over it, and a
+// reader further up is left there.
+func TestWebRemoteTerminalKeepsEnd(t *testing.T) {
+	page := string(webRemoteHTML)
+	got := runPageHarness(t, fakeDOM+`
+let resized = () => {}; const heard = {};
+class ResizeObserver { constructor(f) { resized = f; } observe() {} }
+N.prototype.addEventListener = function (ev, f) { (heard[ev] = heard[ev] || []).push(f); };
+const screenActivity = () => {}, CV = { card: null };
+const vars = {}, $ = () => composer, composer = el('div');
+document.documentElement = { style: { setProperty(k, v) { vars[k] = v; } } };
+`+jsLine(t, page, "SCR")+jsWhole(t, page, "makeScreenCard")+jsWhole(t, page, "setComposerHeight")+jsWhole(t, page, "settleRoom")+`
+const main = el('div'); LIVE = main;
+makeScreenCard(); main.append(SCR.card); const pre = SCR.pre;
+pre.append(...Array.from({ length: 60 }, () => el('p', null, 'x')));
+const scroll = y => { pre.scrollTop = y; heard.scroll.forEach(f => f()); }, gap = () => pre.scrollHeight - pre.clientHeight - pre.scrollTop;
+const out = {};
+scroll(1e6); ROOM = 300; resized(); out.less = gap(); ROOM = 400; resized(); out.more = gap();
+scroll(500); ROOM = 300; resized(); out.up = pre.scrollTop;
+ROOM = 400; scroll(1e6); out.again = gap(); ROOM = 377; resized(); out.lessAgain = gap();
+// Moved by a layout that was over before the frame.
+pre.scrollTop -= 23; setComposerHeight(); out.clamped = gap();
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{"less": 0.0, "more": 0.0, "up": 500.0, "again": 0.0, "lessAgain": 0.0, "clamped": 0.0})
+}
