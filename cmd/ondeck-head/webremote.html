@@ -65,22 +65,47 @@ button:disabled { opacity: .45; cursor: default; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .hidden { display: none !important; }
 
-/* ---------- header ---------- */
+/* ---------- header ----------
+   A phone's one line, and under it what it folds away (renderHead). A wide
+   screen shows this header only before anyone is let in. */
 header {
   position: sticky; top: 0; z-index: 20;
-  padding: calc(var(--safe-t) + 6px) 16px 10px;
+  padding-top: var(--safe-t);
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
 }
-.head-row { display: flex; align-items: center; gap: 10px; }
-.brand { font-weight: 700; letter-spacing: -.01em; font-size: 17px; }
+.head-line { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 4px 0 14px; }
+.head-name { flex: 0 1 auto; min-width: 0; font-weight: 700; font-size: 16px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long state is cut too, so that some of the name is left. */
+.head-line .pill { max-width: 40%; overflow: hidden; text-overflow: ellipsis; padding: 3px 8px; }
+.head-line .count { margin-left: auto; }
+/* Icons with no frame, a finger wide, so that the name gets the room. */
+.head-btns { display: flex; flex: none; margin-left: -6px; }
+.head-line .head-btn, .head-line #viewBtn {
+  height: 44px; min-width: 40px; padding: 0 4px; border: 0; border-radius: 10px; background: none; color: var(--text);
+  font-size: 17px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+}
+.head-line #viewBtn { font: 700 14px/1 ui-monospace, "SF Mono", Menlo, monospace; }
+.head-line button:active { background: var(--chip); }
+/* The expander's arrow is drawn, so it is the same size either way up. */
+.head-more::before {
+  content: ''; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
+}
+.head-more[aria-expanded="true"]::before { transform: translateY(2px) rotate(-135deg); }
+.head-extra {
+  max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  padding: 10px 14px 14px; border-top: 1px solid var(--line);
+}
+.head-extra[hidden] { display: none; }
+.head-extra > * + * { margin-top: 12px; }
+.head-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.head-acts .hbtn { flex: 1 1 auto; justify-content: center; height: 42px; padding: 0 10px; }
 .count {
   font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
   background: var(--chip); color: var(--dim); white-space: nowrap; flex: none;
 }
 .count.hot { background: color-mix(in srgb, var(--wait) 22%, transparent); color: var(--wait); }
-.spacer { flex: 1; }
 .hbtn {
   height: 36px; min-width: 36px; padding: 0 12px; border-radius: 999px;
   background: var(--chip); border: 1px solid var(--chip-line);
@@ -88,22 +113,21 @@ header {
 }
 .hbtn.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .hbtn { white-space: nowrap; flex: none; }
-/* Before anyone is let in there is nothing to count, conduct, start or list. */
+/* Before anyone is let in there is nothing to count, conduct, start or list.
+   Only the colour scheme is left, so it sits on the line with nothing to open. */
 body.no-token :is(#count, #conductBtn, #newBtn, #listBtn) { display: none; }
-/* A phone has no room for the label: Conduct shows only its icon (its
-   title and aria-pressed still say what it is). */
-@media (max-width: 430px) {
-  .head-row { gap: 8px; }
-  .brand { font-size: 16px; }
-  #conductBtn .lbl { display: none; }
-}
+body.no-token :is(#headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }
+body.no-token header { display: flex; align-items: center; }
+body.no-token .head-line { flex: 1; }
+body.no-token .head-extra { display: block; padding: 0 8px 0 0; border: 0; overflow: visible; }
+body.no-token .head-acts { margin: 0; }
+body.no-token #themeBtn { width: 40px; height: 40px; padding: 0; }
 .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
 .conn.off { background: var(--bad); }
-/* Budget meters: the lobby's 5h / week / per-model gauges. Phone: their own
-   row under the buttons (one row per account). Wide: inline, in the room
-   between the count and the buttons (see the @media block). */
+/* Budget meters: the lobby's 5h / week / per-model gauges, one row
+   per account. */
 .meters {
-  margin-top: 8px; min-width: 0;
+  min-width: 0;
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
   font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums;
 }
@@ -126,14 +150,18 @@ main {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   overflow: hidden;
 }
-.sess-head { display: flex; gap: 10px; padding: 14px 14px 10px; align-items: flex-start; }
+/* sessionInfo's nodes: in the open header, or a sleeping session's card. */
+.sess-info { display: flex; gap: 10px; }
+.card > .sess-info { padding: 14px; }
 .swatch { width: 4px; align-self: stretch; border-radius: 4px; background: var(--faint); flex: none; }
 .sess-title { flex: 1; min-width: 0; }
-.sess-name { font-weight: 700; font-size: 18px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Whole here: the header's line cuts a long one. */
+.sess-name { font-weight: 700; font-size: 16px; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.sess-name .prchip { margin-left: 8px; font-size: 14px; }
 .sess-desc { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 /* What the session is for, right under its name: the topic, then what it is
    doing now. Both wrap; neither is cut to one line. */
-.sess-topic { font-weight: 600; font-size: 16px; margin-top: 2px; overflow-wrap: anywhere; }
+.sess-topic { font-weight: 600; font-size: 15px; margin-top: 2px; overflow-wrap: anywhere; }
 .sess-doing { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
 .sess-doing .lab { color: var(--faint); }
 .pill {
@@ -146,7 +174,6 @@ main {
 /* A sleeping session (only its record is left): the defer colors, solid. */
 .pill.sleep { background: var(--defer); color: var(--bg); }
 .sleep-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
-.meta { padding: 0 14px 12px 28px; }
 .facts { color: var(--faint); font-size: 12px; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
 
 .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
@@ -163,7 +190,7 @@ main {
    --t0..--t15): Claude Code on auto follows the same system setting, so
    its colours are picked for that ground. */
 .screen-card {
-  margin-top: 14px; background: var(--scr-bg); border-color: var(--scr-line);
+  background: var(--scr-bg); border-color: var(--scr-line);
 }
 .screen-bar {
   display: flex; align-items: center; justify-content: space-between;
@@ -194,10 +221,10 @@ main {
 /* ---------- the conversation: the page's main view ----------
    One card, a scroller in it and a column in that. Only a code block and a
    table scroll sideways (.cv-x); everything else breaks to fit. */
-.cv-card { margin-top: 14px; position: relative; }
+.cv-card { position: relative; }
 .cv-scroll {
-  /* Ends above the composer, under a header and a session card of usual size. */
-  position: relative; max-height: max(260px, calc(100vh - var(--head-h, 80px) - var(--composer-h, 140px) - 270px)); overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
+  /* Ends above the composer, under the header; 30px is main's padding and the card's border. */
+  position: relative; max-height: max(260px, calc(100vh - var(--head-h, 49px) - var(--composer-h, 140px) - 30px)); overflow-x: hidden; overflow-y: auto; overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
 }
 .cv-col {
@@ -261,8 +288,7 @@ main {
   padding: 8px 16px; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
   font: 650 14px/1.3 -apple-system, system-ui, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.3);
 }
-.cv-why { color: var(--dim); font-size: 13px; margin: 14px 2px 0; }
-.cv-why + .screen-card { margin-top: 8px; }
+.cv-why { color: var(--dim); font-size: 13px; margin: 0 2px 8px; }
 /* What an open prompt asks, over its answer buttons. */
 .ask { border: 1px solid color-mix(in srgb, var(--wait) 50%, var(--line)); border-radius: 12px; padding: 12px 14px; color: var(--text); overflow-wrap: anywhere; }
 .ask-head { font-size: 12px; font-weight: 650; color: var(--dim); margin-bottom: 4px; }
@@ -564,14 +590,6 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
     white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
     overflow-wrap: anywhere;
   }
-  /* The header has the room: meters sit inline, accounts side by side. */
-  header { display: flex; align-items: center; gap: 10px; }
-  .head-row { display: contents; }
-  .meters { order: 1; flex: 1 1 0; flex-wrap: nowrap; gap: 22px; margin: 0 12px; overflow: hidden; }
-  .head-row > .spacer, .head-row > .hbtn { order: 2; }
-  header:has(.meters:not(.hidden)) .spacer { display: none; }
-  .m-acct { flex: 1 1 0; }
-  .meter { max-width: 190px; }
   .row.current { border-color: var(--accent); background: var(--panel2); }
   /* One center column, wide enough for a terminal: the screen is the main
      display, with the decision above it and the replies under it. */
@@ -770,7 +788,7 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
      the height between them. main is exactly the room above the fixed
      composer; only a window too short for it scrolls (the head stays). */
   body.sv main {
-    display: flex; flex-direction: column; align-items: stretch;
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
     height: 100vh; height: 100dvh; min-height: 0;
   }
   body.sv main > * { flex: none; }
@@ -804,6 +822,12 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
   .sv-head { white-space: pre; padding: 0 1ch .5em; border-bottom: 1px solid var(--sw-border); margin-bottom: .75em; }
   .sv-head[style*="--proj"] { background: color-mix(in srgb, var(--proj) 38%, var(--sw-bg)); border-bottom: 2px solid var(--proj); padding-top: .4em; }
   .sv-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  /* The first line, with the expander at its end: all that shows folded. */
+  .sv-first { display: flex; align-items: center; }
+  .sv-first > .sv-line { flex: 1 1 0; min-width: 0; }
+  .sv-first > .head-more { flex: none; width: 4ch; height: 1.5em; display: inline-flex; align-items: center; justify-content: center; color: var(--sw-faint); }
+  .sv-first > .head-more:hover { color: var(--sw-fg); background: var(--sw-sel-bg); }
+  .sv-first > .head-more::before { width: 6px; height: 6px; border-width: 0 1.5px 1.5px 0; }
   .sv-line .sw-dim { color: var(--sw-faint); }
   .sv-name { font-weight: 700; }
   .sv-st.wait { color: var(--sw-wait); }
@@ -927,17 +951,25 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
 </head>
 <body>
 <header>
-  <div class="head-row">
+  <div class="head-line" id="headLine">
     <span class="conn" id="conn" title="connection"></span>
-    <span class="brand">ondeck</span>
+    <span class="head-name" id="headName">ondeck</span>
+    <span class="pill hidden" id="headState"></span>
     <span class="count" id="count">…</span>
-    <span class="spacer"></span>
-    <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
-    <button class="hbtn" id="newBtn" aria-label="New session" title="New session">＋</button>
-    <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark">◐</button>
-    <button class="hbtn" id="listBtn" aria-label="All sessions">☰</button>
+    <div class="head-btns" id="headBtns">
+      <button class="head-btn" id="listBtn" aria-label="All sessions">☰</button>
+      <button class="head-btn head-more" id="headMore" aria-label="Details" aria-expanded="false" aria-controls="headExtra" title="Show or hide the details"></button>
+    </div>
   </div>
-  <div class="meters hidden" id="meters" aria-label="Usage"></div>
+  <div class="head-extra" id="headExtra" hidden>
+    <div class="sess-info hidden" id="headInfo"><div class="swatch" id="headSwatch"></div><div class="sess-title" id="headAbout"></div></div>
+    <div class="meters hidden" id="meters" aria-label="Usage"></div>
+    <div class="head-acts">
+      <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
+      <button class="hbtn" id="newBtn" title="New session"><span>＋</span><span class="lbl">New</span></button>
+      <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark"><span>◐</span><span class="lbl">Colour scheme</span></button>
+    </div>
+  </div>
 </header>
 <div class="signedout" id="signedout" role="alert" hidden>
   <span>Signed out. Reload to sign in again.</span>
@@ -1540,7 +1572,7 @@ async function pollDetail() {
   }
   // Rendering sits outside the fetch's try: a render bug is a page error,
   // not a failed refresh.
-  try { pickConvoView(S.detail); renderDetail(); pollConvo(); } catch (e) { pageError(e); }
+  try { pickConvoView(S.detail); renderHead(byName(S.current)); renderDetail(); pollConvo(); } catch (e) { pageError(e); }
 }
 
 const OFF_MSG = 'Remote control is off or this device isn’t allowed';
@@ -1790,23 +1822,16 @@ function stateText(s) {
 function render() {
   $('conn').classList.toggle('off', !S.online);
   const waiting = S.queue.length;
-  const c = $('count');
-  c.textContent = S.online ? (waiting ? waiting + ' waiting' : 'all clear') : 'offline';
-  c.classList.toggle('hot', S.online && waiting > 0);
   document.title = (waiting ? '(' + waiting + ') ' : '') + 'ondeck';
   const cb = $('conductBtn');
   cb.classList.toggle('on', S.conduct);
   cb.setAttribute('aria-pressed', String(S.conduct));
-  const ico = document.createElement('span');
-  ico.textContent = S.conduct ? '▶' : '❚❚';
-  const lbl = document.createElement('span');
-  lbl.className = 'lbl';
-  lbl.textContent = S.conduct ? 'Conduct' : 'Paused';
-  cb.replaceChildren(ico, lbl);
+  fillKept(cb, [el('span', null, S.conduct ? '▶' : '❚❚'), el('span', 'lbl', S.conduct ? 'Conduct' : 'Paused')]);
   document.body.classList.toggle('no-token', !inside);
   $('sidebar').classList.toggle('hidden', !inside);
   document.body.classList.toggle('sw', inside && swShown());
   document.body.classList.toggle('sv', inside && WIDE.matches && !swShown());
+  renderHead(inside ? byName(S.current) : null);
   if (checking) { renderChecking(); return; }
   if (!inside) { renderSetup(false); return; }
   if (WIDE.matches) renderSidebar();
@@ -1815,6 +1840,137 @@ function render() {
   if (WIDE.matches) { renderSessionView(); return; }
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
+}
+
+// ---------- the header that folds ----------
+// On a phone the page's header is one line, and #headExtra under it holds the
+// rest: the session's facts, the meters and the page's own buttons. On a wide
+// screen the session head (svTop) folds to its first line. One expander,
+// #headMore, serves both, and so does one terminal switch, #viewBtn: each is
+// moved to its place when the layout changes, and is otherwise left where it
+// is, as is everything here that a poll does not change.
+const HEAD_KEYS = {
+  phone: 'ondeck.remote.head.phone', wide: 'ondeck.remote.head.wide',
+};
+// storedHead is the choice kept for layout; without one a phone's is folded
+// and a wide one's open.
+function storedHead(layout) {
+  const v = store.get(HEAD_KEYS[layout]);
+  return v === 'open' || v !== 'folded' && layout === 'wide';
+}
+const HEAD = {
+  open: { phone: storedHead('phone'), wide: storedHead('wide') },
+  more: $('headMore'), // held here too: on a wide screen it is out of the page while the switchboard shows
+  top: null, over: null, head: null, first: null, line: null, rest: null, // svTop's nodes
+};
+// headOpen is the one answer to whether the header is open now.
+function headOpen() { return HEAD.open[WIDE.matches ? 'wide' : 'phone']; }
+function setHeadOpen(on) {
+  const layout = WIDE.matches ? 'wide' : 'phone';
+  HEAD.open[layout] = on;
+  // Not worth a word when it cannot be kept: it holds until a reload.
+  store.set(HEAD_KEYS[layout], on ? 'open' : 'folded');
+  renderHead(byName(S.current));
+}
+// foldHead shows or hides what folds, as headOpen says.
+function foldHead() {
+  const open = headOpen(), wide = WIDE.matches;
+  HEAD.more.setAttribute('aria-expanded', String(open));
+  HEAD.more.setAttribute('aria-controls', wide ? 'svRest' : 'headExtra');
+  $('headExtra').hidden = wide || !open;
+  if (HEAD.rest) HEAD.rest.hidden = !open;
+  measureHead();
+}
+HEAD.more.onclick = () => setHeadOpen(!headOpen());
+
+// fillKept makes nodes the children of host, but leaves each one that is
+// already there and looks the same: a button keeps its focus, a press that a
+// poll came in the middle of, and the text its selection. A handler must
+// depend only on what its node shows.
+function fillKept(host, nodes) {
+  nodes.forEach((n, i) => {
+    const at = host.childNodes[i];
+    if (!at) host.append(n);
+    else if (!at.isEqualNode(n)) at.replaceWith(n);
+  });
+  while (host.childNodes.length > nodes.length) host.lastChild.remove();
+}
+
+// renderHead brings the header up to date with s, the session on screen, or
+// null for none.
+function renderHead(s) {
+  const wide = WIDE.matches;
+  const ds = s && !s.sleeping && S.detail && S.detail.session.name === s.name ? S.detail.session : s;
+  const name = $('headName'), st = $('headState'), c = $('count'), view = $('viewBtn');
+  name.textContent = name.title = ds ? (ds.emoji ? ds.emoji + ' ' : '') + ds.name : 'ondeck';
+  st.className = 'pill ' + (ds ? stateClass(ds) : 'hidden');
+  // In words only: its colour says the rest, and the name needs the room.
+  st.textContent = ds ? (ds.sleeping ? stateText(ds) : ds.state) : '';
+  st.title = ds ? stateText(ds) : '';
+  // Beside a session there is room for the number only.
+  const n = S.queue.length;
+  const says = S.online ? (n ? n + ' waiting' : 'all clear') : 'offline';
+  c.textContent = ds ? String(n) : says;
+  c.title = says;
+  c.classList.toggle('hot', S.online && n > 0);
+
+  if (wide) {
+    if (view.parentNode !== $('actions')) $('actions').insertBefore(view, $('actions').firstChild);
+    if (!HEAD.top) makeSvTop();
+    if (HEAD.more.parentNode !== HEAD.first) HEAD.first.append(HEAD.more);
+  } else {
+    if (HEAD.more.parentNode !== $('headBtns')) $('headBtns').append(HEAD.more);
+    if (view.parentNode !== $('headBtns')) $('headBtns').insertBefore(view, HEAD.more);
+  }
+  // A sleeping session has no conversation and no terminal to switch between.
+  view.classList.toggle('hidden', !wide && (!ds || !!ds.sleeping));
+
+  // A sleeping session's facts are its whole view, so they stay in main.
+  const info = !wide && !!ds && !ds.sleeping;
+  $('headInfo').classList.toggle('hidden', !info);
+  if (info && headOpen()) {
+    $('headSwatch').style.background = ds.color || '';
+    fillKept($('headAbout'), sessionInfo(ds));
+  }
+  foldHead();
+}
+
+// sessionInfo is what a session is for and how it stands, as nodes: its whole
+// name and PR, topic, activity, description, family and facts. The open header
+// shows it on a phone, and a sleeping session's card.
+function sessionInfo(ds) {
+  const out = [];
+  const name = el('div', 'sess-name', (ds.emoji ? ds.emoji + ' ' : '') + ds.name);
+  const pc = prChip(ds, true);
+  if (pc) name.append(pc);
+  out.push(name);
+  // Its topic, then what it is doing now. With no activity drafted yet, your
+  // last prompt stands in (the list's row falls back the same way); asleep,
+  // both show. The project's description is the same for every session in a
+  // repo, so it comes after and small.
+  if (ds.topic) out.push(el('div', 'sess-topic', ds.topic));
+  if (ds.summary) out.push(el('div', 'sess-doing', ds.summary));
+  if (ds.prompt && (ds.sleeping || !ds.summary)) {
+    const p = el('div', 'sess-doing');
+    p.append(el('span', 'lab', 'last prompt: '), ds.prompt);
+    out.push(p);
+  }
+  if (ds.description) out.push(el('div', 'sess-desc', ds.description));
+  const fam = familyLine(ds);
+  if (fam) out.push(fam);
+  const facts = el('div', 'facts');
+  const fact = (text, cls) => facts.append(el('span', cls, text));
+  if (ds.sleeping) fact(blockerGlyph(ds.defer_reason, '◆ blocked on:') + ' ' + (ds.defer_reason || 'nothing recorded'), 'defer-reason');
+  else {
+    if (ds.queue) fact(ds.queue + ' of ' + S.queue.length + ' in queue');
+    if (ds.since) fact(ago(ds.since));
+  }
+  if (ds.context_pct != null) fact('ctx ' + ds.context_pct + '%');
+  if (ds.model) fact(ds.model);
+  if (!ds.sleeping && ds.deferred) fact(ds.defer_reason ? blockerGlyph(ds.defer_reason, '◆ deferred:') + ' ' + ds.defer_reason : '◆ deferred', 'defer-reason');
+  if (!S.viewByConductor) fact('📌 opened from list');
+  if (facts.childNodes.length) out.push(facts);
+  return out;
 }
 
 // renderChecking is the page while the lobby is asked about sign-in.
@@ -2154,36 +2310,17 @@ function renderAnsi(pre, text) {
 function renderSleeper(s) {
   const m = document.createDocumentFragment();
   const wide = WIDE.matches;
-  const top = wide ? el('div', 'sv-top') : m;
-  apiBanner(top);
-  nextBar(top, s);
-  if (wide) { top.append(svHead(s)); m.append(top); }
-  const card = el('div', 'card');
-  const head = el('div', 'sess-head');
-  head.append(swatch(s.color));
-  const t = el('div', 'sess-title');
-  t.append(el('div', 'sess-name', (s.emoji ? s.emoji + ' ' : '') + s.name));
-  if (s.topic) t.append(el('div', 'sess-topic', s.topic));
-  if (s.summary) t.append(el('div', 'sess-doing', s.summary));
-  if (s.prompt) {
-    const p = el('div', 'sess-doing');
-    p.append(el('span', 'lab', 'last prompt: '), s.prompt);
-    t.append(p);
+  const over = wide ? document.createDocumentFragment() : m;
+  apiBanner(over);
+  nextBar(over, s);
+  const top = wide ? svTop(s, over) : null;
+  if (!wide) {
+    const card = el('div', 'card'), info = el('div', 'sess-info'), about = el('div', 'sess-title');
+    about.append(...sessionInfo(s));
+    info.append(swatch(s.color), about);
+    card.append(info);
+    m.append(card);
   }
-  if (s.description) t.append(el('div', 'sess-desc', s.description));
-  const famLine = familyLine(s);
-  if (famLine) t.append(famLine);
-  head.append(t, el('span', 'pill sleep', stateText(s)));
-  card.append(head);
-  const meta = el('div', 'meta');
-  const facts = el('div', 'facts');
-  facts.append(el('span', 'defer-reason', blockerGlyph(s.defer_reason, '◆ blocked on:') + ' ' + (s.defer_reason || 'nothing recorded')));
-  if (s.context_pct != null) facts.append(el('span', null, 'ctx ' + s.context_pct + '%'));
-  if (s.model) facts.append(el('span', null, s.model));
-  if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
-  meta.append(facts);
-  card.append(meta);
-  if (!wide) m.append(card);
   m.append(el('div', 'section-label', 'Asleep'));
   m.append(el('div', 'note', s.name + ' is asleep: its tmux session is shut down and only its record is kept. Wake brings it back, still deferred; Undefer wakes it and clears the defer.'));
   const acts = el('div', 'sleep-acts');
@@ -2197,7 +2334,10 @@ function renderSleeper(s) {
   m.append(acts);
   // No composer here, so the key footer sits under the buttons.
   if (wide) m.append(svFooter(el('div', 'sv-footer')));
-  $('main').replaceChildren(m);
+  const main = $('main');
+  Array.from(main.childNodes).forEach(n => { if (n !== top) n.remove(); });
+  if (top && top.parentNode !== main) main.append(top);
+  main.append(m);
   $('composer').classList.add('hidden');
   setComposerHeight();
 }
@@ -2223,64 +2363,23 @@ function renderDetail() {
   const m = document.createDocumentFragment();
   const wide = WIDE.matches;
   // Wide: the banners, the next-waiting bar and the session head stay
-  // pinned to the top of the window (.sv-top) while the rest scrolls.
-  const top = wide ? el('div', 'sv-top') : m;
-  apiBanner(top);
+  // pinned to the top of the window (svTop) while the rest scrolls.
+  const over = wide ? document.createDocumentFragment() : m;
+  apiBanner(over);
   // A failed refresh is always shown: with an older payload on screen it
   // says how old; with none it says we're retrying.
   if (S.detailError) {
     const when = d && S.detailAt ? new Date(S.detailAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
-    top.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the ' + (CV.view.view === 'chat' ? 'conversation' : 'screen') + ' from ' + when : ' — retrying')));
+    over.append(el('div', 'banner', 'Refresh failed: ' + S.detailError + (when ? ' — showing the ' + (CV.view.view === 'chat' ? 'conversation' : 'screen') + ' from ' + when : ' — retrying')));
   } else if (CV.err && CV.cv.id && CV.view.view === 'chat') {
-    top.append(el('div', 'banner', 'Refresh failed: ' + CV.err + ' — showing the conversation from ' + new Date(CV.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
+    over.append(el('div', 'banner', 'Refresh failed: ' + CV.err + ' — showing the conversation from ' + new Date(CV.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })));
   }
-  nextBar(top, s);
-  // Wide: the session head's lines over the screen, in place of the card.
-  if (wide) { top.append(svHead(ds)); m.append(top); }
+  nextBar(over, s);
+  const top = wide ? svTop(ds, over) : null;
 
-  const about = el('div', 'card');
-  const head = el('div', 'sess-head');
-  head.append(swatch(ds.color));
-  const t = el('div', 'sess-title');
-  const sn = el('div', 'sess-name', (ds.emoji ? ds.emoji + ' ' : '') + ds.name);
-  const dpc = prChip(ds, true);
-  if (dpc) { dpc.style.marginLeft = '8px'; dpc.style.fontSize = '14px'; sn.append(dpc); }
-  t.append(sn);
-  // What this session is for, before anything else: its topic and what it
-  // is doing now. With neither drafted yet, your last prompt stands in (the
-  // list's row falls back the same way). The project's description is the
-  // same for every session in a repo, so it comes last and small.
-  if (ds.topic) t.append(el('div', 'sess-topic', ds.topic));
-  if (ds.summary) t.append(el('div', 'sess-doing', ds.summary));
-  else if (ds.prompt) {
-    const p = el('div', 'sess-doing');
-    p.append(el('span', 'lab', 'last prompt: '), ds.prompt);
-    t.append(p);
-  }
-  if (ds.description) t.append(el('div', 'sess-desc', ds.description));
-  const famLine = familyLine(ds);
-  if (famLine) t.append(famLine);
-  head.append(t);
-  head.append(el('span', 'pill ' + stateClass(ds), stateText(ds)));
-  about.append(head);
-
-  // What the session says or asks is not restated here: the conversation or
-  // the screen under this card shows it whole (renderDecision).
-  const meta = el('div', 'meta');
-  const facts = el('div', 'facts');
-  if (ds.queue) facts.append(el('span', null, ds.queue + ' of ' + S.queue.length + ' in queue'));
-  if (ds.since) facts.append(el('span', null, ago(ds.since)));
-  if (ds.context_pct != null) facts.append(el('span', null, 'ctx ' + ds.context_pct + '%'));
-  if (ds.model) facts.append(el('span', null, ds.model));
-  if (ds.deferred) facts.append(el('span', 'defer-reason', ds.defer_reason ? blockerGlyph(ds.defer_reason, '◆ deferred:') + ' ' + ds.defer_reason : '◆ deferred'));
-  if (!S.viewByConductor) facts.append(el('span', null, '📌 opened from list'));
-  if (facts.childNodes.length) meta.append(facts);
-  about.append(meta);
-
-  if (!wide) m.append(about);
-
-  // The main display, under the session's card: the conversation, or the
-  // terminal in its place. The live card of either stays in the document.
+  // The main display: the conversation, or the terminal in its place. What
+  // the session is for is in the header, not restated here. The live card of
+  // either stays in the document.
   const chat = CV.view.view === 'chat';
   // Before anything in the conversation changes.
   convoScrolled();
@@ -2300,13 +2399,15 @@ function renderDetail() {
   const card = chat ? CV.card : SCR.card;
   const hasCard = chat || !!(d && d.screen && !d.screen_error);
 
-  // Swap: drop everything but the kept card and the answers, put the new
-  // content around them, then hold the window where it was. The answers sit
-  // under the card, pinned on a wide screen (see body.sv .sv-answers); on a
-  // phone's conversation they are its last row (renderConvo).
+  // Swap: drop everything but the kept card, the answers and a wide screen's
+  // pinned top, put the new content around them, then hold the window where
+  // it was. The answers sit under the card, pinned on a wide screen (see
+  // body.sv .sv-answers); on a phone's conversation they are its last row
+  // (renderConvo).
   const keep = hasCard && card.parentNode === main ? card : null;
   const under = wide || !chat ? dec.node : null;
-  Array.from(main.childNodes).forEach(n => { if (n !== keep && n !== under) n.remove(); });
+  Array.from(main.childNodes).forEach(n => { if (n !== keep && n !== under && n !== top) n.remove(); });
+  if (top && top.parentNode !== main) main.insertBefore(top, main.firstChild);
   if (hasCard && !keep) m.append(card);
   main.insertBefore(m, keep || (under && under.parentNode === main ? under : null));
   if (under && under.parentNode !== main) main.append(under);
@@ -3177,7 +3278,7 @@ function renderComposer(s) {
 
 // ---------- the wide session view ----------
 // renderSessionView draws an open session on a wide screen as the
-// terminal's session head: svHead's lines, the live
+// terminal's session head: svTop's lines, the live
 // screen, the answers (options, numbered suggestions, quick replies), the
 // composer with its action key chips, and the key footer. renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
@@ -3209,12 +3310,11 @@ function svFooter(node) {
 // svHead is the session head (tui.go View) for ds: the state line (name,
 // state + elapsed, model, the conducting slot, parent, PR, children), the
 // meters line (account, context bar, its 5h/burn/wk gauges), then the
-// topic/now/last rows. The API has no branch, so none is drawn.
+// topic/now/last rows. The API has no branch, so none is drawn. It returns
+// { line, rest }: the state line's nodes, and the lines that fold away.
 function svHead(ds) {
   const now = Date.now();
-  const head = el('div', 'sv-head');
-  // The project color, as on the session's terminal tab.
-  if (/^#[0-9a-fA-F]{6}$/.test(ds.color || '')) head.style.setProperty('--proj', ds.color);
+  const rest = [];
   const sep = () => el('span', 'sw-dim', ' · ');
   const l1 = el('div', 'sv-line');
   const name = el('span', 'sv-name', (ds.emoji ? ds.emoji + ' ' : '') + ds.name);
@@ -3248,8 +3348,6 @@ function svHead(ds) {
   // The head's c prompt (tui.go), until c, n or Esc.
   if (KEYS.restart && KEYS.restart.name === ds.name) l1.append(sep(), el('span', 'sv-prompt', 'restart Claude: c resume · n fresh · esc cancel'));
   if (!S.online) l1.append(sep(), el('span', 'sv-warn', 'offline: lobby not reachable, retrying…'));
-  head.append(l1);
-
   // Meters: the account, its context, then that account's gauges.
   const l2 = el('div', 'sw-meter sv-line');
   const acct = ds.account || '';
@@ -3265,7 +3363,7 @@ function svHead(ds) {
     const r = swMeterRow('', '', 0, budget, 'collapse');
     l2.append(el('span', 'sw-dim', ' · '), ...Array.from(r.childNodes).slice(1));
   }
-  head.append(l2);
+  rest.push(l2);
 
   // The context rows: the subject (topic) first and bold, as promptRows.
   const row = (label, text, subject, cls) => {
@@ -3274,13 +3372,40 @@ function svHead(ds) {
     return r;
   };
   if (ds.topic || ds.summary) {
-    head.append(row('topic', ds.topic, true));
-    head.append(row('now  ', ds.summary, false));
-    if (ds.prompt) head.append(row('last ', ds.prompt, false));
-  } else head.append(row('last ', ds.prompt, true));
-  if (ds.closing) head.append(row('close', ds.closing, false, 'sv-close'));
-  if (ds.deferred || ds.sleeping) head.append(row('defer', ds.defer_reason || 'nothing recorded', false, 'sv-defer'));
-  return head;
+    rest.push(row('topic', ds.topic, true));
+    rest.push(row('now  ', ds.summary, false));
+    if (ds.prompt) rest.push(row('last ', ds.prompt, false));
+  } else rest.push(row('last ', ds.prompt, true));
+  if (ds.closing) rest.push(row('close', ds.closing, false, 'sv-close'));
+  if (ds.deferred || ds.sleeping) rest.push(row('defer', ds.defer_reason || 'nothing recorded', false, 'sv-defer'));
+  return { line: Array.from(l1.childNodes), rest };
+}
+// svTop is what stays pinned to the top of a wide session view: over (the
+// banners and the next-waiting bar), then the session head for ds. The nodes
+// stay from poll to poll, filled in place, so that the expander and the links
+// in them keep the focus and a click.
+function svTop(ds, over) {
+  if (!HEAD.top) makeSvTop();
+  const h = svHead(ds);
+  fillKept(HEAD.over, Array.from(over.childNodes));
+  // The project color, as on the session's terminal tab.
+  if (/^#[0-9a-fA-F]{6}$/.test(ds.color || '')) HEAD.head.style.setProperty('--proj', ds.color);
+  else HEAD.head.style.removeProperty('--proj');
+  fillKept(HEAD.line, h.line);
+  fillKept(HEAD.rest, h.rest);
+  return HEAD.top;
+}
+function makeSvTop() {
+  HEAD.top = el('div', 'sv-top');
+  HEAD.over = el('div');
+  HEAD.head = el('div', 'sv-head');
+  HEAD.first = el('div', 'sv-first');
+  HEAD.line = el('div', 'sv-line');
+  HEAD.rest = el('div');
+  HEAD.rest.id = 'svRest';
+  HEAD.first.append(HEAD.line);
+  HEAD.head.append(HEAD.first, HEAD.rest);
+  HEAD.top.append(HEAD.over, HEAD.head);
 }
 // svNumberChips makes every digit in the view pick one thing (wide only,
 // where 1-9 are keys). A key suggestion (pressing a dialog digit) gets no
@@ -3431,8 +3556,7 @@ function renderMeters(q) {
   }
   host.classList.toggle('hidden', !f.childNodes.length);
   host.replaceChildren(f);
-  // On the phone the meters are a header row of their own, so the header's
-  // height (which the sidebar and the sticky column sit under) just changed.
+  // In the open header they change its height.
   measureHead();
 }
 

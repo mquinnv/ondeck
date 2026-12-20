@@ -37,7 +37,7 @@ func TestWebRemoteConversationView(t *testing.T) {
 const fakeDOM = `
 let ROOM = 400, LIVE = null;
 class N {
-  constructor(tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.dataset = {}; this.style = { setProperty() {} }; this.attrs = {}; this.className = ''; this.own = ''; this.hidden = false; this.at = 0;
+  constructor(tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.dataset = {}; this.style = { setProperty() {}, removeProperty() {} }; this.attrs = {}; this.className = ''; this.own = ''; this.hidden = false; this.at = 0;
     const self = this, has = c => self.className.split(' ').includes(c);
     this.classList = { contains: has, add(c) { if (!has(c)) self.className = (self.className + ' ' + c).trim(); },
       toggle(c, on) { self.className = self.className.split(' ').filter(x => x && x !== c).concat(on ? [c] : []).join(' '); } }; }
@@ -52,6 +52,10 @@ class N {
   replaceChildren(...xs) { this.childNodes.slice().forEach(c => c.remove()); this.own = ''; this.append(...xs); }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener() {}
+  replaceWith(x) { this.parentNode.insertBefore(x, this); this.remove(); }
+  isEqualNode(x) { const own = n => JSON.stringify([n.tag, n.className, n.own, n.title, n.href, n.hidden, n.attrs]);
+    return own(this) === own(x) && this.childNodes.length === x.childNodes.length && this.childNodes.every((c, i) => c.isEqualNode(x.childNodes[i])); }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
   get children() { return this.childNodes.filter(c => c.tag !== '#text'); }
   get firstChild() { return this.childNodes[0] || null; }
   get nextSibling() { const l = this.parentNode.childNodes; return l[l.indexOf(this) + 1] || null; }
@@ -283,7 +287,7 @@ let resized = () => {};
 class ResizeObserver { constructor(f) { resized = f; } observe() {} }
 const nop = () => {}, none = () => null;
 const loadEarlier = nop, apiBanner = nop, nextBar = nop, renderComposer = nop, attachLongPress = nop, prChip = none, familyLine = none;
-const svHead = () => el('div'), swatch = () => el('i'), stateClass = () => '', stateText = () => '', screenBusy = () => false;
+const TOP = el('div'), svTop = () => TOP, swatch = () => el('i'), stateClass = () => '', stateText = () => '', screenBusy = () => false;
 const svNumberChips = chips => chips;
 const SCR = { card: null };
 const renderScreen = () => { if (!SCR.card) { SCR.card = el('div', 'screen-card'); SCR.pre = el('pre'); SCR.card.append(SCR.pre); } };

@@ -3448,6 +3448,29 @@ func TestWebRemoteWideHasSwitchboard(t *testing.T) {
 	}
 }
 
+// TestWebRemoteHeadFolds: the header is one line that folds, with the choice
+// kept per layout, and the phone's session card is gone from main.
+func TestWebRemoteHeadFolds(t *testing.T) {
+	page := string(webRemoteHTML)
+	for _, want := range []string{
+		`id="headName"`, `id="headState"`, `id="headMore"`, `id="headExtra"`,
+		"ondeck.remote.head.phone", "ondeck.remote.head.wide",
+		// Before sign-in only the colour scheme is left, with nothing to open.
+		"body.no-token :is(#headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }",
+		`aria-controls="headExtra"`, "function renderHead(", "function sessionInfo(",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(jsWhole(t, page, "renderDetail"), "el('div', 'sess-head')") {
+		t.Error("renderDetail still draws the session card in main")
+	}
+	if !strings.Contains(jsFunction(t, page, "render"), "renderHead(") {
+		t.Error("render does not draw the header")
+	}
+}
+
 // TestWebRemoteWideHasSessionView: the wide page draws an open session as
 // the terminal's session head (head line, screen, answers, composer) with
 // the session view's exact key footer.
