@@ -169,6 +169,13 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
   pendSend('m', '/clear'); pendSend('m', 'after'); pendSend('other', 'x');
   at('m', 60, 'n'); await answer({ id: 'n', rev: 60, start: 0, reset: true, items: [said(5, '/clear')] });
   out.cleared = WebConvo.settlePending(CV.pending, CV.cv, Date.now()).map(p => p.text);
+  // One only queued in the old transcript has not been delivered: still shown.
+  CV.pending = [];
+  openConvo('m'); at('m', 100); await answer({ id: 'c', rev: 100, start: 0, items: [item(90)] });
+  pendSend('m', '/clear'); pendSend('m', 'do X');
+  at('m', 200); await answer({ id: 'c', rev: 200, start: 200, items: [], queued: ['/clear', 'do X'] });
+  at('m', 60, 'n'); await answer({ id: 'n', rev: 60, start: 0, reset: true, items: [said(5, '/clear')] });
+  out.clearedQueued = WebConvo.settlePending(CV.pending, CV.cv, Date.now()).map(p => p.text);
   console.log(JSON.stringify(out));
 })();
 `
@@ -181,7 +188,7 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
 		"earlier": []any{base + "&id=c&before=5", base + "&id=c&before=3"},
 		"all":     []any{"1-0", "10-0", "20-0"}, "more": false,
 		"other": []any{2.0, 0.0}, "mine": []any{"7-0"}, "gone": []any{"", 0.0},
-		"cleared": []any{"after", "x"},
+		"cleared": []any{"after", "x"}, "clearedQueued": []any{"do X"},
 	})
 }
 

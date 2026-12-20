@@ -2610,8 +2610,9 @@ async function fetchConvo(req) {
   if (page) {
     const was = CV.cv;
     CV.cv = WebConvo.apply(was, req, page);
-    // What the old transcript has is done with: the new one won't have it.
-    if (CV.cv.id !== was.id) CV.pending = WebConvo.settlePending(CV.pending, was, Date.now());
+    // What was delivered in the old transcript is done with: the new one won't
+    // have it. What was only queued there is not: it is still to be delivered.
+    if (CV.cv.id !== was.id) CV.pending = WebConvo.settlePending(CV.pending, { ...was, queued: [] }, Date.now());
   }
   return { page, err };
 }
