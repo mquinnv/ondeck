@@ -1,6 +1,6 @@
 # Remote: the conversation as the main view (design)
 
-Date: 2026-12-19. Size: project. Status: awaiting Michael's approval.
+Date: 2026-12-19. Size: project. Status: approved by Michael, 2026-12-19.
 
 Supersedes the "terminal screen is the main display" decision (7932cde) and
 the narrower excerpt in `2026-12-04-remote-context-excerpt-design.md`.
