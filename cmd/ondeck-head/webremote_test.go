@@ -21,6 +21,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -2930,6 +2931,76 @@ func TestBuildRemoteFocus(t *testing.T) {
 	}
 	if got := buildRemoteFocus(idleScreen(""), ""); got != nil {
 		t.Errorf("no dialog, no text: focus = %+v, want nil", got)
+	}
+}
+
+// Focus.Block is the dialog's whole text, for approving it without the
+// terminal; Focus.Text keeps its cap, which the answer guards compare against.
+func TestRemoteFocusBlock(t *testing.T) {
+	screen := func(name string) string {
+		return remoteScreenText(readFixture(t, name), remoteScreenLines)
+	}
+	bash := buildRemoteFocus(screen("dialog_permit_bash_ansi.txt"), "")
+	if bash == nil || bash.Kind != "permit" || bash.BlockCut {
+		t.Fatalf("bash focus = %+v", bash)
+	}
+	for _, want := range []string{"Bash command", "touch spike-marker.txt", "Do you want to proceed?"} {
+		if !strings.Contains(bash.Block, want) {
+			t.Errorf("bash block lacks %q: %q", want, bash.Block)
+		}
+	}
+	edit := buildRemoteFocus(screen("dialog_permit_edit_ansi.txt"), "")
+	if edit == nil || edit.Kind != "permit" || edit.BlockCut {
+		t.Fatalf("edit focus = %+v", edit)
+	}
+	for _, want := range []string{"Edit file", "1 -hello", "1 +goodbye", "Do you want to make this edit to notes.txt?"} {
+		if !strings.Contains(edit.Block, want) {
+			t.Errorf("edit block lacks %q: %q", want, edit.Block)
+		}
+	}
+
+	// Without its top rule and title the dialog starts above the block.
+	lines := strings.Split(screen("dialog_permit_bash_ansi.txt"), "\n")
+	top := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "Bash command") })
+	if top < 1 {
+		t.Fatalf("no title line in %q", lines)
+	}
+	headless := append(slices.Clone(lines[:top-1]), lines[top+1:]...)
+	if f := buildRemoteFocus(strings.Join(headless, "\n"), ""); f == nil || f.Block == "" || !f.BlockCut {
+		t.Errorf("a dialog with no top: %+v", f)
+	}
+	// A dialog longer than the cap is cut too.
+	if text, cut := dialogBlock(screen("dialog_permit_bash_ansi.txt"), 5); !cut || strings.Count(text, "\n") > 4 {
+		t.Errorf("capped block cut=%v %q", cut, text)
+	}
+
+	// A permit titled as no known tool is a dialog, with a block.
+	fetch := strings.Replace(screen("dialog_permit_bash_ansi.txt"), "\n Bash command\n", "\n Fetch\n", 1)
+	if f := buildRemoteFocus(fetch, ""); f == nil || f.Kind != "dialog" || !strings.Contains(f.Block, "touch spike-marker.txt") || !strings.Contains(f.Block, "Fetch") {
+		t.Errorf("fetch focus = %+v", f)
+	}
+
+	// An ask keeps Text at its cap and sends the whole question in Block.
+	long := strings.Repeat("Which colour do you choose? ", 33)[:900]
+	ask := strings.Replace(screen("dialog_ask_single_ansi.txt"), "Which colour do you choose?", long, 1)
+	f := buildRemoteFocus(ask, "")
+	if f == nil || f.Kind != "ask" {
+		t.Fatalf("ask focus = %+v", f)
+	}
+	// headRunes cuts at a word and adds "...".
+	if n := utf8.RuneCountInString(f.Text); n > remoteFocusRunes+3 || n < remoteFocusRunes-30 || !strings.HasPrefix(long, strings.TrimSuffix(f.Text, "...")) {
+		t.Errorf("text is %d runes: %q", n, f.Text)
+	}
+	if n := utf8.RuneCountInString(f.Block); n != 900 || f.BlockCut {
+		t.Errorf("block is %d runes, cut %v, want 900", n, f.BlockCut)
+	}
+	if q := dialogQuestion(ask); q != f.Text {
+		t.Errorf("dialogQuestion %q differs from text %q", q, f.Text)
+	}
+
+	// No dialog, no block.
+	if m := buildRemoteFocus(idleScreen(""), "Tests pass."); m == nil || m.Block != "" || m.BlockCut {
+		t.Errorf("message focus = %+v", m)
 	}
 }
 

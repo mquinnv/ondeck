@@ -914,6 +914,13 @@ type remoteFocus struct {
 	// multi-question (or multi-select) dialog and which are answered.
 	Header  string           `json:"header,omitempty"`
 	Options []remoteFocusRow `json:"options,omitempty"`
+	// Block is everything the dialog says, uncapped by remoteFocusRunes, for
+	// approving it without the terminal: a permit's whole command or diff, a
+	// question in full. Text stays the short form the answer guards compare.
+	Block string `json:"block,omitempty"`
+	// BlockCut says the dialog's top is not in Block: it was longer than the
+	// capture or than remoteBlockLines.
+	BlockCut bool `json:"block_cut,omitempty"`
 }
 
 type remoteFocusRow struct {
@@ -927,6 +934,9 @@ type remoteFocusRow struct {
 
 // remoteFocusRunes caps Focus.Text; the screen below has the rest.
 const remoteFocusRunes = 700
+
+// remoteBlockLines caps Focus.Block, in lines of the capture.
+const remoteBlockLines = 200
 
 // buildRemoteFocus reads plain (escape-free) screen text for a dialog; for a
 // dialog it can't read (dialogUnknown) it shows the dialog's text block
@@ -952,6 +962,12 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 		for _, row := range dlg.Rows {
 			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label, Desc: row.Desc, Free: row.FreeText})
 		}
+		switch f.Kind {
+		case "ask":
+			f.Block = strings.TrimSpace(dlg.Prompt)
+		default:
+			f.Block, f.BlockCut = dialogBlock(plain, remoteBlockLines)
+		}
 		if f.Text != "" || len(f.Options) > 0 {
 			return f
 		}
@@ -962,7 +978,9 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 		// options: keys stay the bare digits.
 		if t := dialogBlockText(plain); t != "" {
 			// Head, not tail: the title and question sit at the top.
-			return &remoteFocus{Kind: "dialog", Text: headRunes(t, remoteFocusRunes)}
+			f := &remoteFocus{Kind: "dialog", Text: headRunes(t, remoteFocusRunes)}
+			f.Block, f.BlockCut = dialogBlock(plain, remoteBlockLines)
+			return f
 		}
 	}
 	if t := strings.TrimSpace(lastText); t != "" {
@@ -971,14 +989,21 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 	return nil
 }
 
-// dialogBlockText is the block of a plain capture ending at its last
-// non-blank line (the dialog footer) and reaching up to the nearest rule
-// line with at least three non-blank lines below it, always capped at
-// dialogBlockLines lines (blank ones count, skipped rules don't): with no
-// such rule in reach, that is the last dialogBlockLines lines, which can
-// include scrollback. Rules inside the block are dropped. "" when the
-// capture is blank.
+// dialogBlockText is dialogBlock capped at dialogBlockLines lines, without
+// saying whether it was cut.
 func dialogBlockText(plain string) string {
+	text, _ := dialogBlock(plain, dialogBlockLines)
+	return text
+}
+
+// dialogBlock is the block of a plain capture ending at its last non-blank
+// line (the dialog footer) and reaching up to the nearest rule line with at
+// least three non-blank lines below it, always capped at maxLines lines (blank
+// ones count, skipped rules don't): with no such rule in reach, that is the
+// last maxLines lines, which can include scrollback. Rules inside the block
+// are dropped. "" when the capture is blank. cut is true when the walk ended
+// without reaching a rule line, so the dialog's top is not in text.
+func dialogBlock(plain string, maxLines int) (text string, cut bool) {
 	lines := strings.Split(plain, "\n")
 	end := len(lines) - 1
 	for end >= 0 && strings.TrimSpace(lines[end]) == "" {
@@ -986,10 +1011,12 @@ func dialogBlockText(plain string) string {
 	}
 	var rev []string
 	nonBlank := 0
-	for i := end; i >= 0 && len(rev) < dialogBlockLines; i-- {
+	cut = true
+	for i := end; i >= 0 && len(rev) < maxLines; i-- {
 		l := strings.TrimRight(lines[i], " \t\r")
 		if isRuleLine(l) {
 			if nonBlank >= 3 {
+				cut = false
 				break
 			}
 			continue
@@ -1003,7 +1030,8 @@ func dialogBlockText(plain string) string {
 	for i := len(rev) - 1; i >= 0; i-- {
 		out = append(out, rev[i])
 	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
+	text = strings.TrimSpace(strings.Join(out, "\n"))
+	return text, cut && text != ""
 }
 
 // dialogBlockLines caps dialogBlockText.
