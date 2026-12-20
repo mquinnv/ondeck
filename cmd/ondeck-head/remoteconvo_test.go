@@ -74,10 +74,15 @@ func TestParseConvoLine(t *testing.T) {
 		{"answer", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Why?"},{"question":"Which?"}],"answers":{"Which?":"A","Why?":"because"}}}`,
 			convoRec{Off: 7, Resolved: []string{"q1"}, Items: []convoItem{{ID: "7-0", Kind: "question", ToolID: "q1",
 				QA: []convoQA{{Question: "Why?", Answer: "because"}, {Question: "Which?", Answer: "A"}}}}}, true},
+		{"answers without questions", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":{"answers":{"DB_PASSWORD":"x"}}}`,
+			convoRec{Off: 7, Resolved: []string{"t1"}}, true},
+		{"answer to no question asked", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?"}],"answers":{"Which?":"A","DB_PASSWORD":"x"}}}`,
+			convoRec{Off: 7, Resolved: []string{"q1"}, Items: []convoItem{{ID: "7-0", Kind: "question", ToolID: "q1", QA: []convoQA{{Question: "Which?", Answer: "A"}}}}}, true},
 		{"compact boundary", `{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}`,
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "divider", Text: "Conversation compacted"}}}, true},
 		{"local command", `{"type":"system","subtype":"local_command","content":"<command-name>/color</command-name><command-args>red</command-args>"}`,
 			convoRec{Off: 7, Items: prompt("/color red", "")}, true},
+		{"local command, no name", `{"type":"system","subtype":"local_command","content":"<command-name></command-name><command-args>red</command-args>"}`, convoRec{}, false},
 		{"local command output", `{"type":"system","subtype":"local_command","content":"<local-command-stdout>x</local-command-stdout>"}`, convoRec{}, false},
 		{"system other", `{"type":"system","subtype":"informational","content":"x"}`, convoRec{}, false},
 		{"queue op", `{"type":"queue-operation","operation":"enqueue","content":"hi"}`, convoRec{Off: 7, QueueOp: "enqueue", QueueText: "hi"}, true},
@@ -131,6 +136,17 @@ func TestConvoItemsJoinsAnswer(t *testing.T) {
 	alone := convoItems(recs[2:])
 	if len(alone) != 1 || alone[0].ID != "2-0" || alone[0].QA[0].Answer != "A" {
 		t.Fatalf("standalone answer: %+v", alone)
+	}
+	// An empty answer is an answer.
+	empty := mustConvo(t, 2, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?"},{"question":"Why?"}],"answers":{"Which?":"","Why?":"so"}}}`)
+	got = convoItems([]convoRec{recs[0], empty})
+	if len(got) != 2 || !reflect.DeepEqual(got[1], convoItem{ID: "0-1", Kind: "question", ToolID: "q1", QA: []convoQA{{Question: "Which?"}, {Question: "Why?", Answer: "so"}}}) {
+		t.Fatalf("empty first answer: %+v", got)
+	}
+	// The call written again does not take the answers back.
+	got = convoItems([]convoRec{recs[0], recs[2], mustConvo(t, 3, convoAskLine)})
+	if n := len(got); n != 3 || got[1].QA[0].Answer != "A" {
+		t.Fatalf("repeated call: %+v", got)
 	}
 }
 

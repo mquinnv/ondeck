@@ -187,6 +187,9 @@ main {
   font-weight: 600; font-size: 15px;
 }
 .opt .keynum { flex: none; }
+/* The row Enter would pick, marked as the terminal does. */
+.opt[aria-current] { border-color: var(--accent); }
+.opt[aria-current]::before { content: '❯'; flex: none; color: var(--accent); }
 .opt-desc { display: block; font-weight: 400; font-size: 13px; color: var(--dim); margin-top: 2px; }
 
 /* ---------- the screen: the page's main display ----------
@@ -2527,8 +2530,9 @@ function renderScreen(name, d) {
 const CV = {
   cv: WebConvo.create(''),
   view: null,          // WebConvo.pickView's last answer; .view is 'chat' or 'term'
-  pending: [],         // sends, all sessions: { name, text, rev, state, at }
+  pending: [],         // sends, all sessions: { name, text, id, rev, state, at }
   card: null, scroll: null, col: null, more: null, state: null, tail: null, fresh: null,
+  ro: null,            // the card's ResizeObserver
   rows: new Map(),     // what is drawn: row id -> { r, node }
   open: new Set(),     // ids of the opened tool runs' items
   drawn: '',           // the conversation id the rows are from
@@ -2554,10 +2558,12 @@ const CONVO_WHY = {
 };
 const CUT_MSG = 'Cut here: the rest is in the terminal';
 
-// openConvo starts over for the session now on screen. Sends in flight stay.
+// openConvo starts over for the session now on screen, or for none. Sends in
+// flight stay.
 function openConvo(name) {
   if (CV.card) CV.card.remove();
-  Object.assign(CV, { cv: WebConvo.create(name), view: WebConvo.pickView(null, { name, loaded: false }), card: null, rows: new Map(), open: new Set(),
+  if (CV.ro) CV.ro.disconnect();
+  Object.assign(CV, { cv: WebConvo.create(name), view: WebConvo.pickView(null, { name, loaded: false }), card: null, ro: null, rows: new Map(), open: new Set(),
     drawn: '', stick: true, top: 0, size: '', ask: '', asked: '', moved: false, dialog: false, marks: [], seq: CV.seq + 1, busy: false, again: false, earlier: false, err: '', at: 0 });
 }
 
@@ -2601,7 +2607,12 @@ async function fetchConvo(req) {
   try { page = await api(path); } catch (e) { err = e; }
   if (seq !== CV.seq) return null;
   CV.busy = false;
-  if (page) CV.cv = WebConvo.apply(CV.cv, req, page);
+  if (page) {
+    const was = CV.cv;
+    CV.cv = WebConvo.apply(was, req, page);
+    // What the old transcript has is done with: the new one won't have it.
+    if (CV.cv.id !== was.id) CV.pending = WebConvo.settlePending(CV.pending, was, Date.now());
+  }
   return { page, err };
 }
 
@@ -2661,7 +2672,7 @@ async function earlierConvo() {
 // how that went. It stays until it turns up there (WebConvo.settlePending).
 function pendSend(name, text) {
   const held = CV.cv.name === name && CV.cv.id;
-  const p = { name, text, rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
+  const p = { name, text, id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
   CV.pending.push(p);
   drawSends(name);
   return p;
@@ -2827,8 +2838,8 @@ function makeConvoCard() {
   // The room or the text changes size without a scroll (the answers grow, the
   // composer does, the window turns): keep in view what was.
   const card = CV.card;
-  const ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) { convoScrolled(); convoRest(); } });
-  ro.observe(CV.scroll); ro.observe(CV.col);
+  CV.ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) { convoScrolled(); convoRest(); } });
+  CV.ro.observe(CV.scroll); CV.ro.observe(CV.col);
 }
 const CONVO_NEAR_PX = 40;
 function convoAtEnd() { return CV.scroll.scrollHeight - CV.scroll.scrollTop - CV.scroll.clientHeight <= CONVO_NEAR_PX; }
@@ -3013,13 +3024,16 @@ function termNote(text, link) {
 }
 // askNodes is what the open prompt asks: the plan formatted, a question as
 // text, or the dialog as it is on the screen (under its plan, if it has one).
+// An ask whose options weren't read is shown as on the screen too: only there
+// are the rows its bare keys pick from.
 function askNodes(fc, plan, text) {
-  const kind = plan ? 'cv-md' : fc.kind === 'ask' ? '' : 'mono';
+  const ask = fc.kind === 'ask' && !!fc.options && fc.options.length > 0;
+  const kind = plan ? 'cv-md' : ask ? '' : 'mono';
   const box = el('div', ('ask ' + kind).trim());
-  if (fc.header) box.append(el('div', 'ask-head', fc.header));
+  if (fc.header && ask) box.append(el('div', 'ask-head', fc.header));
   if (plan) box.append(mdNodes(WebConvo.markdown(plan.text)));
   if (plan && fc.kind === 'plan') return box;
-  if (fc.kind === 'ask') box.append(el('div', 'ask-text', text));
+  if (ask) box.append(el('div', 'ask-text', text));
   else {
     const pre = el('pre', 'ask-block');
     text.split('\n').forEach((l, i, all) => {
@@ -3055,15 +3069,16 @@ function renderDecision(ds, d) {
   const block = open ? fc.block || fc.text || '' : '';
   const asked = planText || block;
   const can = term ? !!(d && d.screen) : !!fc && !!asked && (fc.kind === 'plan' ? !!plan : fc.kind === 'dialog' ? !!plan || !planOpen && !stale : true);
-  // The same question with the marker on another row is not a new one.
-  const key = asked ? JSON.stringify([ds.name, ds.episode, fc.kind, block.replace(/[❯☐☒✔]/g, ' ')]) : '';
+  // The same question with the marker on another row is not a new one, nor is
+  // an ask's whose rows were read last time, or have been typed into since.
+  const key = asked ? JSON.stringify([ds.name, ds.episode, fc.kind, fc.kind === 'ask' && fc.text ? fc.text : block.replace(/[❯☐☒✔]/g, ' ')]) : '';
   const res = { node: DEC.node, holds: !!plan || !!asked && fc.kind === 'ask', asks: key !== '' && key !== DEC.asked };
   DEC.key = key;
   if (!term && key || !ds.dialog) DEC.asked = key;
   if (!DEC.node) res.node = DEC.node = el('div');
   DEC.node.className = wide ? 'sv-answers' : 'decision';
 
-  const boxSig = asked && JSON.stringify([asked, plan, fc.kind, fc.header, block, fc.block_cut]);
+  const boxSig = asked && JSON.stringify([asked, plan, fc.kind, fc.header, block, fc.block_cut, !!fc.options && fc.options.length > 0]);
   if (boxSig !== DEC.boxSig) {
     DEC.boxSig = boxSig;
     DEC.box.forEach(n => n.remove());
@@ -3105,6 +3120,7 @@ function answerNodes(ds, d, fc, term, can) {
         const k = String(o.n);
         const b = el('button', 'opt');
         b.dataset.key = k;
+        if (o.n === fc.selected) b.setAttribute('aria-current', 'true');
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);

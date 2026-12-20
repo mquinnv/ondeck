@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -168,7 +168,10 @@ func parseConvoLine(line []byte, off int64) (convoRec, bool) {
 		switch {
 		case raw.Subtype == "compact_boundary":
 			rec.Items = []convoItem{{Kind: "divider", Text: "Conversation compacted"}}
-		case raw.Subtype == "local_command" && strings.Contains(content, "<command-name>"):
+		case raw.Subtype == "local_command":
+			if m := commandNameRe.FindStringSubmatch(content); m == nil || strings.TrimSpace(m[1]) == "" {
+				return convoRec{}, false
+			}
 			rec.Items = []convoItem{convoPrompt(cleanCommandText(content), "")}
 		default:
 			return convoRec{}, false
@@ -275,8 +278,10 @@ func convoResultIDs(content json.RawMessage) []string {
 }
 
 // convoAnswerItem is the question item an AskUserQuestion result carries: the
-// user's answers, in the order of the questions. toolUseResult is often a
-// string or an array, so a failed decode is normal.
+// user's answers, in the order of the questions. Only answers to the result's
+// own questions are taken: any tool's result can have an "answers" object, with
+// anything in it. toolUseResult is often a string or an array, so a failed
+// decode is normal.
 func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, bool) {
 	var res struct {
 		Questions []struct {
@@ -310,16 +315,6 @@ func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, b
 			it.QA = append(it.QA, convoQA{Question: q.Question, Answer: answer(v)})
 		}
 	}
-	var rest []string
-	for q := range res.Answers {
-		if !seen[q] {
-			rest = append(rest, q)
-		}
-	}
-	sort.Strings(rest)
-	for _, q := range rest {
-		it.QA = append(it.QA, convoQA{Question: q, Answer: answer(res.Answers[q])})
-	}
 	return it, len(it.QA) > 0
 }
 
@@ -335,8 +330,11 @@ func convoItems(recs []convoRec) []convoItem {
 	for ri, rec := range recs {
 		for _, it := range rec.Items {
 			if it.Kind == "question" {
-				if i, ok := question[it.ToolID]; ok && len(it.QA) > 0 && it.QA[0].Answer != "" {
-					out[i].QA = it.QA
+				if i, ok := question[it.ToolID]; ok {
+					// Not the call written a second time, which has no answers.
+					if slices.Contains(rec.Resolved, it.ToolID) {
+						out[i].QA = it.QA
+					}
 					continue
 				}
 			}

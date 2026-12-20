@@ -583,7 +583,7 @@ test('setManual: records the choice and shows it, leaving the rest', () => {
   assert.deepEqual(setManual(prev, 'chat'), { name: 'a', view: 'chat', reason: 'none', manual: 'chat', misses: 0 });
 });
 
-const ent = (o) => ({ name: 'alpha', text: 'run the tests', rev: 100, state: 'sending', at: 1000, ...o });
+const ent = (o) => ({ name: 'alpha', text: 'run the tests', id: 'c1', rev: 100, state: 'sending', at: 1000, ...o });
 const cvOf = (o) => frozen({ ...create('alpha'), id: 'c1', ...o });
 
 test('settlePending: stays while nothing matches', () => {
@@ -599,6 +599,12 @@ test('settlePending: a prompt past rev with the same text settles it, whitespace
 test('settlePending: a prompt at or below rev does not settle it', () => {
   const p = frozen([ent()]);
   assert.equal(settlePending(p, cvOf({ items: [pr('100-0', 'run the tests')] }), 2000).length, 1);
+});
+
+test('settlePending: in another transcript than it was sent from, rev says nothing', () => {
+  const p = frozen([ent({ text: '/clear' })]);
+  assert.deepEqual(settlePending(p, cvOf({ id: 'c2', items: [pr('5-0', '/clear')] }), 2000), []);
+  assert.equal(settlePending(p, cvOf({ id: 'c2', items: [pr('5-0', 'other')] }), 2000).length, 1);
 });
 
 test('settlePending: only prompts settle; other kinds with the same text do not', () => {

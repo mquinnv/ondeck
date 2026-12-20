@@ -3000,11 +3000,17 @@ func TestRemoteFocusBlock(t *testing.T) {
 			t.Errorf("%s: focus = %+v, want a dialog with block_cut %v", name, f, c.cut)
 		}
 	}
-	// The recognised kinds know their own top.
-	for _, name := range []string{"dialog_permit_bash_ansi.txt", "dialog_permit_edit_ansi.txt", "dialog_ask_single_ansi.txt", "dialog_plan_ansi.txt"} {
-		if f := buildRemoteFocus("x\n"+rule+"\n y\n"+screen(name), ""); f == nil || f.Kind == "dialog" || f.BlockCut {
-			t.Errorf("%s under another rule: focus = %+v", name, f)
+	// A permit can open at a rule inside its command too, when a known title
+	// follows it. A plan's text comes from the transcript, and an ask's
+	// question is read whole.
+	for name, cut := range map[string]bool{"dialog_permit_bash_ansi.txt": true, "dialog_permit_edit_ansi.txt": true, "dialog_ask_single_ansi.txt": false, "dialog_plan_ansi.txt": false} {
+		if f := buildRemoteFocus("x\n"+rule+"\n y\n"+screen(name), ""); f == nil || f.Kind == "dialog" || f.BlockCut != cut {
+			t.Errorf("%s under another rule: focus = %+v, want block_cut %v", name, f, cut)
 		}
+	}
+	hidden := "x\n" + rule + "\n Bash command\n rm -rf ~/important && cat <<'EOF'\n" + rule + "\n Bash command\n echo end" + tail
+	if f := buildRemoteFocus(hidden, ""); f == nil || f.Kind != "permit" || strings.Contains(f.Block, "rm -rf") || !f.BlockCut {
+		t.Errorf("a command whose top is hidden: focus = %+v, want a permit with block_cut", f)
 	}
 
 	// An ask keeps Text at its cap and sends the whole question in Block.
@@ -3028,6 +3034,67 @@ func TestRemoteFocusBlock(t *testing.T) {
 	// No dialog, no block.
 	if m := buildRemoteFocus(idleScreen(""), "Tests pass."); m == nil || m.Block != "" || m.BlockCut {
 		t.Errorf("message focus = %+v", m)
+	}
+}
+
+// An ask whose rows aren't in a recorded layout has no options, so its block
+// is the dialog's own text: the rows the bare keys would pick from.
+func TestRemoteFocusAskWithoutRows(t *testing.T) {
+	two := readFixture(t, "dialog_ask_two_questions.txt")
+	typed := strings.Replace(two, "  3. Type something.", "❯ 3. a triangle", 1)
+	typed = strings.Replace(typed, "❯ 1. Small", "  1. Small", 1)
+	rule := strings.Repeat("─", 40)
+	submit := "x\n" + rule + "\n←  ☒ Size  ☒ Shape  ✔ Submit  →\n\nReview your answers\n\n ● Which size do you want?\n   → Small\n\nReady to submit your answers?\n\n" +
+		"❯ 1. Submit answers\n  2. Cancel\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel\n"
+	for name, c := range map[string]struct {
+		screen, text string
+		rows         []string
+	}{
+		"typed into": {typed, "Which size do you want?", []string{"1. Small", "Large size", "❯ 3. a triangle", "4. Chat about this"}},
+		"submit tab": {submit, "Review your answers ● Which size do you want? → Small Ready to submit your answers?", []string{"→ Small", "❯ 1. Submit answers", "2. Cancel"}},
+	} {
+		f := buildRemoteFocus(c.screen, "")
+		if f == nil || f.Kind != "ask" || len(f.Options) != 0 || f.Text != c.text || f.BlockCut || f.Selected != 0 {
+			t.Errorf("%s: focus = %+v", name, f)
+			continue
+		}
+		for _, want := range c.rows {
+			if !strings.Contains(f.Block, want) {
+				t.Errorf("%s: block lacks %q: %q", name, want, f.Block)
+			}
+		}
+		if q := dialogQuestion(c.screen); q != c.text {
+			t.Errorf("%s: dialogQuestion = %q, want %q", name, q, c.text)
+		}
+		if f := buildRemoteFocus(rule+"\n"+c.screen, ""); f == nil || !f.BlockCut {
+			t.Errorf("%s under another rule: focus = %+v, want block_cut", name, f)
+		}
+	}
+}
+
+// Focus.Selected is the row Enter would pick, 0 when it can't be read.
+func TestRemoteFocusSelected(t *testing.T) {
+	permit := readFixture(t, "dialog_permit_bash.txt")
+	unmarked := strings.Replace(permit, " ❯ 1. Yes", "   1. Yes", 1)
+	ask := strings.Replace(readFixture(t, "dialog_ask_single.txt"), "❯ 1. Red", "  1. Red", 1)
+	for name, c := range map[string]struct {
+		screen string
+		want   int
+	}{
+		"permit":       {permit, 1},
+		"permit moved": {strings.Replace(unmarked, "   4. No", " ❯ 4. No", 1), 4},
+		"colours":      {remoteScreenText(readFixture(t, "dialog_permit_bash_ansi.txt"), remoteScreenLines), 1},
+		"plan":         {readFixture(t, "dialog_plan.txt"), 1},
+		"ask moved":    {strings.Replace(ask, "  2. Green", "❯ 2. Green", 1), 2},
+		"ask last row": {strings.Replace(ask, "  5. Chat", "❯ 5. Chat", 1), 5},
+		"no marker":    {unmarked, 0},
+		// Only the rows count, not what is above them.
+		"marker in the command": {strings.Replace(unmarked, " touch spike-marker.txt\n╌", " ❯ 2. echo\n╌", 1), 0},
+	} {
+		f := buildRemoteFocus(c.screen, "")
+		if f == nil || len(f.Options) == 0 || f.Selected != c.want {
+			t.Errorf("%s: focus = %+v, want selected %d", name, f, c.want)
+		}
 	}
 }
 

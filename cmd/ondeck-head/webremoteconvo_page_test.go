@@ -120,7 +120,7 @@ console.log(JSON.stringify(out));
 func TestWebRemotePollConvo(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConvoJS) + "\nlet inside = true;\n"
-	for _, f := range []string{"openConvo", "convoStale", "fetchConvo", "pollConvo", "earlierConvo", "loadEarlier"} {
+	for _, f := range []string{"openConvo", "convoStale", "fetchConvo", "pollConvo", "earlierConvo", "loadEarlier", "pendSend", "drawSends"} {
 		src += jsFunction(t, page, f) + "\n"
 	}
 	src += jsBlock(t, page, "const CV = {") + `
@@ -161,6 +161,14 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
   S.detail = { session: { name: 'z' } }; pollConvo();
   await answer({ id: '', rev: 0, start: 0, items: [] });
   out.gone = [CV.cv.id, CV.cv.items.length];
+  // Sends around a /clear: one the old transcript has is done with, and the
+  // /clear itself is in the new one, at a lower offset than it was sent at.
+  const said = (n, text) => ({ id: n + '-0', kind: 'prompt', text });
+  openConvo('m'); at('m', 100); await answer({ id: 'c', rev: 100, start: 0, items: [item(90)] });
+  pendSend('m', 'before'); at('m', 200); await answer({ id: 'c', rev: 200, start: 200, items: [said(150, 'before')] });
+  pendSend('m', '/clear'); pendSend('m', 'after'); pendSend('other', 'x');
+  at('m', 60, 'n'); await answer({ id: 'n', rev: 60, start: 0, reset: true, items: [said(5, '/clear')] });
+  out.cleared = WebConvo.settlePending(CV.pending, CV.cv, Date.now()).map(p => p.text);
   console.log(JSON.stringify(out));
 })();
 `
@@ -173,6 +181,7 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
 		"earlier": []any{base + "&id=c&before=5", base + "&id=c&before=3"},
 		"all":     []any{"1-0", "10-0", "20-0"}, "more": false,
 		"other": []any{2.0, 0.0}, "mine": []any{"7-0"}, "gone": []any{"", 0.0},
+		"cleared": []any{"after", "x"},
 	})
 }
 
@@ -215,6 +224,20 @@ const odd = { kind: 'dialog', text: 'Fetch?', block: 'Fetch?' };
 out.odd = [keys(d(odd), 'chat'), notes()];
 out.oddCut = [keys(d({ ...odd, block_cut: true }), 'chat'), notes()];
 out.oddCutOrder = DEC.node.children.slice(0, 3).map(n => n.className);
+out.permitCut = [keys(d({ ...permit, block_cut: true }), 'chat'), notes()];
+// An ask whose rows weren't read: the dialog's text with them in it, over the
+// bare keys, though the conversation has the question too.
+const rowless = { kind: 'ask', text: 'Which?', header: '☐ Size  ✔ Submit', block: '←  ☐ Size  ✔ Submit  →\nWhich?\n  1. Small\n❯ 2. a triangle' };
+out.rowless = [keys(d({ ...rowless, block_cut: true }), 'chat'), notes()];
+CV.cv = { ...CV.cv, id: 'c', rev: 5, items: [{ id: '5-0', kind: 'question', qa: [{ question: 'Which?' }], tool_id: 'q' }], open: ['q'] };
+const rl = renderDecision(ds, { ...d(rowless), conversation: { id: 'c', rev: 5 } });
+out.rowlessSays = [classed(rl.node, 'mono').length, tags(rl.node, 'pre')[0].textContent === rowless.block, classed(rl.node, 'ask-head').length, rl.holds];
+CV.cv = WebConvo.create('a');
+// The row Enter would pick is marked, and only that one.
+const marked = f => (CV.view.view = 'chat', classed(renderDecision(ds, d(f)).node, 'opt').map(b => b.attrs['aria-current'] || ''));
+out.marked = [marked({ ...permit, selected: 1 })];
+const q0 = classed(DEC.node, 'ask')[0];
+out.marked.push(marked({ ...permit, selected: 2 }), q0 === classed(DEC.node, 'ask')[0], marked(permit), marked({ ...permit, selected: 4 }));
 out.oddTerm = [keys(d({ ...odd, block_cut: true }), 'term'), notes()];
 // A plan's screen block has the question, not the plan.
 const plan = { kind: 'plan', text: 'proceed?', block: 'proceed?', options };
@@ -266,6 +289,10 @@ console.log(JSON.stringify(out));
 		"noScreen": pair(0, 0), "odd": []any{pair(8, 1), []any{}},
 		"oddCut":      []any{pair(8, 1), []any{pairAny("The top of this prompt may be cut off.", 1.0)}},
 		"oddCutOrder": []any{"ask mono", "ask-note", "section-label"},
+		"permitCut":   []any{pair(6, 1), []any{pairAny("The top of this prompt may be cut off.", 1.0)}},
+		"rowless":     []any{pair(8, 1), []any{pairAny("The top of this prompt may be cut off.", 1.0)}},
+		"rowlessSays": []any{1.0, true, 0.0, true},
+		"marked":      []any{pairAny("true", ""), pairAny("", "true"), true, pairAny("", ""), pairAny("", "")},
 		"oddTerm":     []any{pair(8, 0), []any{}},
 		"oddPlan":     pair(8, 1), "oddPlanSays": []any{true, true}, "oddPlanTerm": pair(8, 0),
 		"oddPlanStale": []any{pair(0, 1), 1.0}, "holds": []any{true, true, false, true, false},
@@ -283,8 +310,8 @@ const S = { current: 'a', detail: null, detailError: '', suggestOn: false, repli
 const window = { scrollY: 0 }, main = new N('main');
 LIVE = main;
 const $ = () => main, byName = n => ({ name: n }), requestAnimationFrame = f => f();
-let resized = () => {};
-class ResizeObserver { constructor(f) { resized = f; } observe() {} }
+let resized = () => {}, watching = 0;
+class ResizeObserver { constructor(f) { resized = f; watching++; } observe() {} disconnect() { watching--; } }
 const fitView = () => {};
 const nop = () => {}, none = () => null;
 const loadEarlier = nop, apiBanner = nop, nextBar = nop, renderComposer = nop, attachLongPress = nop, prChip = none, familyLine = none;
@@ -369,6 +396,13 @@ say(); load(); poll(); out.nearNew = gap();
 // The screen's selection marker moving is not another question.
 const at = k => ({ kind: 'dialog', text: 'pick', block: words(30) + (k ? '\\n  1. Yes\\n❯ 2. No' : '\\n❯ 1. Yes\\n  2. No') });
 start(); load(); poll(at(0)); out.oddLong = askAt(); read(end()); poll(at(1)); out.cursor = gap();
+// Nor is the selection moving on labelled buttons, or an ask's free row typed into.
+const on = n => ({ ...permit(30), selected: n });
+start(); load(); poll(on(1)); poll(on(2)); out.sel = [askAt()]; read(end()); poll(on(1)); out.sel.push(gap()); read(top() - 150); const was = askAt(); poll(on(2)); out.sel.push(askAt() - was);
+const typed = s => ({ kind: 'ask', text: 'pick', block: words(30) + '\n❯ 3. ' + s });
+start(); load(); poll(typed('a')); read(end()); poll(typed('ab')); out.typed = gap();
+// Only the card in use is watched for a change of size.
+start(); load(); poll(); start(); load(); poll(); out.watching = [watching]; openConvo(''); out.watching.push(watching);
 // One live card in main, whichever view; and back to the same place.
 const cards = () => [classed(main, 'cv-card').length, classed(main, 'screen-card').length, main.childNodes.filter(n => n === CV.card || n === SCR.card).length].join();
 start(); load(); poll(); read(140); out.cards = [cards()];
@@ -434,6 +468,7 @@ console.log(JSON.stringify(out));
 		"opensAtEnd": 0.0, "long": 0.0, "longPolled": 0.0, "longSuggested": 0.0, "longMoreText": 0.0, "longLessRoom": 0.0, "longMoreRoom": 0.0,
 		"nextLong": 0.0, "nextShort": 0.0, "atButtons": 0.0, "closed": 0.0, "opensOnLong": 0.0, "grew": []any{true, 0.0}, "short": []any{0.0, true},
 		"up": []any{100.0, false}, "upTapped": 0.0, "upThenDown": 0.0, "near": 30.0, "nearNew": 0.0, "oddLong": 0.0, "cursor": 0.0,
+		"sel": []any{0.0, 0.0, 0.0}, "typed": 0.0, "watching": []any{1.0, 0.0},
 		"cards": []any{chat, chat, term, term, chat, chat, term, term}, "sameCard": true, "back": 140.0, "backLong": 0.0,
 		"planOdd": []any{0.0, true}, "planOddStale": []any{1.0, false}, "plan": []any{0.0, true},
 		"through": map[string]any{"miss1": stays, "miss3": stays, "missText": stays, "shrink": stays, "shrinkMiss": stays,

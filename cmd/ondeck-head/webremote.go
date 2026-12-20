@@ -926,12 +926,18 @@ type remoteFocus struct {
 	Options []remoteFocusRow `json:"options,omitempty"`
 	// Block is everything the dialog says, uncapped by remoteFocusRunes, for
 	// approving it without the terminal: a permit's whole command or diff, a
-	// question in full. Text stays the short form the answer guards compare.
+	// question in full, with its rows when there are no Options to show them.
+	// Text stays the short form the answer guards compare.
 	Block string `json:"block,omitempty"`
 	// BlockCut says the dialog's top is not in Block, as it was longer than
-	// the capture or than remoteBlockLines, or may not be: an unrecognised
-	// dialog with another rule line above its block.
+	// the capture or than remoteBlockLines, or may not be: there is another
+	// rule line above the one Block starts at, which can itself be inside the
+	// dialog. A plan is not checked for that, as its text comes from the
+	// transcript, nor an ask with Options, whose Block is its question.
 	BlockCut bool `json:"block_cut,omitempty"`
+	// Selected is the number of the option the dialog's marker is on, which
+	// Enter would pick; 0 when there are no Options or it can't be read.
+	Selected int `json:"selected,omitempty"`
 }
 
 type remoteFocusRow struct {
@@ -973,11 +979,19 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 		for _, row := range dlg.Rows {
 			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label, Desc: row.Desc, Free: row.FreeText})
 		}
-		switch f.Kind {
-		case "ask":
+		if len(f.Options) > 0 {
+			f.Selected = selectedRow(plain)
+		}
+		if f.Kind == "ask" && len(f.Options) > 0 {
 			f.Block = strings.TrimSpace(dlg.Prompt)
-		default:
+		} else {
 			f.Block, f.BlockCut = dialogBlock(plain, remoteBlockLines)
+			// The rule it stopped at can be one inside the dialog (a command
+			// with a divider in it, even with a title after it). A rule left
+			// in the scrollback says the same: better one note too many.
+			if f.Kind != "plan" {
+				f.BlockCut = f.BlockCut || ruleAboveBlock(plain, remoteBlockLines)
+			}
 		}
 		if f.Text != "" || len(f.Options) > 0 {
 			return f
@@ -991,9 +1005,6 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 			// Head, not tail: the title and question sit at the top.
 			f := &remoteFocus{Kind: "dialog", Text: headRunes(t, remoteFocusRunes)}
 			f.Block, f.BlockCut = dialogBlock(plain, remoteBlockLines)
-			// The rule it stopped at can be one inside the dialog (a command
-			// with a divider in it). A rule left in the scrollback says the
-			// same: better one note too many.
 			f.BlockCut = f.BlockCut || ruleAboveBlock(plain, remoteBlockLines)
 			return f
 		}
@@ -1002,6 +1013,27 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 		return &remoteFocus{Kind: "message", Text: tailRunes(t, remoteFocusRunes)}
 	}
 	return nil
+}
+
+// selectedRow is the number of the row the marker is on ("❯ 2. No") in a
+// dialog parsePaneDialog read rows from: the last such line, looking no
+// further up than row 1. 0 when there is none.
+func selectedRow(plain string) int {
+	lines := strings.Split(plain, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		m := dialogRowRe.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "❯") {
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+		if m[1] == "1" {
+			break
+		}
+	}
+	return 0
 }
 
 // dialogBlockText is dialogBlock capped at dialogBlockLines lines, without

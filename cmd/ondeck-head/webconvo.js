@@ -643,12 +643,13 @@ const WebConvo = (() => {
   const QUEUED_CAP = 500;
 
   // settlePending returns the pending sends still to draw. pending is
-  // [{ name, text, rev, state: 'sending'|'sent', at }]; rev is cv.rev when the
-  // text was sent. An entry goes once a prompt item past that offset, or any
-  // queued message, carries the same text (whitespace runs collapsed), or
-  // once it is `sent` and 30 s have passed since `at`. Each item settles one
-  // entry, so two identical sends in a row settle one each. Queued text is
-  // capped at 500 characters, so that much is compared.
+  // [{ name, text, id, rev, state: 'sending'|'sent', at }]; id and rev are cv's
+  // when the text was sent. An entry goes once a prompt item past that offset
+  // (anywhere, in another transcript: the offset is of the one it was sent
+  // from), or any queued message, carries the same text (whitespace runs
+  // collapsed), or once it is `sent` and 30 s have passed since `at`. Each item
+  // settles one entry, so two identical sends in a row settle one each. Queued
+  // text is capped at 500 characters, so that much is compared.
   function settlePending(pending, cv, now) {
     const prompts = [];
     for (const it of cv.items) {
@@ -659,7 +660,7 @@ const WebConvo = (() => {
       if (p.state === 'sent' && now - p.at >= 30000) return false;
       if (p.name !== cv.name) return true;
       const want = squash(p.text);
-      const hit = prompts.find((x) => !x.used && x.off > p.rev && x.text === want)
+      const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && x.text === want)
         || queued.find((x) => !x.used && x.text === want.slice(0, QUEUED_CAP));
       if (!hit) return true;
       hit.used = true;
