@@ -173,20 +173,20 @@ func TestRemoteQueued(t *testing.T) {
 	}
 	t.Run("enqueue dequeue remove", func(t *testing.T) {
 		evs := []Event{rcQ("enqueue", "a"), rcQ("enqueue", "b")}
-		eq(t, remoteQueued(evs), []string{"a", "b"})
+		eq(t, convoQueued(queueRecs(evs)), []string{"a", "b"})
 		evs = append(evs, rcQ("dequeue", ""))
-		eq(t, remoteQueued(evs), []string{"b"})
+		eq(t, convoQueued(queueRecs(evs)), []string{"b"})
 		evs = append(evs, rcQ("remove", "b"))
-		eq(t, remoteQueued(evs), nil)
+		eq(t, convoQueued(queueRecs(evs)), nil)
 	})
 	t.Run("popAll", func(t *testing.T) {
-		eq(t, remoteQueued([]Event{rcQ("enqueue", "a"), rcQ("enqueue", "b"), rcQ("popAll", "a\nb")}), nil)
+		eq(t, convoQueued(queueRecs([]Event{rcQ("enqueue", "a"), rcQ("enqueue", "b"), rcQ("popAll", "a\nb")})), nil)
 	})
 	t.Run("dequeue on empty", func(t *testing.T) {
-		eq(t, remoteQueued([]Event{rcQ("dequeue", "")}), nil)
+		eq(t, convoQueued(queueRecs([]Event{rcQ("dequeue", "")})), nil)
 	})
 	t.Run("harness skipped", func(t *testing.T) {
-		eq(t, remoteQueued([]Event{rcQ("enqueue", "<cross-session-message from=x>hi</cross-session-message>")}), nil)
+		eq(t, convoQueued(queueRecs([]Event{rcQ("enqueue", "<cross-session-message from=x>hi</cross-session-message>")})), nil)
 	})
 	t.Run("oldest ten", func(t *testing.T) {
 		var evs []Event
@@ -198,10 +198,10 @@ func TestRemoteQueued(t *testing.T) {
 				want = append(want, m)
 			}
 		}
-		eq(t, remoteQueued(evs), want)
+		eq(t, convoQueued(queueRecs(evs)), want)
 	})
 	t.Run("cap 500", func(t *testing.T) {
-		got := remoteQueued([]Event{rcQ("enqueue", strings.Repeat("z", 900))})
+		got := convoQueued(queueRecs([]Event{rcQ("enqueue", strings.Repeat("z", 900))}))
 		if len(got) != 1 || len([]rune(got[0])) != 500 {
 			t.Errorf("got %v items", len(got))
 		}
@@ -243,11 +243,11 @@ func TestRemoteContextIgnoresLastPromptEvents(t *testing.T) {
 }
 
 func TestRemoteQueuedHarnessKeepsAlignment(t *testing.T) {
-	got := remoteQueued([]Event{
+	got := convoQueued(queueRecs([]Event{
 		rcQ("enqueue", "<task-notification>x</task-notification>"),
 		rcQ("enqueue", "also x"),
 		rcQ("dequeue", ""),
-	})
+	}))
 	if !reflect.DeepEqual(got, []string{"also x"}) {
 		t.Errorf("got %v, want [also x]", got)
 	}
@@ -275,10 +275,10 @@ func TestRemoteQueuedHarnessRemoveMismatch(t *testing.T) {
 		rcQ("enqueue", "also x"),
 		rcQ("remove", `<cross-session-message from="x">hi</cross-session-message>`),
 	}
-	if got := remoteQueued(base); !reflect.DeepEqual(got, []string{"also x"}) {
+	if got := convoQueued(queueRecs(base)); !reflect.DeepEqual(got, []string{"also x"}) {
 		t.Errorf("human still pending: got %v, want [also x]", got)
 	}
-	if got := remoteQueued(append(base, rcQ("dequeue", ""))); len(got) != 0 {
+	if got := convoQueued(queueRecs(append(base, rcQ("dequeue", "")))); len(got) != 0 {
 		t.Errorf("human delivered: got %v, want []", got)
 	}
 }

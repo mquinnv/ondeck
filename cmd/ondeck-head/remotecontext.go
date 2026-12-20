@@ -92,7 +92,7 @@ func remoteContext(events []Event) remoteContextView {
 	}
 	items = append([]remoteContextItem(nil), items[len(items)-keep:]...)
 
-	for _, q := range remoteQueued(events) {
+	for _, q := range convoQueued(queueRecs(events)) {
 		items = append(items, remoteContextItem{Kind: "queued", Text: q})
 	}
 	return remoteContextView{Items: items, Truncated: truncated}
@@ -135,18 +135,27 @@ func remoteToolLabel(u ToolUse) string {
 	return label
 }
 
-// remoteQueued replays queue-operation events into the messages still waiting
+// queueRecs reduces events to the queue-operation records convoQueued reads.
+// The old remoteContext still reads Events; Task 2 removes it.
+func queueRecs(events []Event) []convoRec {
+	var recs []convoRec
+	for _, e := range events {
+		if e.Type == "queue-operation" {
+			recs = append(recs, convoRec{QueueOp: e.QueueOp, QueueText: e.QueueText})
+		}
+	}
+	return recs
+}
+
+// convoQueued replays queue-operation records into the messages still waiting
 // in Claude Code's queue, oldest first, at most remoteQueuedMax of them. A
 // dequeue on an empty list is a no-op. Harness traffic (content empty or
 // starting with "<": task notifications, agent and cross-session messages) is
 // not the user's message: it is replayed, so dequeues stay aligned, and only
 // filtered out of the result.
-func remoteQueued(events []Event) []string {
+func convoQueued(recs []convoRec) []string {
 	var q []string
-	for _, e := range events {
-		if e.Type != "queue-operation" {
-			continue
-		}
+	for _, e := range recs {
 		switch e.QueueOp {
 		case "enqueue":
 			// Harness entries are enqueued too, so later dequeues (which

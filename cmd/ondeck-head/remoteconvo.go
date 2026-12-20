@@ -1,0 +1,390 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// The remote's conversation view: a transcript read as display items. Only
+// built item text is produced here — never raw JSON and never tool results,
+// which can hold file contents and secrets. The one exception is the user's
+// own answers to an AskUserQuestion, which are the point of that item.
+
+// convoTextRunes caps the Text of a prompt, text or plan item. The head is
+// kept and Cut is set.
+const convoTextRunes = 50_000
+
+type convoItem struct {
+	ID     string    `json:"id"`   // "<line offset>-<n>", n counting the line's items from 0
+	Kind   string    `json:"kind"` // prompt | text | tool | question | plan | divider
+	Text   string    `json:"text,omitempty"`
+	Tool   string    `json:"tool,omitempty"`    // kind tool: the tool's name
+	ToolID string    `json:"tool_id,omitempty"` // question and plan: the call's id
+	From   string    `json:"from,omitempty"`    // prompt: the session a brief came from
+	QA     []convoQA `json:"qa,omitempty"`      // kind question
+	Cut    bool      `json:"cut,omitempty"`     // Text was capped
+}
+
+type convoQA struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer,omitempty"`
+}
+
+// convoRec is what one transcript line contributes. A line that contributes
+// nothing gives no record.
+type convoRec struct {
+	Off                int64
+	Items              []convoItem
+	Resolved           []string // tool_use ids this line carries a result for (all tools)
+	QueueOp, QueueText string
+	// queued marks a record read from a queued_command attachment: the
+	// delivery of a message that was waiting in the queue. convoItems uses it
+	// to drop the twin the user turn can leave beside it.
+	queued bool
+}
+
+// convoCap keeps the head of text when it passes convoTextRunes.
+func convoCap(text string) (string, bool) {
+	if r := []rune(text); len(r) > convoTextRunes {
+		return string(r[:convoTextRunes]), true
+	}
+	return text, false
+}
+
+func convoPrompt(text, from string) convoItem {
+	text, cut := convoCap(text)
+	return convoItem{Kind: "prompt", Text: text, From: from, Cut: cut}
+}
+
+// convoUserText is the text a user turn or queued prompt shows: a bare
+// string, or a block list whose text blocks are joined with a newline and
+// whose images show as " [image]" unless the text already names them.
+func convoUserText(content json.RawMessage) string {
+	var s string
+	if json.Unmarshal(content, &s) == nil {
+		return cleanCommandText(s)
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &blocks) != nil {
+		return ""
+	}
+	var texts []string
+	images := 0
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			if b.Text != "" {
+				texts = append(texts, cleanCommandText(b.Text))
+			}
+		case "image":
+			images++
+		}
+	}
+	text := strings.Join(texts, "\n")
+	if !strings.Contains(text, "[Image #") {
+		text += strings.Repeat(" [image]", images)
+	}
+	return strings.TrimSpace(text)
+}
+
+type convoOrigin struct {
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	FromMode string `json:"fromMode"`
+	Handback bool   `json:"handback"`
+	Body     string `json:"body"`
+}
+
+// convoUserItem is the prompt a user turn (or a queued prompt) shows, if any.
+func convoUserItem(content json.RawMessage, isMeta, isCompact bool, o convoOrigin) (convoItem, bool) {
+	if isMeta && o.Kind == "peer" && o.FromMode == "prompting" && !o.Handback && strings.TrimSpace(o.Body) != "" {
+		from := o.Name
+		if from == "" {
+			from = "another session"
+		}
+		return convoPrompt(o.Body, from), true
+	}
+	if isMeta || isCompact {
+		return convoItem{}, false
+	}
+	text := convoUserText(content)
+	if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "[Request interrupted by user") {
+		return convoItem{}, false
+	}
+	return convoPrompt(text, ""), true
+}
+
+// parseConvoLine reads one transcript line. The second result is false when
+// the line contributes nothing, which includes a line that is not JSON.
+func parseConvoLine(line []byte, off int64) (convoRec, bool) {
+	var raw struct {
+		Type        string          `json:"type"`
+		Subtype     string          `json:"subtype"`
+		IsMeta      bool            `json:"isMeta"`
+		IsSidechain bool            `json:"isSidechain"`
+		IsCompact   bool            `json:"isCompactSummary"`
+		Message     json.RawMessage `json:"message"`
+		Content     json.RawMessage `json:"content"`   // top level; queue-operation and system
+		Operation   string          `json:"operation"` // queue-operation only
+		Origin      convoOrigin     `json:"origin"`
+		Attachment  struct {
+			Type        string          `json:"type"`
+			CommandMode string          `json:"commandMode"`
+			Prompt      json.RawMessage `json:"prompt"`
+			IsMeta      bool            `json:"isMeta"`
+			Origin      convoOrigin     `json:"origin"`
+		} `json:"attachment"`
+		ToolUseResult json.RawMessage `json:"toolUseResult"`
+	}
+	if json.Unmarshal(line, &raw) != nil || raw.IsSidechain {
+		return convoRec{}, false
+	}
+	rec := convoRec{Off: off}
+	switch raw.Type {
+	case "queue-operation":
+		if raw.Operation == "" {
+			return convoRec{}, false
+		}
+		rec.QueueOp, rec.QueueText = raw.Operation, flattenText(raw.Content)
+		return rec, true
+	case "attachment":
+		a := raw.Attachment
+		if a.Type != "queued_command" || a.CommandMode != "prompt" {
+			return convoRec{}, false
+		}
+		it, ok := convoUserItem(a.Prompt, a.IsMeta, false, a.Origin)
+		if !ok {
+			return convoRec{}, false
+		}
+		rec.Items, rec.queued = []convoItem{it}, true
+	case "system":
+		var content string
+		_ = json.Unmarshal(raw.Content, &content)
+		switch {
+		case raw.Subtype == "compact_boundary":
+			rec.Items = []convoItem{{Kind: "divider", Text: "Conversation compacted"}}
+		case raw.Subtype == "local_command" && strings.Contains(content, "<command-name>"):
+			rec.Items = []convoItem{convoPrompt(cleanCommandText(content), "")}
+		default:
+			return convoRec{}, false
+		}
+	case "assistant":
+		rec.Items = convoAssistantItems(raw.Message)
+	case "user":
+		var msg struct {
+			Content json.RawMessage `json:"content"`
+		}
+		_ = json.Unmarshal(raw.Message, &msg)
+		if ids := convoResultIDs(msg.Content); len(ids) > 0 {
+			rec.Resolved = ids
+			if it, ok := convoAnswerItem(ids[0], raw.ToolUseResult); ok {
+				rec.Items = []convoItem{it}
+			}
+		} else if it, ok := convoUserItem(msg.Content, raw.IsMeta, raw.IsCompact, raw.Origin); ok {
+			rec.Items = []convoItem{it}
+		}
+	}
+	if len(rec.Items) == 0 && len(rec.Resolved) == 0 {
+		return convoRec{}, false
+	}
+	for i := range rec.Items {
+		rec.Items[i].ID = fmt.Sprintf("%d-%d", off, i)
+	}
+	return rec, true
+}
+
+// convoAssistantItems turns an assistant message's blocks into items, in
+// order. Thinking and anything unrecognised is dropped.
+func convoAssistantItems(message json.RawMessage) []convoItem {
+	var msg struct {
+		Content []json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(message, &msg) != nil {
+		return nil
+	}
+	var items []convoItem
+	for _, b := range msg.Content {
+		var blk struct {
+			Type  string          `json:"type"`
+			Text  string          `json:"text"`
+			ID    string          `json:"id"`
+			Name  string          `json:"name"`
+			Input json.RawMessage `json:"input"`
+		}
+		if json.Unmarshal(b, &blk) != nil {
+			continue
+		}
+		switch blk.Type {
+		case "text":
+			if strings.TrimSpace(blk.Text) == "" {
+				continue
+			}
+			text, cut := convoCap(blk.Text)
+			items = append(items, convoItem{Kind: "text", Text: text, Cut: cut})
+		case "tool_use":
+			var in map[string]interface{}
+			_ = json.Unmarshal(blk.Input, &in)
+			switch blk.Name {
+			case "AskUserQuestion":
+				var q struct {
+					Questions []struct {
+						Question string `json:"question"`
+					} `json:"questions"`
+				}
+				_ = json.Unmarshal(blk.Input, &q)
+				it := convoItem{Kind: "question", ToolID: blk.ID}
+				for _, x := range q.Questions {
+					it.QA = append(it.QA, convoQA{Question: x.Question})
+				}
+				items = append(items, it)
+			case "ExitPlanMode":
+				plan, _ := in["plan"].(string)
+				plan, cut := convoCap(plan)
+				items = append(items, convoItem{Kind: "plan", Text: plan, ToolID: blk.ID, Cut: cut})
+			default:
+				items = append(items, convoItem{Kind: "tool", Tool: blk.Name,
+					Text: remoteToolLabel(ToolUse{ID: blk.ID, Name: blk.Name, Input: in})})
+			}
+		}
+	}
+	return items
+}
+
+// convoResultIDs are the tool_use ids of the tool_result blocks in a user
+// message's content.
+func convoResultIDs(content json.RawMessage) []string {
+	var blocks []struct {
+		Type      string `json:"type"`
+		ToolUseID string `json:"tool_use_id"`
+	}
+	if json.Unmarshal(content, &blocks) != nil {
+		return nil
+	}
+	var ids []string
+	for _, b := range blocks {
+		if b.Type == "tool_result" && b.ToolUseID != "" {
+			ids = append(ids, b.ToolUseID)
+		}
+	}
+	return ids
+}
+
+// convoAnswerItem is the question item an AskUserQuestion result carries: the
+// user's answers, in the order of the questions. toolUseResult is often a
+// string or an array, so a failed decode is normal.
+func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, bool) {
+	var res struct {
+		Questions []struct {
+			Question string `json:"question"`
+		} `json:"questions"`
+		Answers map[string]interface{} `json:"answers"`
+	}
+	if json.Unmarshal(toolUseResult, &res) != nil || res.Answers == nil {
+		return convoItem{}, false
+	}
+	answer := func(v interface{}) string {
+		switch a := v.(type) {
+		case string:
+			return a
+		case []interface{}:
+			var parts []string
+			for _, p := range a {
+				if s, ok := p.(string); ok {
+					parts = append(parts, s)
+				}
+			}
+			return strings.Join(parts, ", ")
+		}
+		return ""
+	}
+	it := convoItem{Kind: "question", ToolID: toolID}
+	seen := map[string]bool{}
+	for _, q := range res.Questions {
+		if v, ok := res.Answers[q.Question]; ok && !seen[q.Question] {
+			seen[q.Question] = true
+			it.QA = append(it.QA, convoQA{Question: q.Question, Answer: answer(v)})
+		}
+	}
+	var rest []string
+	for q := range res.Answers {
+		if !seen[q] {
+			rest = append(rest, q)
+		}
+	}
+	sort.Strings(rest)
+	for _, q := range rest {
+		it.QA = append(it.QA, convoQA{Question: q, Answer: answer(res.Answers[q])})
+	}
+	return it, len(it.QA) > 0
+}
+
+// convoItems lays the records out in display order. An answer joins its
+// question: the call's item keeps its place and ID and takes the answers. An
+// answer whose call is not in the records stands alone. A queued message is
+// delivered as an attachment and also written as a user turn; when the two
+// sit side by side with nothing between, only the first is kept.
+func convoItems(recs []convoRec) []convoItem {
+	var out []convoItem
+	question := map[string]int{} // tool id -> index in out of its question item
+	lastRec, lastQueued := -1, false
+	for ri, rec := range recs {
+		for _, it := range rec.Items {
+			if it.Kind == "question" {
+				if i, ok := question[it.ToolID]; ok && len(it.QA) > 0 && it.QA[0].Answer != "" {
+					out[i].QA = it.QA
+					continue
+				}
+			}
+			if n := len(out); it.Kind == "prompt" && n > 0 && lastRec != ri && (rec.queued || lastQueued) &&
+				out[n-1].Kind == "prompt" && out[n-1].Text == it.Text && out[n-1].From == it.From {
+				continue
+			}
+			if it.Kind == "question" && it.ToolID != "" {
+				if _, ok := question[it.ToolID]; !ok {
+					question[it.ToolID] = len(out)
+				}
+			}
+			out = append(out, it)
+			lastRec, lastQueued = ri, rec.queued
+		}
+	}
+	return out
+}
+
+// convoOpen lists the question and plan calls with no result yet.
+func convoOpen(recs []convoRec) []string {
+	done := map[string]bool{}
+	for _, r := range recs {
+		for _, id := range r.Resolved {
+			done[id] = true
+		}
+	}
+	var open []string
+	seen := map[string]bool{}
+	for _, r := range recs {
+		for _, it := range r.Items {
+			if (it.Kind == "question" || it.Kind == "plan") && it.ToolID != "" && !done[it.ToolID] && !seen[it.ToolID] {
+				seen[it.ToolID] = true
+				open = append(open, it.ToolID)
+			}
+		}
+	}
+	return open
+}
+
+// convoLastText is the newest assistant text.
+func convoLastText(recs []convoRec) string {
+	for i := len(recs) - 1; i >= 0; i-- {
+		for j := len(recs[i].Items) - 1; j >= 0; j-- {
+			if recs[i].Items[j].Kind == "text" {
+				return recs[i].Items[j].Text
+			}
+		}
+	}
+	return ""
+}
