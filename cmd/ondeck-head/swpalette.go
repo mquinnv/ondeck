@@ -130,8 +130,8 @@ func (m swModel) palViewActions() []switcherAction {
 		{kind: swActPreview, label: preview, keys: "v", match: []string{preview, "preview"}},
 		{kind: swActCompact, label: compact, keys: "c", match: []string{compact, "compact", "list"}},
 		{kind: swActHelp, label: "Help", keys: "?", match: []string{"Help", "help", "keys"}},
-		{kind: swActQuit, label: "Quit switchboard", keys: "q", match: []string{"Quit switchboard", "quit", "exit"}},
-		{kind: swActReload, label: "Restart switchboard", keys: "R", match: []string{"Restart switchboard", "reload"}},
+		{kind: swActQuit, label: "Quit switchboard", keys: "q", match: []string{"Quit switchboard", "quit", "exit"}, wordOnly: true},
+		{kind: swActReload, label: "Restart switchboard", keys: "R", match: []string{"Restart switchboard", "reload"}, wordOnly: true},
 	}
 }
 

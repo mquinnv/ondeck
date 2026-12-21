@@ -1341,6 +1341,23 @@ func swNextTick() tea.Cmd {
 }
 
 func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	// A prompt or picker opened by any path, a head's request on a poll as
+	// much as a key, lets a pending Forget go: the next Enter belongs to it.
+	if sm, ok := next.(swModel); ok && sm.forgetAsk != "" && sm.modalOpen() {
+		sm.forgetAsk = ""
+		return sm, cmd
+	}
+	return next, cmd
+}
+
+// modalOpen reports whether a prompt, picker or the help has the keys.
+func (m swModel) modalOpen() bool {
+	return m.helpVisible || m.creating || m.reopen != nil || m.deferring ||
+		(m.restore != nil && m.restore.picking)
+}
+
+func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height

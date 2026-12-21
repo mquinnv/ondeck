@@ -271,6 +271,10 @@ type switcherAction struct {
 	// the user already knows work here too. Case counts, as it does there:
 	// d defers, D edits the blocker.
 	keys string
+	// wordOnly rows (Quit, Restart switchboard) are found only by their
+	// exact key or by a query of two or more characters that prefixes one
+	// of their match words: a stray letter must never rank them.
+	wordOnly bool
 }
 
 // actions lists what the palette can do from here, in the order equal
@@ -361,8 +365,14 @@ func switcherActionScore(a switcherAction, query string) int {
 	if len(query) == 1 && strings.Contains(a.keys, query) {
 		return swActionKeyScore
 	}
+	if a.wordOnly && len([]rune(strings.TrimSpace(query))) < 2 {
+		return -1
+	}
 	best := -1
 	for _, w := range a.match {
+		if a.wordOnly && !swPrefixMatch(query, w) {
+			continue
+		}
 		if f, ok := swFuzzyScore(query, w); ok {
 			f += swPrefixBonus(query, w)
 			best = max(best, swNameBase+f)

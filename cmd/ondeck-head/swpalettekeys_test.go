@@ -561,3 +561,64 @@ func TestPaletteRestoreActions(t *testing.T) {
 		}
 	}
 }
+
+// Quit and Restart switchboard answer only to their own letter or to two or
+// more typed characters that begin one of their words: a stray letter and
+// Enter must never quit the lobby.
+func TestPaletteQuitNeedsLetterOrWord(t *testing.T) {
+	quits := func(cmd tea.Cmd) bool {
+		if cmd == nil {
+			return false
+		}
+		_, ok := cmd().(tea.QuitMsg)
+		return ok
+	}
+	for _, c := range []struct {
+		query         string
+		quit, restart bool
+	}{
+		{"e", false, false},
+		{"x", false, false},
+		{"ex", true, false},
+		{"exit", true, false},
+		{"q", true, false},
+		{"R", true, true},
+	} {
+		m := palType(palTestModel("api", "web"), c.query)
+		m, cmd := palPress(m, palEnter)
+		if quits(cmd) != c.quit || m.restart != c.restart {
+			t.Errorf("%q↵: quit %v restart %v, want %v %v", c.query, quits(cmd), m.restart, c.quit, c.restart)
+		}
+	}
+	for _, q := range []string{"r", "e", "x", "q"} {
+		for _, ti := range palTitles(palType(palTestModel("api"), q)) {
+			if ti == "Restart switchboard" || (q != "q" && ti == "Quit switchboard") {
+				t.Errorf("%q lists %q", q, ti)
+			}
+		}
+	}
+}
+
+// A prompt opened by a non-key path (a head's request on a poll) lets a
+// pending Forget go: the Enter that follows is the prompt's.
+func TestPaletteForgetCancelledByRequestedPrompt(t *testing.T) {
+	m := forgetModel(t)
+	m = palType(m, "X")
+	m, _ = palPress(m, palEnter)
+	if m.forgetAsk != "nap" {
+		t.Fatalf("forgetAsk %q, want nap", m.forgetAsk)
+	}
+	now := time.Now()
+	next, _ := m.Update(swSnapshotMsg{snap: m.snap, at: now, newReq: newRequestValueFor(newRequestDefer, "api", now)})
+	m = next.(swModel)
+	if !m.deferring || m.forgetAsk != "" {
+		t.Fatalf("deferring %v forgetAsk %q, want the prompt open and the forget gone", m.deferring, m.forgetAsk)
+	}
+	if strings.Contains(m.View(), "forget nap?") {
+		t.Error("the stale question is still on screen")
+	}
+	m, _ = palPress(m, palEnter)
+	if len(readSleepRecords(sleepDirFn())) != 1 {
+		t.Fatal("Enter on the prompt forgot the sleeper")
+	}
+}
