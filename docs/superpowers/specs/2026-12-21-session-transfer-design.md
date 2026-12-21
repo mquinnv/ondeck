@@ -99,29 +99,40 @@ Transfer does its own teardown, not the head's wrap-up/`/exit` path
    other account is not free (`acctFree`), naming the limited accounts; an
    explicit `-a` always goes through.
 2. Close the source (above).
-3. Copy `<src config_dir>/projects/<key>/<id>.jsonl` and its sibling
-   `<id>/` directory to the same relative path under the target account's
-   config dir. Copy, not move: the source copy is the rollback.
-4. **Rewrite the account identity in the copy**: replace the source
-   account's `accountUuid` / `organizationUuid` values with the target's,
-   so the resumed copy does not stop at Claude Code's "This session belongs
-   to another account" dialog. (Michael chose this over having ondeck pick
-   "Copy to … and continue" in the dialog.) If Claude Code's format changes
-   and the dialog appears anyway, the existing detection reports it as
-   `Blocked:account`; transfer treats that as a failed launch (step 7).
-5. Relaunch with the restore path:
+3. **Rewrite the account identity in the transcript**: in
+   `<config_dir>/projects/<key>/<id>.jsonl` and every `.jsonl` under its
+   sibling `<id>/` directory, replace the source account's `accountUuid` /
+   `organizationUuid` with the target's (read from the target's
+   `.claude.json` `oauthAccount`; for the `~/.claude` account that file is
+   `~/.claude.json`). Michael chose this over having ondeck pick "Copy to …
+   and continue" in Claude Code's dialog. Ondeck symlinks every account's
+   `projects` to the shared `~/.claude/projects` (`accountdir.go`), so there
+   is no copy: the rewrite is in place, after saving the originals as a
+   backup (the rollback). If the target's `projects` is not the shared one
+   (a replaced symlink), copy the files there instead and rewrite the copy.
+   If the dialog appears anyway (format change), the existing detection
+   reports `Blocked:account`; transfer treats that as a failed launch.
+
+   Spike, 2026-12-21 (claude 2.1.x): an unmodified transcript resumed on the
+   other account shows "This session belongs to another account" at once,
+   with "Exit Claude Code" preselected; with both ids rewritten it resumes
+   with no dialog and runs turns on the new account.
+4. Relaunch with the restore path:
    `ondeck -d -W -N <name> -r <id> [-C cwd] -a <target> -- <launch_dir>`.
    The account resolve rule "with -r the recorded account wins; a
    different -a is an error" needs a transfer-only override; the normal
    guard stays for everything else.
-6. Re-apply defer mark and parent link as restore does.
-7. Success = the target head publishes a live state (not dead/Starting, not
-   `Blocked:account`) within ~30s. Otherwise kill the target, reopen the
-   source from its untouched transcript on its original account (the
-   undo-close reopen) and report.
+5. Re-apply defer mark and parent link as restore does.
+6. Success = the target head publishes a live state (not dead/Starting, not
+   `Blocked:account`) within ~30s. Otherwise kill the target, restore the
+   backed-up transcript, reopen the source on its original account (the
+   undo-close reopen) and report. On success the backup is deleted.
 
-Same session id on both accounts: the closed entry (keyed by id) is not
-offered by undo-close while that id is live; tests cover it.
+Same session id before and after: the closed entry (keyed by id) is not
+offered by undo-close while that id is live, and is overwritten when the
+target is later closed; tests cover it. Undo-close of a transferred
+session reopens it on the account its record names, which after a later
+close is the target.
 
 ### Claude → Codex
 
@@ -159,13 +170,6 @@ offered by undo-close while that id is live; tests cover it.
 - Cross-harness rename repoints links rather than reusing the old name.
 - No-headroom refusal when no `-a` is given.
 
-## First plan task
-
-Spike, in a throwaway tmux session: copy a tiny transcript to a second
-account, rewrite its account ids, resume it, and confirm no account dialog.
-If the rewrite does not avoid the dialog, stop and bring it back to
-Michael before building the rest.
-
 ## Follow-ups
 
 - Codex → Claude: Codex heads write heartbeat records (add `Harness` and
@@ -176,7 +180,7 @@ Michael before building the rest.
 ## Left to the builder
 
 - Exact override mechanism for cross-account `-r`.
-- Plain copy vs APFS clone (`cp -c`).
+- Backup location and format for the pre-rewrite transcript.
 - Picker rendering in the switchboard; help/footer text.
 - Test shape, following the swrestore/undo-close tests.
 - Where the skill file lives and how install.sh / the head binary ships it.
