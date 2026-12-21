@@ -447,18 +447,13 @@ func TestTabColorHelperResolvesSessionID(t *testing.T) {
 	}
 }
 
-// The M-S binding's formats are #{q:}-quoted, with no quotes around them, and
-// passed as --flag=value so an empty theme is still a value.
-func TestSwitcherBindingQuotesItsFormats(t *testing.T) {
+// A run-shell line made from formats quotes each one with #{q:}, none by
+// hand.
+func TestRunShellFormatsNotHandQuoted(t *testing.T) {
 	src, err := os.ReadFile(launcherPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `switcher --open --client=#{q:client_name} --theme=#{q:client_theme}`
-	if !strings.Contains(string(src), want) {
-		t.Errorf("%s: M-S binding lacks %q", launcherPath, want)
-	}
-	// A shell line made from formats: each one #{q:}, none quoted by hand.
 	handQuoted := regexp.MustCompile(`['"]#\{`)
 	for i, line := range strings.Split(string(src), "\n") {
 		if strings.Contains(line, "run-shell") && handQuoted.MatchString(line) {

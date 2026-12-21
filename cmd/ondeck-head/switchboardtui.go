@@ -584,8 +584,12 @@ type swModel struct {
 	// link can work here.
 	pal       swPalette
 	palDefers []liveDefer
-	stayArmed map[string]bool
-	clipboard bool
+	// arrivedFrom is the session the conductor's client left to come to
+	// the lobby (swArrivedFrom), where Esc, a quiet ⌫ and the Back row
+	// return it (backToOrigin). "" once the client leaves the lobby.
+	arrivedFrom string
+	stayArmed   map[string]bool
+	clipboard   bool
 	// The palette's side effects, as the popup's (switcherModel): nil
 	// means the popup's default (switcherEndRequest, switcherEmit,
 	// switcherStayArm, switcherOpenURL, switcherCopy; see palRun), so tests
@@ -1463,10 +1467,18 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// A prompt the switcher asked for (openRequestedPrompt) keeps the
 		// cursor on the session it is for, which need not be the one left.
 		if from := swArrivedFrom(m.snap, msg.snap, m.cond.client); from != "" {
+			// Back goes where the conductor's client came from, so only its
+			// own arrival is recorded: another client's would send it astray.
+			if c := m.cond.client; c != "" && msg.snap.Clients[c] == msg.snap.Lobby && m.snap.Clients[c] != m.snap.Lobby {
+				m.arrivedFrom = from
+			}
 			selName = from
 			if m.deferring && m.deferName != "" {
 				selName = m.deferName
 			}
+		}
+		if c := m.cond.client; c != "" && msg.snap.Clients[c] != msg.snap.Lobby {
+			m.arrivedFrom = ""
 		}
 		m.snap = msg.snap
 		if m.web != nil {

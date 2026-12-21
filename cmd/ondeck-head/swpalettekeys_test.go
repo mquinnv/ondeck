@@ -623,3 +623,162 @@ func TestPaletteForgetCancelledByRequestedPrompt(t *testing.T) {
 		t.Fatal("Enter on the prompt forgot the sleeper")
 	}
 }
+
+// palBackRec swaps backToOrigin's moves for recorders: target is the
+// session switched to, "-l" for tmux's last session, "" for no move.
+func palBackRec(t *testing.T) *string {
+	t.Helper()
+	got := new(string)
+	oldSw, oldLast := swBackSwitch, swBackLast
+	swBackSwitch = func(_, target string, _ *bannerCard) tea.Cmd {
+		*got = target
+		return func() tea.Msg { return nil }
+	}
+	swBackLast = func(string) tea.Cmd {
+		*got = "-l"
+		return func() tea.Msg { return nil }
+	}
+	t.Cleanup(func() { swBackSwitch, swBackLast = oldSw, oldLast })
+	return got
+}
+
+// Cmd+S from remix walked away from it, so the conductor snoozed it. Esc
+// takes the user back there, and the snooze goes: returning is not a skip.
+func TestBackToOriginUnsnoozes(t *testing.T) {
+	got := palBackRec(t)
+	m := palTestModel("api", "remix")
+	m.cond.snoozed["remix"] = swSnooze{since: time.Unix(1, 0), at: time.Now()}
+	m.arrivedFrom = "remix"
+	_, cmd := palPress(m, palEsc)
+	if cmd == nil || *got != "remix" {
+		t.Fatalf("esc: cmd %v, switched to %q, want remix", cmd != nil, *got)
+	}
+	if _, ok := m.cond.snoozed["remix"]; ok {
+		t.Error("remix still snoozed after going back to it")
+	}
+	// ⌫ after a quiet gap does the same.
+	*got = ""
+	m.cond.snoozed["remix"] = swSnooze{since: time.Unix(1, 0), at: time.Now()}
+	if _, cmd := palPress(m, palBS); cmd == nil || *got != "remix" {
+		t.Errorf("⌫: switched to %q, want remix", *got)
+	}
+	if _, ok := m.cond.snoozed["remix"]; ok {
+		t.Error("⌫: remix still snoozed")
+	}
+}
+
+// With no arrival recorded, Esc goes to tmux's last session, as before.
+func TestBackWithoutArrivalSwitchesLast(t *testing.T) {
+	got := palBackRec(t)
+	m := palTestModel("api", "remix")
+	if _, cmd := palPress(m, palEsc); cmd == nil || *got != "-l" {
+		t.Errorf("esc: switched to %q, want the last session", *got)
+	}
+}
+
+// The Back row names where the user came from, is found by its verb, and
+// runs backToOrigin; it is gone with no origin.
+func TestBackActionLabelNamesOrigin(t *testing.T) {
+	got := palBackRec(t)
+	m := palTestModel("api", "remix")
+	for _, it := range palTitles(palType(m, "back")) {
+		if strings.HasPrefix(it, "Back to") {
+			t.Errorf("no origin: %q listed", it)
+		}
+	}
+	m.arrivedFrom = "remix"
+	m.cond.snoozed["remix"] = swSnooze{since: time.Unix(1, 0), at: time.Now()}
+	acts := m.palActions()
+	i := slices.IndexFunc(acts, func(a switcherAction) bool { return a.kind == swActBack })
+	if i < 0 || acts[i].label != "Back to remix" {
+		t.Fatalf("Back action: %v", acts)
+	}
+	if j := slices.IndexFunc(acts, func(a switcherAction) bool { return a.kind == swActNew }); j < i {
+		t.Errorf("Back at %d, after New at %d: the popup led with it", i, j)
+	}
+	for _, q := range []string{"back", "return"} {
+		if sel := palSelected(palType(m, q)); sel != "Back to remix" {
+			t.Errorf("%s: selected %q, want Back to remix", q, sel)
+		}
+	}
+	m2, cmd := palPress(palType(m, "back"), palEnter)
+	if cmd == nil || *got != "remix" {
+		t.Errorf("back↵: switched to %q, want remix", *got)
+	}
+	if _, ok := m2.cond.snoozed["remix"]; ok {
+		t.Error("back↵: remix still snoozed")
+	}
+}
+
+// Cmd+S is a lobby arrival like any other: conducting, with a session
+// waiting, the conductor moves the client on.
+func TestCmdSArrivalConductsAsUsual(t *testing.T) {
+	now := time.Now()
+	m := swTestModel()
+	m.snap.Sessions = []swSession{
+		{Name: "api", State: "Idle", Since: now.Add(-time.Minute), Context: -1},
+		{Name: "remix", State: "Thinking", Since: now, Context: -1},
+	}
+	m.snap.Clients = map[string]string{"/dev/ttys001": "remix"}
+	m.cond.phase = swPaused
+	arrived := m.snap
+	arrived.Clients = map[string]string{"/dev/ttys001": "switchboard"}
+	arrived.ClientLast = map[string]string{"/dev/ttys001": "remix"}
+	// The cmds are not run: they would reach the suite's tmux server.
+	next, _ := m.Update(swSnapshotMsg{at: now, snap: arrived})
+	m = next.(swModel)
+	if m.arrivedFrom != "remix" {
+		t.Errorf("arrivedFrom %q, want remix", m.arrivedFrom)
+	}
+	next, _ = m.Update(swSnapshotMsg{at: now, snap: arrived})
+	m = next.(swModel)
+	if m.cond.phase != swEscorting || m.cond.escortee != "api" {
+		t.Errorf("phase %v escortee %q, want escorting api", m.cond.phase, m.cond.escortee)
+	}
+	// Leaving the lobby forgets the origin.
+	gone := arrived
+	gone.Clients = map[string]string{"/dev/ttys001": "api"}
+	next, _ = m.Update(swSnapshotMsg{at: now, snap: gone})
+	if got := next.(swModel).arrivedFrom; got != "" {
+		t.Errorf("after leaving: arrivedFrom %q", got)
+	}
+}
+
+// Cmd+S pressed in the lobby sends Down: it moves the highlight with
+// nothing typed, with a query, and inside a morph's list.
+func TestCmdSInLobbyMovesDown(t *testing.T) {
+	down := tea.KeyMsg{Type: tea.KeyDown}
+	m := palTestModel("api", "web", "remix")
+	if n, _ := palPress(m, down); n.sel != 1 {
+		t.Errorf("empty query: sel %d, want 1", n.sel)
+	}
+	q := palType(m, "e")
+	before := q.pal.sel
+	if n, _ := palPress(q, down); n.pal.sel == before && len(n.palItems()) > 1 {
+		t.Errorf("query: highlight stayed at %d", before)
+	}
+	m.palDefers = []liveDefer{{name: "api", mark: "1", event: "deploy"}, {name: "web", mark: "1", event: "build"}}
+	e, _ := palPress(palType(m, "emit"), palSpace)
+	if e.pal.morph == nil {
+		t.Fatalf("emit did not morph")
+	}
+	if n, _ := palPress(e, down); n.pal.morph == nil || n.pal.morph.sel != 1 {
+		t.Errorf("emit morph: down left sel at %v", n.pal.morph)
+	}
+}
+
+// Another client arriving is not the conductor's client's origin: Back
+// would send the wrong client there.
+func TestArrivalOfOtherClientNoOrigin(t *testing.T) {
+	now := time.Now()
+	m := palTestModel("api", "remix")
+	m.snap.Clients = map[string]string{"/dev/ttys001": "switchboard", "/dev/ttys002": "remix"}
+	m.standby = true
+	arrived := m.snap
+	arrived.Clients = map[string]string{"/dev/ttys001": "switchboard", "/dev/ttys002": "switchboard"}
+	arrived.ClientLast = map[string]string{"/dev/ttys002": "remix"}
+	next, _ := m.Update(swSnapshotMsg{at: now, snap: arrived})
+	if got := next.(swModel).arrivedFrom; got != "" {
+		t.Errorf("arrivedFrom %q from another client's arrival", got)
+	}
+}

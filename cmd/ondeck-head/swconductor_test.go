@@ -1163,3 +1163,18 @@ func TestConductorBackNoteMustBeFreshAndMatch(t *testing.T) {
 		}
 	}
 }
+
+// unsnooze drops a session's snooze, and only that one.
+func TestConductorUnsnooze(t *testing.T) {
+	c := newConductor()
+	c.snoozed["remix"] = swSnooze{since: time.Unix(1, 0), at: time.Unix(2, 0)}
+	c.snoozed["api"] = swSnooze{since: time.Unix(1, 0), at: time.Unix(2, 0)}
+	c.unsnooze("remix")
+	c.unsnooze("absent")
+	if _, ok := c.snoozed["remix"]; ok {
+		t.Error("remix still snoozed")
+	}
+	if _, ok := c.snoozed["api"]; !ok {
+		t.Error("api's snooze went too")
+	}
+}

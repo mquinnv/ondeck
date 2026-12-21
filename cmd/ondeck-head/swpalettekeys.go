@@ -172,12 +172,12 @@ func (m swModel) lobbyKey(msg tea.KeyMsg, bsQuiet bool) (swModel, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyEsc:
-		return m, m.palBack()
+		return m.backToOrigin()
 	case tea.KeyBackspace, tea.KeyDelete:
 		if !bsQuiet {
 			return m, nil
 		}
-		return m, m.palBack()
+		return m.backToOrigin()
 	case tea.KeySpace:
 		cmd := m.palConduct()
 		return m, cmd
@@ -215,13 +215,27 @@ func palAltRow(k string) (int, bool) {
 	return 0, false
 }
 
-// palBack leaves the lobby for the client's last session. Task 8 makes
-// this the Cmd+S origin.
-func (m swModel) palBack() tea.Cmd {
+// swBackSwitch and swBackLast are backToOrigin's two moves, a seam for the
+// tests: the real ones reach tmux.
+var (
+	swBackSwitch = swSwitchCmd
+	swBackLast   = swSwitchLastCmd
+)
+
+// backToOrigin leaves the lobby for the session the client came from
+// (arrivedFrom): Esc and a quiet ⌫ on an empty query, and the Back row.
+// Arriving snoozed that session as a walk-away; going back to it says it
+// was not a skip, so the snooze goes. With no origin recorded it is tmux's
+// own last session for the client.
+func (m swModel) backToOrigin() (swModel, tea.Cmd) {
 	if m.cond.client == "" {
-		return nil
+		return m, nil
 	}
-	return swSwitchLastCmd(m.cond.client)
+	if from := m.arrivedFrom; from != "" {
+		m.cond.unsnooze(from)
+		return m, swBackSwitch(m.cond.client, from, nil)
+	}
+	return m, swBackLast(m.cond.client)
 }
 
 // palConduct is space on an empty query and the Pause/Resume row.
@@ -299,6 +313,8 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	}
 	a := it.act
 	switch a.kind {
+	case swActBack:
+		return m.backToOrigin()
 	case swActConduct:
 		cmd := m.palConduct()
 		return m, cmd

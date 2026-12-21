@@ -135,6 +135,12 @@ func (s swSnapshot) waitingQueue(snoozed map[string]swSnooze, now time.Time) []s
 	return q
 }
 
+// unsnooze forgets name's snooze: the user went back to it on purpose, so
+// the walk-away that snoozed it was not a skip.
+func (c *conductor) unsnooze(name string) {
+	delete(c.snoozed, name)
+}
+
 // noteBack records that the switcher's ⌫ left session left at at. It only
 // matters to the next walk-away: see backFrom.
 func (c *conductor) noteBack(left string, at time.Time) {

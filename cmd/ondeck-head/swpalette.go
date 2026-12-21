@@ -70,6 +70,12 @@ func (m swModel) palActions() []switcherAction {
 	// The restore strip's choices come first: while it shows, its letters
 	// are its own, as they were before every key was text.
 	out := m.palRestoreActions()
+	// Back leads the popup's own actions, as it led the popup's, matched on
+	// its verb: typing the origin's name already finds its row.
+	if m.arrivedFrom != "" {
+		out = append(out, switcherAction{kind: swActBack, label: "Back to " + m.arrivedFrom,
+			match: []string{"Back to previous session", "return"}})
+	}
 	out = append(out, switcherNewActions()...)
 	s, ok := m.palTarget()
 	if ok && !s.Sleeping {
