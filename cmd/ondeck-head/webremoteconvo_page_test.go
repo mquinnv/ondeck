@@ -282,7 +282,8 @@ const cut = { ...permit, block_cut: true };
 const a = box(d(cut)), b1 = classed(DEC.node, 'opt')[0];
 out.kept = a === box(d({ ...cut })) && b1 === classed(DEC.node, 'opt')[0];
 S.suggestOn = true;
-out.keptOnSuggest = a === box({ ...d(cut), suggestions: { status: 'pending' } }) && classed(DEC.node, 'shimmer').length === 2;
+// A dialog has no suggestions section, whatever state they are in.
+out.keptOnSuggest = a === box({ ...d(cut), suggestions: { status: 'pending' } }) && classed(DEC.node, 'shimmer').length === 0 && classed(DEC.node, 'suggestions').length === 0;
 out.order = DEC.node.children[0] === a && DEC.node.children[1].className === 'ask-note';
 S.suggestOn = false;
 out.replaced = a !== box(d(permit)) && classed(DEC.node, 'ask').length === 1 && classed(DEC.node, 'ask-note').length === 0;
@@ -345,6 +346,7 @@ const top = () => CV.scroll.scrollTop, end = () => CV.scroll.scrollHeight - ROOM
 const askAt = () => classed(main, 'ask')[0].offsetTop - top();
 const sg = n => ({ suggestions: { status: 'ok', items: Array.from({ length: n }, (_, i) => ({ label: 'l' + i, text: 't' + i })), question: S.q } });
 const sgs = n => ({ suggestions: n < 0 ? { status: 'pending' } : sg(n).suggestions });
+const rowsOf = n => Array.from({ length: n }, (_, i) => ({ n: i + 1, label: 'row ' + i }));
 const read = y => { CV.scroll.scrollTop = y; convoScrolled(); };
 const out = {};
 `
@@ -357,7 +359,7 @@ func placingSource(t *testing.T, more ...string) string {
 	src := ""
 	for _, f := range append(more, "renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
 		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "typing", "renderConvo", "convoState", "convoTail",
-		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip") {
+		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips", "markKeyChip") {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsLine(t, page, "FIT") + "\n" + jsLine(t, page, "CONVO_NEAR_PX") + "\n" + jsLine(t, page, "CUT_MSG") + "\n" +
@@ -387,9 +389,9 @@ poll(permit(30)); read(end()); poll(permit(30)); resized(); out.atButtons = gap(
 poll(permit(31)); poll(); out.closed = gap();
 // Opening on one: the question is known before the conversation is.
 start(); poll(permit(30)); load(); poll(permit(30)); out.opensOnLong = askAt();
-// Suggestions that come later are what makes it too long.
-start(); load(); S.suggestOn = true; S.q = 'q4'; extra = { suggestions: { status: 'pending' } }; poll(permit(4)); const fits = gap() === 0 && askAt() >= 0;
-extra = sg(8); poll(permit(4)); out.grew = [fits, askAt()];
+// Answer rows that come later (a dialog has no suggestions list to grow it) are what makes it too long.
+start(); load(); const grown = permit(4); poll(grown); const fits = gap() === 0 && askAt() >= 0;
+grown.options = rowsOf(8); poll(grown); out.grew = [fits, askAt()];
 // A short one: the end, whole.
 start(); load(); poll(); poll(permit(4)); out.short = [gap(), askAt() >= 0];
 // Scrolled up: not moved, and the button goes to the question.
@@ -434,8 +436,8 @@ const happens = {
   miss1: f => { miss(); },
   miss3: f => { miss(); miss(); miss(); },
   missText: f => { miss(); say(); load(); miss(); },
-  shrink: f => { extra = sgs(-1); poll(f); poll(f); },
-  shrinkMiss: f => { extra = sgs(0); poll(f); miss(); },
+  shrink: f => { f.options = rowsOf(2); poll(f); poll(f); },
+  shrinkMiss: f => { f.options = rowsOf(1); poll(f); miss(); },
   wide: f => { WIDE.matches = true; poll(f); poll(f); WIDE.matches = false; },
   wideMiss: f => { WIDE.matches = true; poll(f); miss(); WIDE.matches = false; },
   term: f => { toggleView(); poll(f); toggleView(); },
@@ -447,12 +449,12 @@ const happens = {
 out.through = {};
 for (const [name, go] of Object.entries(happens)) {
   out.through[name] = [0, 1, 2, 3].map(who => {
-    start(); load(); S.suggestOn = true; S.q = 'q6'; extra = sgs(8); const f = permit(6);
+    start(); load(); const f = permit(6); f.options = rowsOf(8);
     if (who === 2) { poll(); read(100); }
     poll(f);
     if (who === 1) read(end());
     if (who === 3) read(top() + 60);
-    for (let i = 0; i < 2; i++) { go(f); extra = sgs(8); poll(f); poll(f); }
+    for (let i = 0; i < 2; i++) { go(f); f.options = rowsOf(8); poll(f); poll(f); }
     return who === 1 ? gap() : who === 2 ? top() : askAt();
   });
 }

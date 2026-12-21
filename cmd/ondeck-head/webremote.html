@@ -3169,8 +3169,18 @@ function answerNodes(ds, d, fc, term, can) {
       : '. Loading its screen…')));
   }
 
-  // Summary-model suggestions.
-  if (ds.waiting && !ds.blocked && (!ds.dialog || can)) {
+  // A dialog's suggestion is a mark, not a list: the picked option's button
+  // (or bare key) above carries the ✦, on phone and wide alike, so there is
+  // no second "Suggested" section repeating the answers. liveChips keeps the
+  // stale-question checks, so a pick drafted for another question marks
+  // nothing. Text suggestions have no button to mark and aren't offered
+  // over a dialog.
+  if (ds.dialog && can && ds.waiting && !ds.blocked && d && d.suggestions && S.suggestOn && d.suggestions.status !== 'off' && d.suggestions.status !== 'error' && d.suggestions.items && d.suggestions.items.length) {
+    liveChips(ds, fc, d.suggestions).chips.forEach(c => markKeyChip(c, after));
+  }
+
+  // Summary-model suggestions (outside a dialog: a plain waiting prompt).
+  if (ds.waiting && !ds.blocked && !ds.dialog) {
     const lab = el('div', 'section-label');
     lab.append(el('span', 'spark', '✦'), document.createTextNode(' Suggested'));
     after.append(lab);
@@ -3208,31 +3218,9 @@ function answerNodes(ds, d, fc, term, can) {
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      // Drafted for another question (answered at the desk, say, or the
-      // dialog has closed and the published state hasn't caught up): none of
-      // them, text or key, fits this one. The lobby redrafts on its next
-      // look when the dialog still asks a question (see needsCallLocked).
-      // The one exception is a dialog the page sees but can't read (typing
-      // into the free-text row at the desk reads as an unrecognised dialog):
-      // the text chips still fit and only the key chips go, since their
-      // question can't be checked (suggestionChip drops them). With no
-      // dialog in focus at all the chips are stale, not unread, so a text
-      // chip drafted for the closed dialog can't reach the prompt. That
-      // includes a draft for an unrecognised dialog: it carries no question
-      // (so asked === now === ''), but key chips are only drafted while a
-      // dialog is up, so a question-less draft with any key chip was written
-      // for a dialog and is stale once none is in focus. (suggestionChip
-      // still drops such key chips as a second line of defence.)
-      const now = dialogFocusQuestion(fc), asked = sg.question || '';
-      const noDialog = !fc || fc.kind === 'message';
-      const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';
-      const draftedForDialog = asked === '' && sg.items.some(it => it.key);
-      const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
-      const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
+      const { chips, stale, unread, noDialog } = liveChips(ds, fc, sg);
       const shown = wide ? svNumberChips(chips, after) : chips;
       if (shown.length) box.append(...shown);
-      // Wide: every pick became a ✦ on an answer button above.
-      else if (chips.length) box.append(el('div', 'note', 'Marked ✦ on the answers above.'));
       if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
       // Once the question has closed there is no later one to redraft for
       // (needsCallLocked only redrafts on a new non-empty question), so the
@@ -3254,6 +3242,33 @@ function answerNodes(ds, d, fc, term, can) {
     after.append(row);
   }
   return after;
+}
+
+// liveChips builds the chips for the drafted suggestions that still fit the
+// question in focus, and says why none do (stale, unread, noDialog).
+function liveChips(ds, fc, sg) {
+  // Drafted for another question (answered at the desk, say, or the
+  // dialog has closed and the published state hasn't caught up): none of
+  // them, text or key, fits this one. The lobby redrafts on its next
+  // look when the dialog still asks a question (see needsCallLocked).
+  // The one exception is a dialog the page sees but can't read (typing
+  // into the free-text row at the desk reads as an unrecognised dialog):
+  // the text chips still fit and only the key chips go, since their
+  // question can't be checked (suggestionChip drops them). With no
+  // dialog in focus at all the chips are stale, not unread, so a text
+  // chip drafted for the closed dialog can't reach the prompt. That
+  // includes a draft for an unrecognised dialog: it carries no question
+  // (so asked === now === ''), but key chips are only drafted while a
+  // dialog is up, so a question-less draft with any key chip was written
+  // for a dialog and is stale once none is in focus. (suggestionChip
+  // still drops such key chips as a second line of defence.)
+  const now = dialogFocusQuestion(fc), asked = sg.question || '';
+  const noDialog = !fc || fc.kind === 'message';
+  const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';
+  const draftedForDialog = asked === '' && sg.items.some(it => it.key);
+  const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
+  const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
+  return { chips, stale, unread, noDialog };
 }
 
 // The question the page's focus shows for an open dialog ('' for none): the
@@ -3501,6 +3516,25 @@ function makeSvTop() {
   HEAD.head.append(HEAD.first, HEAD.rest);
   HEAD.top.append(HEAD.over, HEAD.head);
 }
+// markKeyChip marks the option row, or bare key, in root that presses the
+// digit of a key suggestion: ✦, its label as a second line and title. It
+// reports whether there was one to mark.
+function markKeyChip(c, root) {
+  if (!c.classList.contains('key-sugg')) return false;
+  const k = c.querySelector('.sugg-send').dataset.key;
+  const lab = c.querySelector('.sugg-label');
+  const label = lab ? lab.textContent : '';
+  const target = root.querySelector('.opt[data-key="' + k + '"]') || root.querySelector('.key[data-key="' + k + '"]');
+  if (!target || target.classList.contains('suggested')) return !!target;
+  target.classList.add('suggested');
+  target.title = 'Suggested: ' + label;
+  if (target.classList.contains('opt')) {
+    const text = target.children[1];
+    text.prepend(el('span', 'opt-mark', '✦ '));
+    text.append(el('span', 'opt-desc opt-sugg', '✦ suggested: ' + label));
+  } else target.textContent = '✦ ' + k;
+  return true;
+}
 // svNumberChips makes every digit in the view pick one thing (wide only,
 // where 1-9 are keys). A key suggestion (pressing a dialog digit) gets no
 // chip of its own: it marks the option row, or bare key, that presses the
@@ -3518,17 +3552,7 @@ function svNumberChips(chips, root) {
     const label = lab ? lab.textContent : '';
     if (c.classList.contains('key-sugg')) {
       const k = send.dataset.key;
-      const target = root.querySelector('.opt[data-key="' + k + '"]') || root.querySelector('.key[data-key="' + k + '"]');
-      if (target) {
-        target.classList.add('suggested');
-        target.title = 'Suggested: ' + label;
-        if (target.classList.contains('opt')) {
-          const text = target.children[1];
-          text.prepend(el('span', 'opt-mark', '✦ '));
-          text.append(el('span', 'opt-desc opt-sugg', '✦ suggested: ' + label));
-        } else target.textContent = '✦ ' + k;
-        return;
-      }
+      if (markKeyChip(c, root)) return;
       // Nothing on screen presses this digit: a chip of its own, numbered
       // for the view (its click still presses the dialog digit).
       const num = send.querySelector('.keynum');
