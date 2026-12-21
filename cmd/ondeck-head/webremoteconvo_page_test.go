@@ -168,14 +168,15 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
   pendSend('m', 'before'); at('m', 200); await answer({ id: 'c', rev: 200, start: 200, items: [said(150, 'before')] });
   pendSend('m', '/clear'); pendSend('m', 'after'); pendSend('other', 'x');
   at('m', 60, 'n'); await answer({ id: 'n', rev: 60, start: 0, reset: true, items: [said(5, '/clear')] });
-  out.cleared = WebConvo.settlePending(CV.pending, CV.cv, Date.now()).map(p => p.text);
+  const shownAll = r => r.filter(p => WebConvo.shownSends(r, p.name).includes(p)).map(p => p.text);
+  out.cleared = shownAll(WebConvo.settlePending(CV.pending, CV.cv, Date.now()));
   // One only queued in the old transcript has not been delivered: still shown.
   CV.pending = [];
   openConvo('m'); at('m', 100); await answer({ id: 'c', rev: 100, start: 0, items: [item(90)] });
   pendSend('m', '/clear'); pendSend('m', 'do X');
   at('m', 200); await answer({ id: 'c', rev: 200, start: 200, items: [], queued: ['/clear', 'do X'] });
   at('m', 60, 'n'); await answer({ id: 'n', rev: 60, start: 0, reset: true, items: [said(5, '/clear')] });
-  out.clearedQueued = WebConvo.settlePending(CV.pending, CV.cv, Date.now()).map(p => p.text);
+  out.clearedQueued = shownAll(WebConvo.settlePending(CV.pending, CV.cv, Date.now()));
   console.log(JSON.stringify(out));
 })();
 `
@@ -483,6 +484,57 @@ console.log(JSON.stringify(out));
 		"through": map[string]any{"miss1": stays, "miss3": stays, "missText": stays, "shrink": stays, "shrinkMiss": stays,
 			"wide": stays, "wideMiss": stays, "term": stays, "relaid": stays, "relaidWide": stays},
 		"again": []any{0.0, 0.0, 100.0, 0.0}, "againInTerm": []any{0.0, 0.0, 100.0}, "notNew": true,
+	})
+}
+
+// unconfirmedHarness is the tail's rows as [label, text, buttons], over the
+// page's own drawing with a clock the test moves.
+const unconfirmedHarness = `
+let NOW = 1e9;
+Date.now = () => NOW;
+const tail = () => CV.tail.children[1];
+const tailRows = () => tail().children.map(n => [classed(n, 'cv-lab')[0].textContent, n.childNodes[1].textContent, tags(n, 'button').length]);
+const said = text => { rev += 10; items = items.concat({ id: rev + '-0', kind: 'prompt', text }); };
+`
+
+// A send that never turned up in its session's loaded conversation is drawn,
+// 30 s on, as not seen yet with one Dismiss; one still sending has none. One
+// that did turn up never comes back as not seen: not 30 s on, and not with the
+// conversation not loaded yet after a switch away and back.
+func TestWebRemoteUnconfirmedSend(t *testing.T) {
+	src := string(webConvoJS) + fakeDOM + placingSource(t, "pendSend", "pendSettle", "drawSends") + placingHarness + unconfirmedHarness
+	got := runPageHarness(t, src+`
+start(); load(); poll();
+const shipped = pendSend('a', 'shipped'); pendSettle(shipped, true);
+said('shipped'); load(); poll();
+NOW += 31000; poll();
+out.delivered = [tailRows(), CV.pending.map(p => p.state)];
+openConvo('a'); poll();
+out.reopened = CV.pending.map(p => p.state);
+load(); poll();
+out.reloaded = [tailRows(), CV.pending.map(p => p.state)];
+
+CV.pending = [];
+const lost = pendSend('a', 'lost words'); pendSettle(lost, true);
+pendSend('a', 'in flight');
+poll(); out.early = tailRows();
+NOW += 31000; poll();
+out.late = tailRows();
+out.buttons = tags(tail(), 'button').length;
+tags(tail(), 'button')[0].onclick();
+out.dismissed = [tailRows(), CV.pending.map(p => p.text)];
+console.log(JSON.stringify(out));
+`)
+	row := func(lab, text string, buttons float64) any { return []any{lab, text, buttons} }
+	notSeen := "Not seen in the conversation yet: check the terminal"
+	wantHarness(t, got, map[string]any{
+		"delivered": []any{[]any{}, []any{"seen"}},
+		"reopened":  []any{"seen"},
+		"reloaded":  []any{[]any{}, []any{"seen"}},
+		"early":     []any{row("sending", "lost words", 0), row("sending", "in flight", 0)},
+		"late":      []any{row(notSeen, "lost words", 1), row("sending", "in flight", 0)},
+		"buttons":   1.0,
+		"dismissed": []any{[]any{row("sending", "in flight", 0)}, []any{"in flight"}},
 	})
 }
 

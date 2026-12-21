@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const WebConvo = require('./webconvo.js');
-const { markdown, create, apply, rows, heldBack, openPlan, pickView, setManual, settlePending, workingLine, viewport } = WebConvo;
+const { markdown, create, apply, rows, heldBack, openPlan, pickView, setManual, settlePending, shownSends, workingLine, viewport } = WebConvo;
 
 const T = (v) => ({ t: 'text', v });
 const P = (...c) => ({ t: 'p', c });
@@ -585,6 +585,8 @@ test('setManual: records the choice and shows it, leaving the rest', () => {
 
 const ent = (o) => ({ name: 'alpha', text: 'run the tests', id: 'c1', rev: 100, state: 'sending', at: 1000, ...o });
 const cvOf = (o) => frozen({ ...create('alpha'), id: 'c1', ...o });
+// shown is what the page draws of a result, every session's.
+const shown = (r) => r.filter((p) => shownSends(r, p.name).includes(p));
 
 test('settlePending: stays while nothing matches', () => {
   const p = frozen([ent()]);
@@ -593,38 +595,60 @@ test('settlePending: stays while nothing matches', () => {
 
 test('settlePending: a prompt past rev with the same text settles it, whitespace collapsed', () => {
   const p = frozen([ent({ text: '  run   the\ntests ' })]);
-  assert.deepEqual(settlePending(p, cvOf({ items: [pr('150-0', 'run the  tests')] }), 2000), []);
+  const r = settlePending(p, cvOf({ items: [pr('150-0', 'run the  tests')] }), 2000);
+  assert.deepEqual(shown(r), []);
+  assert.deepEqual([r[0].state, r[0].seen], ['seen', { id: 'c1', off: 150 }]);
 });
 
 test('settlePending: a prompt at or below rev does not settle it', () => {
   const p = frozen([ent()]);
-  assert.equal(settlePending(p, cvOf({ items: [pr('100-0', 'run the tests')] }), 2000).length, 1);
+  assert.equal(shown(settlePending(p, cvOf({ items: [pr('100-0', 'run the tests')] }), 2000)).length, 1);
 });
 
 test('settlePending: in another transcript than it was sent from, rev says nothing', () => {
   const p = frozen([ent({ text: '/clear' })]);
-  assert.deepEqual(settlePending(p, cvOf({ id: 'c2', items: [pr('5-0', '/clear')] }), 2000), []);
-  assert.equal(settlePending(p, cvOf({ id: 'c2', items: [pr('5-0', 'other')] }), 2000).length, 1);
+  assert.deepEqual(shown(settlePending(p, cvOf({ id: 'c2', items: [pr('5-0', '/clear')] }), 2000)), []);
+  assert.equal(shown(settlePending(p, cvOf({ id: 'c2', items: [pr('5-0', 'other')] }), 2000)).length, 1);
 });
 
 test('settlePending: only prompts settle; other kinds with the same text do not', () => {
   const p = frozen([ent()]);
-  assert.equal(settlePending(p, cvOf({ items: [tx('150-0', 'run the tests')] }), 2000).length, 1);
+  assert.equal(shown(settlePending(p, cvOf({ items: [tx('150-0', 'run the tests')] }), 2000)).length, 1);
 });
 
-test('settlePending: a queued message with the same text settles it, at any rev', () => {
-  const p = frozen([ent()]);
-  assert.deepEqual(settlePending(p, cvOf({ queued: ['run the tests'] }), 2000), []);
+test('settlePending: a queued message with the same text hides it, at any rev, until it leaves the queue', () => {
+  const p = frozen([ent({ state: 'sent' })]);
+  const q = settlePending(p, cvOf({ queued: ['run the tests'] }), 2000);
+  assert.deepEqual(shown(q), []);
+  // Still queued long after: never unconfirmed while it waits.
+  assert.deepEqual(shown(settlePending(frozen(q), cvOf({ queued: ['run the tests'] }), 60000)), []);
+  // Its prompt turns up: seen.
+  assert.equal(settlePending(frozen(q), cvOf({ items: [pr('150-0', 'run the tests')] }), 60000)[0].state, 'seen');
+  // Out of the queue with no prompt (pulled back): not delivered after all.
+  const back = settlePending(frozen(q), cvOf(), 60000);
+  assert.deepEqual(shown(back).map((x) => x.state), ['unconfirmed']);
+  // An unloaded conversation says nothing: it stays queued.
+  assert.deepEqual(shown(settlePending(frozen(q), frozen(create('alpha')), 60000)), []);
 });
 
-test('settlePending: queued text is capped at 500 characters, so that much is compared', () => {
+test('settlePending: queued text is compared as the server lists it, trimmed and cut to 500 code points', () => {
   const long = 'x'.repeat(700);
   const p = frozen([ent({ text: long })]);
-  assert.deepEqual(settlePending(p, cvOf({ queued: ['x'.repeat(500)] }), 2000), []);
-  assert.equal(settlePending(p, cvOf({ queued: ['x'.repeat(499) + 'y'] }), 2000).length, 1);
+  assert.deepEqual(shown(settlePending(p, cvOf({ queued: ['x'.repeat(500)] }), 2000)), []);
+  assert.equal(shown(settlePending(p, cvOf({ queued: ['x'.repeat(499) + 'y'] }), 2000)).length, 1);
+  // Emoji are one code point but two UTF-16 units, and the cut comes before
+  // whitespace runs are squashed: the server's 500 runes of the trimmed text.
+  const text = '  ' + 'a😀   b '.repeat(300) + 'end';
+  const server = Array.from(text.trim()).slice(0, 500).join('');
+  const e = frozen([ent({ text })]);
+  assert.deepEqual(shown(settlePending(e, cvOf({ queued: [server] }), 2000)), []);
+  assert.equal(shown(settlePending(e, cvOf({ queued: [Array.from(text.trim()).slice(0, 497).join('') + 'x'] }), 2000)).length, 1);
+  // Squashing first and cutting 500 UTF-16 units, as before, would miss it.
+  const sq = (s) => s.replace(/\s+/g, ' ').trim();
+  assert.notEqual(sq(text).slice(0, 500), sq(server));
 });
 
-test('settlePending: a sent entry turns unconfirmed after 30 seconds; a sending one never does', () => {
+test('settlePending: a sent entry turns unconfirmed after 30 seconds against its loaded conversation; a sending one never does', () => {
   const sent = frozen([ent({ state: 'sent', at: 1000 })]);
   assert.equal(settlePending(sent, cvOf(), 30999)[0].state, 'sent');
   const late = settlePending(sent, cvOf(), 31000);
@@ -635,31 +659,77 @@ test('settlePending: a sent entry turns unconfirmed after 30 seconds; a sending 
   assert.equal(settlePending(sending, cvOf(), 10 ** 9)[0].state, 'sending');
 });
 
-test('settlePending: an unconfirmed entry settles when its prompt turns up, and goes after 10 minutes', () => {
+test('settlePending: a delivered send never turns unconfirmed against an unloaded or other conversation', () => {
+  const sent = frozen([ent({ state: 'sent', at: 1000 })]);
+  const seen = settlePending(sent, cvOf({ items: [pr('150-0', 'run the tests')] }), 2000);
+  assert.equal(seen[0].state, 'seen');
+  // 31 s on: a session switched away and back (create(name)), another
+  // session's conversation, the page before any: none brings it back.
+  for (const cv of [create('alpha'), cvOf({ name: 'beta' }), create(''), cvOf()]) {
+    assert.deepEqual(shown(settlePending(frozen(seen), frozen(cv), 32000)), []);
+  }
+  // Nor is an unmatched sent one judged on a conversation that is not its
+  // session's, or not loaded, or not holding where its prompt would be.
+  assert.equal(settlePending(sent, frozen(create('alpha')), 32000)[0].state, 'sent');
+  assert.equal(settlePending(sent, cvOf({ name: 'beta' }), 32000)[0].state, 'sent');
+  assert.equal(settlePending(sent, cvOf({ start: 200, more: true }), 32000)[0].state, 'sent');
+  assert.equal(settlePending(sent, cvOf({ start: 50, more: true }), 32000)[0].state, 'unconfirmed');
+  // Sent from another transcript (or before one loaded): only one held whole.
+  const elsewhere = frozen([ent({ state: 'sent', id: '', rev: -1 })]);
+  assert.equal(settlePending(elsewhere, cvOf({ start: 40, more: true }), 32000)[0].state, 'sent');
+  assert.equal(settlePending(elsewhere, cvOf(), 32000)[0].state, 'unconfirmed');
+});
+
+test('settlePending: a prompt a seen entry took settles no other identical send', () => {
+  const p = frozen([ent({ state: 'sent', at: 1 })]);
+  const seen = settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')] }), 2000);
+  const two = frozen([...seen, ent({ state: 'sent', at: 3 })]);
+  const r = settlePending(two, cvOf({ items: [pr('150-0', 'run the tests')] }), 40000);
+  assert.deepEqual(r.map((x) => x.state), ['seen', 'unconfirmed']);
+});
+
+test('settlePending: an unconfirmed entry settles when its prompt turns up; all but sending go after 10 minutes', () => {
   const p = frozen([ent({ state: 'unconfirmed', at: 1000 })]);
   assert.equal(settlePending(p, cvOf(), 1000 + 599999).length, 1);
   assert.deepEqual(settlePending(p, cvOf(), 1000 + 600000), []);
-  assert.deepEqual(settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')] }), 5000), []);
+  assert.deepEqual(shown(settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')] }), 5000)), []);
+  for (const state of ['sent', 'seen']) assert.deepEqual(settlePending(frozen([ent({ state })]), cvOf(), 1000 + 600000), []);
+  assert.equal(settlePending(frozen([ent({ state: 'sending' })]), cvOf(), 1000 + 600000).length, 1);
 });
 
-test('settlePending: at most three unconfirmed entries stay, the newest', () => {
+test('settlePending: at most three unconfirmed entries stay per session, the newest', () => {
   const p = frozen([1, 2, 3, 4].map((n) => ent({ state: 'unconfirmed', at: 1000 + n, text: 't' + n })));
   assert.deepEqual(settlePending(p, cvOf(), 5000).map((x) => x.text), ['t2', 't3', 't4']);
+  const mixed = frozen([
+    ...[1, 2, 3].map((n) => ent({ state: 'unconfirmed', at: 1000 + n, text: 'a' + n })),
+    ...[1, 2].map((n) => ent({ name: 'beta', state: 'unconfirmed', at: 1000 + n, text: 'b' + n })),
+    ent({ state: 'seen', at: 1010, text: 'a-seen', seen: { id: 'c1', off: 5 } }),
+    ent({ state: 'sent', at: 1011, text: 'a-sent' }),
+  ]);
+  assert.deepEqual(settlePending(mixed, cvOf(), 5000).map((x) => x.text), ['a1', 'a2', 'a3', 'b1', 'b2', 'a-seen', 'a-sent']);
 });
 
 test('settlePending: two identical messages in a row each settle once', () => {
   const p = frozen([ent({ at: 1 }), ent({ at: 2 })]);
   const one = settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')] }), 2000);
-  assert.deepEqual(one, [p[1]]);
+  assert.deepEqual(shown(one), [p[1]]);
+  assert.equal(one[0].state, 'seen');
   const two = settlePending(p, cvOf({ items: [pr('150-0', 'run the tests'), pr('160-0', 'run the tests')] }), 2000);
-  assert.deepEqual(two, []);
+  assert.deepEqual(shown(two), []);
+  assert.deepEqual(two.map((x) => x.seen.off), [150, 160]);
   const q = settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')], queued: ['run the tests'] }), 2000);
-  assert.deepEqual(q, []);
+  assert.deepEqual(shown(q), []);
 });
 
 test('settlePending: a late answer for another session settles nothing of this one', () => {
   const p = frozen([ent({ name: 'beta' })]);
   assert.deepEqual(settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')], queued: ['run the tests'] }), 2000), p);
+});
+
+test('shownSends: one session\'s sending, sent and unconfirmed entries, not seen or queued ones', () => {
+  const p = frozen([ent({ text: 'a' }), ent({ state: 'sent', text: 'b' }), ent({ state: 'unconfirmed', text: 'c' }),
+    ent({ state: 'seen', text: 'd' }), ent({ state: 'sent', queued: true, text: 'e' }), ent({ name: 'beta', text: 'f' })]);
+  assert.deepEqual(shownSends(p, 'alpha').map((x) => x.text), ['a', 'b', 'c']);
 });
 
 const sess = (o) => ({ name: 'alpha', state: 'working', waiting: false, blocked: '', sleeping: false, booting: false, since_unix: 1000, ...o });

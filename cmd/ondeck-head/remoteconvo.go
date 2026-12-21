@@ -282,7 +282,8 @@ func convoResultIDs(content json.RawMessage) []string {
 // own questions are taken: any tool's result can have an "answers" object, with
 // anything in it. toolUseResult is often a string or an array, so a failed
 // decode is normal. Only AskUserQuestion's shape passes: every question
-// carries a non-empty options array, so another tool's result is never sent.
+// carries a non-empty options array, so only a result shaped like AskUserQuestion's (options on every
+// question) is sent.
 // The line's toolUseResult is not tied to one of its tool_result blocks, so
 // the caller's first id is taken; AskUserQuestion is the only call in its turn.
 func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, bool) {

@@ -1786,7 +1786,9 @@ async function doSend(name, episode, text, opts = {}) {
     if (opts.onSent) await opts.onSent();
     return true;
   } catch (e) {
-    pendSettle(pend, false);
+    // Unconfirmed (a timeout, a dropped network): the text may have landed,
+    // so it stays, drawn as not seen yet until its prompt turns up.
+    pendSettle(pend, e.code === 'unconfirmed' ? 'unconfirmed' : false);
     if (e.code === 'dismissed_draft') {
       // The Esc has already landed and the dialog is gone, so the session
       // is on a new episode. Never offer Esc again in this chain: on a
@@ -2574,7 +2576,8 @@ function renderScreen(name, d) {
 const CV = {
   cv: WebConvo.create(''),
   view: null,          // WebConvo.pickView's last answer; .view is 'chat' or 'term'
-  pending: [],         // sends, all sessions: { name, text, id, rev, state, at }
+  pending: [],         // sends, all sessions: { key, name, text, id, rev, state, at, seen, queued } (WebConvo.settlePending)
+  keys: 0,             // the last send's key
   card: null, scroll: null, col: null, more: null, state: null, tail: null, fresh: null,
   ro: null,            // the card's ResizeObserver
   rows: new Map(),     // what is drawn: row id -> { r, node }
@@ -2712,25 +2715,32 @@ async function earlierConvo() {
   } while (got.page && got.page.id === CV.cv.id && !(got.page.items || []).length && CV.cv.more);
   try {
     CV.earlier = false;
-    if (got.err) toast('Couldn’t load earlier messages: ' + got.err.message, { err: true });
+    // A session that went is toasted by sessionVanished already.
+    if (got.err && got.err.code !== 'gone') toast('Couldn’t load earlier messages: ' + got.err.message, { err: true });
     renderDetail();
     if (CV.again) { CV.again = false; pollConvo(); }
   } catch (e) { pageError(e); }
 }
 
 // pendSend shows a message in the conversation as it is sent; pendSettle says
-// how that went. It stays until it turns up there (WebConvo.settlePending).
+// how that went: true, false, or 'unconfirmed' (it may have landed). It stays
+// until it turns up there (WebConvo.settlePending).
 function pendSend(name, text) {
   const held = CV.cv.name === name && CV.cv.id;
-  const p = { name, text, id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
+  const p = { key: ++CV.keys, name, text, id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
   CV.pending.push(p);
   drawSends(name);
   return p;
 }
+// pendSettle acts on the entry as CV.pending has it now (settlePending may
+// have put a copy there), and only while it is sending: one already seen
+// landed, and once sent, what failed came after.
 function pendSettle(p, ok) {
-  if (p.state === 'sent') return; // it landed; what failed came after
-  if (ok) { p.state = 'sent'; p.at = Date.now(); return; }
-  CV.pending = CV.pending.filter(x => x !== p);
+  const cur = CV.pending.find(x => x.key === p.key);
+  if (!cur || cur.state !== 'sending') return;
+  if (ok === true) { cur.state = 'sent'; cur.at = Date.now(); return; }
+  if (ok === 'unconfirmed') { cur.state = 'unconfirmed'; cur.at = Date.now(); }
+  else CV.pending = CV.pending.filter(x => x !== cur);
   drawSends(p.name);
 }
 // drawSends: a render bug must not stop a send, or hide why one failed.
@@ -3026,18 +3036,20 @@ function convoState(d) {
     st.append(b);
   }
 }
-// convoTail is what is not in the transcript yet: the working line, the
-// messages Claude has queued, and yours on their way.
+// convoTail is what is not in the transcript yet: the working line, your
+// messages waiting in Claude Code's queue, and yours on their way.
 function convoTail(ds) {
   const [work, outs] = CV.tail.children;
   const now = Date.now();
   const line = WebConvo.workingLine(ds, CV.cv, now);
   work.hidden = !line;
   if (work.textContent !== line) work.textContent = line;
-  // A settled send stays listed until it is old, so that the same text sent
-  // twice settles once each.
-  CV.pending = WebConvo.settlePending(CV.pending, WebConvo.create(''), now);
-  const mine = WebConvo.settlePending(CV.pending, CV.cv, now).filter(p => p.name === ds.name);
+  // A settled send is kept in CV.pending (seen, or queued: not drawn) until it
+  // is old, so that a prompt settles one send only and the same text sent
+  // twice settles once each. Only a send of CV.cv's own session, with it
+  // loaded, can turn unconfirmed.
+  CV.pending = WebConvo.settlePending(CV.pending, CV.cv, now);
+  const mine = WebConvo.shownSends(CV.pending, ds.name);
   const list = CV.cv.queued.map(t => ['queued', t, null]).concat(mine
     .map(p => p.state === 'unconfirmed'
       ? ['Not seen in the conversation yet: check the terminal', p.text, p]
@@ -3445,8 +3457,8 @@ function renderComposer(s) {
 
 // ---------- the wide session view ----------
 // renderSessionView draws an open session on a wide screen as the
-// terminal's session head: svTop's lines, the live
-// screen, the answers (options, numbered suggestions, quick replies), the
+// terminal's session head: svTop's lines, the conversation (or the
+// terminal), the answers (options, numbered suggestions, quick replies), the
 // composer with its action key chips, and the key footer. renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
 // hold replays, and they branch on WIDE for the head and the chips.

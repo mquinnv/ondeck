@@ -16,8 +16,8 @@
 //         | {t:'br'}
 //
 // The rest are the page's decisions, as pure functions: create, apply,
-// rows, heldBack, openPlan, pickView, setManual, settlePending, workingLine
-// and viewport. They take what the server sent (convoPage, remoteSession,
+// rows, heldBack, openPlan, pickView, setManual, settlePending, shownSends,
+// workingLine and viewport. They take what the server sent (convoPage, remoteSession,
 // remoteFocus) and return new values, never changing an argument. Time comes
 // in as `now` in milliseconds; nothing reads a clock or the DOM.
 //
@@ -641,43 +641,110 @@ const WebConvo = (() => {
 
   const squash = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const QUEUED_CAP = 500;
+  const UNCONFIRMED_AFTER_MS = 30 * 1000;
   const UNCONFIRMED_MS = 10 * 60 * 1000;
   const UNCONFIRMED_KEEP = 3;
+  const SHOWN = new Set(['sending', 'sent', 'unconfirmed']); // the states drawn
 
-  // settlePending returns the pending sends still to draw. pending is
-  // [{ name, text, id, rev, state: 'sending'|'sent'|'unconfirmed', at }]; id and
-  // rev are cv's when the text was sent. An entry goes once a prompt item past
-  // that offset (anywhere, in another transcript: the offset is of the one it
-  // was sent from), or any queued message, carries the same text (whitespace
-  // runs collapsed). A `sent` entry 30 s after `at` becomes `unconfirmed`
-  // instead of going: the page draws it as not seen yet, until it settles, the
-  // user dismisses it, it is 10 minutes old, or newer ones push it out (at most
-  // 3 stay, the newest). Each item settles one entry, so two identical sends in
-  // a row settle one each. Queued text is capped at 500 characters, so that
-  // much is compared.
+  // queuedForm is text on the basis the server lists a queued message: trimmed
+  // and cut to QUEUED_CAP code points (Go runes), and only then squashed, as
+  // the queue's side is.
+  const queuedForm = (s) => squash(Array.from(String(s == null ? '' : s).trim()).slice(0, QUEUED_CAP).join(''));
+
+  // covers says whether cv, loaded for p's session, holds where p's prompt
+  // would be: past p.rev in the transcript p was sent from, or, for another
+  // transcript (or one sent before any was loaded), all of cv's.
+  function covers(cv, p) {
+    if (!cv.id || p.name !== cv.name) return false;
+    return p.id === cv.id ? cv.start <= Math.max(p.rev, 0) : !cv.more && cv.start === 0;
+  }
+
+  // settlePending returns pending brought up to date with cv: the page keeps
+  // the result, and draws what shownSends picks from it. pending is
+  // [{ name, text, id, rev, state, at, seen, queued }]; id and rev are cv's
+  // when the text was sent. state is 'sending' (the POST is out), 'sent',
+  // 'seen' (its prompt is in the conversation) or 'unconfirmed'; queued is
+  // set while the message waits in Claude Code's queue.
+  //
+  // An entry of cv's session is seen once a prompt item past that offset
+  // (anywhere, in another transcript: the offset is of the one it was sent
+  // from) carries the same text, whitespace runs collapsed. seen records that
+  // prompt's { id, off }, so no other entry takes it on a later call. An entry
+  // is queued while a queued message matches it; the server lists those
+  // trimmed and cut to 500 runes, so they are compared on that basis. A queued
+  // entry still goes on to take its prompt; one that leaves the queue with no
+  // prompt for it, in its session's loaded conversation, is not queued any
+  // more. Each prompt and each queued message settles one entry, oldest
+  // first, so two identical sends settle one each.
+  //
+  // A `sent` entry becomes `unconfirmed` only when, 30 s after `at`, cv is its
+  // own session's conversation, loaded, holding where its prompt would be
+  // (covers), with no prompt or queued message for it. It still settles if the
+  // prompt turns up later; until then the page draws it as not seen yet, until
+  // the user dismisses it or newer ones of the same session push it out (at
+  // most 3 stay per session, the newest). Every entry but a `sending` one goes
+  // once it is 10 minutes old.
   function settlePending(pending, cv, now) {
+    const taken = new Set();
+    for (const p of pending) if (p.seen && p.seen.id === cv.id) taken.add(p.seen.off);
     const prompts = [];
     for (const it of cv.items) {
-      if (it.kind === 'prompt') prompts.push({ off: parseInt(it.id, 10), text: squash(it.text), used: false });
+      if (it.kind !== 'prompt') continue;
+      const off = parseInt(it.id, 10);
+      prompts.push({ off, text: squash(it.text), used: taken.has(off) });
     }
-    const queued = (cv.queued || []).map((q) => ({ text: squash(q).slice(0, QUEUED_CAP), used: false }));
+    const queued = (cv.queued || []).map((q) => ({ text: squash(q), used: false }));
     const out = [];
     for (const p of pending) {
-      if (p.state === 'unconfirmed' && now - p.at >= UNCONFIRMED_MS) continue;
-      if (p.name === cv.name) {
-        const want = squash(p.text);
-        const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && x.text === want)
-          || queued.find((x) => !x.used && x.text === want.slice(0, QUEUED_CAP));
-        if (hit) {
-          hit.used = true;
-          continue;
-        }
+      if (p.state !== 'sending' && now - p.at >= UNCONFIRMED_MS) continue;
+      if (p.state === 'seen' || p.name !== cv.name) {
+        out.push(p);
+        continue;
       }
-      out.push(p.state === 'sent' && now - p.at >= 30000 ? { ...p, state: 'unconfirmed' } : p);
+      const want = squash(p.text);
+      const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && x.text === want);
+      if (hit) {
+        hit.used = true;
+        out.push({ ...p, state: 'seen', seen: { id: cv.id, off: hit.off } });
+        continue;
+      }
+      const qWant = queuedForm(p.text);
+      const q = queued.find((x) => !x.used && x.text === qWant);
+      if (q) {
+        q.used = true;
+        out.push(p.queued ? p : { ...p, queued: true });
+        continue;
+      }
+      // Not loaded yet: what it was, queued or not, holds until it is.
+      if (!cv.id) {
+        out.push(p);
+        continue;
+      }
+      let n = p;
+      if (n.queued) {
+        // Out of the queue with no prompt for it (pulled back, or another
+        // transcript): not delivered after all.
+        const { queued: _, ...rest } = n;
+        n = rest;
+      }
+      if (n.state === 'sent' && now - n.at >= UNCONFIRMED_AFTER_MS && covers(cv, n)) n = { ...n, state: 'unconfirmed' };
+      out.push(n);
     }
-    // At most UNCONFIRMED_KEEP unconfirmed entries stay: the newest.
-    let extra = out.filter((p) => p.state === 'unconfirmed').length - UNCONFIRMED_KEEP;
-    return extra > 0 ? out.filter((p) => p.state !== 'unconfirmed' || extra-- <= 0) : out;
+    // At most UNCONFIRMED_KEEP unconfirmed entries stay per session: the newest.
+    const left = new Map();
+    for (const p of out) if (p.state === 'unconfirmed') left.set(p.name, (left.get(p.name) || 0) + 1);
+    return out.filter((p) => {
+      if (p.state !== 'unconfirmed') return true;
+      const n = left.get(p.name);
+      left.set(p.name, n - 1);
+      return n <= UNCONFIRMED_KEEP;
+    });
+  }
+
+  // shownSends is what of pending the page draws for session name: the
+  // entries neither seen nor queued (the queue is drawn on its own).
+  function shownSends(pending, name) {
+    return pending.filter((p) => p.name === name && !p.queued && SHOWN.has(p.state));
   }
 
   // ---- the working line ----
@@ -724,6 +791,6 @@ const WebConvo = (() => {
     return { open, zoomed, kb: Math.max(0, v.inner - height - top), top, height };
   }
 
-  return { markdown, create, apply, rows, heldBack, openPlan, pickView, setManual, settlePending, workingLine, viewport };
+  return { markdown, create, apply, rows, heldBack, openPlan, pickView, setManual, settlePending, shownSends, workingLine, viewport };
 })();
 if (typeof module !== 'undefined') module.exports = WebConvo;

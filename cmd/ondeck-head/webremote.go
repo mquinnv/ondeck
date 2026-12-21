@@ -937,8 +937,9 @@ type remoteFocus struct {
 	// BlockCut says the dialog's top is not in Block, as it was longer than
 	// the capture or than remoteBlockLines, or may not be: there is another
 	// rule line above the one Block starts at, which can itself be inside the
-	// dialog. A plan is not checked, as the page shows its text from
-	// the transcript, not Block, nor an ask with Options, whose Block is its question.
+	// dialog. A plan skips the rule-above check (the page shows
+	// its text from the transcript, not Block), and an ask with Options is not
+	// checked at all: its Block is its question.
 	BlockCut bool `json:"block_cut,omitempty"`
 	// Selected is the number of the option the dialog's marker is on, which
 	// Enter would pick; 0 when there are no Options or it can't be read.
@@ -957,7 +958,8 @@ type remoteFocusRow struct {
 // remoteFocusRunes caps Focus.Text; the screen below has the rest.
 const remoteFocusRunes = 700
 
-// remoteBlockLines caps Focus.Block, in lines of the capture.
+// remoteBlockLines caps Focus.Block, in lines of the capture. The capture
+// itself (remoteScreenLines = 120) is the effective cap while it is smaller.
 const remoteBlockLines = 200
 
 // buildRemoteFocus reads plain (escape-free) screen text for a dialog; for a

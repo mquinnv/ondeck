@@ -71,7 +71,7 @@ type convoFile interface {
 // convoStore keeps the newest records of each transcript the web remote shows,
 // so a page polling a busy session costs a read of what was appended, not of
 // the whole file (which runs to hundreds of megabytes), and a poll of an
-// unchanged one costs one os.Stat.
+// unchanged one costs one os.Stat of the transcript.
 //
 //   - A transcript that shrank, or a different file now at the path, is read
 //     again from the start.
@@ -128,7 +128,8 @@ func newConvoStore(path func(pane string) (string, bool)) *convoStore {
 
 // stamp is the pane's conversation as it stands, and its newest assistant
 // text. Not ok when there is no transcript, or nothing in it yet, or when it
-// could not be read (which is logged).
+// could not be read (logged only when ONDECK_TEARDOWN_LOG is set, and never
+// for not-exist).
 func (c *convoStore) stamp(pane string) (st convoStamp, lastText string, ok bool) {
 	st, lastText, err := c.stampErr(pane)
 	return st, lastText, err == nil
@@ -163,7 +164,8 @@ func convoReadError(err error) string {
 // page is part of the pane's conversation: what came after the record at
 // after, what is above before, or the newest of it when both are negative. An
 // id other than the current one, or an after too old to continue from, gives
-// the newest page marked Reset. errNoConvo when stamp is not ok for want of a
+// the newest page marked Reset: given for an after outside the held records
+// (too old, or past Rev), or any ranged request with another id. errNoConvo when stamp is not ok for want of a
 // conversation; any other error is a transcript that could not be read.
 func (c *convoStore) page(pane, id string, after, before int64) (convoPage, error) {
 	e, path, err := c.acquire(pane)

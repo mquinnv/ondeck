@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -591,6 +593,7 @@ func TestRemoteConversationReadFailure(t *testing.T) {
 	ft.screens["%1"] = idleScreen("")
 	path := writeTranscriptLines(t, userLine("fix it"), assistantLine("done"))
 	r.convo = newConvoStore(convoOnePane(path))
+	// An unclassified error (not wrapping a known errno) gets the base message.
 	r.convo.open = func(string) (convoFile, error) {
 		return nil, fmt.Errorf("open %s: permission denied", path)
 	}
@@ -600,12 +603,48 @@ func TestRemoteConversationReadFailure(t *testing.T) {
 	rec := remoteDo(t, h, "GET", "/api/remote/conversation?name=a", testRemoteToken, nil)
 	var e remoteErrorBody
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
-	if rec.Code != http.StatusInternalServerError || e.Code != "read" || e.Message == "" || strings.Contains(rec.Body.String(), path) || strings.Contains(rec.Body.String(), "denied") {
+	if rec.Code != http.StatusInternalServerError || e.Code != "read" || e.Message == "" || strings.Contains(rec.Body.String(), path) || !strings.Contains(rec.Body.String(), "can't read the conversation") || strings.Contains(rec.Body.String(), "denied") {
 		t.Errorf("conversation: %d %s", rec.Code, rec.Body)
 	}
 	rec = remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"conversation"`) {
 		t.Errorf("session: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// An open error that wraps fs.ErrPermission is classed, without the path.
+func TestRemoteConversationReadPermission(t *testing.T) {
+	r, ft, h := newTestRemote(t, testFleet(idleSession()), nil)
+	ft.screens["%1"] = idleScreen("")
+	path := writeTranscriptLines(t, userLine("fix it"), assistantLine("done"))
+	r.convo = newConvoStore(convoOnePane(path))
+	r.convo.open = func(p string) (convoFile, error) {
+		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrPermission}
+	}
+	v := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil))
+	if v.Conversation != nil || v.ConversationError != "can't read the conversation: permission denied" {
+		t.Fatalf("conversation = %+v, error = %q", v.Conversation, v.ConversationError)
+	}
+	rec := remoteDo(t, h, "GET", "/api/remote/conversation?name=a", testRemoteToken, nil)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), path) {
+		t.Fatalf("conversation answer = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestConvoReadError(t *testing.T) {
+	const p = "/home/x/.claude/projects/secret/abc.jsonl"
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&fs.PathError{Op: "open", Path: p, Err: syscall.EMFILE}, "can't read the conversation: too many open files"},
+		{&fs.PathError{Op: "read", Path: p, Err: syscall.EIO}, "can't read the conversation: input/output error"},
+		{errors.New("boom " + p), "can't read the conversation"},
+	} {
+		got := convoReadError(c.err)
+		if got != c.want || strings.Contains(got, p) {
+			t.Errorf("convoReadError(%v) = %q, want %q", c.err, got, c.want)
+		}
 	}
 }
 
