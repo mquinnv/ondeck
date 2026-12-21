@@ -1422,7 +1422,7 @@ create_session() {
   # exists only inside the shell, and bash's `command -v` cannot see a fish
   # function — leaving the name unresolved is what lets that keep working.
   if [ "$CODEX" = true ]; then
-    claude_cmd="$(printf '%q -c %q' "$codex_bin" 'tui.terminal_title=["status"]')"
+    claude_cmd="$(printf '%q -c %q' "$codex_bin" 'tui.terminal_title=["status","model-with-reasoning","context-used","five-hour-limit","weekly-limit","thread-name"]')"
     if [ "$CODEX_PICK" = true ]; then
       claude_cmd+=" resume --all"
     elif [ -n "$RESUME_ID" ]; then

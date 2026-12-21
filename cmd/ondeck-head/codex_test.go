@@ -49,3 +49,37 @@ func TestCodexLauncherRejectsClaudeFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexTelemetry(t *testing.T) {
+	v := parseCodexTitle("Working | GPT-6.3-Astra medium | Context 53% used | 5h 80% left | weekly 96% left | Fix picker | next")
+	if v.state.Kind != StateThinking || v.model != "GPT-6.3-Astra medium" || v.context != "53" || v.task != "Fix picker | next" || !strings.Contains(v.limits, "96% left") {
+		t.Fatalf("%+v", v)
+	}
+	old := parseCodexTitle("Ready")
+	if old.state.Kind != StateIdle || old.context != "" || old.limits != "" {
+		t.Fatal(old)
+	}
+	if parseCodexTitle("Ready | GPT-6 medium | Context 0% used | weekly 96% left").limits != "weekly 96% left" {
+		t.Fatal("invented quota")
+	}
+}
+
+func TestCodexHeadRows(t *testing.T) {
+	v := parseCodexTitle("Needs approval | GPT-6 medium | Context 40% used | weekly 90% left | Test\x1b task")
+	r := codexRepo{project: "ondeck", branch: "feature", pr: " · PR #42 OPEN"}
+	rows := codexRows(v, r, time.Minute, "1", "review", 120, 4)
+	for _, part := range []string{"ondeck", "approval", "feature", "PR #42 OPEN", "GPT-6 medium", "Context 40% used", "weekly 90% left", "Test task", "DEFERRED", "review"} {
+		if !strings.Contains(rows, part) {
+			t.Errorf("missing %q from %q", part, rows)
+		}
+	}
+	if strings.Count(rows, "\n") != 3 || strings.Contains(rows, "\x1b") {
+		t.Fatal(rows)
+	}
+	if strings.Count(codexRows(v, r, 0, "", "", 20, 2), "\n") != 1 {
+		t.Fatal("height overflow")
+	}
+	if !isWaiting(statePublishValue(parseCodexTitle("Waiting for input | GPT-6").state)) {
+		t.Fatal("question not queued")
+	}
+}

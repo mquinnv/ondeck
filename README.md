@@ -78,11 +78,21 @@ ondeck --codex --resume ~/src         # browse saved Codex chats across projects
 
 The Codex head reads the status from the pane title once a second. Ready
 puts the session in the waiting queue. Working takes it out. Unknown titles
-stay in Starting. Keep the title set to status and handle approvals directly
-in the pane. Use a closed thread ID for resume. Codex does not check for a
+stay in Starting. The launcher sets the terminal title for this invocation.
+It can contain the initial prompt until Codex generates a task title. The
+head shows that title locally, model and effort, context used and whichever
+usage limits Codex reports. Handle approvals in the Codex pane.
+
+The head reads the project and Git branch from the pane directory. On
+GitHub feature branches it uses `gh pr view` to check the branch's PR at
+most every two minutes per unchanged branch. Focus the head and press
+**d** to toggle a simple defer, or **Enter** to return to Codex. Use the
+lobby to manage a linked wait.
+
+Use a closed thread ID for resume. Codex does not check for a
 second copy of the same thread. Open an existing worktree directly if you
 need isolation. Claude account meters, automatic worktrees, transcript
-summaries, head shortcuts, handoffs and sleep/restore are Claude-only.
+summaries, handoffs and sleep/restore are Claude-only.
 
 ### See every session at a glance
 
