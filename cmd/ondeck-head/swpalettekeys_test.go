@@ -1,0 +1,329 @@
+package main
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// palPress sends keys to the lobby one at a time, returning the model and
+// the last key's command.
+func palPress(m swModel, keys ...tea.KeyMsg) (swModel, tea.Cmd) {
+	var cmd tea.Cmd
+	for _, k := range keys {
+		var next tea.Model
+		next, cmd = m.Update(k)
+		m = next.(swModel)
+	}
+	return m, cmd
+}
+
+// swLetter is a lobby letter then Enter: the old one-key action, run from
+// the palette.
+func swLetter(m tea.Model, k string) (tea.Model, tea.Cmd) {
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+	return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+}
+
+// palType types text, a space as the space key.
+func palType(m swModel, text string) swModel {
+	for _, r := range text {
+		k := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+		if r == ' ' {
+			k = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+		}
+		m, _ = palPress(m, k)
+	}
+	return m
+}
+
+var (
+	palEnter = tea.KeyMsg{Type: tea.KeyEnter}
+	palBS    = tea.KeyMsg{Type: tea.KeyBackspace}
+	palEsc   = tea.KeyMsg{Type: tea.KeyEsc}
+	palSpace = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+	palRight = tea.KeyMsg{Type: tea.KeyRight}
+	palLeft  = tea.KeyMsg{Type: tea.KeyLeft}
+)
+
+// A letter and Enter runs the action the letter used to be, on the row the
+// cursor was on.
+func TestPaletteLetterEnterRunsAction(t *testing.T) {
+	type wrapCall struct {
+		pane string
+		verb endVerb
+	}
+	cases := []struct {
+		key   string
+		setup func(*swModel)
+		check func(*testing.T, swModel, tea.Cmd, *[]wrapCall)
+	}{
+		{"n", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
+			if !m.creating {
+				t.Error("new picker not open")
+			}
+		}},
+		{"u", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
+			if m.reopen == nil {
+				t.Error("reopen picker not open")
+			}
+		}},
+		{"d", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
+			if !m.deferring || m.deferName != "web" || m.deferEditing {
+				t.Errorf("deferring %v on %q editing %v, want the defer prompt on web", m.deferring, m.deferName, m.deferEditing)
+			}
+			if m.snap.Sessions[m.sel].Name != "web" {
+				t.Errorf("cursor on %q, want web", m.snap.Sessions[m.sel].Name)
+			}
+		}},
+		{"p", nil, func(t *testing.T, m swModel, cmd tea.Cmd, _ *[]wrapCall) {
+			s, _ := m.snap.session("web")
+			if !s.Priority || cmd == nil {
+				t.Errorf("web priority %v cmd %v, want flipped on and written", s.Priority, cmd != nil)
+			}
+			if a, _ := m.snap.session("api"); a.Priority {
+				t.Error("api flipped instead")
+			}
+		}},
+		{"D", func(m *swModel) {
+			m.snap.Sessions[1].Deferred = true
+			m.snap.Sessions[1].DeferReason = "ci"
+		}, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
+			if !m.deferring || m.deferName != "web" || !m.deferEditing || m.deferInput != "ci" {
+				t.Errorf("deferring %v on %q editing %v input %q, want web's blocker edit", m.deferring, m.deferName, m.deferEditing, m.deferInput)
+			}
+		}},
+		{"x", nil, func(t *testing.T, m swModel, cmd tea.Cmd, calls *[]wrapCall) {
+			if cmd == nil {
+				t.Fatal("no command")
+			}
+			cmd()
+			if len(*calls) != 1 || (*calls)[0] != (wrapCall{"%2", endVerbWrap}) {
+				t.Errorf("end calls %v, want a wrap of %%2", *calls)
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.key, func(t *testing.T) {
+			m := palTestModel("api", "web", "scratch")
+			m.snap.Sessions[1].HeadPane = "%2"
+			palSelectRow(&m, "web")
+			var calls []wrapCall
+			m.endFn = func(pane string, verb endVerb) error {
+				calls = append(calls, wrapCall{pane, verb})
+				return nil
+			}
+			if c.setup != nil {
+				c.setup(&m)
+			}
+			m = palType(m, c.key)
+			m, cmd := palPress(m, palEnter)
+			if m.pal.active() {
+				t.Errorf("palette still active (query %q)", m.pal.query)
+			}
+			c.check(t, m, cmd, &calls)
+		})
+	}
+}
+
+// A failed command shows on the palette's error line until the next key.
+func TestPaletteRunErrorShown(t *testing.T) {
+	m := palTestModel("api", "web")
+	m.snap.Sessions[1].HeadPane = "%2"
+	palSelectRow(&m, "web")
+	m.endFn = func(string, endVerb) error { return errors.New("no status pane to ask") }
+	m = palType(m, "x")
+	m, cmd := palPress(m, palEnter)
+	next, _ := m.Update(cmd())
+	m = next.(swModel)
+	if m.pal.err != "no status pane to ask" {
+		t.Fatalf("err %q", m.pal.err)
+	}
+	if !strings.Contains(m.View(), "no status pane to ask") {
+		t.Error("error not on screen")
+	}
+	m = palType(m, "a")
+	if m.pal.err != "" {
+		t.Errorf("err %q kept after a key", m.pal.err)
+	}
+}
+
+// The conductor waits while anything is typed.
+func TestPaletteQueryHoldsConductor(t *testing.T) {
+	m := palTestModel("api", "web")
+	now := time.Now()
+	if !m.conductorFree(now) {
+		t.Fatal("fresh lobby: conductor not free")
+	}
+	m = palType(m, "re")
+	m.snap.Sessions[1].State = "Waiting"
+	if m.conductorFree(now) {
+		t.Error("query typed: conductor free")
+	}
+	m.launchBinOK = true
+	if m.shouldAutoRestart(now) && m.pal.active() {
+		t.Error("query typed: auto-restart allowed")
+	}
+	m, _ = palPress(m, palEsc)
+	if !m.conductorFree(now) {
+		t.Error("query cleared: conductor still held")
+	}
+}
+
+// With no sessions, typing and Enter neither panic nor switch anywhere.
+func TestPaletteEmptyFleet(t *testing.T) {
+	m := swTestModel()
+	m.snap.Sessions = nil
+	m.sel = 0
+	m, cmd := palPress(m, palEnter)
+	if cmd != nil {
+		t.Error("enter on an empty fleet returned a command")
+	}
+	m = palType(m, "zz")
+	m, _ = palPress(m, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyUp}, palRight)
+	if _, ok := m.palTarget(); ok {
+		t.Error("empty fleet has a target")
+	}
+	m, _ = palPress(m, palEnter, palEsc, palEsc)
+	m = palType(m, "n")
+	m, _ = palPress(m, palEnter)
+	if !m.creating {
+		t.Error("n↵ on an empty fleet: no new picker")
+	}
+}
+
+// Holding ⌫ empties the query and stops; only a fresh ⌫ leaves.
+func TestPaletteBackspaceHeldDoesNotLeave(t *testing.T) {
+	m := palTestModel("api", "web")
+	m = palType(m, "abc")
+	for i := 0; i < 4; i++ {
+		var cmd tea.Cmd
+		m, cmd = palPress(m, palBS)
+		if cmd != nil {
+			t.Fatalf("⌫ %d returned a command", i+1)
+		}
+	}
+	if m.pal.query != "" || m.pal.active() {
+		t.Fatalf("query %q", m.pal.query)
+	}
+	if _, cmd := palPress(m, palBS); cmd == nil {
+		t.Error("a fresh ⌫ on an empty query did not leave")
+	}
+	// Esc that clears the query leaves typed unset: the next ⌫ leaves.
+	m = palType(m, "ab")
+	m, _ = palPress(m, palEsc)
+	if _, cmd := palPress(m, palBS); cmd == nil {
+		t.Error("⌫ after esc cleared the query did not leave")
+	}
+	if _, cmd := palPress(m, palEsc); cmd == nil {
+		t.Error("esc on an empty query did not leave")
+	}
+}
+
+func TestPaletteSpaceEmptyTogglesConduct(t *testing.T) {
+	m := palTestModel("api", "web")
+	was := m.standby
+	m, cmd := palPress(m, palSpace)
+	if m.standby == was || cmd == nil {
+		t.Errorf("standby %v→%v cmd %v, want toggled and published", was, m.standby, cmd != nil)
+	}
+	if m.pal.active() {
+		t.Errorf("space typed %q", m.pal.query)
+	}
+}
+
+func TestPaletteSpaceMidQueryIsText(t *testing.T) {
+	m := palTestModel("api", "web")
+	was := m.standby
+	m = palType(m, "later today")
+	if m.pal.query != "later today" || m.standby != was {
+		t.Errorf("query %q standby %v", m.pal.query, m.standby)
+	}
+}
+
+// Every printable key is search text, the old lobby letters included.
+func TestPaletteLettersAreText(t *testing.T) {
+	m := palTestModel("api", "web")
+	m = palType(m, "jkqR/?vcX")
+	if m.pal.query != "jkqR/?vcX" {
+		t.Errorf("query %q", m.pal.query)
+	}
+	if m.sel != 0 || m.restart || m.helpVisible || m.compact || m.previewHidden {
+		t.Errorf("a letter acted: sel %d restart %v help %v compact %v preview %v",
+			m.sel, m.restart, m.helpVisible, m.compact, m.previewHidden)
+	}
+}
+
+// On an empty query the arrows move the lobby's cursor, Enter jumps to its
+// row.
+func TestPaletteEmptyQueryMovesCursor(t *testing.T) {
+	m := palTestModel("api", "web", "scratch")
+	m, _ = palPress(m, tea.KeyMsg{Type: tea.KeyDown}, tea.KeyMsg{Type: tea.KeyCtrlN})
+	if m.sel != 2 {
+		t.Errorf("sel %d, want 2", m.sel)
+	}
+	m, _ = palPress(m, tea.KeyMsg{Type: tea.KeyUp})
+	if m.sel != 1 {
+		t.Errorf("sel %d, want 1", m.sel)
+	}
+	if _, cmd := palPress(m, palEnter); cmd == nil {
+		t.Error("enter: no switch")
+	}
+	// With a query the arrows move the highlight instead.
+	m = palType(m, "s")
+	sel := m.sel
+	before := m.pal.sel
+	m, _ = palPress(m, tea.KeyMsg{Type: tea.KeyDown})
+	if m.sel != sel || m.pal.sel == before {
+		t.Errorf("down with a query: lobby sel %d→%d, palette %d→%d", sel, m.sel, before, m.pal.sel)
+	}
+}
+
+// → opens the highlighted session's panel; ← brings the query and typed
+// back.
+func TestPalettePanelKeys(t *testing.T) {
+	m := palTestModel("api", "web")
+	m.snap.Sessions[1].HeadPane = "%2"
+	m = palType(m, "web")
+	if got := palSelected(m); got != "web" {
+		t.Fatalf("selected %q", got)
+	}
+	m, _ = palPress(m, palRight)
+	if m.pal.panel != "web" || m.pal.query != "" {
+		t.Fatalf("panel %q query %q", m.pal.panel, m.pal.query)
+	}
+	m, _ = palPress(m, palLeft)
+	if m.pal.panel != "" || m.pal.query != "web" || !m.pal.typed {
+		t.Errorf("closed: panel %q query %q typed %v", m.pal.panel, m.pal.query, m.pal.typed)
+	}
+	// ⌫ on the panel's empty query closes it, not the lobby.
+	m, _ = palPress(m, palRight)
+	m, cmd := palPress(m, palBS)
+	if m.pal.panel != "" || cmd != nil {
+		t.Errorf("⌫ in panel: panel %q cmd %v", m.pal.panel, cmd != nil)
+	}
+}
+
+// A sleeper's panel offers Wake and nothing else.
+func TestPalettePanelSleeperOnlyWake(t *testing.T) {
+	m := swSleeperModel()
+	m.pal.panel = "nap"
+	items := m.palItems()
+	if len(items) != 1 || items[0].act.kind != swActWake || items[0].act.arg != "nap" {
+		t.Errorf("sleeper panel %v, want Wake alone", palTitles(m))
+	}
+}
+
+// A panel-gone restore to an empty query lets the target go.
+func TestPalettePanelGoneClearsTarget(t *testing.T) {
+	m := palTestModel("api", "web")
+	m.pal.target = "api"
+	m.pal.panel = "gone"
+	m.palReselect()
+	if m.pal.target != "" || m.pal.active() {
+		t.Errorf("target %q active %v", m.pal.target, m.pal.active())
+	}
+}

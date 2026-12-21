@@ -453,12 +453,6 @@ type swModel struct {
 	// projectDirs are launch.project_dirs, the roots the picker lists, as
 	// the phone remote's New picker gets them.
 	projectDirs []string
-	// Find mode (`/`, swfind.go): the status line collects a query and the
-	// selection follows the best-matching session name. findPrevName is the
-	// session selected when it opened, for esc to return to.
-	finding      bool
-	findInput    string
-	findPrevName string
 	// Defer input mode (`d` on a row that isn't deferred, or `D` on any row):
 	// the status line collects the blocker, like creating does a query. The
 	// target and name are captured at the keypress, not re-read from the
@@ -594,6 +588,15 @@ type swModel struct {
 	palDefers []liveDefer
 	stayArmed map[string]bool
 	clipboard bool
+	// The palette's side effects, as the popup's (switcherModel): nil
+	// means the popup's default (switcherEndRequest, switcherEmit,
+	// switcherStayArm, switcherOpenURL, switcherCopy; see palRun), so tests
+	// can watch what a run does without tmux.
+	endFn  func(pane string, verb endVerb) error
+	emitFn func(name string) error
+	stayFn func(pane, session string, arm bool) error
+	openFn func(url string) error
+	copyFn func(text string) error
 }
 
 func newSwModel(selfPane string) swModel {
@@ -899,8 +902,33 @@ func (m swModel) webSnapshot() swSnapshot {
 // carries it too.
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
-	return !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
+	return !m.creating && m.reopen == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
 		m.launchBinOK && binChanged(m.launchBin, now)
+}
+
+// togglePreview hides or restores the preview box (the old `v`; no key
+// reaches it until its palette action lands, Task 5). Showing
+// it again requests a capture straight away rather than leaving the box
+// blank until the next poll. Restoring also pins it, so a box that closed
+// itself because the fleet outgrew it really does reopen.
+func (m *swModel) togglePreview() tea.Cmd {
+	if m.previewOff() {
+		m.previewHidden, m.previewPinned = false, true
+	} else {
+		m.previewHidden, m.previewPinned = true, false
+	}
+	m.followSelection()
+	return m.previewCmd()
+}
+
+// toggleCompact flips the compact list (the old `c`, likewise awaiting its
+// palette action): every row loses or
+// regains its detail line. followSelection re-derives the window for the
+// new row heights, so the selection stays on screen.
+func (m *swModel) toggleCompact() tea.Cmd {
+	m.compact = !m.compact
+	m.followSelection()
+	return saveLobbyCompactCmd(m.compactPath, m.compact)
 }
 
 // toggleStandby flips conduct mode. Shared by the lobby's own space key and by
@@ -1658,11 +1686,14 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		delete(m.sleeping, msg.name)
 		return m, nil
 
+	case palErrMsg:
+		m.pal.err = msg.err.Error()
+		return m, nil
+
 	case tea.KeyMsg:
 		// Any key acknowledges the undefer note, and disarms a forget: only
 		// an `X` straight after the first counts (sleepForgetKey).
 		m.undeferNote = ""
-		forgetArm, forgetArmAt := m.forgetArm, m.forgetArmAt
 		m.forgetArm, m.forgetArmAt = "", time.Time{}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
@@ -1672,9 +1703,6 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.reopen != nil {
 			return m.reopenKey(msg)
-		}
-		if m.finding {
-			return m.findKey(msg)
 		}
 		if m.deferring {
 			switch msg.String() {
@@ -1760,141 +1788,8 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		}
-		switch msg.String() {
-		case "?":
-			m.helpVisible = true
-			m.helpOffset = 0
-			return m, nil
-		case "q", "ctrl+c":
-			return m, tea.Quit
-		case "/":
-			// Guarded like the row keys: nothing to find in an empty fleet.
-			if len(m.snap.Sessions) > 0 {
-				m.startFind()
-			}
-			return m, nil
-		case "R":
-			// Same contract as the session head's R: quit, and let
-			// runSwitchboard re-exec the binary from disk.
-			m.restart = true
-			return m, tea.Quit
-		case "ctrl+r":
-			cmd := m.restartFleet()
-			return m, cmd
-		case "n", "N":
-			// One launch at a time: a second picker opened while one is in
-			// flight could race it for the client. N starts on the account
-			// list (swnewpicker.go); with one account it is just n.
-			if !m.createBusy {
-				m.openNewPicker(msg.String() == "N", time.Now())
-			}
-		case "u":
-			if !m.createBusy {
-				m.openReopenPicker(time.Now())
-			}
-		case " ":
-			m.toggleStandby()
-			// Republish immediately rather than waiting out the poll beat, so
-			// the heads' chips track the toggle as fast as the badge does.
-			return m, publishConductCmd(conductMode(m.standby, m.cond.phase), time.Now())
-		case "d":
-			// Guard like the other row keys: a no-op when the list is empty.
-			// Not on a sleeper, which has no tmux session to set or clear
-			// the mark on.
-			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
-				m.openDeferPrompt(m.snap.Sessions[m.sel])
-			}
-		case "D":
-			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
-				m.openDeferEdit(m.snap.Sessions[m.sel])
-			}
-		case "s", "S":
-			// Sleep an awake row (`S` pre-fills its blocker), or on a
-			// sleeper: `s` wakes it and undefers with a note, `S` edits
-			// its recorded blocker. The restore strip, while showing,
-			// has already taken `s` above.
-			if m.sel < len(m.snap.Sessions) {
-				m.openSleepPrompt(m.snap.Sessions[m.sel], msg.String() == "S")
-			}
-		case "X":
-			// Forget a sleeper (press twice): drop its record, for one that
-			// can no longer wake.
-			if m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Sleeping {
-				m.sleepForgetKey(m.snap.Sessions[m.sel].Name, forgetArm, forgetArmAt, time.Now())
-			}
-		case "p":
-			// Put the selected session first in the conductor's queue, or take
-			// it back out. The row flips at once rather than on the next poll,
-			// so the badge and the queue track the keypress. A sleeper has no
-			// tmux session to hold the mark.
-			if m.sel < len(m.snap.Sessions) && !m.snap.Sessions[m.sel].Sleeping {
-				sess := &m.snap.Sessions[m.sel]
-				sess.Priority = !sess.Priority
-				return m, setPriorityCmd(swDeferTarget(*sess), sess.Priority)
-			}
-		case "v":
-			// Hide or restore the preview box. Showing it again requests a
-			// capture straight away rather than leaving the box blank until
-			// the next poll. Restoring also pins it, so a box that closed
-			// itself because the fleet outgrew it really does reopen.
-			if m.previewOff() {
-				m.previewHidden, m.previewPinned = false, true
-			} else {
-				m.previewHidden, m.previewPinned = true, false
-			}
-			m.followSelection()
-			cmd := m.previewCmd()
-			return m, cmd
-		case "c":
-			// Compact list or full: every row loses or regains its detail
-			// line. followSelection re-derives the window for the new row
-			// heights, so the selection stays on screen; the box takes or
-			// gives back the difference as it does for any change in rows.
-			m.compact = !m.compact
-			m.followSelection()
-			return m, saveLobbyCompactCmd(m.compactPath, m.compact)
-		case "j", "down":
-			if m.sel < len(m.snap.Sessions)-1 {
-				m.sel++
-				m.followSelection()
-				// Two-line form, not `return m, m.previewCmd()`: Go orders
-				// function calls relative to each other, not relative to a
-				// plain operand, so a single-expression return would rely on
-				// evaluation order the language spec doesn't guarantee for
-				// the pointer-receiver mutation inside previewCmd.
-				cmd := m.previewCmd()
-				return m, cmd
-			}
-		case "k", "up":
-			if m.sel > 0 {
-				m.sel--
-				m.followSelection()
-				cmd := m.previewCmd()
-				return m, cmd
-			}
-		case "enter":
-			// A manual jump; the conductor notices the client moved on the
-			// next poll and pauses — no special bookkeeping here. No banner
-			// either: the user chose this destination themselves.
-			// A sleeper is woken first (still deferred); the switch
-			// follows once it is up (swWokeMsg).
-			if m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Sleeping {
-				cmd := m.wakeStart(m.snap.Sessions[m.sel].Name, wakeSwitch, "")
-				return m, cmd
-			}
-			if m.sel < len(m.snap.Sessions) && m.cond.client != "" {
-				return m, swSwitchCmd(m.cond.client, m.snap.Sessions[m.sel].Name, nil)
-			}
-		case "esc", "backspace", "delete":
-			// Back out of the lobby to wherever the client came from. Same
-			// conductor story as enter: the client moves, the next poll sees
-			// it, and the conductor pauses. ⌫ (the Mac's delete key) and
-			// forward-delete do the same, as they go back in the switcher
-			// popup; the modal prompts above have already taken theirs.
-			if m.cond.client != "" {
-				return m, swSwitchLastCmd(m.cond.client)
-			}
-		}
+		next, cmd := m.paletteKey(msg)
+		return next, cmd
 	}
 	return m, nil
 }
@@ -2362,15 +2257,6 @@ func (m swModel) View() string {
 	topicW := m.rowTopicW()
 	prW := m.rowPRW()
 	acctW := m.rowAcctW()
-	// findHit holds the rows a live find query matches; nil when no query is
-	// being typed, so nothing dims.
-	var findHit map[int]bool
-	if m.finding && m.findInput != "" {
-		findHit = map[int]bool{}
-		for _, idx := range swFindMatches(m.snap.Sessions, m.findInput) {
-			findHit[idx] = true
-		}
-	}
 
 	for i := start; i < end; i++ {
 		sess := m.snap.Sessions[i]
@@ -2415,11 +2301,6 @@ func (m swModel) View() string {
 		// shrinks by the prefix's width and the grid holds.
 		prefix, nameW := swFitTreePrefix(sess.TreePrefix)
 		nameStyle := swNameStyle(sess.Color, i == m.sel)
-		// While finding, a name the query does not match greys out, so the
-		// matches stand out without the list reshuffling under the cursor.
-		if findHit != nil && !findHit[i] && i != m.sel {
-			nameStyle = swUnknownStyle
-		}
 		name := nameStyle.Render(swPad(ansi.Truncate(sess.Name, nameW, "…"), nameW))
 		// The badge names the group the row is listed in (swGroupOf), so a
 		// session that is both closing and deferred wears the closing badge.
@@ -2563,8 +2444,11 @@ func (m swModel) View() string {
 		statusStyle = swStatusStandbyStyle
 	}
 	switch {
-	case m.finding:
-		status = m.findStatus()
+	case m.pal.active():
+		status = m.palStatus()
+		statusStyled = false
+	case m.pal.err != "":
+		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
 	case m.deferring && m.deferWaking:
 		status = swDeferStyle.Render("wake "+m.deferName+" ") + undeferPromptText(m.deferInput)
@@ -2620,13 +2504,12 @@ func (m swModel) View() string {
 	}
 	// Cosmetic footer, but clipped for the same reason as the rows above it:
 	// consistency, and a narrow pane shouldn't wrap it either.
-	compactHint := "c compact"
-	if m.compact {
-		compactHint = "c full"
-	}
-	footerText := "? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · " + compactHint + " · R restart · ^R restart all · s sleep · q quit"
-	if m.finding {
-		footerText = "type a name · ↑↓ next match · enter jump · esc cancel"
+	footerText := "type to search sessions and actions · ↑↓ select · enter jump · → actions · esc back · space conduct/standby · ^R restart all"
+	if m.pal.active() {
+		footerText = "↑↓ select · enter run · → actions · esc clear"
+		if m.pal.panel != "" {
+			footerText = "↑↓ select · enter run · ← back"
+		}
 	}
 	if m.deferring {
 		footerText = "enter defer · tab session · esc cancel"
@@ -3019,7 +2902,7 @@ func (m *swModel) restartFleet() tea.Cmd {
 // because a request the popup made is the user's choice, not an
 // interruption of it.
 func (m swModel) conductorFree(now time.Time) bool {
-	return !m.standby && !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring &&
+	return !m.standby && !m.creating && m.reopen == nil && !m.pal.active() && !m.createBusy && !m.deferring &&
 		!m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0
 }
 

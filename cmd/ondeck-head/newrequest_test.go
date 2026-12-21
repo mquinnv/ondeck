@@ -86,14 +86,15 @@ func TestSwModelAppliesNewRequest(t *testing.T) {
 	}
 }
 
-func TestSwModelNewRequestClosesFind(t *testing.T) {
+func TestSwModelNewRequestClosesPalette(t *testing.T) {
 	now := time.Now()
 	m := swTestModel()
-	m.finding, m.helpVisible = true, true
+	m.palSetQuery("ap")
+	m.helpVisible = true
 	next, _ := m.Update(swSnapshotMsg{at: now, newReq: newRequestValue(newRequestProjects, now)})
 	m = next.(swModel)
-	if !m.creating || m.finding || m.helpVisible {
-		t.Errorf("creating %v finding %v help %v, want the picker alone", m.creating, m.finding, m.helpVisible)
+	if !m.creating || m.pal.active() || m.helpVisible {
+		t.Errorf("creating %v palette %v help %v, want the picker alone", m.creating, m.pal.active(), m.helpVisible)
 	}
 }
 
@@ -168,15 +169,16 @@ func TestSwitcherDeferColored(t *testing.T) {
 func TestSwModelAppliesReopenRequest(t *testing.T) {
 	now := time.Now()
 	m := reopenModel(t, recentClosed("old", "i1", time.Hour))
-	m.finding, m.helpVisible = true, true
+	m.palSetQuery("ap")
+	m.helpVisible = true
 	req := newRequestValue(newRequestReopen, now)
 	next, _ := m.Update(swSnapshotMsg{at: now, newReq: req})
 	m = next.(swModel)
 	if m.reopen == nil || len(m.reopen.recs) != 1 {
 		t.Fatalf("a fresh reopen request must open the reopen picker, got %+v", m.reopen)
 	}
-	if m.finding || m.helpVisible || m.creating {
-		t.Errorf("finding %v help %v creating %v, want the reopen picker alone", m.finding, m.helpVisible, m.creating)
+	if m.pal.active() || m.helpVisible || m.creating {
+		t.Errorf("palette %v help %v creating %v, want the reopen picker alone", m.pal.active(), m.helpVisible, m.creating)
 	}
 	// The same press re-read after the user closed it: no reopen.
 	m.reopen = nil

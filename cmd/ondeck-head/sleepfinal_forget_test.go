@@ -21,10 +21,16 @@ func forgetModel(t *testing.T) swModel {
 	return m
 }
 
+// pressX is the old lobby `X` on the selected row. X is search text now; until
+// Forget is a palette action (Task 5) the arm logic is driven directly.
 func pressX(t *testing.T, m swModel) swModel {
 	t.Helper()
-	next, _ := m.Update(keyRune('X'))
-	return next.(swModel)
+	armed, at := m.forgetArm, m.forgetArmAt
+	m.forgetArm, m.forgetArmAt = "", time.Time{}
+	if m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Sleeping {
+		m.sleepForgetKey(m.snap.Sessions[m.sel].Name, armed, at, time.Now())
+	}
+	return m
 }
 
 func TestLobbyForgetSleeperTakesTwoX(t *testing.T) {

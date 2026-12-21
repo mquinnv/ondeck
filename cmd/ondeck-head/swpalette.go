@@ -33,7 +33,11 @@ type swPalette struct {
 	panel      string
 	savedQuery string
 	savedKey   string
+	savedTyped bool
 	morph      *swMorph
+	// err is the last failed run's reason, shown on the status line until
+	// the next key, as the popup's errLine was.
+	err string
 }
 
 // active reports whether the palette, not the lobby's own list, has the
@@ -66,15 +70,26 @@ func (m swModel) palTarget() (swSession, bool) {
 
 // palActions lists what the palette can do, in the order equal matches are
 // shown: the popup's actions, less the ones that only made sense from
-// outside the lobby. A sleeping target's only action is its Wake row, which
-// the sleepers' rows already hold.
+// outside the lobby. A sleeping target has no head and no tmux session: its
+// actions are its Wake row, which the sleepers' rows already hold, taking
+// the `s` the lobby's key on a sleeper was, and editing its recorded
+// blocker (`S`).
 func (m swModel) palActions() []switcherAction {
 	c := m.palCtx()
 	out := switcherNewActions()
-	if s, ok := m.palTarget(); ok && !s.Sleeping {
+	s, ok := m.palTarget()
+	if ok && !s.Sleeping {
 		out = append(out, c.currentActions(s, switcherWhoNamed(s.Name))...)
 	}
-	out = append(out, c.wakeActions()...)
+	if ok && s.Sleeping {
+		out = append(out, switcherAct(s, swActSleepEdit, "S", "Edit "+s.Name+"'s sleep blocker…", "reason", "sleeping"))
+	}
+	for _, a := range c.wakeActions() {
+		if ok && s.Sleeping && a.arg == s.Name {
+			a.keys = "s"
+		}
+		out = append(out, a)
+	}
 	out = append(out, switcherLobbyActions()...)
 	return append(out, switcherConductAction(conductOn(conductMode(m.standby, m.cond.phase))))
 }
@@ -88,7 +103,12 @@ func (m swModel) palItems() []switcherItem {
 		if !ok {
 			return nil
 		}
-		return switcherPanelList(m.palCtx().sessionActions(s), m.pal.query)
+		// A sleeper has no head and no tmux session: Wake is all it takes.
+		acts := []switcherAction{switcherAct(s, swActWake, "s", "Wake…", "sleeping")}
+		if !s.Sleeping {
+			acts = m.palCtx().sessionActions(s)
+		}
+		return switcherPanelList(acts, m.pal.query)
 	}
 	if m.pal.query == "" {
 		return nil
@@ -150,7 +170,10 @@ func (m *swModel) palHome() {
 func (m *swModel) palReselect() {
 	if m.pal.panel != "" {
 		if _, ok := m.palSession(m.pal.panel); !ok {
-			m.pal.panel, m.pal.query, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedKey
+			m.pal.panel, m.pal.query, m.pal.typed, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedTyped, m.pal.savedKey
+			if m.pal.query == "" {
+				m.pal.target = ""
+			}
 		}
 	}
 	for i, it := range m.palItems() {

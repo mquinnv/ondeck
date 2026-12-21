@@ -261,17 +261,16 @@ func TestSleepingRowKeysAreNoOps(t *testing.T) {
 				k, cmd != nil, got.deferring, got.snap.Sessions[0].Priority)
 		}
 	}
-	// Find, then enter: the query matches the sleeper, but there is no tmux
-	// session to switch to ("nap:" could prefix-match a live "nap-v2").
+	// A query, then enter: the query matches the sleeper, but there is no
+	// tmux session to switch to ("nap:" could prefix-match a live "nap-v2").
 	f := m
-	f.startFind()
-	f.findInput = "nap"
+	f.palSetQuery("nap")
 	next, cmd := f.Update(sleepKeyMsg("enter"))
 	if cmd != nil {
-		t.Errorf("find-enter on a sleeping row must not switch the client")
+		t.Errorf("palette enter on a sleeping row must not switch the client")
 	}
-	if next.(swModel).finding {
-		t.Errorf("find-enter must still close the prompt")
+	if next.(swModel).pal.active() {
+		t.Errorf("palette enter must still clear the query")
 	}
 	if argvs := swFleetRestartArgs([]swSession{{Name: "nap", Sleeping: true, HeadPane: "%3"}}); len(argvs) != 0 {
 		t.Errorf("fleet restart must skip sleepers, got %v", argvs)

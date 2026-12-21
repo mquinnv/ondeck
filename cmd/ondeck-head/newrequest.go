@@ -242,7 +242,7 @@ func (m *swModel) openRequestedReopen(now time.Time) {
 
 // openRequestedPicker answers a popup's request. Another picker, or a launch
 // already in flight, wins: the request is dropped, as a second `n` in the
-// lobby would be. Lighter modals (help, find, the defer prompt, the restore
+// lobby would be. Lighter modals (help, the palette, the defer prompt, the restore
 // picker) are closed, since the user has just asked for something else.
 func (m *swModel) openRequestedPicker(accountsFirst bool, now time.Time) {
 	if !m.closeForRequest() {
@@ -296,9 +296,7 @@ func (m *swModel) closeForRequest() bool {
 		return false
 	}
 	m.helpVisible = false
-	if m.finding {
-		m.endFind()
-	}
+	m.palClear()
 	if m.deferring {
 		m.closeDeferPrompt()
 	}

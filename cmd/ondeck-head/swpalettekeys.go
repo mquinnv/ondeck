@@ -1,0 +1,406 @@
+package main
+
+import (
+	"fmt"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// The lobby's keys, once no prompt or picker has them: every printable key
+// is search text, and what the old one-letter keys did is an action found
+// by typing its letter (or its name) and pressing Enter. A few keys that are
+// never text keep a meaning of their own: the arrows, Enter, Esc, ⌫, space
+// on an empty query, ctrl+r and ctrl+c.
+
+// palErrMsg carries a palette run's failure back to the lobby, which shows
+// it as the popup showed its errLine.
+type palErrMsg struct{ err error }
+
+// paletteKey handles one key in the lobby proper.
+func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
+	m.pal.err = "" // a failed run is old news once the user acts again
+	if msg.Type == tea.KeyRunes && !msg.Alt && string(msg.Runes) == " " {
+		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: msg.Runes}
+	}
+	k := msg.String()
+	switch msg.Type {
+	case tea.KeyCtrlC:
+		return m, tea.Quit
+	case tea.KeyCtrlR:
+		cmd := m.restartFleet()
+		return m, cmd
+	}
+	if !m.pal.active() {
+		return m.lobbyKey(msg)
+	}
+	if m.pal.panel != "" {
+		switch msg.Type {
+		case tea.KeyLeft, tea.KeyEsc:
+			m.palClosePanel()
+			return m, nil
+		case tea.KeyBackspace, tea.KeyDelete:
+			if m.pal.query == "" {
+				m.palClosePanel()
+				return m, nil
+			}
+		case tea.KeySpace:
+			if m.pal.query == "" {
+				return m, nil
+			}
+		case tea.KeyRight:
+			return m, nil
+		case tea.KeyRunes:
+			if msg.Alt {
+				return m, nil // no session rows to jump to
+			}
+		}
+	}
+	switch msg.Type {
+	case tea.KeyRight:
+		if it, ok := m.palHighlighted(); ok && !it.isAction {
+			m.palOpenPanel(it.sess.Name)
+		}
+		return m, nil
+	case tea.KeyLeft:
+		return m, nil
+	case tea.KeyEsc:
+		m.palSetQuery("")
+		m.pal.typed = false
+		return m, nil
+	case tea.KeyEnter:
+		if it, ok := m.palHighlighted(); ok {
+			return m.palRun(it)
+		}
+		return m, nil
+	case tea.KeyUp, tea.KeyShiftTab, tea.KeyCtrlP:
+		m.palMove(-1)
+		return m, nil
+	case tea.KeyDown, tea.KeyTab, tea.KeyCtrlN:
+		m.palMove(1)
+		return m, nil
+	case tea.KeyBackspace, tea.KeyDelete:
+		if r := []rune(m.pal.query); len(r) > 0 {
+			m.palSetQuery(string(r[:len(r)-1]))
+		}
+		return m, nil
+	case tea.KeySpace:
+		m.palSetQuery(m.pal.query + " ")
+		return m, nil
+	case tea.KeyRunes:
+		if !msg.Alt {
+			m.palSetQuery(m.pal.query + string(msg.Runes))
+			return m, nil
+		}
+		if i, ok := palAltRow(k); ok {
+			var rows []switcherItem
+			for _, it := range m.palItems() {
+				if !it.isAction {
+					rows = append(rows, it)
+				}
+			}
+			if i < len(rows) {
+				return m.palRun(rows[i])
+			}
+		}
+	}
+	return m, nil
+}
+
+// lobbyKey is a key with nothing typed: the lobby's list has the screen,
+// and the keys that are not text act on its cursor.
+func (m swModel) lobbyKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
+	// ⌫ leaves only when nothing was typed since the query was last empty,
+	// so a held ⌫ that empties the query stops there. Any other key on the
+	// empty query, or that ⌫ itself, ends the hold.
+	held := m.pal.typed
+	m.pal.typed = false
+	switch msg.Type {
+	case tea.KeyUp, tea.KeyShiftTab, tea.KeyCtrlP:
+		if m.sel > 0 {
+			m.sel--
+			m.followSelection()
+			cmd := m.previewCmd()
+			return m, cmd
+		}
+		return m, nil
+	case tea.KeyDown, tea.KeyTab, tea.KeyCtrlN:
+		if m.sel < len(m.snap.Sessions)-1 {
+			m.sel++
+			m.followSelection()
+			// Two-line form: previewCmd mutates m through its pointer
+			// receiver, and a single-expression return would lean on an
+			// evaluation order the spec does not promise.
+			cmd := m.previewCmd()
+			return m, cmd
+		}
+		return m, nil
+	case tea.KeyEnter:
+		if m.sel < len(m.snap.Sessions) {
+			return m.palRun(switcherItem{sess: m.snap.Sessions[m.sel]})
+		}
+		return m, nil
+	case tea.KeyRight:
+		if m.sel < len(m.snap.Sessions) {
+			m.palOpenPanel(m.snap.Sessions[m.sel].Name)
+		}
+		return m, nil
+	case tea.KeyEsc:
+		return m, m.palBack()
+	case tea.KeyBackspace, tea.KeyDelete:
+		if held {
+			return m, nil
+		}
+		return m, m.palBack()
+	case tea.KeySpace:
+		cmd := m.palConduct()
+		return m, cmd
+	case tea.KeyRunes:
+		if !msg.Alt {
+			m.palSetQuery(string(msg.Runes))
+			return m, nil
+		}
+		if i, ok := palAltRow(msg.String()); ok && i < len(m.snap.Sessions) {
+			return m.palRun(switcherItem{sess: m.snap.Sessions[i]})
+		}
+	}
+	return m, nil
+}
+
+// palAltRow is alt+1…alt+9 as a row index.
+func palAltRow(k string) (int, bool) {
+	if len(k) == 5 && k[:4] == "alt+" && k[4] >= '1' && k[4] <= '9' {
+		return int(k[4] - '1'), true
+	}
+	return 0, false
+}
+
+// palBack leaves the lobby for the client's last session. Task 8 makes
+// this the Cmd+S origin.
+func (m swModel) palBack() tea.Cmd {
+	if m.cond.client == "" {
+		return nil
+	}
+	return swSwitchLastCmd(m.cond.client)
+}
+
+// palConduct is space on an empty query and the Pause/Resume row.
+func (m *swModel) palConduct() tea.Cmd {
+	m.toggleStandby()
+	// Republish at once rather than on the poll beat, so the heads' chips
+	// track the toggle as fast as the badge does.
+	return publishConductCmd(conductMode(m.standby, m.cond.phase), time.Now())
+}
+
+// palHighlighted is the highlighted palette row.
+func (m swModel) palHighlighted() (switcherItem, bool) {
+	items := m.palItems()
+	if m.pal.sel < 0 || m.pal.sel >= len(items) {
+		return switcherItem{}, false
+	}
+	return items[m.pal.sel], true
+}
+
+// palMove moves the highlight d rows, wrapping.
+func (m *swModel) palMove(d int) {
+	items := m.palItems()
+	n := len(items)
+	if n == 0 {
+		return
+	}
+	m.pal.sel = ((m.pal.sel+d)%n + n) % n
+	m.pal.selKey = items[m.pal.sel].key()
+}
+
+// palOpenPanel shows session's → action list, keeping the main list's query,
+// typed and highlight aside.
+func (m *swModel) palOpenPanel(session string) {
+	m.pal.savedQuery, m.pal.savedTyped, m.pal.savedKey = m.pal.query, m.pal.typed, m.pal.selKey
+	m.pal.panel, m.pal.query = session, ""
+	m.palHome()
+}
+
+// palClosePanel returns to the main list as it was.
+func (m *swModel) palClosePanel() {
+	m.pal.panel = ""
+	m.pal.query, m.pal.typed, m.pal.selKey = m.pal.savedQuery, m.pal.savedTyped, m.pal.savedKey
+	if m.pal.query == "" {
+		m.pal.target = ""
+	}
+	m.palReselect()
+}
+
+// palClear empties the palette after a run, keeping only its error line.
+func (m *swModel) palClear() {
+	m.pal = swPalette{err: m.pal.err}
+}
+
+// palRun runs a palette row: a session is switched to (a sleeper woken
+// first), an action carried out here in the lobby. The palette clears
+// either way.
+func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
+	m.palClear()
+	if !it.isAction {
+		s := it.sess
+		// A sleeper has no tmux session: switching to "name:" could
+		// prefix-match a live one. It is woken, and the switch follows once
+		// it is up (swWokeMsg).
+		if s.Sleeping {
+			cmd := m.wakeStart(s.Name, wakeSwitch, "")
+			return m, cmd
+		}
+		if m.cond.client == "" {
+			return m, nil
+		}
+		return m, swSwitchCmd(m.cond.client, s.Name, nil)
+	}
+	a := it.act
+	now := time.Now()
+	switch a.kind {
+	case swActNew, swActNewAccounts:
+		// One launch at a time, as `n` was.
+		if !m.createBusy {
+			m.openNewPicker(a.kind == swActNewAccounts, now)
+		}
+		return m, nil
+	case swActReopen:
+		if !m.createBusy {
+			m.openReopenPicker(now)
+		}
+		return m, nil
+	case swActConduct:
+		cmd := m.palConduct()
+		return m, cmd
+	case swActNext:
+		// Carried out where the conductor steps, on the fresh snapshot
+		// (applyNextRequest), as the popup's request is.
+		m.nextReq = m.cond.client
+		return m, nil
+	case swActRestart:
+		cmd := m.restartFleet()
+		return m, cmd
+	case swActEmit:
+		fn := m.emitFn
+		if fn == nil {
+			fn = switcherEmit
+		}
+		name := a.arg
+		return m, palCmd(func() error { return fn(name) })
+	case swActWake:
+		m.palOpenPrompt(a)
+		return m, nil
+	}
+	s, ok := m.palSession(a.arg)
+	if !ok {
+		m.pal.err = fmt.Sprintf("%s is gone", a.arg)
+		return m, nil
+	}
+	switch a.kind {
+	case swActStay:
+		fn := m.stayFn
+		if fn == nil {
+			fn = switcherStayArm
+		}
+		arm := !m.stayArmed[s.HeadPane]
+		return m, palCmd(func() error { return fn(s.HeadPane, s.Name, arm) })
+	case swActPriority:
+		// The row flips at once rather than on the next poll, so the badge
+		// and the queue track the run. A sleeper has no tmux session to
+		// hold the mark.
+		for i := range m.snap.Sessions {
+			if sess := &m.snap.Sessions[i]; sess.Name == s.Name && !sess.Sleeping {
+				sess.Priority = !sess.Priority
+				return m, setPriorityCmd(swDeferTarget(*sess), sess.Priority)
+			}
+		}
+		return m, nil
+	case swActDefer, swActDeferEdit, swActDeferToday, swActDeferAt, swActSleep, swActSleepEdit:
+		m.palOpenPrompt(a)
+		return m, nil
+	case swActWrap, swActEnd:
+		fn := m.endFn
+		if fn == nil {
+			fn = switcherEndRequest
+		}
+		verb := endVerbWrap
+		if a.kind == swActEnd {
+			verb = endVerbEnd
+		}
+		return m, palCmd(func() error { return fn(s.HeadPane, verb) })
+	case swActOpenPR, swActCopyPR:
+		fn := m.openFn
+		if fn == nil {
+			fn = switcherOpenURL
+		}
+		if a.kind == swActCopyPR {
+			if fn = m.copyFn; fn == nil {
+				fn = switcherCopy
+			}
+		}
+		url := prURL(s.PRRepo, s.PRNumber)
+		return m, palCmd(func() error { return fn(url) })
+	}
+	return m, nil
+}
+
+// palOpenPrompt opens the defer, blocker or sleep prompt a names, on its
+// session, with the lobby's cursor moved to that row as the key would have
+// had it. A defer asked of a sleeper, which has no tmux session to mark, is
+// dropped.
+func (m *swModel) palOpenPrompt(a switcherAction) {
+	i := -1
+	for j, s := range m.snap.Sessions {
+		if s.Name == a.arg {
+			i = j
+		}
+	}
+	if i < 0 {
+		m.pal.err = fmt.Sprintf("%s is gone", a.arg)
+		return
+	}
+	sess := m.snap.Sessions[i]
+	sleepy := a.kind == swActSleep || a.kind == swActSleepEdit || a.kind == swActWake
+	if sess.Sleeping && !sleepy {
+		return
+	}
+	switch a.kind {
+	case swActDefer:
+		m.openDeferPrompt(sess)
+	case swActDeferEdit:
+		m.openDeferEdit(sess)
+	case swActDeferToday, swActDeferAt:
+		m.openDeferEdit(sess)
+		m.deferUntil = openUntil(m.deferInput, a.kind == swActDeferAt, time.Now())
+		m.deferInput = m.deferUntil.text()
+	case swActSleep, swActWake:
+		m.openSleepPrompt(sess, false)
+	case swActSleepEdit:
+		m.openSleepPrompt(sess, true)
+	}
+	m.sel = i
+	m.followSelection()
+}
+
+// palCmd runs fn off the update loop, reporting a failure as palErrMsg.
+func palCmd(fn func() error) tea.Cmd {
+	return func() tea.Msg {
+		if err := fn(); err != nil {
+			return palErrMsg{err}
+		}
+		return nil
+	}
+}
+
+// palStatus is the status line while the palette is active: the query with
+// its cursor, then the highlighted row. Task 4 draws the list itself.
+func (m swModel) palStatus() string {
+	lead := "› "
+	if m.pal.panel != "" {
+		lead = m.pal.panel + " › "
+	}
+	s := lead + m.pal.query + "▌"
+	if it, ok := m.palHighlighted(); ok {
+		return s + swStatusStyle.Render("  → "+it.title())
+	}
+	return s + swWaitStyle.Render("  no match")
+}

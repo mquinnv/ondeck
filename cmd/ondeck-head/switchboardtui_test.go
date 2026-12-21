@@ -46,7 +46,7 @@ func swPreviewModel() swModel {
 
 func TestSwModelSelectionRequestsPreview(t *testing.T) {
 	m := swPreviewModel()
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	if cmd == nil {
 		t.Fatal("moving the selection must request a capture")
 	}
@@ -177,18 +177,18 @@ func TestSwModelPreviewErrorFlagged(t *testing.T) {
 
 func TestSwModelSelectionKeys(t *testing.T) {
 	m := swTestModel()
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	m = next.(swModel)
 	if m.sel != 1 {
 		t.Errorf("sel = %d, want 1", m.sel)
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
 	m = next.(swModel)
 	if m.sel != 0 {
 		t.Errorf("sel = %d, want 0", m.sel)
 	}
 	// k at the top and j past the end clamp.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
 	if next.(swModel).sel != 0 {
 		t.Error("k at top must clamp")
 	}
@@ -223,14 +223,16 @@ func TestSwModelEscReturnsToLastSession(t *testing.T) {
 	}
 }
 
+// ctrl+c quits: it is never text. (`q` is search text; Quit becomes a
+// palette action in Task 5.)
 func TestSwModelQuits(t *testing.T) {
 	m := swTestModel()
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if cmd == nil {
-		t.Fatal("q must quit")
+		t.Fatal("ctrl+c must quit")
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Error("q must produce tea.Quit")
+		t.Error("ctrl+c must produce tea.Quit")
 	}
 }
 
@@ -714,7 +716,7 @@ func TestSwModelViewPreviewGrowsIntoUnusedListRows(t *testing.T) {
 
 func TestSwModelNKeyOpensCreatePrompt(t *testing.T) {
 	m := swTestModel()
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	next, _ := swLetter(m, "n")
 	m = next.(swModel)
 	if !m.creating {
 		t.Fatal("n must open the create prompt")
@@ -804,7 +806,7 @@ func TestSwModelCreateEnterBlankIsNoop(t *testing.T) {
 func TestSwModelNKeyIgnoredWhileBusy(t *testing.T) {
 	m := swTestModel()
 	m.createBusy = true
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	next, _ := swLetter(m, "n")
 	if next.(swModel).creating {
 		t.Error("n while a launch is in flight must not reopen the prompt")
 	}
@@ -889,15 +891,17 @@ func TestSwModelViewEmptyFleetHasNoPreview(t *testing.T) {
 	}
 }
 
-func TestSwitchboardRestartKey(t *testing.T) {
+// R is search text: typing it restarts nothing. (Restart the switchboard
+// becomes a palette action in Task 5.)
+func TestSwitchboardRestartKeyIsText(t *testing.T) {
 	m := newSwModel("%1")
 	got, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
 	sm := got.(swModel)
-	if !sm.restart {
-		t.Error("R must request a restart")
+	if sm.restart || cmd != nil {
+		t.Error("R must not restart")
 	}
-	if cmd == nil {
-		t.Error("R must quit the program")
+	if sm.pal.query != "R" {
+		t.Errorf("query = %q, want R", sm.pal.query)
 	}
 }
 
@@ -1334,7 +1338,7 @@ func TestSwTopicStyleHasNoHardcodedColor(t *testing.T) {
 func TestSwModelDeferKeyPromptsThenDefers(t *testing.T) {
 	m := swTestModel()
 	m.sel = 1
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	next, cmd := swLetter(m, "d")
 	if cmd != nil {
 		t.Fatal("d must open the prompt, not fire yet")
 	}
@@ -1364,7 +1368,7 @@ func TestSwModelShiftDEditsBlocker(t *testing.T) {
 	m.sel = 1
 	m.snap.Sessions[1].Deferred = true
 	m.snap.Sessions[1].DeferReason = "Ana's review"
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'D'}})
+	next, cmd := swLetter(m, "D")
 	if cmd != nil {
 		t.Fatal("D must open the prompt, not fire yet")
 	}
@@ -1397,7 +1401,7 @@ func TestSwModelShiftDOnUndeferredIsAnEmptyPrompt(t *testing.T) {
 	m := swTestModel()
 	m.sel = 1
 	m.snap.Sessions[1].DeferReason = "stale"
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'D'}})
+	next, _ := swLetter(m, "D")
 	m = next.(swModel)
 	if !m.deferring || m.deferEditing || m.deferInput != "" {
 		t.Fatalf("deferring = %v editing = %v input = %q, want an empty defer prompt", m.deferring, m.deferEditing, m.deferInput)
@@ -1412,7 +1416,7 @@ func TestSwModelShiftDEmptyListNoop(t *testing.T) {
 	m := swTestModel()
 	m.snap.Sessions = nil
 	m.sel = 0
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'D'}})
+	next, cmd := swLetter(m, "D")
 	if cmd != nil {
 		t.Error("D on an empty list must issue no cmd")
 	}
@@ -1441,7 +1445,7 @@ func swKeyRunes(m swModel, s string) swModel {
 func swOpenUndefer(t *testing.T, state string) swModel {
 	t.Helper()
 	m := swUndeferModel(state)
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	next, cmd := swLetter(m, "d")
 	if cmd != nil {
 		t.Fatal("d must open the prompt without a command")
 	}
@@ -1583,7 +1587,7 @@ func TestUndeferHoldSuppressesConductor(t *testing.T) {
 func TestDeferEditKeyResetsUndeferState(t *testing.T) {
 	m := swUndeferModel("Idle")
 	m.deferClearing, m.deferWas = true, "stale"
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'D'}})
+	next, _ := swLetter(m, "D")
 	if got := next.(swModel); !got.deferring || got.deferClearing || got.deferWas != "" {
 		t.Errorf("deferring=%v clearing=%v was=%q, want an edit prompt with no undefer state", got.deferring, got.deferClearing, got.deferWas)
 	}
@@ -1722,7 +1726,7 @@ func TestSwModelDeferKeyEmptyListNoop(t *testing.T) {
 	m := swTestModel()
 	m.snap.Sessions = nil
 	m.sel = 0
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	_, cmd := swLetter(m, "d")
 	if cmd != nil {
 		t.Error("d on an empty list must be a no-op")
 	}
@@ -1860,11 +1864,11 @@ func TestSwModelViewDeferredWaitingSessionHasNoMarker(t *testing.T) {
 	}
 }
 
-func TestSwModelFooterMentionsDefer(t *testing.T) {
+func TestSwModelFooterMentionsSearch(t *testing.T) {
 	m := swTestModel()
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "d defer") {
-		t.Errorf("footer missing \"d defer\":\n%s", view)
+	if !strings.Contains(view, "type to search sessions and actions") {
+		t.Errorf("footer missing the search hint:\n%s", view)
 	}
 }
 
@@ -2437,17 +2441,16 @@ func TestSwModelBackspaceReturnsToLastSession(t *testing.T) {
 	}
 }
 
-// The find prompt still owns backspace: it edits the query.
-func TestSwModelBackspaceInFindEdits(t *testing.T) {
+// A typed query owns backspace: it edits the query.
+func TestSwModelBackspaceInQueryEdits(t *testing.T) {
 	m := swTestModel()
-	m = swKeyRunes(m, "/")
 	m = swKeyRunes(m, "ap")
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
 	m = next.(swModel)
-	if !m.finding {
-		t.Fatal("backspace in find must not leave the lobby")
+	if cmd != nil {
+		t.Fatal("backspace in a query must not leave the lobby")
 	}
-	if m.findInput != "a" {
-		t.Errorf("findInput = %q, want a", m.findInput)
+	if m.pal.query != "a" {
+		t.Errorf("query = %q, want a", m.pal.query)
 	}
 }

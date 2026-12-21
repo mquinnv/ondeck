@@ -36,7 +36,7 @@ func recentClosed(name, id string, ago time.Duration) sessionRecord {
 
 func TestReopenPickerListsNewestFirst(t *testing.T) {
 	m := reopenModel(t, recentClosed("old", "i1", 2*time.Hour), recentClosed("new", "i2", time.Minute))
-	m, _ = swPickPress(t, m, swRunes("u"))
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
 	if m.reopen == nil || len(m.reopen.recs) != 2 || m.reopen.recs[0].Rec.SessionName != "new" {
 		t.Fatalf("picker = %+v", m.reopen)
 	}
@@ -68,7 +68,7 @@ func TestReopenPickerHidesLiveSession(t *testing.T) {
 	}
 	m := reopenModel(t, recentClosed("a", "i1", time.Minute), recentClosed("b", "i2", time.Minute))
 	m.snap.Sessions = []swSession{{Name: "x", ClaudePane: "%5"}}
-	m, _ = swPickPress(t, m, swRunes("u"))
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
 	if len(m.reopen.recs) != 1 || m.reopen.recs[0].Rec.SessionName != "b" {
 		t.Fatalf("recs = %+v", m.reopen.recs)
 	}
@@ -76,7 +76,7 @@ func TestReopenPickerHidesLiveSession(t *testing.T) {
 
 func TestReopenPickerEmpty(t *testing.T) {
 	m := reopenModel(t)
-	m, _ = swPickPress(t, m, swRunes("u"))
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
 	if m.reopen == nil || !strings.Contains(m.View(), "nothing closed in the last 7 days") {
 		t.Fatalf("view:\n%s", m.View())
 	}
@@ -93,7 +93,7 @@ func TestReopenPickerEmpty(t *testing.T) {
 func TestReopenPickerBusyIgnored(t *testing.T) {
 	m := reopenModel(t, recentClosed("a", "i1", time.Minute))
 	m.createBusy = true
-	m, _ = swPickPress(t, m, swRunes("u"))
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
 	if m.reopen != nil {
 		t.Error("picker opened while busy")
 	}
@@ -106,7 +106,7 @@ func TestReopenPickerEnterLaunches(t *testing.T) {
 	orig := swReopenLaunch
 	t.Cleanup(func() { swReopenLaunch = orig })
 	swReopenLaunch = func(context.Context, []string) (string, error) { return "a2", nil }
-	m, _ = swPickPress(t, m, swRunes("u"))
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
 	m, cmd := swPickPress(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.reopen != nil || !m.createBusy || cmd == nil {
 		t.Fatalf("reopen=%v busy=%v cmd=%v", m.reopen, m.createBusy, cmd)
@@ -162,7 +162,7 @@ func TestReopenPickerDigitLaunches(t *testing.T) {
 	orig := swReopenLaunch
 	t.Cleanup(func() { swReopenLaunch = orig })
 	swReopenLaunch = func(context.Context, []string) (string, error) { return "a2", nil }
-	m, _ = swPickPress(t, m, swRunes("u"))
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
 	if m2, cmd := swPickPress(t, m, swRunes("2")); m2.reopen == nil || cmd != nil {
 		t.Fatal("2 past the end must leave the picker open")
 	}
@@ -175,7 +175,7 @@ func TestReopenPickerDigitLaunches(t *testing.T) {
 func TestReopenBoxFitsAndCenters(t *testing.T) {
 	m := reopenModel(t, recentClosed("api", "i1", time.Minute))
 	m.width, m.height = 120, 30
-	m, _ = swPickPress(t, m, swRunes("u"))
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
 	top := -1
 	for i, l := range lines {
