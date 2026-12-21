@@ -446,7 +446,7 @@ func TestActionPrefixBeatsScattered(t *testing.T) {
 	m := newTestSwitcher(swRows("c", "a"), "c", nil)
 	m.conduct = conductPublishValue("conducting", swTestNow)
 	acts := m.actions()
-	for _, q := range []string{"n", "ne", "new", "New"} {
+	for _, q := range []string{"n", "ne", "new", "New", "new s", "new session"} {
 		bestKind, best := switcherActionKind(-1), -1
 		for _, a := range acts {
 			if sc := switcherActionScore(a, q); sc > best {
@@ -476,6 +476,8 @@ func TestSwPrefixMatch(t *testing.T) {
 	}{
 		{"new", "New session", true},
 		{" Ses ", "New session", true},
+		{"new s", "New session", true},
+		{"open pr", "Open PR in browser", true},
 		{"rem", "my-remix", true},
 		{"ew", "New session", false},
 		{"nse", "New session", false},

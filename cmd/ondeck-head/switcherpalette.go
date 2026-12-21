@@ -140,6 +140,9 @@ func swPrefixMatch(query, text string) bool {
 	if q == "" {
 		return false
 	}
+	if strings.HasPrefix(strings.ToLower(text), q) {
+		return true // a multi-word query such as "new s" prefixes the whole text
+	}
 	for _, w := range swWords(text) {
 		if strings.HasPrefix(w, q) {
 			return true
