@@ -301,10 +301,10 @@ func TestSwitcherGroups(t *testing.T) {
 	if si < 0 || ai < 0 || si > ai {
 		t.Errorf("new: want Sessions then Actions:\n%s", v)
 	}
-	// A tie goes to the session: "newton" and "New session" score alike on
-	// "new"; the session's start-of-name match is at least as good.
-	if got := selectedTitle(m); got != "newton" {
-		t.Errorf("new: selected %q, want the session newton", got)
+	// "new" is a whole word of New session but only the start of newton, so
+	// the action wins.
+	if got := selectedTitle(m); got != "New session" {
+		t.Errorf("new: selected %q, want New session", got)
 	}
 }
 
@@ -484,5 +484,25 @@ func TestSwPrefixMatch(t *testing.T) {
 		if got := swPrefixMatch(c.q, c.text); got != c.want {
 			t.Errorf("swPrefixMatch(%q, %q) = %v, want %v", c.q, c.text, got, c.want)
 		}
+	}
+}
+
+// A query equal to a whole word outranks one that only prefixes a longer
+// word: "pr" is the PR in "Open PR in browser", not the start of "priority".
+func TestWholeWordBeatsPrefix(t *testing.T) {
+	whole := switcherAction{kind: swActOpenPR, label: "Open PR in browser", match: []string{"Open PR in browser"}}
+	prefix := switcherAction{kind: swActPriority, label: "First in line", match: []string{"priority"}}
+	if w, p := switcherActionScore(whole, "pr"), switcherActionScore(prefix, "pr"); w <= p {
+		t.Errorf("whole-word %d, prefix %d: want whole-word higher", w, p)
+	}
+	rows := []swSession{
+		{Name: "priority", State: "idle", Context: -1},
+		{Name: "my-pr", State: "idle", Context: -1},
+	}
+	if got := swNames(switcherFilter(rows, "pr")); len(got) != 2 || got[0] != "my-pr" {
+		t.Errorf("pr = %v, want my-pr first", got)
+	}
+	if !swWholeWordMatch(" PR ", "Open PR in browser") || swWholeWordMatch("pr", "priority") {
+		t.Error("swWholeWordMatch")
 	}
 }

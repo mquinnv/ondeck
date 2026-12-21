@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -121,39 +122,50 @@ const (
 	// the text or of one of its words, so "new" finds New session ahead of
 	// Next waiting session, whose word starts happen to spell n-e-w.
 	swPrefixScore = 200
+	// swWholeWordScore is added on top when the query equals a whole word.
+	swWholeWordScore = 100
 )
 
-// swPrefixWord is the index of the first word of text that the trimmed,
-// case-folded query is a prefix of, or -1. Words split on space, - _ . / and
-// an em dash.
-func swPrefixWord(query, text string) int {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return -1
-	}
-	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return strings.ContainsRune(" -_./—", r)
+// swWords splits text into lower-cased words on space, - _ . / an em dash and an ellipsis or ellipsis.
+func swWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return strings.ContainsRune(" -_./—…", r)
 	})
-	for i, w := range words {
-		if strings.HasPrefix(w, q) {
-			return i
-		}
-	}
-	return -1
 }
 
-// swPrefixMatch reports whether the query is a prefix of text or of any word
-// in it.
-func swPrefixMatch(query, text string) bool { return swPrefixWord(query, text) >= 0 }
-
-// swPrefixBonus is swPrefixScore for a prefix match, less the matching word's
-// position so an earlier word wins a tie: "pr" finds "Open PR in browser"
-// ahead of "Stay for its next prompt". 0 when query is no prefix.
-func swPrefixBonus(query, text string) int {
-	if i := swPrefixWord(query, text); i >= 0 {
-		return swPrefixScore - min(i, swPrefixScore)
+// swPrefixMatch reports whether the trimmed, case-folded query is a prefix of
+// text or of any word in it.
+func swPrefixMatch(query, text string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return false
 	}
-	return 0
+	for _, w := range swWords(text) {
+		if strings.HasPrefix(w, q) {
+			return true
+		}
+	}
+	return false
+}
+
+// swWholeWordMatch reports whether the trimmed, case-folded query equals a
+// whole word of text.
+func swWholeWordMatch(query, text string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	return q != "" && slices.Contains(swWords(text), q)
+}
+
+// swPrefixBonus is the tier bonus for query against text: swPrefixScore for a
+// prefix, plus swWholeWordScore when the query is a whole word, so "pr" finds
+// "Open PR in browser" ahead of "priority". 0 when query is no prefix.
+func swPrefixBonus(query, text string) int {
+	if !swPrefixMatch(query, text) {
+		return 0
+	}
+	if swWholeWordMatch(query, text) {
+		return swPrefixScore + swWholeWordScore
+	}
+	return swPrefixScore
 }
 
 // switcherSessionScore scores s against query; -1 for no match.
