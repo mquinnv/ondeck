@@ -481,3 +481,63 @@ func TestDeferPromptWithoutMorphUnchanged(t *testing.T) {
 		t.Errorf("input %q pal %+v", m.deferInput, m.pal)
 	}
 }
+
+// A Wake or Forget row that names its sleeper has nothing to pick: Enter
+// runs it, as an event row emits. Only the bare actions morph.
+func TestMorphNamedSleeperRowsSkipPick(t *testing.T) {
+	m := palType(deferMorphModel(t), "wake bravo")
+	if m.pal.morph == nil || m.pal.morph.act.arg != "" {
+		t.Fatalf("wake space: the bare action morphs, got %+v", m.pal.morph)
+	}
+	m = palType(deferMorphModel(t), "wak bravo")
+	if got := palSelected(m); got != "Wake bravo…" {
+		t.Fatalf("selected %q", got)
+	}
+	m, _ = palPress(m, palEnter)
+	if m.pal.morph != nil || !m.deferWaking || m.deferName != "bravo" {
+		t.Fatalf("named wake: morph=%+v waking=%v name=%q", m.pal.morph, m.deferWaking, m.deferName)
+	}
+	f := palType(forgetModel(t), "X")
+	if got := palSelected(f); got != "Forget nap…" {
+		t.Fatalf("X selects %q", got)
+	}
+	f, _ = palPress(f, palEnter)
+	if f.pal.morph != nil || f.forgetAsk != "nap" {
+		t.Fatalf("named forget: morph=%+v ask=%q", f.pal.morph, f.forgetAsk)
+	}
+	for _, it := range []switcherItem{
+		{isAction: true, act: switcherAction{kind: swActWake, arg: "nap"}},
+		{isAction: true, act: switcherAction{kind: swActForget, arg: "nap"}},
+		{isAction: true, act: switcherAction{kind: swActEmit, arg: "deploy"}},
+	} {
+		if palMorphable(it) {
+			t.Errorf("%v with arg %q morphs", it.act.kind, it.act.arg)
+		}
+	}
+}
+
+// A morph completed in a → panel goes back to that panel, with what was
+// typed there, and ← then gives the main list its saved query.
+func TestMorphUncompleteInPanel(t *testing.T) {
+	m := palType(deferMorphModel(t), "remix")
+	if got := palSelected(m); got != "remix-3" {
+		t.Fatalf("selected %q", got)
+	}
+	m, _ = palPress(m, palRight)
+	if m.pal.panel != "remix-3" {
+		t.Fatalf("panel %q", m.pal.panel)
+	}
+	m = palType(m, "d ")
+	if m.pal.morph == nil || m.pal.morph.act.kind != swActDefer || m.deferName != "remix-3" {
+		t.Fatalf("morph=%+v name=%q", m.pal.morph, m.deferName)
+	}
+	m, _ = palPress(m, palBS)
+	if m.pal.morph != nil || m.deferring || m.pal.panel != "remix-3" || m.pal.query != "d" || m.pal.savedQuery != "remix" {
+		t.Fatalf("after ⌫: morph=%+v deferring=%v panel=%q query=%q saved=%q",
+			m.pal.morph, m.deferring, m.pal.panel, m.pal.query, m.pal.savedQuery)
+	}
+	m, _ = palPress(m, palLeft)
+	if m.pal.panel != "" || m.pal.query != "remix" {
+		t.Errorf("after ←: panel=%q query=%q", m.pal.panel, m.pal.query)
+	}
+}

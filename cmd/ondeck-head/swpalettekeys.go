@@ -277,7 +277,9 @@ func (m *swModel) palClear() {
 
 // palRun runs a palette row: a session is switched to (a sleeper woken
 // first), an action carried out here in the lobby. The palette clears
-// either way.
+// either way. Actions that take an argument complete into a morph instead
+// (palMorphable, swmorph.go), which runs them itself; of those only the
+// rows that already name theirs (an event, a sleeper) come here.
 func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	m.palClear()
 	if !it.isAction {
@@ -296,19 +298,7 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		return m, swSwitchCmd(m.cond.client, s.Name, nil)
 	}
 	a := it.act
-	now := time.Now()
 	switch a.kind {
-	case swActNew, swActNewAccounts:
-		// One launch at a time, as `n` was.
-		if !m.createBusy {
-			m.openNewPicker(a.kind == swActNewAccounts, now)
-		}
-		return m, nil
-	case swActReopen:
-		if !m.createBusy {
-			m.openReopenPicker(now)
-		}
-		return m, nil
 	case swActConduct:
 		cmd := m.palConduct()
 		return m, cmd
@@ -381,9 +371,6 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 			}
 		}
 		m.pal.err = s.Name + " is asleep: no tmux session to mark"
-		return m, nil
-	case swActDefer, swActDeferEdit, swActDeferToday, swActDeferAt, swActSleep, swActSleepEdit:
-		m.palOpenPrompt(a)
 		return m, nil
 	case swActWrap, swActEnd:
 		fn := m.endFn

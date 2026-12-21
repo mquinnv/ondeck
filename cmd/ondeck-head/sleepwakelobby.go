@@ -107,7 +107,7 @@ func (m *swModel) forgetSleeper(name string) {
 // drop the sleeper.
 func wakeFailText(err error) string {
 	if errors.Is(err, errLaunchDirGone) {
-		return err.Error() + " · X ↵ ↵ ↵ to forget"
+		return err.Error() + " · X ↵ ↵ to forget"
 	}
 	return err.Error()
 }

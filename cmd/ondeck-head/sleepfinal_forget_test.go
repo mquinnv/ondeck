@@ -111,10 +111,10 @@ func TestWakeLaunchDirGoneSaysForget(t *testing.T) {
 	done := make(chan error, 1)
 	m.wakeWaiters = map[string][]chan error{"nap": {done}}
 	next, _ := m.Update(swWokeMsg{name: "nap", then: wakeSwitch, err: errLaunchDirGone})
-	if note := next.(swModel).undeferNote; !strings.HasSuffix(note, "launch dir gone · X ↵ ↵ ↵ to forget") {
+	if note := next.(swModel).undeferNote; !strings.HasSuffix(note, "launch dir gone · X ↵ ↵ to forget") {
 		t.Errorf("note = %q", note)
 	}
-	if err := <-done; err == nil || !strings.HasSuffix(err.Error(), "launch dir gone · X ↵ ↵ ↵ to forget") {
+	if err := <-done; err == nil || !strings.HasSuffix(err.Error(), "launch dir gone · X ↵ ↵ to forget") {
 		t.Errorf("phone error = %v", err)
 	}
 }

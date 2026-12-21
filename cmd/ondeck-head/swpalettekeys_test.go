@@ -433,8 +433,7 @@ func TestPaletteLobbyKeyActions(t *testing.T) {
 	}
 }
 
-// X and Enter opens Forget's morph over the sleepers; Enter on one asks on
-// the status line, and only the Enter after that forgets. Esc or
+// X and Enter asks on the status line; only a second Enter forgets. Esc or
 // any other key lets it go, and the other key still types.
 func TestPaletteForgetConfirms(t *testing.T) {
 	m := forgetModel(t)
@@ -442,7 +441,7 @@ func TestPaletteForgetConfirms(t *testing.T) {
 	if got := palSelected(m); got != "Forget nap…" {
 		t.Fatalf("X selects %q", got)
 	}
-	m, _ = palPress(m, palEnter, palEnter)
+	m, _ = palPress(m, palEnter)
 	if len(readSleepRecords(sleepDirFn())) != 1 {
 		t.Fatal("X and Enter must not forget yet")
 	}
@@ -466,7 +465,7 @@ func TestPaletteForgetConfirms(t *testing.T) {
 	// Esc cancels, and does not leave the lobby.
 	m = forgetModel(t)
 	m = palType(m, "X")
-	m, cmd := palPress(m, palEnter, palEnter, palEsc)
+	m, cmd := palPress(m, palEnter, palEsc)
 	if cmd != nil || strings.Contains(m.View(), "forget nap?") {
 		t.Errorf("esc: cmd %v, view still asks", cmd != nil)
 	}
@@ -476,7 +475,7 @@ func TestPaletteForgetConfirms(t *testing.T) {
 	}
 	// Another key cancels and is typed.
 	m = palType(m, "X")
-	m, _ = palPress(m, palEnter, palEnter)
+	m, _ = palPress(m, palEnter)
 	m = palType(m, "a")
 	if m.pal.query != "a" || strings.Contains(m.View(), "forget nap?") {
 		t.Errorf("query %q after cancelling with a", m.pal.query)
@@ -606,7 +605,7 @@ func TestPaletteQuitNeedsLetterOrWord(t *testing.T) {
 func TestPaletteForgetCancelledByRequestedPrompt(t *testing.T) {
 	m := forgetModel(t)
 	m = palType(m, "X")
-	m, _ = palPress(m, palEnter, palEnter)
+	m, _ = palPress(m, palEnter)
 	if m.forgetAsk != "nap" {
 		t.Fatalf("forgetAsk %q, want nap", m.forgetAsk)
 	}

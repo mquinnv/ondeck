@@ -78,11 +78,20 @@ func (m swModel) palActions() []switcherAction {
 	if ok && s.Sleeping {
 		out = append(out, switcherAct(s, swActSleepEdit, "S", "Edit "+s.Name+"'s sleep blocker…", "reason", "sleeping"))
 	}
+	// The bare Wake and Forget morph over the sleepers (swmorph.go); each
+	// sleeper's own rows run at once. The bare ones lead, so "wake" and
+	// "forget" find them first and a space completes them.
+	if len(c.sleepers) > 0 {
+		out = append(out, switcherAction{kind: swActWake, label: "Wake a sleeper…", match: []string{"Wake a sleeper", "sleeping"}})
+	}
 	for _, a := range c.wakeActions() {
 		if ok && s.Sleeping && a.arg == s.Name {
 			a.keys = "s"
 		}
 		out = append(out, a)
+	}
+	if len(c.sleepers) > 0 {
+		out = append(out, switcherAction{kind: swActForget, label: "Forget a sleeper…", match: []string{"Forget a sleeper", "forget"}})
 	}
 	out = append(out, m.palForgetActions(s, ok)...)
 	// Emit's morph lists the known events (swmorph.go); a query naming one

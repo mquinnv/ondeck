@@ -161,19 +161,12 @@ var swDeferMorph = swMorphOps{
 }
 
 // swSleeperMorph is a morph over the sleepers, the argument narrowing
-// them: Wake's, whose enter opens that sleeper's wake prompt, and
-// Forget's, whose enter asks on the status line (forgetAskFor).
+// them: the bare Wake's, whose enter opens that sleeper's wake prompt, and
+// the bare Forget's, whose enter asks on the status line (forgetAskFor).
 func swSleeperMorph(title, verb string) swMorphOps {
 	return swMorphOps{
-		title: title,
-		open: func(m *swModel, mo *swMorph) bool {
-			for i, s := range m.morphSleepers("") {
-				if s.Name == mo.act.arg {
-					mo.sel = i
-				}
-			}
-			return true
-		},
+		title:  title,
+		open:   func(*swModel, *swMorph) bool { return true },
 		close:  func(*swModel) {},
 		isOpen: func(m swModel) bool { return m.pal.morph != nil },
 		setArg: func(m *swModel, _ string) { m.pal.morph.sel = 0 },
@@ -192,14 +185,19 @@ func swMorphs(k switcherActionKind) bool {
 	return ok
 }
 
-// palMorphable reports whether palette row it completes into a morph. An
-// event row ("Emit @deploy") already names its event, so Enter emits it:
-// only the bare Emit action asks for one.
+// palMorphable reports whether palette row it completes into a morph. A
+// row that already names its event or sleeper ("Emit @deploy", "Wake
+// nap…", "Forget nap…") has nothing left to pick, so Enter runs it: only
+// the bare Emit, Wake and Forget actions ask for one.
 func palMorphable(it switcherItem) bool {
 	if !it.isAction || !swMorphs(it.act.kind) {
 		return false
 	}
-	return it.act.kind != swActEmit || it.act.arg == ""
+	switch it.act.kind {
+	case swActEmit, swActWake, swActForget:
+		return it.act.arg == ""
+	}
+	return true
 }
 
 // swLabelWord is the first word of an action's label, its ellipsis dropped:
@@ -421,20 +419,10 @@ func (m swModel) morphReopenRows(w, h int) []string {
 // waits for, on an empty line how to complete it), or the time selector in
 // its place; and why a sleep was refused.
 func (m swModel) morphDeferStatus() string {
-	s := m.morphTitle() + " › "
-	switch {
-	case m.deferUntil.open:
-		s += m.deferUntil.view(time.Now())
-	case m.deferClearing:
-		s += m.deferInput + "▏"
-	default:
-		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		s += withPresetHints(m.deferInput+"▏"+promptHints(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets)
+	if m.deferClearing {
+		return m.morphTitle() + " › " + m.deferInput + "▏"
 	}
-	if m.sleepRefused != "" {
-		s += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
-	}
-	return s
+	return m.morphTitle() + " › " + m.blockerPromptTail("", "▏")
 }
 
 // morphDeferRows is the prompt's completions (session names, then

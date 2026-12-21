@@ -54,10 +54,9 @@ func typeText(m swModel, text string) swModel {
 
 func TestLobbySOnSleepingRowOpensUnblocked(t *testing.T) {
 	calls := recordWakes(t)
-	// s finds Wake, whose morph has the sleeper highlighted: Enter opens its
-	// wake prompt.
+	// s finds the sleeper's own Wake row, which names it: Enter opens its
+	// wake prompt with no pick.
 	next, _ := swLetter(swSleeperModel(), "s")
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m := next.(swModel)
 	if !m.deferring || !m.deferClearing || !m.deferWaking || m.deferName != "nap" {
 		t.Fatalf("deferring/clearing/waking/name = %v/%v/%v/%q", m.deferring, m.deferClearing, m.deferWaking, m.deferName)
@@ -81,7 +80,6 @@ func TestLobbySOnSleepingRowOpensUnblocked(t *testing.T) {
 	// A blank line wakes and undefers silently.
 	*calls = nil
 	next, _ = swLetter(swSleeperModel(), "s")
-	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if len(*calls) != 1 || (*calls)[0].then != wakeUndefer || (*calls)[0].note != "" {
 		t.Errorf("blank enter = %+v", *calls)

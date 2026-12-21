@@ -2506,19 +2506,14 @@ func (m swModel) View() string {
 		status = swDeferStyle.Render("undefer "+m.deferName+" ") + undeferPromptText(m.deferInput)
 		statusStyled = false
 	case m.deferring && m.deferSleeping:
-		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.deferUntil.or(withPresetHints(sleepPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets))
-		if m.sleepRefused != "" {
-			status += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
-		}
+		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.blockerPromptTail("◆ sleep: ", "▌")
 		statusStyled = false
 	case m.deferring:
 		verb := "defer "
 		if m.deferEditing {
 			verb = "blocker "
 		}
-		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		status = swDeferStyle.Render(verb+m.deferName+" ") + m.deferUntil.or(withPresetHints(deferPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets))
+		status = swDeferStyle.Render(verb+m.deferName+" ") + m.blockerPromptTail("◆ blocker: ", "▌")
 		statusStyled = false
 	// After the prompts: a run's error must not cover a prompt it opened.
 	case m.pal.err != "":
@@ -2581,6 +2576,25 @@ func (m swModel) View() string {
 	}
 	b.WriteString(footer)
 	return b.String()
+}
+
+// blockerPromptTail is the blocker or sleep prompt's line after its prefix:
+// label, the input and cursor, then the prompt's hints (that it links, the
+// time it waits for, on an empty line how to complete it), or the time
+// selector in their place; and why a sleep was refused. The lobby's prompt
+// and its morph (morphDeferStatus) each put their own prefix before it.
+func (m swModel) blockerPromptTail(label, cursor string) string {
+	var s string
+	if m.deferUntil.open {
+		s = m.deferUntil.view(time.Now())
+	} else {
+		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
+		s = withPresetHints(label+m.deferInput+cursor+promptHints(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets)
+	}
+	if m.sleepRefused != "" {
+		s += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
+	}
+	return s
 }
 
 // deferFooter is the footer's key legend while a defer, blocker, sleep or
