@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // TestRemotePreviewServer serves the real remote page over fake sessions, for
@@ -89,10 +93,7 @@ func TestRemotePreviewServer(t *testing.T) {
 	planOdd := mk("plan-reworded", "Asking", "%13")
 	fleet := newWebFleet()
 	fleet.publish(swSnapshot{Sessions: []swSession{api, schema, docsS, build, old, long, guide, trip, plan, fetch, account, fresh, planOdd}}, rl, true, windows, now, accounts...)
-	r, ft, h := newTestRemote(t, fleet, &fakeSuggester{out: []remoteSuggestion{
-		{Label: "Continue", Text: "Continue with the plan"},
-		{Label: "Hold", Text: "No, stop and wait for me"},
-	}})
+	r, ft, h := newTestRemote(t, fleet, previewSuggester{})
 	// Escapes kept, as capture -e gives them, so the page draws the colors.
 	ft.screens["%1"] = readFixture(t, "dialog_permit_bash_ansi.txt")
 	ft.screens["%2"] = readFixture(t, "dialog_ask_single_ansi.txt")
@@ -257,3 +258,36 @@ const previewMarkdown = "# Formatting in the guide\n\nA paragraph with **bold**,
 	"### Code\n\n```go\nfunc (c *convoStore) stamp(pane string) (st convoStamp, lastText string, ok bool) { return c.read(pane, time.Now()) }\n\nvar held = 800\n```\n\n" +
 	"> Quoted text, with a second sentence so that it runs on to another line when the page is narrow.\n\n" +
 	"| Package | Tests | Time | Notes |\n|---|--:|:-:|---|\n| cmd/ondeck-head | 812 | 80 s | The slow one; most of it is the terminal fixtures |\n| internal/state | 64 | 1 s | Fine | an extra cell |\n\n---\n\n#### What is not formatted\n\nTags stay text: <b>not bold</b>, and [this](javascript:alert(1)) is no link.\n"
+
+// previewSuggester drafts what the model would for each pane: a key pick for
+// a pane at a dialog (its first numbered option, named as the screen names
+// it), and text replies for a plain prompt, so the page shows the pick as a
+// mark on the answer and the replies as chips. The lobby stamps the question
+// the screen asks on the draft itself. The text is invented.
+type previewSuggester struct{}
+
+var previewFirstOption = regexp.MustCompile(`(?m)^\W*1\.\s+(\S.*)$`)
+
+func (previewSuggester) SuggestWebReplies(_ context.Context, _ swSession, screen string, _ []string) ([]remoteSuggestion, error) {
+	if m := previewFirstOption.FindStringSubmatch(ansi.Strip(screen)); m != nil {
+		return []remoteSuggestion{{Label: strings.TrimSpace(m[1]), Key: "1"}}, nil
+	}
+	return []remoteSuggestion{
+		{Label: "Continue", Text: "Continue with the plan"},
+		{Label: "Hold", Text: "No, stop and wait for me"},
+	}, nil
+}
+
+// The preview's invented drafts fit the pane: a key pick at a dialog, text
+// replies at a plain prompt (the cleaner drops the wrong kind for each).
+func TestPreviewSuggesterFitsPane(t *testing.T) {
+	var g previewSuggester
+	got, _ := g.SuggestWebReplies(context.Background(), swSession{}, readFixture(t, "dialog_permit_bash.txt"), nil)
+	if len(got) != 1 || got[0].Key != "1" || got[0].Label == "" || got[0].Text != "" {
+		t.Errorf("dialog draft = %+v, want one key pick named after option 1", got)
+	}
+	got, _ = g.SuggestWebReplies(context.Background(), swSession{}, idleScreen(""), nil)
+	if len(got) != 2 || got[0].Key != "" || got[0].Text == "" {
+		t.Errorf("prompt draft = %+v, want text replies", got)
+	}
+}
