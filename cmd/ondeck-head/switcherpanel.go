@@ -77,8 +77,28 @@ func switcherWrapOffered(s swSession) bool {
 	return s.HeadPane != "" && s.Closing == ""
 }
 
+// switcherCtx is what the action lists read besides the session itself:
+// whether a lobby is live to carry out the requests that need one, the armed
+// stays, the sleepers and whether a clipboard is at hand. The popup builds it
+// from its poll (switcherModel.ctx), the lobby from its own state
+// (swModel.palCtx), so both list the same actions the same way.
+type switcherCtx struct {
+	live      bool
+	stayArmed map[string]bool
+	sleepers  []string
+	clipboard bool
+}
+
+// ctx is the popup's switcherCtx.
+func (m switcherModel) ctx() switcherCtx {
+	return switcherCtx{live: m.lobbyLive(), stayArmed: m.stayArmed, sleepers: m.sleepers, clipboard: m.clipboard}
+}
+
 // sessionActions is the → panel for s, in display order.
-func (m switcherModel) sessionActions(s swSession) []switcherAction {
+func (m switcherModel) sessionActions(s swSession) []switcherAction { return m.ctx().sessionActions(s) }
+
+// sessionActions is the → panel for s, in display order.
+func (c switcherCtx) sessionActions(s swSession) []switcherAction {
 	act := func(kind switcherActionKind, keys, label string, words ...string) switcherAction {
 		return switcherAct(s, kind, keys, label, words...)
 	}
@@ -88,7 +108,7 @@ func (m switcherModel) sessionActions(s swSession) []switcherAction {
 	} else {
 		out = append(out, act(swActPriority, "p", "First in line", "priority", "pin"))
 	}
-	if m.lobbyLive() {
+	if c.live {
 		if s.Deferred {
 			out = append(out, act(swActDefer, "d", "Undefer…", "unblock"),
 				act(swActDeferEdit, "D", "Edit blocker…", "reason", "defer"))
@@ -99,9 +119,9 @@ func (m switcherModel) sessionActions(s swSession) []switcherAction {
 			act(swActDeferAt, "", "Defer until a date and time…", "schedule", "snooze"))
 	}
 	if s.HeadPane != "" {
-		out = append(out, m.stayAction(s, "Stay for its next prompt"))
+		out = append(out, c.stayAction(s, "Stay for its next prompt"))
 	}
-	if m.lobbyLive() {
+	if c.live {
 		out = append(out, act(swActSleep, sleepKeys(s), "Sleep…", "park"))
 		if s.Deferred {
 			out = append(out, act(swActSleepEdit, "S", "Sleep, edit blocker…", "park", "reason"))
@@ -115,62 +135,77 @@ func (m switcherModel) sessionActions(s swSession) []switcherAction {
 	}
 	if prURL(s.PRRepo, s.PRNumber) != "" {
 		out = append(out, act(swActOpenPR, "", "Open PR in browser", "pull request", "github"))
-		if m.clipboard {
+		if c.clipboard {
 			out = append(out, act(swActCopyPR, "", "Copy PR link", "pull request", "url"))
 		}
 	}
 	return out
 }
 
-// currentActions are the top-level actions on the session the client is
-// on: the common per-session ones, worded for "this session".
-func (m switcherModel) currentActions(s swSession) []switcherAction {
+// switcherWho is how the top-level per-session actions name their session:
+// lead starts the priority labels, name sits inside the rest, and stay is the
+// stay toggle's arm label.
+type switcherWho struct{ lead, name, stay string }
+
+// switcherThisSession names the session the popup's client is on.
+var switcherThisSession = switcherWho{lead: "This session", name: "this session", stay: "Stay here for the next prompt"}
+
+// switcherWhoNamed names a session by its name, as the lobby's palette does
+// for the row the cursor was on ("Defer remix-3…").
+func switcherWhoNamed(name string) switcherWho {
+	return switcherWho{lead: name, name: name, stay: "Stay for " + name + "'s next prompt"}
+}
+
+// currentActions are the top-level actions on s: the common per-session
+// ones, worded with who.
+func (c switcherCtx) currentActions(s swSession, who switcherWho) []switcherAction {
 	act := func(kind switcherActionKind, keys, label string, words ...string) switcherAction {
 		return switcherAct(s, kind, keys, label, words...)
 	}
+	n := who.name
 	var out []switcherAction
 	if s.Priority {
-		out = append(out, act(swActPriority, "p", "This session: not first in line", "not first", "unpin"))
+		out = append(out, act(swActPriority, "p", who.lead+": not first in line", "not first", "unpin"))
 	} else {
-		out = append(out, act(swActPriority, "p", "This session: first in line", "first in line", "priority", "pin"))
+		out = append(out, act(swActPriority, "p", who.lead+": first in line", "first in line", "priority", "pin"))
 	}
-	if m.lobbyLive() {
+	if c.live {
 		if s.Deferred {
-			out = append(out, act(swActDefer, "d", "Undefer this session…", "unblock"),
-				act(swActDeferEdit, "D", "Edit this session's blocker…", "edit blocker", "reason"))
+			out = append(out, act(swActDefer, "d", "Undefer "+n+"…", "unblock"),
+				act(swActDeferEdit, "D", "Edit "+n+"'s blocker…", "edit blocker", "reason"))
 		} else {
-			out = append(out, act(swActDefer, "d", "Defer this session…", "block", "later"))
+			out = append(out, act(swActDefer, "d", "Defer "+n+"…", "block", "later"))
 		}
-		out = append(out, act(swActDeferToday, "", "Defer this session until later today…", "until", "time", "snooze"),
-			act(swActDeferAt, "", "Defer this session until a date and time…", "until", "schedule", "snooze"))
+		out = append(out, act(swActDeferToday, "", "Defer "+n+" until later today…", "until", "time", "snooze"),
+			act(swActDeferAt, "", "Defer "+n+" until a date and time…", "until", "schedule", "snooze"))
 	}
 	if s.HeadPane != "" {
-		out = append(out, m.stayAction(s, "Stay here for the next prompt"))
+		out = append(out, c.stayAction(s, who.stay))
 	}
-	if m.lobbyLive() {
-		out = append(out, act(swActSleep, sleepKeys(s), "Sleep this session…", "park"))
+	if c.live {
+		out = append(out, act(swActSleep, sleepKeys(s), "Sleep "+n+"…", "park"))
 		if s.Deferred {
-			out = append(out, act(swActSleepEdit, "S", "Sleep this session, edit blocker…"))
+			out = append(out, act(swActSleepEdit, "S", "Sleep "+n+", edit blocker…"))
 		}
 	}
 	if switcherWrapOffered(s) {
-		out = append(out, act(swActWrap, "x", "Wrap up this session", "done", "wrap", "finish", "close"))
+		out = append(out, act(swActWrap, "x", "Wrap up "+n, "done", "wrap", "finish", "close"))
 	}
 	if switcherEndValid(s) {
-		out = append(out, act(swActEnd, "x", "End this session", "end", "close", "quit", "exit"))
+		out = append(out, act(swActEnd, "x", "End "+n, "end", "close", "quit", "exit"))
 	}
 	return out
 }
 
 // wakeActions is one "Wake name…" per sleeper: a sleeper is no tmux session,
-// so it has no row, but its wake prompt is one query away. The lobby's `s`
-// on a sleeper is the wake prompt.
-func (m switcherModel) wakeActions() []switcherAction {
-	if !m.lobbyLive() {
+// so it has no row in the popup, but its wake prompt is one query away. The
+// lobby's `s` on a sleeper is the wake prompt.
+func (c switcherCtx) wakeActions() []switcherAction {
+	if !c.live {
 		return nil
 	}
 	var out []switcherAction
-	for _, n := range m.sleepers {
+	for _, n := range c.sleepers {
 		label := "Wake " + n + "…"
 		out = append(out, switcherAction{kind: swActWake, label: label, arg: n, match: []string{label, "sleeping"}})
 	}

@@ -270,32 +270,49 @@ func (m switcherModel) actions() []switcherAction {
 		out = append(out, switcherAction{kind: swActBack, label: "Back to " + t,
 			match: []string{"Back to previous session", "return"}})
 	}
-	out = append(out,
-		switcherAction{kind: swActNew, label: "New session", keys: "n", match: []string{"New session", "create", "project"}},
-		switcherAction{kind: swActNewAccounts, label: "New session — choose account", keys: "N", match: []string{"New session — choose account", "account"}},
-		switcherAction{kind: swActReopen, label: "Reopen a closed session", keys: "u", match: []string{"Reopen a closed session", "restore", "undo"}},
-		switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}},
-	)
+	out = append(out, switcherNewActions()...)
+	out = append(out, switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}})
+	c := m.ctx()
 	if s, ok := m.currentSession(); ok {
-		out = append(out, m.currentActions(s)...)
+		out = append(out, c.currentActions(s, switcherThisSession)...)
 	}
-	out = append(out, m.wakeActions()...)
-	if m.lobbyLive() {
-		// Not matched on its whole label: "new session" would find it as
-		// readily as New session itself.
-		out = append(out, switcherAction{kind: swActNext, label: "Next waiting session",
-			match: []string{"Next waiting", "skip", "waiting"}})
-		out = append(out, switcherAction{kind: swActRestart, label: "Restart all heads",
-			match: []string{"Restart all heads", "reload", "heads"}})
+	out = append(out, c.wakeActions()...)
+	if c.live {
+		out = append(out, switcherLobbyActions()...)
 	}
 	if mode, ok := parseConductValue(m.conduct, m.now()); ok {
-		label := "Resume conducting"
-		if conductOn(mode) {
-			label = "Pause conducting"
-		}
-		out = append(out, switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}})
+		out = append(out, switcherConductAction(conductOn(mode)))
 	}
 	return out
+}
+
+// switcherNewActions are the actions that start or bring back a session.
+func switcherNewActions() []switcherAction {
+	return []switcherAction{
+		{kind: swActNew, label: "New session", keys: "n", match: []string{"New session", "create", "project"}},
+		{kind: swActNewAccounts, label: "New session — choose account", keys: "N", match: []string{"New session — choose account", "account"}},
+		{kind: swActReopen, label: "Reopen a closed session", keys: "u", match: []string{"Reopen a closed session", "restore", "undo"}},
+	}
+}
+
+// switcherLobbyActions are the actions only a live lobby carries out.
+func switcherLobbyActions() []switcherAction {
+	return []switcherAction{
+		// Not matched on its whole label: "new session" would find it as
+		// readily as New session itself.
+		{kind: swActNext, label: "Next waiting session", match: []string{"Next waiting", "skip", "waiting"}},
+		{kind: swActRestart, label: "Restart all heads", match: []string{"Restart all heads", "reload", "heads"}},
+	}
+}
+
+// switcherConductAction is the conduct toggle, worded for the way it flips
+// from a mode that is conducting (on) or not.
+func switcherConductAction(on bool) switcherAction {
+	label := "Resume conducting"
+	if on {
+		label = "Pause conducting"
+	}
+	return switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}}
 }
 
 // lobbyLive reports whether a lobby published a fresh heartbeat, so a
@@ -313,8 +330,8 @@ func (m switcherModel) currentSession() (swSession, bool) {
 
 // stayAction is the stay toggle for s: armLabel while nothing is armed,
 // "Cancel stay" while an arm waits for its prompt.
-func (m switcherModel) stayAction(s swSession, armLabel string) switcherAction {
-	if m.stayArmed[s.HeadPane] {
+func (c switcherCtx) stayAction(s swSession, armLabel string) switcherAction {
+	if c.stayArmed[s.HeadPane] {
 		return switcherAction{kind: swActStay, label: "Cancel stay", arg: s.Name,
 			match: []string{"Cancel stay", "unstay", "#stay"}}
 	}
@@ -371,40 +388,52 @@ func (m switcherModel) items() []switcherItem {
 	if m.panel != "" {
 		return m.panelItems()
 	}
+	return switcherList(m.rows(), m.query, m.actions(), m.events)
+}
+
+// switcherList is the main list for query: rows, already filtered and in
+// order, then the actions and events query matches, best first. With no
+// query it is the rows alone.
+func switcherList(rows []swSession, query string, actions []switcherAction, events []swEvent) []switcherItem {
 	var out []switcherItem
-	for _, s := range m.rows() {
+	for _, s := range rows {
 		sc := 0
-		if m.query != "" {
-			sc = switcherSessionScore(s, m.query)
+		if query != "" {
+			sc = switcherSessionScore(s, query)
 		}
 		out = append(out, switcherItem{sess: s, score: sc})
 	}
-	if m.query == "" {
+	if query == "" {
 		return out
 	}
 	var acts []switcherItem
-	for _, a := range m.actions() {
-		if sc := switcherActionScore(a, m.query); sc >= 0 {
+	for _, a := range actions {
+		if sc := switcherActionScore(a, query); sc >= 0 {
 			acts = append(acts, switcherItem{act: a, isAction: true, score: sc})
 		}
 	}
-	acts = append(acts, switcherEventItems(m.query, m.events)...)
+	acts = append(acts, switcherEventItems(query, events)...)
 	sort.SliceStable(acts, func(i, j int) bool { return acts[i].score > acts[j].score })
 	return append(out, acts...)
 }
 
-// panelItems is the → panel's list: the panel session's actions, all of
-// them in order with no query, else the matches best first.
+// panelItems is the → panel's list (switcherPanelList).
 func (m switcherModel) panelItems() []switcherItem {
 	s, ok := m.session(m.panel)
 	if !ok {
 		return nil
 	}
+	return switcherPanelList(m.sessionActions(s), m.query)
+}
+
+// switcherPanelList is a → panel's list: the session's actions, all of them
+// in order with no query, else the matches best first.
+func switcherPanelList(actions []switcherAction, query string) []switcherItem {
 	var out []switcherItem
-	for _, a := range m.sessionActions(s) {
+	for _, a := range actions {
 		sc := 0
-		if m.query != "" {
-			if sc = switcherActionScore(a, m.query); sc < 0 {
+		if query != "" {
+			if sc = switcherActionScore(a, query); sc < 0 {
 				continue
 			}
 		}

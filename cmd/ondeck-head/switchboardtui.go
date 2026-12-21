@@ -180,6 +180,11 @@ type swSnapshotMsg struct {
 	// Update can merge them (mergeSleepers). Left empty on a listing error.
 	sleepers []sleepRecord
 	liveIDs  map[string]string
+	// defers are each live session's defer mark and event, and stayArmed
+	// the head panes with a stay armed: the palette's Emit and stay rows.
+	// Left empty on a listing error.
+	defers    []liveDefer
+	stayArmed map[string]bool
 	// beat is whether the poll's batch wrote the conduct heartbeat, and
 	// beatMode the mode it wrote (see lobbyPollArgs).
 	beat     bool
@@ -581,10 +586,19 @@ type swModel struct {
 	// conductor's client (wakeSwitch): the conductor holds while any is,
 	// so it does not move the client just before the wake does.
 	wakeSwitching map[string]bool
+	// pal is the palette: what the user has typed and what it lists
+	// (swpalette.go). palDefers and stayArmed are the last poll's defers and
+	// armed stays, for its Emit and stay rows; clipboard is whether Copy PR
+	// link can work here.
+	pal       swPalette
+	palDefers []liveDefer
+	stayArmed map[string]bool
+	clipboard bool
 }
 
 func newSwModel(selfPane string) swModel {
 	m := newSwModelFor(selfPane, loadClaudeConfig())
+	m.clipboard = switcherHasClipboard()
 	m.launchBin, m.launchBinOK = launchBinStamp()
 	m.restoreArchive = archiveRestoreOffer
 	return m
@@ -1006,6 +1020,8 @@ func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd 
 		msg.snap = buildSwSnapshot(p.sessOut, p.paneOut, p.clientOut, selfPane)
 		attachPRStatuses(msg.snap.Sessions, msg.at)
 		msg.sleepers = sleepers
+		msg.defers = p.defers
+		msg.stayArmed = readStayArmed(stayArmDirFn(), at)
 		if len(sleepers) > 0 {
 			msg.liveIDs = swLiveSessionIDs(msg.snap.Sessions, paneMapDir())
 		}
@@ -1356,6 +1372,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(swNextTick(), pub, creditCmd)
 		}
 		m.lastErr = ""
+		m.palDefers, m.stayArmed = msg.defers, msg.stayArmed
 		// Sleepers join the fleet before anything reads it, so the
 		// selection, the conductor and the web page all see one list.
 		merged, stale, collisions := mergeSleepers(msg.snap, msg.sleepers, msg.liveIDs)
@@ -1421,6 +1438,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sel = 0
 		}
 		m.followSelection()
+		if m.pal.active() {
+			m.palReselect()
+		}
 		if m.shouldAutoRestart(time.Now()) {
 			m.restart = true
 			return m, tea.Quit

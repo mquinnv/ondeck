@@ -21,8 +21,9 @@ import (
 //   - the globals next, so a head's request, the switcher's hold and its
 //     new-session and back requests survive a failed listing (see
 //     swSnapshotMsg.conductReq);
-//   - the listings, then an end marker: without it the listings are not
-//     trusted, and the lobby keeps the fleet it has;
+//   - the listings (sessions, panes, clients, defers), then an end marker:
+//     without it the listings are not trusted, and the lobby keeps the
+//     fleet it has;
 //   - the theme last: it names the lobby's own pane, the one target that can
 //     be gone, and losing it costs only the theme.
 //
@@ -37,6 +38,7 @@ const (
 	lobbyTagSession  = "S\t"
 	lobbyTagPane     = "P\t"
 	lobbyTagClient   = "K\t"
+	lobbyTagDefer    = "E\t"
 	lobbyTagEnd      = "Z"
 	lobbyTagTheme    = "T\t"
 )
@@ -47,6 +49,10 @@ const (
 	swPaneListFormat   = "#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}"
 	swClientListFormat = "#{client_name}\t#{client_session}\t#{client_last_session}"
 )
+
+// swDeferListFormat is each session's defer mark and the event it is
+// deferred on, for the palette's Emit rows (switcherEventsOf).
+const swDeferListFormat = "#{session_name}\t#{" + deferOption + "}\t#{" + deferEventOption + "}"
 
 // lobbyPollArgs is the poll's one tmux argv. heartbeat is the conduct value
 // to publish (conductPublishValue); selfPane may be "", and then the theme is
@@ -61,6 +67,7 @@ func lobbyPollArgs(selfPane, heartbeat string) []string {
 		"list-sessions", "-F", lobbyTagSession + swSessionListFormat, ";",
 		"list-panes", "-a", "-F", lobbyTagPane + swPaneListFormat, ";",
 		"list-clients", "-F", lobbyTagClient + swClientListFormat, ";",
+		"list-sessions", "-F", lobbyTagDefer + swDeferListFormat, ";",
 		"list-sessions", "-F", lobbyTagEnd,
 	}
 	if selfPane != "" {
@@ -75,6 +82,7 @@ func lobbyPollArgs(selfPane, heartbeat string) []string {
 type lobbyPoll struct {
 	conductReq, switcherHold, newReq, backReq, theme string
 	sessOut, paneOut, clientOut                      string
+	defers                                           []liveDefer
 	beat, listed                                     bool
 }
 
@@ -106,6 +114,10 @@ func parseLobbyPoll(out string) lobbyPoll {
 			panes.WriteString(strings.TrimPrefix(line, lobbyTagPane) + "\n")
 		case strings.HasPrefix(line, lobbyTagClient):
 			clients.WriteString(strings.TrimPrefix(line, lobbyTagClient) + "\n")
+		case strings.HasPrefix(line, lobbyTagDefer):
+			if f := strings.Split(strings.TrimPrefix(line, lobbyTagDefer), "\t"); len(f) >= 3 {
+				p.defers = append(p.defers, liveDefer{name: f[0], mark: f[1], event: f[2]})
+			}
 		case line == lobbyTagEnd:
 			p.listed = true
 		case strings.HasPrefix(line, lobbyTagTheme):

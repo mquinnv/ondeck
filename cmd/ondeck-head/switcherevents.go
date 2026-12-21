@@ -40,6 +40,13 @@ func switcherEventsFrom(lastOut string, records []sleepRecord, logged map[string
 			live = append(live, liveDefer{name: f[0], mark: f[5], event: f[6]})
 		}
 	}
+	return switcherEventsOf(live, records, logged)
+}
+
+// switcherEventsOf builds the known events from the live sessions' defers,
+// the sleepers' records and the event log's latest entries. Waited-on events
+// come first, then the rest, each by name.
+func switcherEventsOf(live []liveDefer, records []sleepRecord, logged map[string]eventEntry) []swEvent {
 	waiters := eventWaitersFrom(live, records)
 	var out []swEvent
 	for n, w := range waiters {
