@@ -95,9 +95,10 @@ Transfer does its own teardown, not the head's wrap-up/`/exit` path
 ### Claude → Claude (different account)
 
 1. Resolve the target: `-a` (name or label), else least_used over the other
-   accounts. Refuse if target == source. Without `-a`, refuse when the best
-   other account is not free (`acctFree`), naming the limited accounts; an
-   explicit `-a` always goes through.
+   accounts. Refuse if target == source. Without `-a`, prefer a free
+   account (`acctFree`), then one with unknown usage; refuse when only
+   maxed accounts remain, naming them. An explicit `-a` always goes
+   through.
 2. Close the source (above).
 3. **Rewrite the account identity in the transcript**: in
    `<config_dir>/projects/<key>/<id>.jsonl` and every `.jsonl` under its
@@ -120,8 +121,9 @@ Transfer does its own teardown, not the head's wrap-up/`/exit` path
 4. Relaunch with the restore path:
    `ondeck -d -W -N <name> -r <id> [-C cwd] -a <target> -- <launch_dir>`.
    The account resolve rule "with -r the recorded account wins; a
-   different -a is an error" needs a transfer-only override; the normal
-   guard stays for everything else.
+   different -a is an error" stays as is: the source heartbeat is already
+   archived, so no record is found and `-a` wins. Transfer checks no
+   heartbeat with the id remains before launching.
 5. Re-apply defer mark and parent link as restore does.
 6. Success = the target head publishes a live state (not dead/Starting, not
    `Blocked:account`) within ~30s. Otherwise kill the target, restore the
@@ -137,7 +139,8 @@ close is the target.
 ### Claude → Codex
 
 1. Launch Codex fresh (`ondeck --codex -d -n` in the source's claude cwd).
-   The launcher names it `<name>-codex`.
+   The launcher names it `<name>-codex`. Wait until it is live; if it never
+   is, kill it and stop: the source was never touched.
 2. Close the source (above).
 3. Wait for the Codex head to publish Idle, then type the takeover prompt
    with the existing prompt sender (`sendPromptKeys`):
@@ -148,8 +151,8 @@ close is the target.
    continue the work. Tell the user in one line what you're picking up."
 4. Repoint other sessions' links (`DeferOn`, `Parent`, in records and live
    tmux options) from the old name to the new one.
-5. On launch failure (no live state within ~30s): kill the target, reopen
-   the source, report.
+5. A failed prompt send after the source is closed is reported with the
+   prompt printed in full; the target is live, so nothing rolls back.
 
 ### Surfaces
 
@@ -158,7 +161,7 @@ close is the target.
 - Switchboard: lobby key on the selected session (`t` if free), with a
   target picker reusing the account cycling for new sessions (Claude
   accounts + ChatGPT).
-- Skill `/transfer <session> [target]`: runs the CLI and reports what moved
+- Skill `ondeck-transfer` (ondeck owns `ondeck-*` skill dirs): runs the CLI and reports what moved
   where. Usable from any session that has usage.
 
 ## Calls made while settling the draft (builder's, flagged for review)
@@ -168,7 +171,9 @@ close is the target.
 - Takeover prompt typed after the target is Idle (no launcher option for an
   initial prompt; the launch slot carries `/color`).
 - Cross-harness rename repoints links rather than reusing the old name.
-- No-headroom refusal when no `-a` is given.
+- No-headroom refusal when no `-a` is given (unknown-usage accounts are
+  acceptable after free ones).
+- Refuse when run from inside the source session.
 
 ## Follow-ups
 
@@ -179,7 +184,6 @@ close is the target.
 
 ## Left to the builder
 
-- Exact override mechanism for cross-account `-r`.
 - Backup location and format for the pre-rewrite transcript.
 - Picker rendering in the switchboard; help/footer text.
 - Test shape, following the swrestore/undo-close tests.
