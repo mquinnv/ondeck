@@ -158,13 +158,12 @@ func (r *webRemote) admit(req *http.Request) (int, string, string) {
 type remoteAccess struct {
 	Control bool   `json:"control"`
 	SignIn  string `json:"sign_in,omitempty"`
-	// AccessURL is the Cloudflare Access address of the remote page. It is
-	// set only for a request let in by the token, when Access is configured
-	// (control_users and cloudflare_access.hostname), so that a page opened
-	// with a saved token can still offer the sign-in. SignIn is the answer
-	// for a request with no identity. It is the same address SignIn already
-	// gives any request with no identity (and the status page links to), so it
-	// is not a secret.
+	// AccessURL is the Cloudflare Access address of the remote page, set only
+	// for a request let in by the token when Access is configured
+	// (control_users and cloudflare_access.hostname), so a page opened with a
+	// saved token can still offer the sign-in. It is the address SignIn gives
+	// any request with no identity, which the status page links to, so it is
+	// not a secret.
 	AccessURL string `json:"access_url,omitempty"`
 }
 

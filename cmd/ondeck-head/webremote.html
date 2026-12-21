@@ -1713,7 +1713,7 @@ async function loadAccessUrl() {
   try {
     S.accessUrl = accessLinkHref((await api('/api/remote/access')).access_url, location.hostname);
   } catch (e) {
-    // Asked again on the next queue poll's call, not in a loop here.
+    // Asked again by a later render(), no sooner than accessRetry.
     S.accessAsked = false;
     S.accessRetry = Date.now() + 30000;
     S.accessUrl = '';
@@ -2660,7 +2660,7 @@ async function fetchConvo(req) {
     CV.cv = WebConvo.apply(was, req, page);
     // What was delivered in the old transcript is done with: the new one won't
     // have it. What was only queued there is not: it is still to be delivered.
-    if (CV.cv.id !== was.id) CV.pending = WebConvo.settlePending(CV.pending, { ...was, queued: [] }, Date.now());
+    if (CV.cv.id !== was.id) CV.pending = WebConvo.settlePending(CV.pending, { ...was, queued: [] }, Date.now(), { keepQueued: true });
   }
   return { page, err };
 }
@@ -2723,8 +2723,9 @@ async function earlierConvo() {
 }
 
 // pendSend shows a message in the conversation as it is sent; pendSettle says
-// how that went: true, false, or 'unconfirmed' (it may have landed). It stays
-// until it turns up there (WebConvo.settlePending).
+// how that went: true, false, or 'unconfirmed' (it may have landed). A send
+// that fails is removed; one sent, or unconfirmed, stays until it turns up
+// there (WebConvo.settlePending).
 function pendSend(name, text) {
   const held = CV.cv.name === name && CV.cv.id;
   const p = { key: ++CV.keys, name, text, id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
@@ -3054,7 +3055,7 @@ function convoTail(ds) {
     .map(p => p.state === 'unconfirmed'
       ? ['Not seen in the conversation yet: check the terminal', p.text, p]
       : ['sending', p.text, null]));
-  const sig = JSON.stringify(list.map(([lab, t]) => [lab, t]));
+  const sig = JSON.stringify([ds.name, list.map(([lab, t, p]) => [lab, t, p ? p.key : null])]);
   if (outs.dataset.sig === sig) return;
   outs.dataset.sig = sig;
   outs.replaceChildren(...list.map(([lab, t, p]) => {
@@ -3062,7 +3063,7 @@ function convoTail(ds) {
     n.append(el('span', 'cv-lab', lab), t);
     if (p) {
       const b = el('button', 'act', 'Dismiss');
-      b.onclick = () => { CV.pending = CV.pending.filter(x => x !== p); drawSends(p.name); };
+      b.onclick = () => { CV.pending = CV.pending.filter(x => x.key !== p.key); drawSends(p.name); };
       n.append(b);
     }
     return n;

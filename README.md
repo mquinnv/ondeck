@@ -1103,7 +1103,10 @@ For each waiting session it shows:
   tool. Messages waiting or being sent come after it.
 - **What the page is sent.** The conversation carries no tool output, diffs or
   Claude's thinking, and the raw transcript never goes to the page. It is sent
-  the items above, and nothing else from the transcript. But the session's
+  the items above, and nothing else from the transcript. The answers you gave
+  to a question prompt come from a tool result, recognised by its shape
+  (questions with choices, and answers to them) rather than by the tool's
+  name. But the session's
   screen is sent too, with every refresh of an open session, whichever view is
   showing. The page draws it whole only in the terminal view; in the conversation
   it draws an open prompt's text from it, which can include an edit's diff.
@@ -1137,8 +1140,8 @@ For each waiting session it shows:
   the bare `1`-`4` keys, and so does any other unrecognised prompt.
 - **Suggested replies** (from the summary model, Haiku by default). These come
   from the bottom of the session's screen, with the same API key as the summaries. On a question or a
-  permission prompt, the suggested pick is marked ✦ ("suggested: ...") on its answer
-  button or bare key. There is no separate list, and typed suggestions aren't offered
+  permission prompt, the suggested pick is marked ✦ on its answer button (with
+  "suggested: ...") or on its bare key. There is no separate list, and typed suggestions aren't offered
   over a dialog. When the session is waiting at its prompt, they're the next things
   you'd likely type, listed under Suggested. Tap one to send it.
   You get about two seconds to undo it, since a mis-tap on a phone is easy.

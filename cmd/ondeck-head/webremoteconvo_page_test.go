@@ -175,7 +175,12 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
   openConvo('m'); at('m', 100); await answer({ id: 'c', rev: 100, start: 0, items: [item(90)] });
   pendSend('m', '/clear'); pendSend('m', 'do X');
   at('m', 200); await answer({ id: 'c', rev: 200, start: 200, items: [], queued: ['/clear', 'do X'] });
+  // Sent over 30 s ago and still waiting (as a render settles it against the
+  // queue): the change of transcript leaves it queued, not unconfirmed.
+  CV.pending = WebConvo.settlePending(CV.pending, CV.cv, Date.now()).map(p => ({ ...p }));
+  CV.pending.forEach(p => { p.state = 'sent'; p.at -= 60000; });
   at('m', 60, 'n'); await answer({ id: 'n', rev: 60, start: 0, reset: true, items: [said(5, '/clear')] });
+  out.queuedKept = CV.pending.filter(p => p.text === 'do X').map(p => [p.state, !!p.queued]);
   out.clearedQueued = shownAll(WebConvo.settlePending(CV.pending, CV.cv, Date.now()));
   console.log(JSON.stringify(out));
 })();
@@ -190,6 +195,7 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
 		"all":     []any{"1-0", "10-0", "20-0"}, "more": false,
 		"other": []any{2.0, 0.0}, "mine": []any{"7-0"}, "gone": []any{"", 0.0},
 		"cleared": []any{"after", "x"}, "clearedQueued": []any{"do X"},
+		"queuedKept": []any{[]any{"sent", true}},
 	})
 }
 
@@ -521,6 +527,10 @@ poll(); out.early = tailRows();
 NOW += 31000; poll();
 out.late = tailRows();
 out.buttons = tags(tail(), 'button').length;
+// Dismiss goes by key: the entry may have been replaced by a copy since the
+// row was drawn.
+CV.pending = CV.pending.map(p => ({ ...p }));
+poll();
 tags(tail(), 'button')[0].onclick();
 out.dismissed = [tailRows(), CV.pending.map(p => p.text)];
 console.log(JSON.stringify(out));

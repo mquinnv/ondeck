@@ -9,8 +9,10 @@ import (
 
 // The remote's conversation view: a transcript read as display items. Only
 // built item text is produced here — never raw JSON and never tool results,
-// which can hold file contents and secrets. The one exception is the user's
-// own answers to an AskUserQuestion, which are the point of that item.
+// which can hold file contents and secrets. The one exception is the answers in
+// a tool result shaped like AskUserQuestion's (questions that each carry
+// options, and answers keyed by them). The tool's name is not checked, since
+// its call may be outside the records read.
 
 // convoTextRunes caps the Text of a prompt, text or plan item. The head is
 // kept and Cut is set.
@@ -277,13 +279,13 @@ func convoResultIDs(content json.RawMessage) []string {
 	return ids
 }
 
-// convoAnswerItem is the question item an AskUserQuestion result carries: the
-// user's answers, in the order of the questions. Only answers to the result's
-// own questions are taken: any tool's result can have an "answers" object, with
-// anything in it. toolUseResult is often a string or an array, so a failed
-// decode is normal. Only AskUserQuestion's shape passes: every question
-// carries a non-empty options array, so only a result shaped like AskUserQuestion's (options on every
-// question) is sent.
+// convoAnswerItem is the question item a result shaped like AskUserQuestion's
+// carries: the user's answers, in the order of the questions. This is a shape
+// check, not a name check (the call may be outside the records read): the
+// result must have questions that each carry a non-empty options array, and
+// only answers keyed by those questions are taken, since any tool's result can
+// have an "answers" object with anything in it. toolUseResult is often a
+// string or an array, so a failed decode is normal.
 // The line's toolUseResult is not tied to one of its tool_result blocks, so
 // the caller's first id is taken; AskUserQuestion is the only call in its turn.
 func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, bool) {

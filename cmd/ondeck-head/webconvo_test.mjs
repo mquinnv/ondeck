@@ -624,11 +624,30 @@ test('settlePending: a queued message with the same text hides it, at any rev, u
   assert.deepEqual(shown(settlePending(frozen(q), cvOf({ queued: ['run the tests'] }), 60000)), []);
   // Its prompt turns up: seen.
   assert.equal(settlePending(frozen(q), cvOf({ items: [pr('150-0', 'run the tests')] }), 60000)[0].state, 'seen');
-  // Out of the queue with no prompt (pulled back): not delivered after all.
+  // Out of the queue with no prompt: drawn again, and its 30 s start over, so
+  // it is not flagged in the moment before its prompt is written.
   const back = settlePending(frozen(q), cvOf(), 60000);
-  assert.deepEqual(shown(back).map((x) => x.state), ['unconfirmed']);
+  assert.deepEqual(shown(back).map((x) => [x.state, x.at]), [['sent', 60000]]);
+  assert.equal(settlePending(frozen(back), cvOf(), 89999)[0].state, 'sent');
+  assert.equal(settlePending(frozen(back), cvOf({ items: [pr('150-0', 'run the tests')] }), 89999)[0].state, 'seen');
+  // Pulled back for good: not seen 30 s after it left the queue.
+  assert.deepEqual(shown(settlePending(frozen(back), cvOf(), 90000)).map((x) => x.state), ['unconfirmed']);
   // An unloaded conversation says nothing: it stays queued.
   assert.deepEqual(shown(settlePending(frozen(q), frozen(create('alpha')), 60000)), []);
+});
+
+test('settlePending: with keepQueued, a queued entry with no prompt for it stays queued, however old', () => {
+  const q = settlePending(frozen([ent({ state: 'sent', at: 1000 })]), cvOf({ queued: ['run the tests'] }), 2000);
+  assert.equal(q[0].queued, true);
+  // The transcript being left, its queue emptied: 60 s on it is still queued
+  // and sent, not unconfirmed, and not drawn.
+  const kept = settlePending(frozen(q), cvOf({ queued: [] }), 61000, { keepQueued: true });
+  assert.deepEqual(kept, q);
+  assert.deepEqual(shown(kept), []);
+  // Its prompt in that transcript still settles it.
+  assert.equal(settlePending(frozen(q), cvOf({ items: [pr('150-0', 'run the tests')] }), 61000, { keepQueued: true })[0].state, 'seen');
+  // Without the option it leaves the queue.
+  assert.equal(settlePending(frozen(q), cvOf({ queued: [] }), 61000)[0].queued, undefined);
 });
 
 test('settlePending: queued text is compared as the server lists it, trimmed and cut to 500 code points', () => {
@@ -707,6 +726,13 @@ test('settlePending: at most three unconfirmed entries stay per session, the new
     ent({ state: 'sent', at: 1011, text: 'a-sent' }),
   ]);
   assert.deepEqual(settlePending(mixed, cvOf(), 5000).map((x) => x.text), ['a1', 'a2', 'a3', 'b1', 'b2', 'a-seen', 'a-sent']);
+  // A queued unconfirmed one is not drawn: it neither counts toward the three
+  // nor is pushed out by them.
+  const withQueued = frozen([
+    ent({ state: 'unconfirmed', at: 1001, text: 'q', queued: true }),
+    ...[2, 3, 4].map((n) => ent({ state: 'unconfirmed', at: 1000 + n, text: 't' + n })),
+  ]);
+  assert.deepEqual(settlePending(withQueued, cvOf({ queued: ['q'] }), 5000).map((x) => x.text), ['q', 't2', 't3', 't4']);
 });
 
 test('settlePending: two identical messages in a row each settle once', () => {

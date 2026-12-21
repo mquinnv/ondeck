@@ -674,17 +674,23 @@ const WebConvo = (() => {
   // trimmed and cut to 500 runes, so they are compared on that basis. A queued
   // entry still goes on to take its prompt; one that leaves the queue with no
   // prompt for it, in its session's loaded conversation, is not queued any
-  // more. Each prompt and each queued message settles one entry, oldest
-  // first, so two identical sends settle one each.
+  // more, and its `at` restarts, so it has 30 s more for its prompt to turn up
+  // (Claude Code takes it out of the queue a moment before it writes the
+  // prompt). With opts.keepQueued, a queued entry with no prompt for it stays
+  // as it is: for a cv that is being left, whose queue says nothing of where
+  // the entry is now. Each prompt and each queued message settles one entry,
+  // oldest first, so two identical sends settle one each.
   //
   // A `sent` entry becomes `unconfirmed` only when, 30 s after `at`, cv is its
   // own session's conversation, loaded, holding where its prompt would be
   // (covers), with no prompt or queued message for it. It still settles if the
   // prompt turns up later; until then the page draws it as not seen yet, until
   // the user dismisses it or newer ones of the same session push it out (at
-  // most 3 stay per session, the newest). Every entry but a `sending` one goes
-  // once it is 10 minutes old.
-  function settlePending(pending, cv, now) {
+  // most 3 drawn ones stay per session, the newest; a queued one is not drawn
+  // and not counted). Every entry but a `sending` one goes once it is 10
+  // minutes old.
+  function settlePending(pending, cv, now, opts) {
+    const keepQueued = !!(opts && opts.keepQueued);
     const taken = new Set();
     for (const p of pending) if (p.seen && p.seen.id === cv.id) taken.add(p.seen.off);
     const prompts = [];
@@ -722,19 +728,25 @@ const WebConvo = (() => {
       }
       let n = p;
       if (n.queued) {
-        // Out of the queue with no prompt for it (pulled back, or another
-        // transcript): not delivered after all.
+        if (keepQueued) {
+          out.push(n);
+          continue;
+        }
+        // Out of the queue with no prompt for it: on its way to the prompt,
+        // or pulled back. Its 30 s start again from here.
         const { queued: _, ...rest } = n;
-        n = rest;
+        n = { ...rest, at: now };
       }
       if (n.state === 'sent' && now - n.at >= UNCONFIRMED_AFTER_MS && covers(cv, n)) n = { ...n, state: 'unconfirmed' };
       out.push(n);
     }
-    // At most UNCONFIRMED_KEEP unconfirmed entries stay per session: the newest.
+    // At most UNCONFIRMED_KEEP drawn unconfirmed entries stay per session: the
+    // newest. A queued one is not drawn, so it neither counts nor goes.
+    const drawnUnconfirmed = (p) => p.state === 'unconfirmed' && !p.queued;
     const left = new Map();
-    for (const p of out) if (p.state === 'unconfirmed') left.set(p.name, (left.get(p.name) || 0) + 1);
+    for (const p of out) if (drawnUnconfirmed(p)) left.set(p.name, (left.get(p.name) || 0) + 1);
     return out.filter((p) => {
-      if (p.state !== 'unconfirmed') return true;
+      if (!drawnUnconfirmed(p)) return true;
       const n = left.get(p.name);
       left.set(p.name, n - 1);
       return n <= UNCONFIRMED_KEEP;
