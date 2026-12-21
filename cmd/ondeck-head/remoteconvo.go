@@ -335,7 +335,8 @@ func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, b
 // question: the call's item keeps its place and ID and takes the answers. An
 // answer whose call is not in the records stands alone. A queued message is
 // delivered as an attachment and also written as a user turn; when the two
-// sit side by side with nothing between, only the first is kept.
+// sit side by side with nothing between, only the first is kept. Two queued
+// deliveries in a row are two messages, not twins.
 func convoItems(recs []convoRec) []convoItem {
 	var out []convoItem
 	question := map[string]int{} // tool id -> index in out of its question item
@@ -351,7 +352,7 @@ func convoItems(recs []convoRec) []convoItem {
 					continue
 				}
 			}
-			if n := len(out); it.Kind == "prompt" && n > 0 && lastRec != ri && (rec.queued || lastQueued) &&
+			if n := len(out); it.Kind == "prompt" && n > 0 && lastRec != ri && rec.queued != lastQueued &&
 				out[n-1].Kind == "prompt" && out[n-1].Text == it.Text && out[n-1].From == it.From {
 				continue
 			}

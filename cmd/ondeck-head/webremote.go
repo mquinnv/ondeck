@@ -986,9 +986,7 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 		for _, row := range dlg.Rows {
 			f.Options = append(f.Options, remoteFocusRow{N: row.N, Label: row.Label, Desc: row.Desc, Free: row.FreeText})
 		}
-		if len(f.Options) > 0 {
-			f.Selected = selectedRow(plain)
-		}
+		f.Selected = focusSelected(plain, f.Options)
 		if f.Kind == "ask" && len(f.Options) > 0 {
 			f.Block = strings.TrimSpace(dlg.Prompt)
 		} else {
@@ -1020,6 +1018,19 @@ func buildRemoteFocus(plain, lastText string) *remoteFocus {
 		return &remoteFocus{Kind: "message", Text: tailRunes(t, remoteFocusRunes)}
 	}
 	return nil
+}
+
+// focusSelected is selectedRow when that is one of opts, else 0: a marker on a
+// row that is not one of the options (an older dialog in scrollback) is no
+// selection.
+func focusSelected(plain string, opts []remoteFocusRow) int {
+	n := selectedRow(plain)
+	for _, o := range opts {
+		if n > 0 && o.N == n {
+			return n
+		}
+	}
+	return 0
 }
 
 // selectedRow is the number of the row the marker is on ("❯ 2. No") in a

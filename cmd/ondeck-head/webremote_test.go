@@ -3096,6 +3096,14 @@ func TestRemoteFocusSelected(t *testing.T) {
 			t.Errorf("%s: focus = %+v, want selected %d", name, f, c.want)
 		}
 	}
+	// A marked row that is not one of the options is no selection.
+	opts := []remoteFocusRow{{N: 1, Label: "Yes"}, {N: 2, Label: "No"}}
+	if got := focusSelected("  1. Yes\n❯ 3. Maybe", opts); got != 0 {
+		t.Errorf("marker off the options: selected %d, want 0", got)
+	}
+	if got := focusSelected("  1. Yes\n❯ 2. No", opts); got != 2 {
+		t.Errorf("marker on an option: selected %d, want 2", got)
+	}
 }
 
 // With no dialog on screen, the transcript's LastText becomes the message focus.

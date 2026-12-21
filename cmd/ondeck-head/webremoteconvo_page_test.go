@@ -533,18 +533,27 @@ CV.pending = CV.pending.map(p => ({ ...p }));
 poll();
 tags(tail(), 'button')[0].onclick();
 out.dismissed = [tailRows(), CV.pending.map(p => p.text)];
+
+// A failed send is removed; an unconfirmed one stays, marked so.
+CV.pending = [];
+const failed = pendSend('a', 'failed'); pendSettle(failed, false);
+out.failed = [tailRows(), CV.pending.length];
+const maybe = pendSend('a', 'maybe'); pendSettle(maybe, 'unconfirmed');
+out.unconfirmed = CV.pending.map(p => [p.text, p.state]);
 console.log(JSON.stringify(out));
 `)
 	row := func(lab, text string, buttons float64) any { return []any{lab, text, buttons} }
 	notSeen := "Not seen in the conversation yet: check the terminal"
 	wantHarness(t, got, map[string]any{
-		"delivered": []any{[]any{}, []any{"seen"}},
-		"reopened":  []any{"seen"},
-		"reloaded":  []any{[]any{}, []any{"seen"}},
-		"early":     []any{row("sending", "lost words", 0), row("sending", "in flight", 0)},
-		"late":      []any{row(notSeen, "lost words", 1), row("sending", "in flight", 0)},
-		"buttons":   1.0,
-		"dismissed": []any{[]any{row("sending", "in flight", 0)}, []any{"in flight"}},
+		"delivered":   []any{[]any{}, []any{"seen"}},
+		"reopened":    []any{"seen"},
+		"reloaded":    []any{[]any{}, []any{"seen"}},
+		"early":       []any{row("sending", "lost words", 0), row("sending", "in flight", 0)},
+		"late":        []any{row(notSeen, "lost words", 1), row("sending", "in flight", 0)},
+		"buttons":     1.0,
+		"dismissed":   []any{[]any{row("sending", "in flight", 0)}, []any{"in flight"}},
+		"failed":      []any{[]any{}, 0.0},
+		"unconfirmed": []any{[]any{"maybe", "unconfirmed"}},
 	})
 }
 

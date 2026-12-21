@@ -74,6 +74,9 @@ func TestParseConvoLine(t *testing.T) {
 		{"answer", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Why?","options":[{"label":"x"}]},{"question":"Which?","options":[{"label":"x"}]}],"answers":{"Which?":"A","Why?":"because"}}}`,
 			convoRec{Off: 7, Resolved: []string{"q1"}, Items: []convoItem{{ID: "7-0", Kind: "question", ToolID: "q1",
 				QA: []convoQA{{Question: "Why?", Answer: "because"}, {Question: "Which?", Answer: "A"}}}}}, true},
+		{"multi-select answer", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?","options":[{"label":"A"},{"label":"B"}]}],"answers":{"Which?":["A","B"]}}}`,
+			convoRec{Off: 7, Resolved: []string{"q1"}, Items: []convoItem{{ID: "7-0", Kind: "question", ToolID: "q1",
+				QA: []convoQA{{Question: "Which?", Answer: "A, B"}}}}}, true},
 		{"answers, questions without options", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":{"questions":[{"question":"Which?"}],"answers":{"Which?":"secret"}}}`,
 			convoRec{Off: 7, Resolved: []string{"t1"}}, true},
 		{"answers without questions", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":{"answers":{"DB_PASSWORD":"x"}}}`,
@@ -206,5 +209,9 @@ func TestConvoQueuedDelivery(t *testing.T) {
 	}
 	if got := convoItems([]convoRec{turn, mustConvo(t, 5, `{"type":"user","message":{"content":"run tests"}}`)}); len(got) != 2 {
 		t.Fatalf("two plain turns stay two: %+v", got)
+	}
+	att2 := mustConvo(t, 6, `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"run tests"}}`)
+	if got := convoItems([]convoRec{att, att2}); len(got) != 2 {
+		t.Fatalf("two queued deliveries stay two: %+v", got)
 	}
 }
