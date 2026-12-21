@@ -12,7 +12,8 @@ const localStorage = {
   getItem(k) { if (broken) throw new Error('no'); return k in kept ? kept[k] : null; },
   setItem(k, v) { if (broken) throw new Error('no'); kept[k] = v; },
 };
-const S = { current: 'a', online: true, queue: ['b', 'c', 'd'], detail: null, conduct: true, viewByConductor: true, accounts: [] };
+let inside = true;
+const S = { current: 'a', online: true, queue: ['b', 'c', 'd'], detail: null, conduct: true, viewByConductor: true, accounts: [], accessUrl: '', accessAsked: false };
 const row = { name: 'a', emoji: '📞', state: 'Awaiting', state_emoji: '🙋', waiting: true, since: new Date(Date.now() - 5000).toISOString(), topic: 'the topic', summary: 'the work',
   prompt: 'the prompt', description: 'the project', parent: 'boss', children: ['kid'], pr: '#7', pr_url: 'https://example.com/7', pr_state: 'open', model: 'opus', context_pct: 42 };
 let rows = { a: row, kid: { name: 'kid' } };
@@ -167,5 +168,46 @@ console.log(JSON.stringify(out));
 	wantHarness(t, got, map[string]any{
 		"web": link("https://example.com/7"), "plain": link("http://example.com/7"),
 		"script": text, "hidden": text, "none": text,
+	})
+}
+
+// The Cloudflare sign-in link: shown once inside when the lobby gives an
+// access_url and this page is not already served from that host, in the
+// opened header on a phone and on the header line when wide; never for an
+// unusable address.
+func TestWebRemoteCloudflareLink(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := headSource(t) + jsWhole(t, page, "accessLinkHref") + "\n" + jsFunction(t, page, "loadAccessUrl") + `
+let answer = {}, host = 'tail.example.ts.net', asked = 0;
+const location = { get hostname() { return host; } };
+const api = async path => { asked++; if (path !== '/api/remote/access') throw new Error(path); if (answer instanceof Error) throw answer; return answer; };
+console.error = () => {};
+(async () => {
+  load();
+  const cf = $('cfLink');
+  const look = () => ({ shown: shown(cf), href: shown(cf) ? cf.href : '', in: cf.parentNode === $('headActs') ? 'acts' : cf.parentNode === $('headBtns') ? 'btns' : '?' });
+  const ask = async (a, h, wide) => {
+    S.accessUrl = ''; S.accessAsked = false; answer = a; host = h; asked = 0; WIDE.matches = wide; inside = true;
+    await loadAccessUrl(); await loadAccessUrl();
+    return [look(), asked];
+  };
+  out.phone = await ask({ control: true, access_url: 'https://fleet.example.com/remote' }, 'tail.example.ts.net', false);
+  out.wide = await ask({ control: true, access_url: 'https://fleet.example.com/remote' }, 'tail.example.ts.net', true);
+  out.sameHost = await ask({ control: true, access_url: 'https://fleet.example.com/remote' }, 'fleet.example.com', false);
+  out.empty = await ask({ control: true }, 'tail.example.ts.net', false);
+  out.script = await ask({ control: true, access_url: 'javascript:alert(1)' }, 'tail.example.ts.net', false);
+  out.failed = await ask(new Error('offline'), 'tail.example.ts.net', false);
+  // Not inside: no link, even with an address on hand.
+  S.accessUrl = 'https://fleet.example.com/remote'; inside = false; renderHead(null); out.outside = look().shown;
+  console.log(JSON.stringify(out));
+})();
+`
+	link := map[string]any{"shown": true, "href": "https://fleet.example.com/remote"}
+	with := func(in string) any { return []any{map[string]any{"shown": true, "href": link["href"], "in": in}, 1.0} }
+	none := func(in string) any { return []any{map[string]any{"shown": false, "href": "", "in": in}, 1.0} }
+	wantHarness(t, runPageHarness(t, src), map[string]any{
+		"phone": with("acts"), "wide": with("btns"),
+		"sameHost": none("acts"), "empty": none("acts"), "script": none("acts"), "failed": none("acts"),
+		"outside": false,
 	})
 }

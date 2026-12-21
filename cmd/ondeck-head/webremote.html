@@ -1011,10 +1011,11 @@ body.chat.kb-open .esc-near { display: block; }
   <div class="head-extra" id="headExtra" hidden>
     <div class="sess-info hidden" id="headInfo"><div class="swatch" id="headSwatch"></div><div class="sess-title" id="headAbout"></div></div>
     <div class="meters hidden" id="meters" aria-label="Usage"></div>
-    <div class="head-acts">
+    <div class="head-acts" id="headActs">
       <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
       <button class="hbtn" id="newBtn" title="New session"><span>＋</span><span class="lbl">New</span></button>
       <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark"><span>◐</span><span class="lbl">Colour scheme</span></button>
+      <a class="hbtn hidden" id="cfLink" title="Open this page through Cloudflare Access">Sign in with Cloudflare</a>
     </div>
   </div>
 </header>
@@ -1166,6 +1167,8 @@ const S = {
   drafts: new Map(),  // session name → unsent text parked with it (parkDraft)
   setupError: hashTokenError,
   signIn: '',         // the signed-in address of this page, when that is a way in (loadSignIn)
+  accessUrl: '',      // the Cloudflare Access address of this page, to offer once inside (loadAccessUrl)
+  accessAsked: false, // whether loadAccessUrl has been started
   endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
   endStamps: new Map(),  // name → stamps of this page's earlier end requests for it (see noteEndStamp)
   queueAt: 0,            // when the last queue poll succeeded (ms)
@@ -1687,6 +1690,30 @@ async function loadSignIn() {
   catch (e) { S.signIn = ''; console.error('access check:', e); }
 }
 
+// accessLinkHref is the address for the "Sign in with Cloudflare" link: the
+// lobby's access_url if it is a plain http(s) address of another host than
+// the one serving this page, else '' (no link). A page already served from
+// the Access hostname is signed in by it, so a link there would be a loop.
+function accessLinkHref(url, host) {
+  if (!url) return '';
+  let u;
+  try { u = new URL(url); } catch (e) { return ''; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+  if (u.hostname === host) return '';
+  return u.href;
+}
+
+// loadAccessUrl asks, once the page is inside, where Cloudflare Access opens
+// this page, so a browser with a saved token can still find the sign-in. No
+// answer just means no link.
+async function loadAccessUrl() {
+  if (S.accessAsked) return;
+  S.accessAsked = true;
+  try { S.accessUrl = accessLinkHref((await api('/api/remote/access')).access_url, location.hostname); }
+  catch (e) { S.accessUrl = ''; console.error('access link:', e); }
+  renderHead(inside ? byName(S.current) : null);
+}
+
 // With no token yet, ask the lobby whether sign-in is enough. If it is, the
 // page opens with no token box. If the lobby isn't set up for remote
 // control, say so before asking for a token it can't accept. why is shown
@@ -1875,6 +1902,7 @@ function render() {
   cb.setAttribute('aria-pressed', String(S.conduct));
   fillKept(cb, [el('span', null, S.conduct ? '▶' : '❚❚'), el('span', 'lbl', S.conduct ? 'Conduct' : 'Paused')]);
   document.body.classList.toggle('no-token', !inside);
+  if (inside) loadAccessUrl();
   $('sidebar').classList.toggle('hidden', !inside);
   document.body.classList.toggle('sw', inside && swShown());
   document.body.classList.toggle('sv', inside && WIDE.matches && !swShown());
@@ -1988,6 +2016,14 @@ function renderHead(s) {
   }
   // A sleeping session has no conversation and no terminal to switch between.
   view.classList.toggle('hidden', !wide && (!ds || !!ds.sleeping));
+
+  // The Cloudflare sign-in: on the header line of a wide screen, which is
+  // always in view; on a phone, with the page's other buttons in the opened
+  // header, since its one line has no room.
+  const cf = $('cfLink'), home = wide ? $('headBtns') : $('headActs');
+  if (cf.parentNode !== home) home.append(cf);
+  cf.classList.toggle('hidden', !inside || !S.accessUrl);
+  if (S.accessUrl) cf.href = S.accessUrl;
 
   // A sleeping session's facts are its whole view, so they stay in main.
   const info = !wide && !!ds && !ds.sleeping;

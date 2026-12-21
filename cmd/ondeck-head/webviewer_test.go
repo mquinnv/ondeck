@@ -25,7 +25,10 @@ func TestRemoteAccess(t *testing.T) {
 	}{
 		{"tailnet viewer", you, testRemoteToken, nil, ctReq{tailnet: true}, remoteAccess{SignIn: signIn}},
 		{"tailnet viewer, wrong token", you, testRemoteToken, nil, ctReq{tailnet: true, bearer: "wrong"}, remoteAccess{SignIn: signIn}},
-		{"tailnet, right token", you, testRemoteToken, nil, ctReq{tailnet: true, bearer: testRemoteToken}, remoteAccess{Control: true}},
+		{"tailnet, right token", you, testRemoteToken, nil, ctReq{tailnet: true, bearer: testRemoteToken}, remoteAccess{Control: true, AccessURL: signIn}},
+		// A saved token still finds the Cloudflare address, but only where
+		// Access is configured (a control_users list is what configures it).
+		{"right token, no Access configured", nil, testRemoteToken, nil, ctReq{tailnet: true, bearer: testRemoteToken}, remoteAccess{Control: true}},
 		{"signed in, listed", you, "", noToken, ctReq{email: "you@example.com"}, remoteAccess{Control: true}},
 		{"signed in, listed, not from our page", you, "", noToken, ctReq{email: "you@example.com", page: "-"}, remoteAccess{}},
 		{"signed in, unlisted", you, testRemoteToken, nil, ctReq{email: "other@example.com"}, remoteAccess{}},

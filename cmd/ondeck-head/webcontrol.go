@@ -158,6 +158,12 @@ func (r *webRemote) admit(req *http.Request) (int, string, string) {
 type remoteAccess struct {
 	Control bool   `json:"control"`
 	SignIn  string `json:"sign_in,omitempty"`
+	// AccessURL is the Cloudflare Access address of the remote page, set
+	// whenever Access is configured, even for a request that is already let
+	// in (SignIn is only for one that is not), so a page opened with a saved
+	// token can still offer the sign-in. It is an address the README and
+	// the status page already publish, not a secret.
+	AccessURL string `json:"access_url,omitempty"`
 }
 
 // access answers for req what admit would, without logging a refusal: being
@@ -165,7 +171,11 @@ type remoteAccess struct {
 // someone with no identity, since signing in again would not help the rest.
 func (r *webRemote) access(req *http.Request) remoteAccess {
 	if r.authorized(req) {
-		return remoteAccess{Control: true}
+		a := remoteAccess{Control: true}
+		if len(r.controlUsers) > 0 && r.accessHost != "" {
+			a.AccessURL = "https://" + asciiLower(r.accessHost) + "/remote"
+		}
+		return a
 	}
 	if len(r.controlUsers) == 0 {
 		return remoteAccess{}

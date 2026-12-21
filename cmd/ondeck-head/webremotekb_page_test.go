@@ -197,7 +197,7 @@ func TestWebRemoteKeyboardLeaves(t *testing.T) {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	got := runPageHarness(t, string(webConvoJS)+src+kbWindow+`
-const CV = { card: null }, SCR = { card: null, pre: null }, inside = true, swShown = () => WIDE.matches;
+const CV = { card: null }, SCR = { card: null, pre: null }, swShown = () => WIDE.matches;
 const setComposerHeight = () => {}, convoScrolled = () => {}, apiBanner = () => {}, nextBar = () => {}, swPickSel = () => {}, swMode = () => 'standby', swRenderPreview = () => {}, pollPreview = () => {};
 const answeredHeld = () => false, FIND = { on: false }, SW_NAME_COL_W = 1, SW_TOPIC_COL_W = 1, SW_STATE_COL_W = 1, SW_AGE_COL_W = 1, SW_CTX_COL_W = 1, SW_MODEL_COL_W = 1, SW_BADGE_COL_W = 1;
 const SW = { root: el('div'), title: el('div'), meters: el('div'), list: el('div'), status: el('div'), find: el('div') };
