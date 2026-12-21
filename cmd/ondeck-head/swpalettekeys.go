@@ -418,17 +418,3 @@ func palCmd(fn func() error) tea.Cmd {
 		return nil
 	}
 }
-
-// palStatus is the status line while the palette is active: the query with
-// its cursor, then the highlighted row. Task 4 draws the list itself.
-func (m swModel) palStatus() string {
-	lead := "› "
-	if m.pal.panel != "" {
-		lead = m.pal.panel + " › "
-	}
-	s := lead + m.pal.query + "▌"
-	if it, ok := m.palHighlighted(); ok {
-		return s + swStatusStyle.Render("  → "+it.title())
-	}
-	return s + swWaitStyle.Render("  no match")
-}

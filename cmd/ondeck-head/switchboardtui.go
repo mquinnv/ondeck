@@ -981,13 +981,15 @@ func (a swAccountMeters) usageMaySpawn(now time.Time) bool {
 	return usageMaySpawn(a.rateOK, a.usageQuietUntil, now)
 }
 
-// selectedPane returns the claude pane of the selected session — "" when there
-// is no selection, or when that session has no claude pane to capture.
+// selectedPane returns the claude pane of the previewed session (previewSel):
+// "" when there is no selection, or when that session has no claude pane to
+// capture.
 func (m swModel) selectedPane() string {
-	if m.sel < 0 || m.sel >= len(m.snap.Sessions) {
+	i := m.previewSel()
+	if i < 0 || i >= len(m.snap.Sessions) {
 		return ""
 	}
-	return m.snap.Sessions[m.sel].ClaudePane
+	return m.snap.Sessions[i].ClaudePane
 }
 
 // previewCmd requests a capture of the current selection, returning nil when
@@ -1782,6 +1784,11 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// choices as Restore… rows of the palette.
 		}
 		next, cmd := m.paletteKey(msg)
+		// A palette highlight moving onto another session moves the preview
+		// with it (previewSel).
+		if next.selectedPane() != m.selectedPane() {
+			cmd = tea.Batch(cmd, next.previewCmd())
+		}
 		return next, cmd
 	}
 	return m, nil
@@ -2242,11 +2249,19 @@ func (m swModel) View() string {
 		b.WriteString(strip + "\n")
 	}
 	b.WriteString("\n")
-	if len(m.snap.Sessions) == 0 {
+	if len(m.snap.Sessions) == 0 && !m.pal.active() {
 		b.WriteString(swUnknownStyle.Render("no ondeck sessions") + "\n")
 	}
 
 	lay, start, end := m.listWindow()
+	if m.pal.active() {
+		// The palette's rows take the list area; the lobby's are not drawn.
+		_, want := m.listRows()
+		_, limit := m.listLimit(want)
+		for _, l := range m.paletteRows(m.palWidth(), limit) {
+			b.WriteString(l + "\n")
+		}
+	}
 	topicW := m.rowTopicW()
 	prW := m.rowPRW()
 	acctW := m.rowAcctW()
@@ -2371,7 +2386,7 @@ func (m swModel) View() string {
 			b.WriteString(line2 + "\n")
 		}
 	}
-	if more := swMoreText(start, len(m.snap.Sessions)-end); more != "" {
+	if more := swMoreText(start, len(m.snap.Sessions)-end); more != "" && !m.pal.active() {
 		// Same width guard as every other line here: this text is short, but
 		// consistency is cheaper to maintain than a special case.
 		moreLine := fmt.Sprintf("    %s", swStatusStyle.Render(more))
@@ -2381,12 +2396,12 @@ func (m swModel) View() string {
 		b.WriteString(moreLine + "\n")
 	}
 
-	if lay.Show && len(m.snap.Sessions) > 0 {
+	if ps := m.previewSel(); lay.Show && ps >= 0 && ps < len(m.snap.Sessions) {
 		var lines []string
 		switch {
-		case m.snap.Sessions[m.sel].Sleeping:
+		case m.snap.Sessions[ps].Sleeping:
 			// No pane to capture: the record's summary and blocker instead.
-			lines = swSleeperPreviewLines(m.snap.Sessions[m.sel])
+			lines = swSleeperPreviewLines(m.snap.Sessions[ps])
 		case m.selectedPane() == "":
 			lines = []string{swStatusStyle.Render("no claude pane")}
 		case m.previewErr:
@@ -2400,7 +2415,7 @@ func (m swModel) View() string {
 		// the frame. Real session names cross swNameColW (24) in normal use,
 		// so passing the untruncated name here means the box can show more
 		// of it than the row can.
-		title := m.snap.Sessions[m.sel].Name
+		title := m.snap.Sessions[ps].Name
 		// renderPreview's lines are already exactly m.width display cells (or
 		// nil for a box too small to draw). Emit the separator only when the
 		// box will actually render — otherwise a sub-8-column pane gets a
@@ -2438,7 +2453,7 @@ func (m swModel) View() string {
 	}
 	switch {
 	case m.pal.active():
-		status = m.palStatus()
+		status = m.paletteStatus(m.width)
 		statusStyled = false
 	case m.deferring && m.deferWaking:
 		status = swDeferStyle.Render("wake "+m.deferName+" ") + undeferPromptText(m.deferInput)
@@ -2553,10 +2568,29 @@ func (m swModel) View() string {
 // footer lines, where no key could reach it.
 func (m swModel) listWindow() (lay swLayout, start, end int) {
 	rows, want := m.listRows()
+	lay, limit := m.listLimit(want)
+	if m.pal.active() {
+		// The palette's rows have the list area, windowed by paletteRows;
+		// the lobby's scroll is kept for when its list comes back.
+		return lay, m.scroll, m.scroll
+	}
+	if limit <= 0 || want <= limit {
+		return lay, 0, len(rows)
+	}
+	// One row is held back for the "↑/↓ more" line announcing what is off
+	// screen, so that line does not itself push the box off the bottom.
+	start, end = swListWindow(rows, limit-1, m.sel, m.scroll)
+	return lay, start, end
+}
+
+// listLimit is the layout for a list wanting want rows, and the rows the
+// list area may take: the box's ListRows when it is drawn, else what the
+// pane leaves, 0 when the height is unknown.
+func (m swModel) listLimit(want int) (lay swLayout, limit int) {
 	if !m.previewOffFor(want) {
 		lay = m.boxLayout(want)
 	}
-	limit := lay.ListRows
+	limit = lay.ListRows
 	if !lay.Show {
 		lay = swLayout{}
 		limit = 0
@@ -2575,13 +2609,7 @@ func (m swModel) listWindow() (lay swLayout, start, end int) {
 			}
 		}
 	}
-	if limit <= 0 || want <= limit {
-		return lay, 0, len(rows)
-	}
-	// One row is held back for the "↑/↓ more" line announcing what is off
-	// screen, so that line does not itself push the box off the bottom.
-	start, end = swListWindow(rows, limit-1, m.sel, m.scroll)
-	return lay, start, end
+	return lay, limit
 }
 
 // boxLayout is the layout with the preview box drawn, for a list that wants
@@ -2615,8 +2643,12 @@ func (m swModel) previewOff() bool {
 }
 
 // listRows is each session's row count in the list, its divider included, and
-// their total: what the fleet needs to render whole.
+// their total: what the fleet needs to render whole. While the palette is
+// active its lines are the list (paletteWant), and there are no session rows.
 func (m swModel) listRows() (rows []int, want int) {
+	if m.pal.active() {
+		return nil, m.paletteWant(m.palWidth())
+	}
 	topicW := m.rowTopicW()
 	rows = make([]int, len(m.snap.Sessions))
 	for i, sess := range m.snap.Sessions {

@@ -562,19 +562,9 @@ func (m switcherModel) View() string {
 	return strings.Join(lines, "\n")
 }
 
-// renderAction draws an action row, its label lined up with the session
-// names above it.
+// renderAction draws an action row (palRenderAction).
 func (m switcherModel) renderAction(a switcherAction, selected bool, w int) string {
-	// bar, digit column, emoji cell, space: as a session row's lead.
-	text := " " + "  " + swPad("›", emojiCellW) + " " + a.label
-	if a.hint != "" {
-		text += "  " + swFaint.Render(a.hint)
-	}
-	line := ansi.Truncate(text, w, "…")
-	if selected {
-		return swHighlightRow(line, w)
-	}
-	return line
+	return palRenderAction(a, selected, w)
 }
 
 // switcherHasOther reports whether rows hold any session but current.
@@ -587,11 +577,6 @@ func switcherHasOther(rows []swSession, current string) bool {
 	return false
 }
 
-// switcherCols is the layout one render's rows share. prW is the PR column's
-// width, 0 when it is not drawn; nameW is the width names pad to so the
-// column lines up, used only with it.
-type switcherCols struct{ nameW, prW int }
-
 // switcherName is a row's name as drawn, "(here)" on the current session.
 func (m switcherModel) switcherName(s swSession) string {
 	if s.Name == m.cur {
@@ -600,119 +585,15 @@ func (m switcherModel) switcherName(s swSession) string {
 	return s.Name
 }
 
-// switcherStateAge is a row's state cell: the lobby's state text, the defer
-// mark, and how long it has been in that state.
-func switcherStateAge(s swSession, now time.Time) string {
-	return switcherStateCell(s, now, false)
-}
-
-// switcherStateCell is switcherStateAge with the defer mark optionally
-// coloured; the width is the same either way.
-func switcherStateCell(s swSession, now time.Time, colorDefer bool) string {
-	state := swStateText(s.State)
-	if mark := switcherDeferMark(s); mark != "" {
-		if colorDefer {
-			mark = swDeferStyle.Render(mark)
-		}
-		state += " " + mark
-	}
-	if !s.Since.IsZero() {
-		state += " " + formatDuration(now.Sub(s.Since))
-	}
-	return state
-}
-
-// switcherDeferMark is the defer word a row's state cell carries, "" for none.
-func switcherDeferMark(s swSession) string {
-	switch {
-	case s.Deferred && s.DeferWait:
-		return "WAIT"
-	case s.Deferred:
-		return "DEFER"
-	}
-	return ""
-}
-
-// columns lays out the PR column for a w-wide popup: after the name, as in
-// the lobby, and as wide as the widest PR cell (swPRCellText). It is
-// fleet-wide, over every session and not just the filtered ones, so the
-// column does not shift while the user types. It takes no room when no
-// session has a PR, and it is dropped whole, not cut, when with it the
-// longest name and state would no longer fit: those say which session a row
-// is, the PR only helps.
+// columns lays out the popup's PR column (palColumns), over every session.
 func (m switcherModel) columns(now time.Time, w int) switcherCols {
-	var c switcherCols
-	stateW := 0
-	for _, s := range m.all {
-		c.prW = max(c.prW, lipgloss.Width(swPRCellText(s)))
-		c.nameW = max(c.nameW, lipgloss.Width(m.switcherName(s)))
-		stateW = max(stateW, lipgloss.Width(switcherStateAge(s, now)))
-	}
-	// bar, digit and space, emoji, space, name, PR column, gap, state
-	if c.prW == 0 || 1+2+emojiCellW+1+c.nameW+1+c.prW+2+stateW > w {
-		return switcherCols{}
-	}
-	return c
+	return palColumns(m.all, m.switcherName, now, w)
 }
 
+// renderRow draws session row i (palRenderRow), "(here)" and dimmed on the
+// current session.
 func (m switcherModel) renderRow(i int, s swSession, selected bool, now time.Time, w int, cols switcherCols) string {
-	num := "  "
-	if i < 9 {
-		num = fmt.Sprintf("%d ", i+1)
-	}
-	detail := s.Topic
-	if detail == "" {
-		detail = s.Prompt
-	}
-	here := s.Name == m.cur
-	name := m.switcherName(s)
-	// Plain-text prefix first so truncation by display width is exact; the bar
-	// is styled separately because it carries the project color.
-	lead := num + emojiCell(s.Emoji) + " "
-	// The defer mark takes the lobby's defer colour, so a parked row stands
-	// out here as it does there. The current row stays plain: it is dimmed
-	// whole, and a styled span would end the dimming early.
-	rest := "  " + switcherStateCell(s, now, !here)
-	if detail != "" {
-		rest += "  " + detail
-	}
-	text := lead + name + rest
-	bar := swNameStyle(s.Color, false).Render("▌")
-	if cols.prW > 0 {
-		// The PR cell keeps its colours, so the dimmed current row is
-		// dimmed around it; ansi.Truncate keeps the styles it cuts through.
-		pre, post := lead+swPad(name, cols.nameW)+" ", rest
-		if here {
-			pre, post = swFaint.Render(pre), swFaint.Render(post)
-		}
-		line := bar + ansi.Truncate(pre+swPRCell(s, cols.prW)+post, w-1, "…")
-		if selected {
-			return swHighlightRow(switcherArrowHint(line, w), w)
-		}
-		return line
-	}
-	text = ansi.Truncate(text, w-1, "…")
-	line := bar + text
-	if here {
-		line = bar + swFaint.Render(text)
-	}
-	if selected {
-		return swHighlightRow(switcherArrowHint(line, w), w)
-	}
-	return line
-}
-
-// switcherArrowHint ends a highlighted session row with a faint → at the
-// right edge, the sign that → opens its actions. The row is cut to make
-// room when it would reach the arrow.
-func switcherArrowHint(line string, w int) string {
-	if w < 4 {
-		return line
-	}
-	if lipgloss.Width(line) > w-3 {
-		line = ansi.Truncate(line, w-3, "…")
-	}
-	return line + strings.Repeat(" ", w-2-lipgloss.Width(line)) + swFaint.Render("→")
+	return palRenderRow(i, s, m.switcherName(s), s.Name == m.cur, selected, now, w, cols)
 }
 
 // switcherSwitch moves the popup's client to the named session. The "="
