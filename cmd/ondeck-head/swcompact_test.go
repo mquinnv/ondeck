@@ -177,8 +177,8 @@ func TestSwModelCompactKeyGoesToInputs(t *testing.T) {
 	}
 }
 
-// ? lists the key. (The footer's c hint went with the one-letter keys;
-// Compact becomes a palette action in Task 5.)
+// ? lists the key. (The footer's c hint went with the one-letter keys: c and
+// Enter runs Compact list / Full list.)
 func TestSwModelCompactFooterAndHelp(t *testing.T) {
 	found := false
 	for _, s := range switchboardShortcuts {

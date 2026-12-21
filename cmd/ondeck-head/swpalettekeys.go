@@ -315,6 +315,28 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	case swActWake:
 		m.palOpenPrompt(a)
 		return m, nil
+	case swActPreview:
+		cmd := m.togglePreview()
+		return m, cmd
+	case swActCompact:
+		cmd := m.toggleCompact()
+		return m, cmd
+	case swActHelp:
+		m.helpVisible, m.helpOffset = true, 0
+		return m, nil
+	case swActQuit:
+		return m, tea.Quit
+	case swActReload:
+		// Same contract as the session head's R: quit, and let
+		// runSwitchboard re-exec the binary from disk.
+		m.restart = true
+		return m, tea.Quit
+	case swActForget:
+		m.forgetAskFor(a.arg)
+		return m, nil
+	case swActRestoreAll, swActRestorePick, swActRestoreDismiss:
+		cmd := m.palRestore(a.kind)
+		return m, cmd
 	}
 	s, ok := m.palSession(a.arg)
 	if !ok {
@@ -368,6 +390,32 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		return m, palCmd(func() error { return fn(url) })
 	}
 	return m, nil
+}
+
+// palRestore carries out one of the restore strip's choices, as its r, s
+// and x did. The offer may have moved on since the row was listed: a choice
+// it no longer takes does nothing.
+func (m *swModel) palRestore(kind switcherActionKind) tea.Cmd {
+	o := m.restore
+	if o == nil || o.busy || o.picking {
+		return nil
+	}
+	switch kind {
+	case swActRestoreAll:
+		if o.total == 0 {
+			return m.startRestore()
+		}
+	case swActRestorePick:
+		if o.total == 0 {
+			o.startPicking()
+		}
+	case swActRestoreDismiss:
+		if o.total == 0 {
+			m.restoreArchive(o)
+		}
+		m.restore = nil
+	}
+	return nil
 }
 
 // palOpenPrompt opens the defer, blocker or sleep prompt a names, on its

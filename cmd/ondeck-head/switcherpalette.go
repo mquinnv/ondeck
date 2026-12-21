@@ -237,6 +237,21 @@ const (
 	swActNext
 	// swActRestart asks the lobby to restart every head (newRequestRestart).
 	swActRestart
+	// The lobby's own former one-letter keys, offered only in the lobby
+	// (swModel.palActions): v, c, ?, q and R.
+	swActPreview
+	swActCompact
+	swActHelp
+	swActQuit
+	swActReload
+	// swActForget forgets the sleeper its arg names, after a confirming
+	// Enter (the old X X).
+	swActForget
+	// The reboot restore strip's choices, offered while it shows: its old
+	// r, s and x.
+	swActRestoreAll
+	swActRestorePick
+	swActRestoreDismiss
 )
 
 // switcherAction is one action row: the label it shows and the words the

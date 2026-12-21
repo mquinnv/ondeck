@@ -71,7 +71,10 @@ func (m swModel) palTarget() (swSession, bool) {
 // blocker (`S`).
 func (m swModel) palActions() []switcherAction {
 	c := m.palCtx()
-	out := switcherNewActions()
+	// The restore strip's choices come first: while it shows, its letters
+	// are its own, as they were before every key was text.
+	out := m.palRestoreActions()
+	out = append(out, switcherNewActions()...)
 	s, ok := m.palTarget()
 	if ok && !s.Sleeping {
 		out = append(out, c.currentActions(s, switcherWhoNamed(s.Name))...)
@@ -85,8 +88,70 @@ func (m swModel) palActions() []switcherAction {
 		}
 		out = append(out, a)
 	}
+	out = append(out, m.palForgetActions(s, ok)...)
 	out = append(out, switcherLobbyActions()...)
-	return append(out, switcherConductAction(conductOn(conductMode(m.standby, m.cond.phase))))
+	out = append(out, switcherConductAction(conductOn(conductMode(m.standby, m.cond.phase))))
+	return append(out, m.palViewActions()...)
+}
+
+// palForgetActions is one Forget row per sleeper, answering to X: the
+// target's first when it is a sleeper, so X on a sleeper's row asks about
+// that one. Forgetting asks again on the status line (swModel.forgetAsk).
+func (m swModel) palForgetActions(target swSession, ok bool) []switcherAction {
+	var out []switcherAction
+	for _, n := range m.palCtx().sleepers {
+		label := "Forget " + n + "…"
+		a := switcherAction{kind: swActForget, label: label, arg: n, keys: "X", match: []string{label, "forget"}}
+		if ok && target.Sleeping && n == target.Name {
+			out = append([]switcherAction{a}, out...)
+		} else {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// palViewActions are the lobby's own former keys: the view toggles, help,
+// quit and restart. The toggles are worded for the way they flip.
+func (m swModel) palViewActions() []switcherAction {
+	// Read with the palette cleared, as the toggle will run: while it is
+	// active the list area holds its rows, not the fleet's (listRows).
+	plain := m
+	plain.pal = swPalette{}
+	preview := "Hide preview"
+	if plain.previewOff() {
+		preview = "Show preview"
+	}
+	compact := "Compact list"
+	if m.compact {
+		compact = "Full list"
+	}
+	return []switcherAction{
+		{kind: swActPreview, label: preview, keys: "v", match: []string{preview, "preview"}},
+		{kind: swActCompact, label: compact, keys: "c", match: []string{compact, "compact", "list"}},
+		{kind: swActHelp, label: "Help", keys: "?", match: []string{"Help", "help", "keys"}},
+		{kind: swActQuit, label: "Quit switchboard", keys: "q", match: []string{"Quit switchboard", "quit", "exit"}},
+		{kind: swActReload, label: "Restart switchboard", keys: "R", match: []string{"Restart switchboard", "reload"}},
+	}
+}
+
+// palRestoreActions are the reboot restore strip's choices while it shows
+// and waits for one: restore all (r), pick (s), dismiss (x). A finished
+// restore that failed somewhere offers only the dismiss.
+func (m swModel) palRestoreActions() []switcherAction {
+	o := m.restore
+	if o == nil || o.busy || o.picking {
+		return nil
+	}
+	dismiss := switcherAction{kind: swActRestoreDismiss, label: "Dismiss restore", keys: "x", match: []string{"Dismiss restore", "dismiss"}}
+	if o.total > 0 {
+		return []switcherAction{dismiss}
+	}
+	return []switcherAction{
+		{kind: swActRestoreAll, label: "Restore all", keys: "r", match: []string{"Restore all", "restore"}},
+		{kind: swActRestorePick, label: "Restore…", keys: "s", match: []string{"Restore…", "restore", "select", "pick"}},
+		dismiss,
+	}
 }
 
 // palItems is the palette's list: the → panel's when one is open, else the

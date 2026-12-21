@@ -223,16 +223,19 @@ func TestSwModelEscReturnsToLastSession(t *testing.T) {
 	}
 }
 
-// ctrl+c quits: it is never text. (`q` is search text; Quit becomes a
-// palette action in Task 5.)
+// ctrl+c quits: it is never text. q is: q and Enter runs Quit.
 func TestSwModelQuits(t *testing.T) {
-	m := swTestModel()
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
-	if cmd == nil {
-		t.Fatal("ctrl+c must quit")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Error("ctrl+c must produce tea.Quit")
+	for _, quit := range []func(tea.Model) (tea.Model, tea.Cmd){
+		func(m tea.Model) (tea.Model, tea.Cmd) { return m.Update(tea.KeyMsg{Type: tea.KeyCtrlC}) },
+		func(m tea.Model) (tea.Model, tea.Cmd) { return swLetter(m, "q") },
+	} {
+		_, cmd := quit(swTestModel())
+		if cmd == nil {
+			t.Fatal("must quit")
+		}
+		if _, ok := cmd().(tea.QuitMsg); !ok {
+			t.Error("must produce tea.Quit")
+		}
 	}
 }
 
@@ -891,8 +894,8 @@ func TestSwModelViewEmptyFleetHasNoPreview(t *testing.T) {
 	}
 }
 
-// R is search text: typing it restarts nothing. (Restart the switchboard
-// becomes a palette action in Task 5.)
+// R is search text: typing it restarts nothing until Enter runs Restart
+// switchboard.
 func TestSwitchboardRestartKeyIsText(t *testing.T) {
 	m := newSwModel("%1")
 	got, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
@@ -902,6 +905,10 @@ func TestSwitchboardRestartKeyIsText(t *testing.T) {
 	}
 	if sm.pal.query != "R" {
 		t.Errorf("query = %q, want R", sm.pal.query)
+	}
+	got, cmd = sm.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if !got.(swModel).restart || cmd == nil {
+		t.Error("R and Enter must restart the switchboard")
 	}
 }
 

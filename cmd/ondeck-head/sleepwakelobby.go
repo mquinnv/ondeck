@@ -52,24 +52,28 @@ func lobbySleepCmd(sess swSession, reason string, typed deferLink, ev deferEvent
 	}
 }
 
-// sleepForgetWindow is how long the first `X` on a sleeper stays armed for
-// the second. The head's direct close has no timed window (it stays armed
-// until another key), so this is the lobby's own, and short: forgetting
-// throws away the only way back into that conversation from ondeck.
-const sleepForgetWindow = 5 * time.Second
-
-// sleepForgetKey is `X` on a sleeper's row. armed/armedAt are the arm the
-// key found (the key handler has already disarmed it): the first press arms,
-// a second on the same sleeper inside sleepForgetWindow forgets it. A sleeper
-// whose wake is in flight is left alone: the wake owns its record.
-func (m *swModel) sleepForgetKey(name, armed string, armedAt, now time.Time) {
+// forgetAskFor is a Forget row run on a sleeper: it asks on the status
+// line, and the next Enter forgets (forgetConfirmed). Forgetting throws away
+// the only way back into that conversation from ondeck, so it is never one
+// keystroke. A sleeper whose wake is in flight is left alone: the wake owns
+// its record.
+func (m *swModel) forgetAskFor(name string) {
 	if m.waking[name] {
 		m.undeferNote = name + " is waking"
 		return
 	}
-	if armed != name || now.Sub(armedAt) > sleepForgetWindow {
-		m.forgetArm, m.forgetArmAt = name, now
-		m.undeferNote = "X again to forget " + name
+	m.forgetAsk = name
+}
+
+// forgetConfirmed is the Enter that answers forgetAskFor's question. The
+// sleeper may have woken, or begun to, while it was asked.
+func (m *swModel) forgetConfirmed(name string) {
+	if m.waking[name] {
+		m.undeferNote = name + " is waking"
+		return
+	}
+	if s, ok := m.snap.session(name); !ok || !s.Sleeping {
+		m.undeferNote = name + " is no longer asleep"
 		return
 	}
 	m.forgetSleeper(name)
@@ -103,7 +107,7 @@ func (m *swModel) forgetSleeper(name string) {
 // drop the sleeper.
 func wakeFailText(err error) string {
 	if errors.Is(err, errLaunchDirGone) {
-		return err.Error() + " · X X to forget"
+		return err.Error() + " · X ↵ ↵ to forget"
 	}
 	return err.Error()
 }

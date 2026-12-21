@@ -565,11 +565,9 @@ type swModel struct {
 	// sleptMsg or sleepFailedMsg, so a second sleep of the same session
 	// cannot race the first.
 	sleeping map[string]bool
-	// forgetArm is the sleeper the first `X` armed (sleepForgetKey), "" when
-	// none; forgetArmAt is when, for sleepForgetWindow. Any other key
-	// disarms it.
-	forgetArm   string
-	forgetArmAt time.Time
+	// forgetAsk is the sleeper a Forget row asked about (forgetAskFor), ""
+	// when none: the next Enter forgets it, any other key lets it go.
+	forgetAsk string
 	// autoWaking names the wakes in flight that the blocker watch started.
 	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
 	// to the record's SleptAt: the watch leaves it alone until a manual wake
@@ -910,10 +908,9 @@ func (m *swModel) shouldAutoRestart(now time.Time) bool {
 		m.launchBinOK && swBinChanged(m.launchBin, now)
 }
 
-// togglePreview hides or restores the preview box (the old `v`; no key
-// reaches it until its palette action lands, Task 5). Showing
-// it again requests a capture straight away rather than leaving the box
-// blank until the next poll. Restoring also pins it, so a box that closed
+// togglePreview hides or restores the preview box (the Hide/Show preview
+// action, the old `v`). Showing it again requests a capture straight away
+// rather than leaving the box blank until the next poll. Restoring also pins it, so a box that closed
 // itself because the fleet outgrew it really does reopen.
 func (m *swModel) togglePreview() tea.Cmd {
 	if m.previewOff() {
@@ -925,10 +922,10 @@ func (m *swModel) togglePreview() tea.Cmd {
 	return m.previewCmd()
 }
 
-// toggleCompact flips the compact list (the old `c`, likewise awaiting its
-// palette action): every row loses or
-// regains its detail line. followSelection re-derives the window for the
-// new row heights, so the selection stays on screen.
+// toggleCompact flips the compact list (the Compact/Full list action, the
+// old `c`): every row loses or regains its detail line. followSelection
+// re-derives the window for the new row heights, so the selection stays on
+// screen.
 func (m *swModel) toggleCompact() tea.Cmd {
 	m.compact = !m.compact
 	m.followSelection()
@@ -1700,10 +1697,20 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		// Any key acknowledges the undefer note, and disarms a forget: only
-		// an `X` straight after the first counts (sleepForgetKey).
+		// Any key acknowledges the undefer note, and answers a Forget's
+		// question: Enter forgets, Esc only cancels, and any other key
+		// cancels and goes on to do what it does.
 		m.undeferNote = ""
-		m.forgetArm, m.forgetArmAt = "", time.Time{}
+		if name := m.forgetAsk; name != "" {
+			m.forgetAsk = ""
+			switch msg.Type {
+			case tea.KeyEnter:
+				m.forgetConfirmed(name)
+				return m, nil
+			case tea.KeyEsc:
+				return m, nil
+			}
+		}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
 		}
@@ -1779,9 +1786,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			// The strip's own letters (r restore, s select, x dismiss) are
-			// gone: every printable key is search text. Task 5 lists its
-			// choices as Restore… rows of the palette.
+			// The strip takes no letters of its own: every printable key is
+			// search text, and its choices are palette rows found by its old
+			// r, s and x (palRestoreActions).
 		}
 		next, cmd := m.paletteKey(msg)
 		// A palette highlight moving onto another session moves the preview
@@ -2499,6 +2506,11 @@ func (m swModel) View() string {
 	statusLine := status
 	if statusStyled {
 		statusLine = statusStyle.Render(status)
+	}
+	// A Forget's question goes in front of whatever else the line says, a
+	// prompt or an error included, so neither hides the other.
+	if m.forgetAsk != "" {
+		statusLine = swWaitStyle.Render("forget "+m.forgetAsk+"? enter") + swStatusStyle.Render(" · esc cancel · ") + statusLine
 	}
 	if m.width > 0 {
 		statusLine = clipLine(statusLine, m.width)

@@ -364,3 +364,200 @@ func TestPalettePanelGoneClearsTarget(t *testing.T) {
 		t.Errorf("target %q active %v", m.pal.target, m.pal.active())
 	}
 }
+
+// The lobby's own one-letter keys live on as actions: the letter and Enter
+// do what the key did.
+func TestPaletteLobbyKeyActions(t *testing.T) {
+	quits := func(cmd tea.Cmd) bool {
+		if cmd == nil {
+			return false
+		}
+		_, ok := cmd().(tea.QuitMsg)
+		return ok
+	}
+	cases := []struct {
+		key, label string
+		check      func(*testing.T, swModel, swModel, tea.Cmd)
+	}{
+		{"v", "Hide preview", func(t *testing.T, was, m swModel, _ tea.Cmd) {
+			if m.previewOff() == was.previewOff() {
+				t.Errorf("preview off %v, want flipped", m.previewOff())
+			}
+		}},
+		{"c", "Compact list", func(t *testing.T, _, m swModel, cmd tea.Cmd) {
+			if !m.compact || cmd == nil {
+				t.Errorf("compact %v cmd %v, want compact and saved", m.compact, cmd != nil)
+			}
+		}},
+		{"?", "Help", func(t *testing.T, _, m swModel, _ tea.Cmd) {
+			if !m.helpVisible || m.helpOffset != 0 {
+				t.Errorf("help %v offset %d", m.helpVisible, m.helpOffset)
+			}
+		}},
+		{"q", "Quit switchboard", func(t *testing.T, _, m swModel, cmd tea.Cmd) {
+			if !quits(cmd) || m.restart {
+				t.Errorf("quit %v restart %v, want a plain quit", quits(cmd), m.restart)
+			}
+		}},
+		{"R", "Restart switchboard", func(t *testing.T, _, m swModel, cmd tea.Cmd) {
+			if !quits(cmd) || !m.restart {
+				t.Errorf("quit %v restart %v, want a restart", quits(cmd), m.restart)
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.key, func(t *testing.T) {
+			was := palTestModel("api", "web")
+			was.height = 46
+			was.compactPath = t.TempDir() + "/compact"
+			m := palType(was, c.key)
+			if got := palSelected(m); got != c.label {
+				t.Fatalf("%s selects %q, want %q", c.key, got, c.label)
+			}
+			m, cmd := palPress(m, palEnter)
+			if m.pal.active() {
+				t.Errorf("palette still active (query %q)", m.pal.query)
+			}
+			c.check(t, was, m, cmd)
+		})
+	}
+	// The toggles say which way they flip.
+	m := palTestModel("api")
+	m.previewHidden, m.compact = true, true
+	if got := palSelected(palType(m, "v")); got != "Show preview" {
+		t.Errorf("hidden preview: v selects %q", got)
+	}
+	if got := palSelected(palType(m, "c")); got != "Full list" {
+		t.Errorf("compact list: c selects %q", got)
+	}
+}
+
+// X and Enter asks on the status line; only a second Enter forgets. Esc or
+// any other key lets it go, and the other key still types.
+func TestPaletteForgetConfirms(t *testing.T) {
+	m := forgetModel(t)
+	m = palType(m, "X")
+	if got := palSelected(m); got != "Forget nap…" {
+		t.Fatalf("X selects %q", got)
+	}
+	m, _ = palPress(m, palEnter)
+	if len(readSleepRecords(sleepDirFn())) != 1 {
+		t.Fatal("X and Enter must not forget yet")
+	}
+	if !strings.Contains(m.View(), "forget nap? enter") {
+		t.Fatalf("no confirmation on the status line:\n%s", m.View())
+	}
+	// A failed run's line arriving meanwhile shows beside it.
+	next, _ := m.Update(palErrMsg{errors.New("boom")})
+	m = next.(swModel)
+	if v := m.View(); !strings.Contains(v, "forget nap? enter") || !strings.Contains(v, "boom") {
+		t.Errorf("confirmation and error must both show:\n%s", v)
+	}
+	m, _ = palPress(m, palEnter)
+	if len(readSleepRecords(sleepDirFn())) != 0 {
+		t.Fatal("the second Enter must forget")
+	}
+	if _, ok := m.snap.session("nap"); ok {
+		t.Error("the forgotten sleeper's row must go")
+	}
+
+	// Esc cancels, and does not leave the lobby.
+	m = forgetModel(t)
+	m = palType(m, "X")
+	m, cmd := palPress(m, palEnter, palEsc)
+	if cmd != nil || strings.Contains(m.View(), "forget nap?") {
+		t.Errorf("esc: cmd %v, view still asks", cmd != nil)
+	}
+	m, _ = palPress(m, palEnter)
+	if len(readSleepRecords(sleepDirFn())) != 1 {
+		t.Fatal("Enter after esc must not forget")
+	}
+	// Another key cancels and is typed.
+	m = palType(m, "X")
+	m, _ = palPress(m, palEnter)
+	m = palType(m, "a")
+	if m.pal.query != "a" || strings.Contains(m.View(), "forget nap?") {
+		t.Errorf("query %q after cancelling with a", m.pal.query)
+	}
+	if len(readSleepRecords(sleepDirFn())) != 1 {
+		t.Fatal("a typed key must not forget")
+	}
+}
+
+// Every sleeper has a Forget row; an awake fleet has none.
+func TestPaletteForgetRows(t *testing.T) {
+	m := forgetModel(t)
+	palSelectRow(&m, "api")
+	m = palType(m, "forget")
+	if !slices.Contains(palTitles(m), "Forget nap…") {
+		t.Errorf("titles %v, want Forget nap…", palTitles(m))
+	}
+	m = palTestModel("api", "web")
+	m = palType(m, "forget")
+	for _, ti := range palTitles(m) {
+		if strings.HasPrefix(ti, "Forget") {
+			t.Errorf("awake fleet offers %q", ti)
+		}
+	}
+}
+
+// While the restore strip shows, its choices are actions found by its old
+// letters and their words; without it they are not offered.
+func TestPaletteRestoreActions(t *testing.T) {
+	offer := func() swModel {
+		m := palTestModel("api", "web")
+		m.restore = &swRestoreOffer{lost: []lostSession{lostRec("a", "1", "/p", "", 1, false)}}
+		m.restoreArchive = func(*swRestoreOffer) {}
+		return m
+	}
+	m := palType(offer(), "s")
+	if got := palSelected(m); got != "Restore…" {
+		t.Fatalf("s selects %q", got)
+	}
+	m, _ = palPress(m, palEnter)
+	if m.restore == nil || !m.restore.picking {
+		t.Fatal("s and Enter did not open the restore picker")
+	}
+
+	m = palType(offer(), "r")
+	if got := palSelected(m); got != "Restore all" {
+		t.Fatalf("r selects %q", got)
+	}
+	m, cmd := palPress(m, palEnter)
+	if m.restore == nil || !m.restore.busy || cmd == nil {
+		t.Error("r and Enter did not start restoring")
+	}
+
+	archived := false
+	m = offer()
+	m.restoreArchive = func(*swRestoreOffer) { archived = true }
+	m = palType(m, "x")
+	if got := palSelected(m); got != "Dismiss restore" {
+		t.Fatalf("x selects %q", got)
+	}
+	m, _ = palPress(m, palEnter)
+	if m.restore != nil || !archived {
+		t.Errorf("x and Enter: restore %v archived %v, want dismissed and archived", m.restore, archived)
+	}
+
+	// By their words too.
+	if got := palSelected(palType(offer(), "dismiss")); got != "Dismiss restore" {
+		t.Errorf("dismiss selects %q", got)
+	}
+	// A finished restore with failures offers only Dismiss.
+	m = offer()
+	m.restore.total, m.restore.failed = 1, []string{"a: boom"}
+	m = palType(m, "restore")
+	for _, ti := range palTitles(m) {
+		if ti == "Restore all" || ti == "Restore…" {
+			t.Errorf("finished restore offers %q", ti)
+		}
+	}
+	// No strip, no rows.
+	m = palType(palTestModel("api"), "restore")
+	for _, ti := range palTitles(m) {
+		if ti == "Restore all" || ti == "Restore…" || ti == "Dismiss restore" {
+			t.Errorf("no strip, yet %q is offered", ti)
+		}
+	}
+}
