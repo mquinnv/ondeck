@@ -111,8 +111,11 @@ choice. `⌫` on an empty argument returns to the plain search with the action's
 name as the query.
 
 You complete an action with `Tab`, with `Enter` on its row, or by typing a space
-after a query that exactly names one of its match words or its key letter (`new `,
-`n `, `defer `). *(Michael said "complete"; the triggers are my call.)* `Tab`
+(Michael: "space is fine too"). The space completes only when the text before it
+is the highlighted argument-taking action's key letter or the first word of its
+label (`n `, `new `, `defer `, `emit `). Otherwise the space is search text. The
+known cost: `defer until` opens Defer with "until" as its blocker, so **Defer
+until…** is reached by `until`, `later` or `date` instead. `Tab`
 already moves down in the popup, so `Tab` completes only when the highlighted row
 is an argument-taking action, and moves otherwise. *(My call; the builder may
 prefer `→`, which already means "go into" in the panel.)*
@@ -159,7 +162,7 @@ query with no match goes to the launcher as a path or zoxide query.
 **Next waiting session** (N, e, W-of-waiting) scores 39 and **New session** 37.
 Add a prefix tier: a query that is a contiguous, case-insensitive prefix of a
 match word (or of any word in it) ranks above every scattered match, for actions
-and for session names alike. `n`/`ne`/`new`/`new s` must all land on New session.
+and for session names alike. `n`/`ne`/`new` must all land on New session.
 Add a test with those cases.
 
 ## What gets removed
