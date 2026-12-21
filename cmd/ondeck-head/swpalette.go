@@ -16,10 +16,6 @@ type swMorph struct{}
 // swPalette is the palette's state on the lobby model.
 type swPalette struct {
 	query string
-	// typed is whether anything was typed since the query was last empty,
-	// for the ⌫-leaves rule: ⌫ on an empty query leaves only when nothing
-	// was.
-	typed bool
 	// sel is the highlighted row, an index into palItems; selKey is that
 	// row's switcherItem.key, so a snapshot can find it again.
 	sel    int
@@ -33,7 +29,6 @@ type swPalette struct {
 	panel      string
 	savedQuery string
 	savedKey   string
-	savedTyped bool
 	morph      *swMorph
 	// err is the last failed run's reason, shown on the status line until
 	// the next key, as the popup's errLine was.
@@ -150,7 +145,7 @@ func (m *swModel) palSetQuery(q string) {
 			}
 		}
 	}
-	m.pal.query, m.pal.typed = q, true
+	m.pal.query = q
 	m.palHome()
 }
 
@@ -170,7 +165,7 @@ func (m *swModel) palHome() {
 func (m *swModel) palReselect() {
 	if m.pal.panel != "" {
 		if _, ok := m.palSession(m.pal.panel); !ok {
-			m.pal.panel, m.pal.query, m.pal.typed, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedTyped, m.pal.savedKey
+			m.pal.panel, m.pal.query, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedKey
 			if m.pal.query == "" {
 				m.pal.target = ""
 			}

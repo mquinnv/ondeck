@@ -597,6 +597,10 @@ type swModel struct {
 	stayFn func(pane, session string, arm bool) error
 	openFn func(url string) error
 	copyFn func(text string) error
+	// clock is the palette's time source (nil: time.Now), and palBSAt the
+	// last ⌫, for the quiet gap a ⌫ on an empty query needs to leave.
+	clock   func() time.Time
+	palBSAt time.Time
 }
 
 func newSwModel(selfPane string) swModel {
@@ -903,7 +907,7 @@ func (m swModel) webSnapshot() swSnapshot {
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
 	return !m.creating && m.reopen == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
-		m.launchBinOK && binChanged(m.launchBin, now)
+		m.launchBinOK && swBinChanged(m.launchBin, now)
 }
 
 // togglePreview hides or restores the preview box (the old `v`; no key
@@ -930,6 +934,9 @@ func (m *swModel) toggleCompact() tea.Cmd {
 	m.followSelection()
 	return saveLobbyCompactCmd(m.compactPath, m.compact)
 }
+
+// swBinChanged is binChanged, swappable in tests.
+var swBinChanged = binChanged
 
 // toggleStandby flips conduct mode. Shared by the lobby's own space key and by
 // head-requested toggles (conductRequestOption) so a head's space and the
@@ -1770,23 +1777,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			switch msg.String() {
-			case "r":
-				if o.total == 0 {
-					return m, m.startRestore()
-				}
-			case "s":
-				if o.total == 0 {
-					o.startPicking()
-					return m, nil
-				}
-			case "x":
-				if o.total == 0 {
-					m.restoreArchive(o)
-				}
-				m.restore = nil
-				return m, nil
-			}
+			// The strip's own letters (r restore, s select, x dismiss) are
+			// gone: every printable key is search text. Task 5 lists its
+			// choices as Restore… rows of the palette.
 		}
 		next, cmd := m.paletteKey(msg)
 		return next, cmd
@@ -2447,9 +2440,6 @@ func (m swModel) View() string {
 	case m.pal.active():
 		status = m.palStatus()
 		statusStyled = false
-	case m.pal.err != "":
-		status = swWaitStyle.Render(m.pal.err)
-		statusStyled = false
 	case m.deferring && m.deferWaking:
 		status = swDeferStyle.Render("wake "+m.deferName+" ") + undeferPromptText(m.deferInput)
 		statusStyled = false
@@ -2470,6 +2460,10 @@ func (m swModel) View() string {
 		}
 		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
 		status = swDeferStyle.Render(verb+m.deferName+" ") + m.deferUntil.or(withPresetHints(deferPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets))
+		statusStyled = false
+	// After the prompts: a run's error must not cover a prompt it opened.
+	case m.pal.err != "":
+		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
 	case m.createBusy:
 		status = "creating session…"

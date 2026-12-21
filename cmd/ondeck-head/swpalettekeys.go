@@ -24,6 +24,16 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: msg.Runes}
 	}
 	k := msg.String()
+	// ⌫ on an empty query leaves (or closes a panel) only after a quiet
+	// gap: a held ⌫ autorepeats every ~30ms, and the repeat that empties
+	// the query must not be followed by one that leaves. Every ⌫ restamps,
+	// the ones that edit and the ones swallowed alike.
+	bsQuiet := true
+	if msg.Type == tea.KeyBackspace || msg.Type == tea.KeyDelete {
+		now := m.palNow()
+		bsQuiet = m.palBSAt.IsZero() || now.Sub(m.palBSAt) >= palBackspaceGap
+		m.palBSAt = now
+	}
 	switch msg.Type {
 	case tea.KeyCtrlC:
 		return m, tea.Quit
@@ -32,7 +42,7 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		return m, cmd
 	}
 	if !m.pal.active() {
-		return m.lobbyKey(msg)
+		return m.lobbyKey(msg, bsQuiet)
 	}
 	if m.pal.panel != "" {
 		switch msg.Type {
@@ -41,7 +51,9 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			return m, nil
 		case tea.KeyBackspace, tea.KeyDelete:
 			if m.pal.query == "" {
-				m.palClosePanel()
+				if bsQuiet {
+					m.palClosePanel()
+				}
 				return m, nil
 			}
 		case tea.KeySpace:
@@ -66,7 +78,6 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		return m, nil
 	case tea.KeyEsc:
 		m.palSetQuery("")
-		m.pal.typed = false
 		return m, nil
 	case tea.KeyEnter:
 		if it, ok := m.palHighlighted(); ok {
@@ -108,13 +119,9 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 }
 
 // lobbyKey is a key with nothing typed: the lobby's list has the screen,
-// and the keys that are not text act on its cursor.
-func (m swModel) lobbyKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	// ⌫ leaves only when nothing was typed since the query was last empty,
-	// so a held ⌫ that empties the query stops there. Any other key on the
-	// empty query, or that ⌫ itself, ends the hold.
-	held := m.pal.typed
-	m.pal.typed = false
+// and the keys that are not text act on its cursor. bsQuiet is whether a ⌫
+// came after the quiet gap (paletteKey), so may leave.
+func (m swModel) lobbyKey(msg tea.KeyMsg, bsQuiet bool) (swModel, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyUp, tea.KeyShiftTab, tea.KeyCtrlP:
 		if m.sel > 0 {
@@ -148,7 +155,7 @@ func (m swModel) lobbyKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	case tea.KeyEsc:
 		return m, m.palBack()
 	case tea.KeyBackspace, tea.KeyDelete:
-		if held {
+		if !bsQuiet {
 			return m, nil
 		}
 		return m, m.palBack()
@@ -165,6 +172,20 @@ func (m swModel) lobbyKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// palBackspaceGap is how long ⌫ must have been quiet before one on an
+// empty query leaves: longer than any autorepeat interval, shorter than a
+// deliberate second press.
+const palBackspaceGap = 300 * time.Millisecond
+
+// palNow is the lobby's clock for the palette (the clock seam, else
+// time.Now).
+func (m swModel) palNow() time.Time {
+	if m.clock != nil {
+		return m.clock()
+	}
+	return time.Now()
 }
 
 // palAltRow is alt+1…alt+9 as a row index.
@@ -212,10 +233,10 @@ func (m *swModel) palMove(d int) {
 	m.pal.selKey = items[m.pal.sel].key()
 }
 
-// palOpenPanel shows session's → action list, keeping the main list's query,
-// typed and highlight aside.
+// palOpenPanel shows session's → action list, keeping the main list's query
+// and highlight aside.
 func (m *swModel) palOpenPanel(session string) {
-	m.pal.savedQuery, m.pal.savedTyped, m.pal.savedKey = m.pal.query, m.pal.typed, m.pal.selKey
+	m.pal.savedQuery, m.pal.savedKey = m.pal.query, m.pal.selKey
 	m.pal.panel, m.pal.query = session, ""
 	m.palHome()
 }
@@ -223,7 +244,7 @@ func (m *swModel) palOpenPanel(session string) {
 // palClosePanel returns to the main list as it was.
 func (m *swModel) palClosePanel() {
 	m.pal.panel = ""
-	m.pal.query, m.pal.typed, m.pal.selKey = m.pal.savedQuery, m.pal.savedTyped, m.pal.savedKey
+	m.pal.query, m.pal.selKey = m.pal.savedQuery, m.pal.savedKey
 	if m.pal.query == "" {
 		m.pal.target = ""
 	}
@@ -250,6 +271,7 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 			return m, cmd
 		}
 		if m.cond.client == "" {
+			m.pal.err = "no client to switch"
 			return m, nil
 		}
 		return m, swSwitchCmd(m.cond.client, s.Name, nil)
@@ -274,6 +296,10 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	case swActNext:
 		// Carried out where the conductor steps, on the fresh snapshot
 		// (applyNextRequest), as the popup's request is.
+		if m.cond.client == "" {
+			m.pal.err = "no client to move on"
+			return m, nil
+		}
 		m.nextReq = m.cond.client
 		return m, nil
 	case swActRestart:
@@ -313,6 +339,7 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 				return m, setPriorityCmd(swDeferTarget(*sess), sess.Priority)
 			}
 		}
+		m.pal.err = s.Name + " is asleep: no tmux session to mark"
 		return m, nil
 	case swActDefer, swActDeferEdit, swActDeferToday, swActDeferAt, swActSleep, swActSleepEdit:
 		m.palOpenPrompt(a)
@@ -361,6 +388,7 @@ func (m *swModel) palOpenPrompt(a switcherAction) {
 	sess := m.snap.Sessions[i]
 	sleepy := a.kind == swActSleep || a.kind == swActSleepEdit || a.kind == swActWake
 	if sess.Sleeping && !sleepy {
+		m.pal.err = sess.Name + " is asleep: no tmux session to mark"
 		return
 	}
 	switch a.kind {

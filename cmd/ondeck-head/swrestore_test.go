@@ -169,36 +169,29 @@ func TestSwRestorePickerAndSelected(t *testing.T) {
 	}
 }
 
+// The strip's letters are search text now; its choices become Restore…
+// palette rows in Task 5. Until then the choices are driven directly.
 func TestSwRestoreKeys(t *testing.T) {
 	m := newSwModel("%0")
 	m.restore = &swRestoreOffer{lost: []lostSession{lostRec("a", "1", "/p", "", 1, false)}}
 	m.restoreArchive = func(*swRestoreOffer) {} // no disk in tests
 
-	// x dismisses.
-	mm, _ := m.Update(keyRunes("x"))
-	if mm.(swModel).restore != nil {
-		t.Error("x did not dismiss the offer")
+	// r, s and x are typed, not taken by the strip.
+	mm, cmd := m.Update(keyRunes("x"))
+	mm, cmd = mm.(swModel).Update(keyRunes("s"))
+	mm, cmd = mm.(swModel).Update(keyRunes("r"))
+	if sm := mm.(swModel); sm.restore == nil || sm.restore.picking || sm.restore.busy || cmd != nil || sm.pal.query != "xsr" {
+		t.Fatalf("strip letters acted: restore=%+v cmd=%v query=%q", sm.restore, cmd != nil, sm.pal.query)
 	}
-	// s opens the picker; esc backs out; enter with everything unchecked archives and ends.
-	mm, _ = m.Update(keyRunes("s"))
-	sm := mm.(swModel)
-	if !sm.restore.picking {
-		t.Fatal("s did not open the picker")
-	}
-	mm, _ = sm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	// The picker, once open (Task 5's Restore… row), still takes esc.
+	m.restore.startPicking()
+	mm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if mm.(swModel).restore.picking {
 		t.Error("esc did not close the picker")
 	}
-	// r starts a restore: busy, with a command to run.
-	mm, cmd := m.Update(keyRunes("r"))
-	if !mm.(swModel).restore.busy || cmd == nil {
-		t.Error("r did not start restoring")
-	}
-	// Keys do nothing with no offer.
-	m.restore = nil
-	mm, _ = m.Update(keyRunes("x"))
-	if mm.(swModel).restore != nil {
-		t.Error("offer appeared from nowhere")
+	// Starting a restore: busy, with a command to run.
+	if cmd := m.startRestore(); !m.restore.busy || cmd == nil {
+		t.Error("startRestore did not start restoring")
 	}
 }
 

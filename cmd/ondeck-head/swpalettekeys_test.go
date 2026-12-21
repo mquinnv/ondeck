@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,17 +164,24 @@ func TestPaletteQueryHoldsConductor(t *testing.T) {
 	if m.conductorFree(now) {
 		t.Error("query typed: conductor free")
 	}
+	old := swBinChanged
+	swBinChanged = func(binStamp, time.Time) bool { return true }
+	t.Cleanup(func() { swBinChanged = old })
 	m.launchBinOK = true
-	if m.shouldAutoRestart(now) && m.pal.active() {
+	if m.shouldAutoRestart(now) {
 		t.Error("query typed: auto-restart allowed")
 	}
 	m, _ = palPress(m, palEsc)
 	if !m.conductorFree(now) {
 		t.Error("query cleared: conductor still held")
 	}
+	if !m.shouldAutoRestart(now) {
+		t.Error("query cleared: auto-restart still held")
+	}
 }
 
-// With no sessions, typing and Enter neither panic nor switch anywhere.
+// With no sessions, typing and Enter neither panic nor switch anywhere;
+// the actions that need no session are all there.
 func TestPaletteEmptyFleet(t *testing.T) {
 	m := swTestModel()
 	m.snap.Sessions = nil
@@ -187,39 +195,69 @@ func TestPaletteEmptyFleet(t *testing.T) {
 	if _, ok := m.palTarget(); ok {
 		t.Error("empty fleet has a target")
 	}
-	m, _ = palPress(m, palEnter, palEsc, palEsc)
-	m = palType(m, "n")
-	m, _ = palPress(m, palEnter)
-	if !m.creating {
+	m, _ = palPress(m, palEnter, palEsc)
+	m = palType(m, "e")
+	titles := palTitles(m)
+	for _, want := range []string{"New session", "Reopen a closed session"} {
+		if !slices.Contains(titles, want) {
+			t.Errorf("e: %q not listed in %v", want, titles)
+		}
+	}
+	for _, it := range m.palItems() {
+		if !it.isAction || it.act.kind >= swActPriority {
+			t.Errorf("e: session-targeted row %q listed", it.title())
+		}
+	}
+	m, _ = palPress(m, palEsc)
+	if n, _ := palPress(palType(m, "n"), palEnter); !n.creating {
 		t.Error("n↵ on an empty fleet: no new picker")
+	}
+	if u, _ := palPress(palType(m, "u"), palEnter); u.reopen == nil {
+		t.Error("u↵ on an empty fleet: no reopen picker")
 	}
 }
 
-// Holding ⌫ empties the query and stops; only a fresh ⌫ leaves.
+// Holding ⌫ autorepeats every ~30ms: it empties the query and stops there.
+// Only a ⌫ after a quiet gap leaves.
 func TestPaletteBackspaceHeldDoesNotLeave(t *testing.T) {
 	m := palTestModel("api", "web")
+	now := time.Unix(1_000_000, 0)
+	m.clock = func() time.Time { return now }
 	m = palType(m, "abc")
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 12; i++ {
+		now = now.Add(30 * time.Millisecond)
 		var cmd tea.Cmd
 		m, cmd = palPress(m, palBS)
 		if cmd != nil {
-			t.Fatalf("⌫ %d returned a command", i+1)
+			t.Fatalf("held ⌫ %d left the lobby", i+1)
 		}
 	}
 	if m.pal.query != "" || m.pal.active() {
-		t.Fatalf("query %q", m.pal.query)
+		t.Fatalf("query %q after holding ⌫", m.pal.query)
 	}
+	now = now.Add(400 * time.Millisecond)
 	if _, cmd := palPress(m, palBS); cmd == nil {
-		t.Error("a fresh ⌫ on an empty query did not leave")
+		t.Error("a ⌫ after a quiet gap did not leave")
 	}
-	// Esc that clears the query leaves typed unset: the next ⌫ leaves.
-	m = palType(m, "ab")
-	m, _ = palPress(m, palEsc)
-	if _, cmd := palPress(m, palBS); cmd == nil {
-		t.Error("⌫ after esc cleared the query did not leave")
-	}
+	// Esc on an empty query leaves with no gap needed.
 	if _, cmd := palPress(m, palEsc); cmd == nil {
 		t.Error("esc on an empty query did not leave")
+	}
+	// A held ⌫ in a panel empties its query and does not close it.
+	m.snap.Sessions[1].HeadPane = "%2"
+	m = palType(m, "web")
+	m, _ = palPress(m, palRight)
+	m = palType(m, "wr")
+	for i := 0; i < 6; i++ {
+		now = now.Add(30 * time.Millisecond)
+		m, _ = palPress(m, palBS)
+	}
+	if m.pal.panel != "web" {
+		t.Errorf("held ⌫ closed the panel")
+	}
+	now = now.Add(400 * time.Millisecond)
+	if m, _ = palPress(m, palBS); m.pal.panel != "" || m.pal.query != "web" {
+		t.Errorf("quiet ⌫: panel %q query %q, want the main list back", m.pal.panel, m.pal.query)
 	}
 }
 
@@ -282,8 +320,7 @@ func TestPaletteEmptyQueryMovesCursor(t *testing.T) {
 	}
 }
 
-// → opens the highlighted session's panel; ← brings the query and typed
-// back.
+// → opens the highlighted session's panel; ← brings the query back.
 func TestPalettePanelKeys(t *testing.T) {
 	m := palTestModel("api", "web")
 	m.snap.Sessions[1].HeadPane = "%2"
@@ -296,8 +333,8 @@ func TestPalettePanelKeys(t *testing.T) {
 		t.Fatalf("panel %q query %q", m.pal.panel, m.pal.query)
 	}
 	m, _ = palPress(m, palLeft)
-	if m.pal.panel != "" || m.pal.query != "web" || !m.pal.typed {
-		t.Errorf("closed: panel %q query %q typed %v", m.pal.panel, m.pal.query, m.pal.typed)
+	if m.pal.panel != "" || m.pal.query != "web" {
+		t.Errorf("closed: panel %q query %q", m.pal.panel, m.pal.query)
 	}
 	// ⌫ on the panel's empty query closes it, not the lobby.
 	m, _ = palPress(m, palRight)
