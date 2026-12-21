@@ -104,7 +104,8 @@ func TestRelinkDependentsUpdatesCreated(t *testing.T) {
 		list: "old\t\t\n" +
 			"s1\t\told\n" +
 			"s2\told\t\n" +
-			"s3\tother\tother\n",
+			"s3\tother\tother\n" +
+			"s4\told\told\n",
 	}
 	if err := relinkDependents(f.run, "old", "new"); err != nil {
 		t.Fatal(err)
@@ -115,12 +116,16 @@ func TestRelinkDependentsUpdatesCreated(t *testing.T) {
 			sets = append(sets, c)
 		}
 	}
-	want := []string{
-		"set-option -t =s1: @claudemux_defer_on new",
-		"set-option -t =s1: @claudemux_defer_on_created 1234",
-		"set-option -t =s2: @claudemux_parent new",
+	def := func(s string) string {
+		return "set-option -t =" + s + ": @claudemux_defer_on new ; set-option -t =" + s +
+			": @claudemux_defer_on_created 1234 ; set-option -u -t =" + s + ": @claudemux_defer_on_seen"
 	}
+	par := func(s string) string {
+		return "set-option -t =" + s + ": @claudemux_parent new ; set-option -t =" + s +
+			": @claudemux_parent_created 1234"
+	}
+	want := []string{def("s1"), par("s2"), def("s4"), par("s4")}
 	if strings.Join(sets, "|") != strings.Join(want, "|") {
-		t.Errorf("sets = %q, want %q", sets, want)
+		t.Errorf("sets = %q\nwant   %q", sets, want)
 	}
 }

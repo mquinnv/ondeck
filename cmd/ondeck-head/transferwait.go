@@ -69,9 +69,11 @@ func relinkDependents(tmux tmuxRunner, oldName, newName string) error {
 	}
 	created = strings.TrimSpace(created)
 	var errs []error
-	set := func(s, opt, val string) {
-		if _, err := tmux("set-option", "-t", "="+s+":", opt, val); err != nil {
-			errs = append(errs, fmt.Errorf("%s %s: %w", s, opt, err))
+	// Each link is written in one tmux invocation so no head observes a
+	// mismatched pair. The old blocker's seen flag must not carry over.
+	run := func(s string, args ...string) {
+		if _, err := tmux(args...); err != nil {
+			errs = append(errs, fmt.Errorf("relink %s: %w", s, err))
 		}
 	}
 	for _, line := range strings.Split(out, "\n") {
@@ -79,12 +81,15 @@ func relinkDependents(tmux tmuxRunner, oldName, newName string) error {
 		if len(f) < 3 || f[0] == "" {
 			continue
 		}
+		t := "=" + f[0] + ":"
 		if f[2] == oldName {
-			set(f[0], deferOnOption, newName)
-			set(f[0], deferOnCreatedOption, created)
+			run(f[0], "set-option", "-t", t, deferOnOption, newName, ";",
+				"set-option", "-t", t, deferOnCreatedOption, created, ";",
+				"set-option", "-u", "-t", t, deferOnSeenOption)
 		}
 		if f[1] == oldName {
-			set(f[0], parentOption, newName)
+			run(f[0], "set-option", "-t", t, parentOption, newName, ";",
+				"set-option", "-t", t, parentCreatedOption, created)
 		}
 	}
 	return errors.Join(errs...)
