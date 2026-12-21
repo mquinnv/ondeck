@@ -1714,7 +1714,7 @@ type dataMsg struct {
 // Idle fires one call with nothing new to summarize. That is acceptable: the
 // account dialog is rare, and canSummarize bounds the call like any other.
 func turnEndedByIdle(kind StateKind) bool {
-	return kind == StateIdle || kind == StateBackground || kind == StateUnsure
+	return kind == StateIdle || kind == StateBackground || kind == StateUnsure || kind == StateLimited
 }
 
 // shouldSummarize reports whether this poll crossed the busy → ended edge,

@@ -1258,7 +1258,7 @@ const byName = name => S.sessions.find(s => s.name === name);
 // not resting: its screen may be a startup dialog /exit's Enter would answer.
 // Nor is a blocked session (the account dialog): it reads as waiting and not
 // a dialog, but it refuses typed text, and both verbs refuse it.
-const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion']);
+const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion', 'Limited']);
 const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') || st.startsWith('Unsure:');
 // blockerGlyph is the glyph before a blocker: ⧗ for an event wait (a reason
 // led by a valid @name, as eventInText in deferpub.go), so it reads

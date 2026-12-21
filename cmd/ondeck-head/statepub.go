@@ -50,6 +50,10 @@ func statePublishValue(s State) string {
 	case StateBlocked:
 		// In isWaiting's set: the human is the only way out of it.
 		return blockedPublishPrefix + s.ToolName
+	case StateLimited:
+		// Deliberately NOT in isWaiting's set: nothing the human does
+		// unwedges it before the limit resets — see StateLimited.
+		return "Limited"
 	}
 	return ""
 }
@@ -82,6 +86,8 @@ func publishedStateKind(v string) (StateKind, bool) {
 		return StateAsking, true
 	case "Starting":
 		return StateWaiting, true
+	case "Limited":
+		return StateLimited, true
 	}
 	switch {
 	case strings.HasPrefix(v, "Tool:"):
