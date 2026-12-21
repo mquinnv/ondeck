@@ -85,6 +85,9 @@ func (m swModel) palActions() []switcherAction {
 		out = append(out, a)
 	}
 	out = append(out, m.palForgetActions(s, ok)...)
+	// Emit's morph lists the known events (swmorph.go); a query naming one
+	// ("@deploy") still finds its own row (palItems).
+	out = append(out, switcherAction{kind: swActEmit, label: "Emit @event…", match: []string{"Emit @event", "emit", "event"}})
 	out = append(out, switcherLobbyActions()...)
 	out = append(out, switcherConductAction(conductOn(conductMode(m.standby, m.cond.phase))))
 	return append(out, m.palViewActions()...)
@@ -169,8 +172,10 @@ func (m swModel) palItems() []switcherItem {
 	if m.pal.query == "" {
 		return nil
 	}
+	// Event rows only once the query names one ("@dep", "em dep"): a bare
+	// "emit" or "@" finds the Emit action, whose morph lists them all.
 	var events []swEvent
-	if _, ok := switcherEventQuery(m.pal.query); ok {
+	if rest, ok := switcherEventQuery(m.pal.query); ok && rest != "" {
 		events = m.palEvents()
 	}
 	return switcherList(switcherFilter(m.snap.Sessions, m.pal.query), m.pal.query, m.palActions(), events)

@@ -371,7 +371,7 @@ func TestLobbyDeferPromptTabCompletes(t *testing.T) {
 		t.Fatalf("tab cycle = %v, want %v (child first, web itself never)", seen, want)
 	}
 	m, _ = m.Update(keyTab)
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "◆ blocker: api▌ ↳ links") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Defer web › api▏ ↳ links") {
 		t.Errorf("status line missing the link marker:\n%s", view)
 	}
 	_, cmd := m.Update(keyEnter)

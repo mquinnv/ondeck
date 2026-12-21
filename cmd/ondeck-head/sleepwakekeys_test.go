@@ -54,7 +54,10 @@ func typeText(m swModel, text string) swModel {
 
 func TestLobbySOnSleepingRowOpensUnblocked(t *testing.T) {
 	calls := recordWakes(t)
+	// s finds Wake, whose morph has the sleeper highlighted: Enter opens its
+	// wake prompt.
 	next, _ := swLetter(swSleeperModel(), "s")
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m := next.(swModel)
 	if !m.deferring || !m.deferClearing || !m.deferWaking || m.deferName != "nap" {
 		t.Fatalf("deferring/clearing/waking/name = %v/%v/%v/%q", m.deferring, m.deferClearing, m.deferWaking, m.deferName)
@@ -78,6 +81,7 @@ func TestLobbySOnSleepingRowOpensUnblocked(t *testing.T) {
 	// A blank line wakes and undefers silently.
 	*calls = nil
 	next, _ = swLetter(swSleeperModel(), "s")
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if len(*calls) != 1 || (*calls)[0].then != wakeUndefer || (*calls)[0].note != "" {
 		t.Errorf("blank enter = %+v", *calls)
@@ -310,7 +314,7 @@ func TestLobbySleepPromptEventHelp(t *testing.T) {
 		t.Errorf("empty sleep prompt lacks the Tab hint:\n%s", view)
 	}
 	m = typeText(m, "@beejax-roll")
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "◆ sleep: @beejax-roll▌ ↳ links") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Sleep api › @beejax-roll▏ ↳ links") {
 		t.Errorf("sleep prompt lacks the links marker:\n%s", view)
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})

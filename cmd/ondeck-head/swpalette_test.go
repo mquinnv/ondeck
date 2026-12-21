@@ -228,9 +228,14 @@ func TestPaletteEmptyQueryNoItems(t *testing.T) {
 func TestPaletteEmitEvents(t *testing.T) {
 	m := palTestModel("api", "web")
 	m.palDefers = []liveDefer{{name: "api", mark: "1", event: "beejax-roll"}}
+	// A bare @ finds Emit, whose morph lists the events (swmorph.go).
 	m.palSetQuery("@")
-	if got := palSelected(m); got != "Emit @beejax-roll" {
+	if got := palSelected(m); got != "Emit @event…" {
 		t.Fatalf("@: selected %q (%v)", got, palTitles(m))
+	}
+	m.palSetQuery("@b")
+	if got := palSelected(m); got != "Emit @beejax-roll" {
+		t.Fatalf("@b: selected %q (%v)", got, palTitles(m))
 	}
 	if h := m.palItems()[m.pal.sel].act.hint; h != "releases api" {
 		t.Errorf("hint %q", h)

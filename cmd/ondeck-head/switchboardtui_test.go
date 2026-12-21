@@ -1356,7 +1356,7 @@ func TestSwModelDeferKeyPromptsThenDefers(t *testing.T) {
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("CI")})
 	m = next.(swModel)
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "defer web ◆ blocker: CI") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Defer web › CI▏") {
 		t.Errorf("status line missing the prompt:\n%s", view)
 	}
 	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -1388,7 +1388,7 @@ func TestSwModelShiftDEditsBlocker(t *testing.T) {
 		t.Errorf("deferInput = %q, want the recorded blocker pre-filled", m.deferInput)
 	}
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "blocker web ◆ blocker: Ana's review") {
+	if !strings.Contains(view, "Edit web's blocker › Ana's review▏") {
 		t.Errorf("status line missing the edit prompt:\n%s", view)
 	}
 	if !strings.Contains(view, "enter save · tab session · esc cancel") {
@@ -1603,7 +1603,7 @@ func TestDeferEditKeyResetsUndeferState(t *testing.T) {
 
 func TestUndeferViewPrompt(t *testing.T) {
 	view := ansi.Strip(swOpenUndefer(t, "Idle").View())
-	for _, want := range []string{"undefer web", "◆ unblocked: ", "enter undefer · esc cancel"} {
+	for _, want := range []string{"Undefer web › ▏", "enter undefer · esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}

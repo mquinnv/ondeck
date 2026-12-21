@@ -1749,52 +1749,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.reopenKey(msg)
 		}
 		if m.deferring {
-			switch msg.String() {
-			case "esc", "ctrl+c":
-				m.closeDeferPrompt()
-			case "enter":
-				switch {
-				case m.deferWaking:
-					return m.wakePromptEnter()
-				case m.deferClearing:
-					return m.undeferEnter()
-				case m.deferSleeping:
-					return m.sleepPromptEnter()
-				case m.deferSleeperEdit:
-					return m.sleeperEditEnter()
-				}
-				// An empty blocker still defers: the reason is a note, not a
-				// gate. Clearing an edited blocker back to empty is therefore
-				// a real outcome, not a cancel — esc is the way to keep it.
-				target, input, editValue := m.deferTarget, m.deferInput, m.deferEditValue
-				name := m.deferName
-				m.closeDeferPrompt()
-				rows := fleetFromSnapshot(m.snap.Sessions)
-				if note, _ := newEventNote(m.events, input, name, rows); note != "" {
-					m.undeferNote = note
-				}
-				return m, lobbyDeferCmd(target, editValue, input, name, rows, time.Now())
-			default:
-				// An edit answers a refused sleep: the note goes until
-				// the next enter.
-				m.sleepRefused = ""
-				if !m.deferClearing {
-					if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now(), m.deferPresets); ok {
-						m.deferComplete.reset()
-						m.deferInput = in
-						return m, nil
-					}
-				}
-				if m.deferClearing {
-					// What unblocked it is free text: no session names
-					// to complete.
-					m.deferInput = deferInputKey(m.deferInput, msg)
-					return m, nil
-				}
-				m.deferInput = deferPromptEdit(m.deferInput, &m.deferComplete, msg,
-					deferCandidates(m.deferName, fleetFromSnapshot(m.snap.Sessions), eventNamesOf(m.events)))
-			}
-			return m, nil
+			return m.deferKey(msg)
 		}
 		if o := m.restore; o != nil && !o.busy {
 			if o.picking {
@@ -1825,6 +1780,59 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd = tea.Batch(cmd, next.previewCmd())
 		}
 		return next, cmd
+	}
+	return m, nil
+}
+
+// deferKey is a key while the defer, blocker, sleep or wake prompt is open,
+// whichever path opened it: the lobby's prompt keys, and a morph's
+// (swmorph.go), which hands it every key but esc, ctrl+c and the ⌫ that
+// takes the completion back.
+func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "ctrl+c":
+		m.closeDeferPrompt()
+	case "enter":
+		switch {
+		case m.deferWaking:
+			return m.wakePromptEnter()
+		case m.deferClearing:
+			return m.undeferEnter()
+		case m.deferSleeping:
+			return m.sleepPromptEnter()
+		case m.deferSleeperEdit:
+			return m.sleeperEditEnter()
+		}
+		// An empty blocker still defers: the reason is a note, not a
+		// gate. Clearing an edited blocker back to empty is therefore
+		// a real outcome, not a cancel — esc is the way to keep it.
+		target, input, editValue := m.deferTarget, m.deferInput, m.deferEditValue
+		name := m.deferName
+		m.closeDeferPrompt()
+		rows := fleetFromSnapshot(m.snap.Sessions)
+		if note, _ := newEventNote(m.events, input, name, rows); note != "" {
+			m.undeferNote = note
+		}
+		return m, lobbyDeferCmd(target, editValue, input, name, rows, time.Now())
+	default:
+		// An edit answers a refused sleep: the note goes until
+		// the next enter.
+		m.sleepRefused = ""
+		if !m.deferClearing {
+			if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now(), m.deferPresets); ok {
+				m.deferComplete.reset()
+				m.deferInput = in
+				return m, nil
+			}
+		}
+		if m.deferClearing {
+			// What unblocked it is free text: no session names
+			// to complete.
+			m.deferInput = deferInputKey(m.deferInput, msg)
+			return m, nil
+		}
+		m.deferInput = deferPromptEdit(m.deferInput, &m.deferComplete, msg,
+			deferCandidates(m.deferName, fleetFromSnapshot(m.snap.Sessions), eventNamesOf(m.events)))
 	}
 	return m, nil
 }
@@ -2564,34 +2572,8 @@ func (m swModel) View() string {
 			footerText = m.morphFooter()
 		}
 	}
-	if m.deferring {
-		footerText = "enter defer · tab session · esc cancel"
-		if m.deferEditing {
-			footerText = "enter save · tab session · esc cancel"
-		}
-		if m.deferClearing {
-			footerText = "enter undefer · esc cancel"
-			if sess, ok := m.snap.session(m.deferName); ok {
-				if why := undeferBlocked(sess.State, sess.ClaudePane); why != "" {
-					footerText = "can't send: " + why + " · enter on an empty line undefers silently · esc cancel"
-				}
-			}
-		}
-		// A sleeper has no pane yet: the note waits for it (pendingWake).
-		if m.deferWaking {
-			footerText = "enter wake + undefer · an empty line wakes and undefers silently · esc cancel"
-		}
-		if m.deferSleeping {
-			footerText = "enter sleep · tab session · esc cancel"
-		}
-		if !m.deferClearing {
-			if m.deferUntil.open {
-				verb, _, _ := strings.Cut(footerText, " · ")
-				footerText = verb + " · " + m.deferUntil.footer()
-			} else {
-				footerText += " · ^T until later today · ^D until a date/time"
-			}
-		}
+	if m.deferring && m.pal.morph == nil {
+		footerText = m.deferFooter()
 	}
 	footer := swStatusStyle.Render(footerText)
 	if m.width > 0 {
@@ -2599,6 +2581,39 @@ func (m swModel) View() string {
 	}
 	b.WriteString(footer)
 	return b.String()
+}
+
+// deferFooter is the footer's key legend while a defer, blocker, sleep or
+// wake prompt is open.
+func (m swModel) deferFooter() string {
+	footerText := "enter defer · tab session · esc cancel"
+	if m.deferEditing {
+		footerText = "enter save · tab session · esc cancel"
+	}
+	if m.deferClearing {
+		footerText = "enter undefer · esc cancel"
+		if sess, ok := m.snap.session(m.deferName); ok {
+			if why := undeferBlocked(sess.State, sess.ClaudePane); why != "" {
+				footerText = "can't send: " + why + " · enter on an empty line undefers silently · esc cancel"
+			}
+		}
+	}
+	// A sleeper has no pane yet: the note waits for it (pendingWake).
+	if m.deferWaking {
+		footerText = "enter wake + undefer · an empty line wakes and undefers silently · esc cancel"
+	}
+	if m.deferSleeping {
+		footerText = "enter sleep · tab session · esc cancel"
+	}
+	if !m.deferClearing {
+		if m.deferUntil.open {
+			verb, _, _ := strings.Cut(footerText, " · ")
+			footerText = verb + " · " + m.deferUntil.footer()
+		} else {
+			footerText += " · ^T until later today · ^D until a date/time"
+		}
+	}
+	return footerText
 }
 
 // listWindow is the one place a render's list geometry is decided: the preview

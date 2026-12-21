@@ -499,7 +499,14 @@ func sleepPromptText(input string, linked bool) string {
 }
 
 func promptText(label, input string, linked bool) string {
-	text := label + input + "▌"
+	return label + input + "▌" + promptHints(input, linked)
+}
+
+// promptHints is what a blocker prompt says after the cursor: the time a
+// defer until waits for, that the text links, or on an empty line how to
+// complete it.
+func promptHints(input string, linked bool) string {
+	text := ""
 	now := time.Now()
 	if at, _, ok := untilInText(input, now); ok {
 		text += " ↳ " + untilClock(at, now) + ", " + untilIn(at, now)
