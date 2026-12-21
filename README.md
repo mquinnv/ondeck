@@ -1137,8 +1137,10 @@ For each waiting session it shows:
   the bare `1`-`4` keys, and so does any other unrecognised prompt.
 - **Suggested replies** (from the summary model, Haiku by default). These come
   from the bottom of the session's screen, with the same API key as the summaries. On a question or a
-  permission prompt, they're the options to pick, by number. When the session
-  is waiting at its prompt, they're the next things you'd likely type. Tap one to send it.
+  permission prompt, the suggested pick is marked ✦ ("suggested: ...") on its answer
+  button or bare key. There is no separate list, and typed suggestions aren't offered
+  over a dialog. When the session is waiting at its prompt, they're the next things
+  you'd likely type, listed under Suggested. Tap one to send it.
   You get about two seconds to undo it, since a mis-tap on a phone is easy.
   Tap ✎ on a typed suggestion to load it into the keyboard and edit it first. There's at most one
   successful call per screen: a multi-question dialog drafts again after each
@@ -1211,7 +1213,7 @@ For each waiting session it shows:
 **The header.** On a phone, one pinned line replaces the top bar and the session
 card: the connection dot, the session's name, its state, the number waiting, the
 list button, `>_` and a ⌄ that opens the rest (topic, activity, related sessions,
-PR, facts, usage meters, and Conduct, New and the colour scheme). It starts folded.
+PR, facts, usage meters, and Conduct, New, Sign in with Cloudflare and the colour scheme). It starts folded.
 When the lobby can't be reached, the line says "offline" in place of the waiting
 count. On a wide screen the session's head folds to its first line the same way,
 and starts open. Each remembers its own choice in that browser. Error banners and
@@ -1344,6 +1346,8 @@ are full addresses in plain ASCII, compared without regard to case; wildcards an
 domains are refused at startup. Someone who signs in but isn't listed can still read
 the status page. On `/remote` they see the address they signed in with, and the token
 box.
+A page opened with the token at the tailnet address offers "Sign in with Cloudflare" in
+its header, when Access is configured. It isn't shown on the Access host itself.
 
 What you accept: whoever can pass your Access login as a listed address can type into
 your sessions. With the token, they needed that too. An Access token keeps working
@@ -2580,7 +2584,7 @@ each only when that feature is in use:
 - **Your own web page**, to whoever can reach `web.listen`. The status page shows
   prompts, topics and summaries. The remote is sent each session's conversation (your messages,
   Claude's replies, questions and your answers, plans, queued messages, briefs from other
-  sessions, and a short label for each tool call) and, with every refresh of an open session
+  sessions, and a short label for each tool call, which can be a command's first line or a search query) and, with every refresh of an open session
   in either view, its screen. The screen carries whatever is on it, tool output and an edit's
   diff included. See
   [Reaching it](#reaching-it-tailscale-and-what-else-works).

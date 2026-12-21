@@ -59,7 +59,7 @@ func TestParseConvoLine(t *testing.T) {
 		{"assistant blocks", asst(`{"type":"thinking","thinking":"hm"},{"type":"text","text":"  "},{"type":"text","text":"ok"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls -la\nmore"}}`),
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "ok"}, {ID: "7-1", Kind: "tool", Tool: "Bash", Text: "ls -la"}}}, true},
 		{"assistant thinking only", asst(`{"type":"thinking","thinking":"hm"}`), convoRec{}, false},
-		{"question call", asst(`{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which?","options":[]},{"question":"Why?"}]}}`),
+		{"question call", asst(`{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which?","options":[]},{"question":"Why?","options":[{"label":"x"}]}]}}`),
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "question", ToolID: "q1", QA: []convoQA{{Question: "Which?"}, {Question: "Why?"}}}}}, true},
 		{"plan call", asst(`{"type":"tool_use","id":"p1","name":"ExitPlanMode","input":{"plan":"step one"}}`),
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "plan", ToolID: "p1", Text: "step one"}}}, true},
@@ -71,12 +71,14 @@ func TestParseConvoLine(t *testing.T) {
 			convoRec{Off: 7, Resolved: []string{"t1", "t2"}}, true},
 		{"tool result array", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":[{"a":1}]}`,
 			convoRec{Off: 7, Resolved: []string{"t1"}}, true},
-		{"answer", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Why?"},{"question":"Which?"}],"answers":{"Which?":"A","Why?":"because"}}}`,
+		{"answer", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Why?","options":[{"label":"x"}]},{"question":"Which?","options":[{"label":"x"}]}],"answers":{"Which?":"A","Why?":"because"}}}`,
 			convoRec{Off: 7, Resolved: []string{"q1"}, Items: []convoItem{{ID: "7-0", Kind: "question", ToolID: "q1",
 				QA: []convoQA{{Question: "Why?", Answer: "because"}, {Question: "Which?", Answer: "A"}}}}}, true},
+		{"answers, questions without options", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":{"questions":[{"question":"Which?"}],"answers":{"Which?":"secret"}}}`,
+			convoRec{Off: 7, Resolved: []string{"t1"}}, true},
 		{"answers without questions", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]},"toolUseResult":{"answers":{"DB_PASSWORD":"x"}}}`,
 			convoRec{Off: 7, Resolved: []string{"t1"}}, true},
-		{"answer to no question asked", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?"}],"answers":{"Which?":"A","DB_PASSWORD":"x"}}}`,
+		{"answer to no question asked", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?","options":[{"label":"x"}]}],"answers":{"Which?":"A","DB_PASSWORD":"x"}}}`,
 			convoRec{Off: 7, Resolved: []string{"q1"}, Items: []convoItem{{ID: "7-0", Kind: "question", ToolID: "q1", QA: []convoQA{{Question: "Which?", Answer: "A"}}}}}, true},
 		{"compact boundary", `{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}`,
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "divider", Text: "Conversation compacted"}}}, true},
@@ -118,8 +120,8 @@ func mustConvo(t *testing.T, off int64, line string) convoRec {
 }
 
 const (
-	convoAskLine = `{"type":"assistant","message":{"content":[{"type":"text","text":"asking"},{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which?"}]}}]}}`
-	convoAnsLine = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?"}],"answers":{"Which?":"A"}}}`
+	convoAskLine = `{"type":"assistant","message":{"content":[{"type":"text","text":"asking"},{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which?","options":[{"label":"x"}]}]}}]}}`
+	convoAnsLine = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?","options":[{"label":"x"}]}],"answers":{"Which?":"A"}}}`
 )
 
 func TestConvoItemsJoinsAnswer(t *testing.T) {
@@ -138,7 +140,7 @@ func TestConvoItemsJoinsAnswer(t *testing.T) {
 		t.Fatalf("standalone answer: %+v", alone)
 	}
 	// An empty answer is an answer.
-	empty := mustConvo(t, 2, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?"},{"question":"Why?"}],"answers":{"Which?":"","Why?":"so"}}}`)
+	empty := mustConvo(t, 2, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1"}]},"toolUseResult":{"questions":[{"question":"Which?","options":[{"label":"x"}]},{"question":"Why?","options":[{"label":"x"}]}],"answers":{"Which?":"","Why?":"so"}}}`)
 	got = convoItems([]convoRec{recs[0], empty})
 	if len(got) != 2 || !reflect.DeepEqual(got[1], convoItem{ID: "0-1", Kind: "question", ToolID: "q1", QA: []convoQA{{Question: "Which?"}, {Question: "Why?", Answer: "so"}}}) {
 		t.Fatalf("empty first answer: %+v", got)

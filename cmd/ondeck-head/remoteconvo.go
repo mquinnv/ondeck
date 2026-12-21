@@ -281,16 +281,25 @@ func convoResultIDs(content json.RawMessage) []string {
 // user's answers, in the order of the questions. Only answers to the result's
 // own questions are taken: any tool's result can have an "answers" object, with
 // anything in it. toolUseResult is often a string or an array, so a failed
-// decode is normal.
+// decode is normal. Only AskUserQuestion's shape passes: every question
+// carries a non-empty options array, so another tool's result is never sent.
+// The line's toolUseResult is not tied to one of its tool_result blocks, so
+// the caller's first id is taken; AskUserQuestion is the only call in its turn.
 func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, bool) {
 	var res struct {
 		Questions []struct {
-			Question string `json:"question"`
+			Question string            `json:"question"`
+			Options  []json.RawMessage `json:"options"`
 		} `json:"questions"`
 		Answers map[string]interface{} `json:"answers"`
 	}
 	if json.Unmarshal(toolUseResult, &res) != nil || res.Answers == nil {
 		return convoItem{}, false
+	}
+	for _, q := range res.Questions {
+		if len(q.Options) == 0 {
+			return convoItem{}, false
+		}
 	}
 	answer := func(v interface{}) string {
 		switch a := v.(type) {

@@ -910,8 +910,13 @@ type remoteSessionView struct {
 	Focus *remoteFocus `json:"focus,omitempty"`
 	// Conversation moves when the transcript has something new, which the
 	// page then fetches (handleConversation). Absent when there is nothing to
-	// show.
+	// show, or when the transcript can't be read (see ConversationError), or
+	// for a preview.
 	Conversation *convoStamp `json:"conversation,omitempty"`
+	// ConversationError is a fixed, path-free message when the transcript
+	// exists but could not be read, so the page says so rather than that
+	// there is no conversation yet.
+	ConversationError string `json:"conversation_error,omitempty"`
 }
 
 // remoteFocus is what the session wants from you, read so the page can lead
@@ -932,8 +937,8 @@ type remoteFocus struct {
 	// BlockCut says the dialog's top is not in Block, as it was longer than
 	// the capture or than remoteBlockLines, or may not be: there is another
 	// rule line above the one Block starts at, which can itself be inside the
-	// dialog. A plan is not checked for that, as its text comes from the
-	// transcript, nor an ask with Options, whose Block is its question.
+	// dialog. A plan is not checked, as the page shows its text from
+	// the transcript, not Block, nor an ask with Options, whose Block is its question.
 	BlockCut bool `json:"block_cut,omitempty"`
 	// Selected is the number of the option the dialog's marker is on, which
 	// Enter would pick; 0 when there are no Options or it can't be read.
@@ -1145,8 +1150,11 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	if s.ClaudePane != "" {
 		lastText := ""
 		if r.convo != nil && !preview {
-			if st, text, ok := r.convo.stamp(s.ClaudePane); ok {
+			switch st, text, err := r.convo.stampErr(s.ClaudePane); {
+			case err == nil:
 				v.Conversation, lastText = &st, text
+			case !errors.Is(err, errNoConvo):
+				v.ConversationError = convoReadError(err)
 			}
 		}
 		raw, err := r.tmux.capture(s.ClaudePane, true, remoteScreenLines)

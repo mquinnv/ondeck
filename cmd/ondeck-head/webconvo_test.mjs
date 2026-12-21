@@ -624,12 +624,27 @@ test('settlePending: queued text is capped at 500 characters, so that much is co
   assert.equal(settlePending(p, cvOf({ queued: ['x'.repeat(499) + 'y'] }), 2000).length, 1);
 });
 
-test('settlePending: a sent entry goes after 30 seconds; a sending one never does', () => {
+test('settlePending: a sent entry turns unconfirmed after 30 seconds; a sending one never does', () => {
   const sent = frozen([ent({ state: 'sent', at: 1000 })]);
-  assert.equal(settlePending(sent, cvOf(), 30999).length, 1);
-  assert.deepEqual(settlePending(sent, cvOf(), 31000), []);
+  assert.equal(settlePending(sent, cvOf(), 30999)[0].state, 'sent');
+  const late = settlePending(sent, cvOf(), 31000);
+  assert.equal(late.length, 1);
+  assert.equal(late[0].state, 'unconfirmed');
+  assert.equal(late[0].text, 'run the tests');
   const sending = frozen([ent({ state: 'sending', at: 1000 })]);
-  assert.equal(settlePending(sending, cvOf(), 10 ** 9).length, 1);
+  assert.equal(settlePending(sending, cvOf(), 10 ** 9)[0].state, 'sending');
+});
+
+test('settlePending: an unconfirmed entry settles when its prompt turns up, and goes after 10 minutes', () => {
+  const p = frozen([ent({ state: 'unconfirmed', at: 1000 })]);
+  assert.equal(settlePending(p, cvOf(), 1000 + 599999).length, 1);
+  assert.deepEqual(settlePending(p, cvOf(), 1000 + 600000), []);
+  assert.deepEqual(settlePending(p, cvOf({ items: [pr('150-0', 'run the tests')] }), 5000), []);
+});
+
+test('settlePending: at most three unconfirmed entries stay, the newest', () => {
+  const p = frozen([1, 2, 3, 4].map((n) => ent({ state: 'unconfirmed', at: 1000 + n, text: 't' + n })));
+  assert.deepEqual(settlePending(p, cvOf(), 5000).map((x) => x.text), ['t2', 't3', 't4']);
 });
 
 test('settlePending: two identical messages in a row each settle once', () => {

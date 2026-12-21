@@ -629,3 +629,66 @@ func TestConvoStoreEvictedBeforeLocked(t *testing.T) {
 		t.Errorf("holds a %v, b %v, count %d", c.holds(a), c.holds(b), c.count())
 	}
 }
+
+// Records appended past 2*convoHeld in batches, read incrementally, compact
+// the held window without losing or repeating a record, and the window's
+// edge still decides what continues and what resets.
+func TestConvoStoreCompaction(t *testing.T) {
+	c := testConvoStore()
+	path := writeTranscriptLines(t, userLine("r0"))
+	st, _, _ := c.stamp(path)
+	rev := st.Rev
+
+	const total = 2*convoHeld + 50
+	want := []string{}
+	var got []string
+	next := 1
+	for next <= total {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n := 0; n < 100 && next <= total; n++ {
+			want = append(want, fmt.Sprintf("r%d", next))
+			if _, err := f.WriteString(userLine(fmt.Sprintf("r%d", next)) + "\n"); err != nil {
+				t.Fatal(err)
+			}
+			next++
+		}
+		f.Close()
+		p := mustPage(t, c, path, st.ID, rev, -1)
+		if p.Reset {
+			t.Fatalf("incremental page after %d reset", rev)
+		}
+		got = append(got, convoTexts(p.Items)...)
+		rev = p.Rev
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("incremental pages: %d items, want %d; they differ", len(got), len(want))
+	}
+	recs := convoFileRecs(t, path)
+	if len(recs) != total+1 {
+		t.Fatalf("%d records in the file, want %d", len(recs), total+1)
+	}
+	if rev != recs[len(recs)-1].Off {
+		t.Fatalf("rev %d, want the last record's offset %d", rev, recs[len(recs)-1].Off)
+	}
+
+	held := recs[len(recs)-convoHeld:]
+	heldItems := convoItems(held)
+	newest := mustPage(t, c, path, st.ID, -1, -1)
+	if newest.Reset || newest.Rev != rev || len(newest.Items) != convoNewestItems ||
+		!reflect.DeepEqual(convoTexts(newest.Items), convoTexts(heldItems[len(heldItems)-convoNewestItems:])) {
+		t.Fatalf("newest page: reset %v rev %d, %d items", newest.Reset, newest.Rev, len(newest.Items))
+	}
+	if p := mustPage(t, c, path, st.ID, held[0].Off, -1); p.Reset ||
+		!reflect.DeepEqual(convoTexts(p.Items), convoTexts(convoItems(held[1:]))) {
+		t.Fatalf("after the oldest held record: reset %v, %d items", p.Reset, len(p.Items))
+	}
+	if p := mustPage(t, c, path, st.ID, recs[len(recs)-convoHeld-1].Off, -1); !p.Reset {
+		t.Fatalf("after one record below the oldest held did not reset")
+	}
+	if n := c.seeds.Load(); n != 1 {
+		t.Errorf("%d full reads, want 1", n)
+	}
+}

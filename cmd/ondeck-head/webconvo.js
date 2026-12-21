@@ -602,9 +602,9 @@ const WebConvo = (() => {
 
   // ---- chat or terminal ----
 
-  // readable: whether the page can show an open dialog's question itself. A
-  // message focus, or none, with a dialog open is a prompt the page cannot
-  // read (a subagent's permission prompt, for one).
+  // unreadable: whether an open dialog is one the page cannot show itself: a
+  // message focus or none (a subagent's permission prompt, for one), or a
+  // focus with neither a block nor options. False when no dialog is open.
   function unreadable(inp) {
     if (!inp.dialog) return false;
     const f = inp.focus;
@@ -641,31 +641,43 @@ const WebConvo = (() => {
 
   const squash = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const QUEUED_CAP = 500;
+  const UNCONFIRMED_MS = 10 * 60 * 1000;
+  const UNCONFIRMED_KEEP = 3;
 
   // settlePending returns the pending sends still to draw. pending is
-  // [{ name, text, id, rev, state: 'sending'|'sent', at }]; id and rev are cv's
-  // when the text was sent. An entry goes once a prompt item past that offset
-  // (anywhere, in another transcript: the offset is of the one it was sent
-  // from), or any queued message, carries the same text (whitespace runs
-  // collapsed), or once it is `sent` and 30 s have passed since `at`. Each item
-  // settles one entry, so two identical sends in a row settle one each. Queued
-  // text is capped at 500 characters, so that much is compared.
+  // [{ name, text, id, rev, state: 'sending'|'sent'|'unconfirmed', at }]; id and
+  // rev are cv's when the text was sent. An entry goes once a prompt item past
+  // that offset (anywhere, in another transcript: the offset is of the one it
+  // was sent from), or any queued message, carries the same text (whitespace
+  // runs collapsed). A `sent` entry 30 s after `at` becomes `unconfirmed`
+  // instead of going: the page draws it as not seen yet, until it settles, the
+  // user dismisses it, it is 10 minutes old, or newer ones push it out (at most
+  // 3 stay, the newest). Each item settles one entry, so two identical sends in
+  // a row settle one each. Queued text is capped at 500 characters, so that
+  // much is compared.
   function settlePending(pending, cv, now) {
     const prompts = [];
     for (const it of cv.items) {
       if (it.kind === 'prompt') prompts.push({ off: parseInt(it.id, 10), text: squash(it.text), used: false });
     }
     const queued = (cv.queued || []).map((q) => ({ text: squash(q).slice(0, QUEUED_CAP), used: false }));
-    return pending.filter((p) => {
-      if (p.state === 'sent' && now - p.at >= 30000) return false;
-      if (p.name !== cv.name) return true;
-      const want = squash(p.text);
-      const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && x.text === want)
-        || queued.find((x) => !x.used && x.text === want.slice(0, QUEUED_CAP));
-      if (!hit) return true;
-      hit.used = true;
-      return false;
-    });
+    const out = [];
+    for (const p of pending) {
+      if (p.state === 'unconfirmed' && now - p.at >= UNCONFIRMED_MS) continue;
+      if (p.name === cv.name) {
+        const want = squash(p.text);
+        const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && x.text === want)
+          || queued.find((x) => !x.used && x.text === want.slice(0, QUEUED_CAP));
+        if (hit) {
+          hit.used = true;
+          continue;
+        }
+      }
+      out.push(p.state === 'sent' && now - p.at >= 30000 ? { ...p, state: 'unconfirmed' } : p);
+    }
+    // At most UNCONFIRMED_KEEP unconfirmed entries stay: the newest.
+    let extra = out.filter((p) => p.state === 'unconfirmed').length - UNCONFIRMED_KEEP;
+    return extra > 0 ? out.filter((p) => p.state !== 'unconfirmed' || extra-- <= 0) : out;
   }
 
   // ---- the working line ----

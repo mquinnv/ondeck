@@ -1015,7 +1015,7 @@ body.chat.kb-open .esc-near { display: block; }
       <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
       <button class="hbtn" id="newBtn" title="New session"><span>＋</span><span class="lbl">New</span></button>
       <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark"><span>◐</span><span class="lbl">Colour scheme</span></button>
-      <a class="hbtn hidden" id="cfLink" title="Open this page through Cloudflare Access">Sign in with Cloudflare</a>
+      <a class="hbtn hidden" id="cfLink" rel="noopener noreferrer" title="Open this page through Cloudflare Access">Sign in with Cloudflare</a>
     </div>
   </div>
 </header>
@@ -1168,6 +1168,7 @@ const S = {
   setupError: hashTokenError,
   signIn: '',         // the signed-in address of this page, when that is a way in (loadSignIn)
   accessUrl: '',      // the Cloudflare Access address of this page, to offer once inside (loadAccessUrl)
+  accessRetry: 0,     // not before this time is a failed access link asked again
   accessAsked: false, // whether loadAccessUrl has been started
   endPending: new Map(), // name → pending end (see watchEnd): end requests sent, awaiting each session's exit
   endStamps: new Map(),  // name → stamps of this page's earlier end requests for it (see noteEndStamp)
@@ -1707,10 +1708,17 @@ function accessLinkHref(url, host) {
 // this page, so a browser with a saved token can still find the sign-in. No
 // answer just means no link.
 async function loadAccessUrl() {
-  if (S.accessAsked) return;
+  if (S.accessAsked || Date.now() < S.accessRetry) return;
   S.accessAsked = true;
-  try { S.accessUrl = accessLinkHref((await api('/api/remote/access')).access_url, location.hostname); }
-  catch (e) { S.accessUrl = ''; console.error('access link:', e); }
+  try {
+    S.accessUrl = accessLinkHref((await api('/api/remote/access')).access_url, location.hostname);
+  } catch (e) {
+    // Asked again on the next queue poll's call, not in a loop here.
+    S.accessAsked = false;
+    S.accessRetry = Date.now() + 30000;
+    S.accessUrl = '';
+    console.error('access link:', e);
+  }
   renderHead(inside ? byName(S.current) : null);
 }
 
@@ -2606,10 +2614,11 @@ function openConvo(name) {
 // pickConvoView decides the view from a detail poll's answer: once per poll,
 // as it counts the polls a prompt could not be read on. A conversation
 // already held counts as one until a fetch says it is gone, since the stamp
-// is also missing when the transcript could not be read.
+// is also missing when the transcript could not be read; a read error the
+// poll names counts as one too, as it is not the same as no conversation.
 function pickConvoView(d) {
   const ds = d.session;
-  CV.view = WebConvo.pickView(CV.view, { name: ds.name, loaded: true, blocked: !!ds.blocked, dialog: !!ds.dialog, focus: d.focus, hasConvo: !!d.conversation || CV.cv.id !== '' });
+  CV.view = WebConvo.pickView(CV.view, { name: ds.name, loaded: true, blocked: !!ds.blocked, dialog: !!ds.dialog, focus: d.focus, hasConvo: !!d.conversation || !!d.conversation_error || CV.cv.id !== '' });
 }
 
 // showView is the reader's own choice. A scroll of the screen that is still
@@ -2670,7 +2679,11 @@ async function pollConvo() {
     CV.again = false;
     if (got.err) {
       // The session's own poll says it is gone; here that is no failure.
-      if (got.err.code === 'gone') return;
+      if (got.err.code === 'gone') {
+        CV.earlier = false;
+        renderDetail();
+        return;
+      }
       CV.err = got.err.message;
       if (isGlobalFailure(got.err)) handleApiFailure(got.err);
       else console.error('conversation fetch failed:', got.err);
@@ -3000,13 +3013,14 @@ function renderConvo(ds, d, dec) {
 // convoState is what stands in for the rows before there are any.
 function convoState(d) {
   const st = CV.state;
-  const none = d && !d.conversation && !CV.cv.id;
-  const text = CV.cv.id ? '' : CV.err || (!d && S.detailError) ? 'Couldn’t load the conversation' : none ? 'There is no conversation to show yet.' : 'Loading the conversation…';
+  const readErr = d && !CV.cv.id && !d.conversation && d.conversation_error;
+  const none = d && !d.conversation && !CV.cv.id && !readErr;
+  const text = CV.cv.id ? '' : readErr ? 'Couldn’t read the conversation' : CV.err || (!d && S.detailError) ? 'Couldn’t load the conversation' : none ? 'There is no conversation to show yet.' : 'Loading the conversation…';
   st.hidden = !text;
   if (st.dataset.text === text) return;
   st.dataset.text = text;
   st.textContent = text;
-  if (text && !none && (CV.err || S.detailError)) {
+  if (text && !none && (readErr || CV.err || S.detailError)) {
     const b = el('button', 'act', 'Retry');
     b.onclick = () => pollDetail();
     st.append(b);
@@ -3023,14 +3037,22 @@ function convoTail(ds) {
   // A settled send stays listed until it is old, so that the same text sent
   // twice settles once each.
   CV.pending = WebConvo.settlePending(CV.pending, WebConvo.create(''), now);
-  const list = CV.cv.queued.map(t => ['queued', t]).concat(WebConvo.settlePending(CV.pending, CV.cv, now)
-    .filter(p => p.name === ds.name).map(p => ['sending', p.text]));
-  const sig = JSON.stringify(list);
+  const mine = WebConvo.settlePending(CV.pending, CV.cv, now).filter(p => p.name === ds.name);
+  const list = CV.cv.queued.map(t => ['queued', t, null]).concat(mine
+    .map(p => p.state === 'unconfirmed'
+      ? ['Not seen in the conversation yet: check the terminal', p.text, p]
+      : ['sending', p.text, null]));
+  const sig = JSON.stringify(list.map(([lab, t]) => [lab, t]));
   if (outs.dataset.sig === sig) return;
   outs.dataset.sig = sig;
-  outs.replaceChildren(...list.map(([lab, t]) => {
+  outs.replaceChildren(...list.map(([lab, t, p]) => {
     const n = el('div', 'cv-row cv-prompt out');
     n.append(el('span', 'cv-lab', lab), t);
+    if (p) {
+      const b = el('button', 'act', 'Dismiss');
+      b.onclick = () => { CV.pending = CV.pending.filter(x => x !== p); drawSends(p.name); };
+      n.append(b);
+    }
     return n;
   }));
 }

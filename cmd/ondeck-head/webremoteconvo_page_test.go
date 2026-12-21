@@ -520,3 +520,56 @@ func jsBlock(t *testing.T, page, head string) string {
 	}
 	return page[i+1 : i+1+n+4]
 }
+
+// A conversation the lobby could not read is not "no conversation yet": the
+// page keeps the chat view and offers a retry; and a Load earlier in flight
+// when the session goes does not leave the button dead.
+func TestWebRemoteConversationReadErrorPage(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := string(webConvoJS) + fakeDOM + "\nlet inside = true;\n"
+	for _, f := range []string{"convoStale", "fetchConvo", "pollConvo", "pickConvoView", "convoState"} {
+		src += jsFunction(t, page, f) + "\n"
+	}
+	src += jsBlock(t, page, "const CV = {") + `
+const S = { detail: null, detailError: '' };
+let draws = 0, polled = 0;
+const api = () => Promise.reject(Object.assign(new Error('gone'), { code: 'gone' }));
+const isGlobalFailure = () => false, handleApiFailure = () => {}, pageError = e => { throw e; };
+const renderDetail = () => { draws++; };
+const pollDetail = () => { polled++; };
+console.error = () => {};
+(async () => {
+  const out = {};
+  const d = extra => ({ session: { name: 'a' }, ...extra });
+  CV.cv = { ...WebConvo.create('a') };
+  const pick = x => { pickConvoView(x); return [CV.view.view, CV.view.reason]; };
+  out.none = pick(d({}));
+  out.readErr = pick(d({ conversation_error: "can't read the conversation" }));
+  CV.state = new N('div');
+  convoState(d({ conversation_error: "can't read the conversation" }));
+  out.text = CV.state.dataset.text;
+  out.retry = CV.state.children.length === 1;
+  CV.state.children[0].onclick(); out.polled = polled;
+  convoState(d({}));
+  out.noneText = CV.state.dataset.text;
+  // gone while Load earlier is pending
+  S.detail = { session: { name: 'a' }, conversation: { id: 'c', rev: 5 } };
+  CV.cv = { ...WebConvo.create('a') }; CV.earlier = true;
+  await pollConvo();
+  out.earlier = CV.earlier;
+  console.log(JSON.stringify(out));
+})();
+`
+	wantHarness(t, runPageHarness(t, src), map[string]any{
+		"none":     []any{"term", "none"},
+		"readErr":  []any{"chat", ""},
+		"text":     "Couldn’t read the conversation",
+		"retry":    true,
+		"polled":   1.0,
+		"noneText": "There is no conversation to show yet.",
+		"earlier":  false,
+	})
+	if !strings.Contains(page, `id="cfLink" rel="noopener noreferrer"`) {
+		t.Error("the Cloudflare sign-in link needs rel=noopener noreferrer")
+	}
+}

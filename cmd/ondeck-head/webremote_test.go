@@ -3756,3 +3756,56 @@ func TestWebRemoteKeyboardLayout(t *testing.T) {
 		}
 	}
 }
+
+// A transcript that exists but can't be read is not "no conversation yet":
+// the session view says so, and the conversation answer's 500 names the class
+// of the error, never the path.
+func TestRemoteConversationReadError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	r, ft, h := newTestRemote(t, testFleet(idleSession()), nil)
+	ft.screens["%1"] = idleScreen("")
+	path := writeTranscriptLines(t, userLine("run them"), assistantLine("Done."))
+	r.convo = newConvoStore(convoOnePane(path))
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(path, 0o600) })
+
+	v := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil))
+	if v.Conversation != nil || v.ConversationError != "can't read the conversation: permission denied" {
+		t.Fatalf("conversation = %+v, error = %q", v.Conversation, v.ConversationError)
+	}
+	rec := remoteDo(t, h, "GET", "/api/remote/conversation?name=a", testRemoteToken, nil)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "permission denied") || strings.Contains(rec.Body.String(), path) {
+		t.Fatalf("conversation answer = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// No transcript at all is the no-conversation case, with no error.
+	r.convo = newConvoStore(convoOnePane(filepath.Join(t.TempDir(), "none.jsonl")))
+	v = decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil))
+	if v.Conversation != nil || v.ConversationError != "" {
+		t.Fatalf("missing transcript: conversation = %+v, error = %q", v.Conversation, v.ConversationError)
+	}
+}
+
+// An after past the end of the file, as when it was rewritten in place and the
+// lobby restarted (the same id), starts over instead of continuing from it.
+func TestRemoteConversationAfterPastRev(t *testing.T) {
+	c := newConvoStore(convoOnePane(writeTranscriptLines(t, userLine("run them"), assistantLine("Done."))))
+	first, err := c.page("%1", "", -1, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.page("%1", first.ID, first.Rev+1000, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Reset {
+		t.Fatalf("after past rev: reset = false, page = %+v", got)
+	}
+	if again, _ := c.page("%1", first.ID, first.Rev, -1); again.Reset {
+		t.Fatal("after at rev is not stale")
+	}
+}

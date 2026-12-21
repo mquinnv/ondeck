@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
@@ -129,12 +130,34 @@ func newConvoStore(path func(pane string) (string, bool)) *convoStore {
 // text. Not ok when there is no transcript, or nothing in it yet, or when it
 // could not be read (which is logged).
 func (c *convoStore) stamp(pane string) (st convoStamp, lastText string, ok bool) {
+	st, lastText, err := c.stampErr(pane)
+	return st, lastText, err == nil
+}
+
+// stampErr is stamp with why it is not ok: errNoConvo for want of a
+// conversation, else the error that kept the transcript from being read.
+func (c *convoStore) stampErr(pane string) (convoStamp, string, error) {
 	e, path, err := c.acquire(pane)
 	if err != nil {
-		return convoStamp{}, "", false
+		return convoStamp{}, "", err
 	}
 	defer e.mu.Unlock()
-	return e.stamp(path), convoLastText(e.newest()), true
+	return e.stamp(path), convoLastText(e.newest()), nil
+}
+
+// convoReadError is a short, path-free class for a transcript read error,
+// for the page to show. Never the error text itself, which names files.
+func convoReadError(err error) string {
+	const base = "can't read the conversation"
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return base + ": permission denied"
+	case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE):
+		return base + ": too many open files"
+	case errors.Is(err, syscall.EIO):
+		return base + ": input/output error"
+	}
+	return base
 }
 
 // page is part of the pane's conversation: what came after the record at
@@ -152,7 +175,7 @@ func (c *convoStore) page(pane, id string, after, before int64) (convoPage, erro
 	p := convoPage{convoStamp: e.stamp(path)}
 	ranged := after >= 0 || before >= 0
 	switch {
-	case ranged && id != p.ID, after >= 0 && after < recs[0].Off:
+	case ranged && id != p.ID, after >= 0 && (after < recs[0].Off || after > p.Rev):
 		p.Reset = true
 	case before >= 0:
 		older, start, err := c.readBefore(path, e, min(before, e.offset))
@@ -355,7 +378,7 @@ func (e *convoTail) newest() []convoRec {
 }
 
 // stamp names the conversation by its file, not by anything remembered, so it
-// is the same after a lobby restart and the page keeps its place.
+// is the same after a lobby restart (unless it had shrunk) and the page keeps its place.
 func (e *convoTail) stamp(path string) convoStamp {
 	var inode uint64
 	if sys, ok := e.fi.Sys().(*syscall.Stat_t); ok {
@@ -519,8 +542,9 @@ func (r *webRemote) handleConversation(w http.ResponseWriter, req *http.Request)
 		case err == nil:
 			p = got
 		case !errors.Is(err, errNoConvo):
-			// The cause is in the log; it names files.
-			remoteError(w, http.StatusInternalServerError, "read", "can't read the conversation")
+			// The body carries only the class of the error: the full cause
+			// names files, and is logged only when ONDECK_TEARDOWN_LOG is set.
+			remoteError(w, http.StatusInternalServerError, "read", convoReadError(err))
 			return
 		}
 	}
