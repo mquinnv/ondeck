@@ -18,18 +18,17 @@ func TestCodexStates(t *testing.T) {
 }
 
 func TestCodexPicker(t *testing.T) {
-	m := swModel{creating: true, createInput: "my project"}
-	m.newPick.account = "work"
-	m, _ = m.newPickKey(tea.KeyMsg{Type: tea.KeyCtrlG})
-	if !m.newPick.codex || m.newPickAccountLine(time.Now()) != "" || !strings.Contains(m.newPickFooter(), "Claude") {
-		t.Fatal("Codex toggle failed")
+	m := swPickModel(t, labelled(t))
+	m, _ = swPickPress(t, m, swRunes("n"), swRunes("api"), tea.KeyMsg{Type: tea.KeyShiftTab})
+	if m.newPick.account != codexChoice || m.newPickAccountLine(time.Now()) != "account: ChatGPT" || m.createInput != "api" {
+		t.Fatal("ChatGPT selection failed")
 	}
 	if got := codexLaunchArgs("-my project"); !reflect.DeepEqual(got, []string{"--codex", "-n", "-d", "--", "-my project"}) {
 		t.Fatal(got)
 	}
-	m, _ = m.newPickKey(tea.KeyMsg{Type: tea.KeyCtrlG})
-	if m.newPick.codex || m.newPick.account != "work" || m.createInput != "my project" {
-		t.Fatal("lost Claude selection")
+	m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.newPick.account != "" || m.createInput != "api" {
+		t.Fatal("lost filter or failed to wrap")
 	}
 }
 

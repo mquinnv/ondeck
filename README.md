@@ -64,8 +64,8 @@ For a few sessions and no setup, Claude Code's own agent view may be enough. For
 
 ### Codex CLI (preview)
 
-Press **n** in the lobby, then **Ctrl+G** to switch from Claude to Codex.
-Pick a project and press **Enter**. Ctrl+G again returns to Claude. Codex
+Press **n** in the lobby and **Tab** through the Claude accounts to **ChatGPT**.
+Pick a project and press **Enter**. **Shift+Tab** cycles backwards. Codex
 uses its own sign-in, model and permission settings. Sign in with ChatGPT
 in Codex if prompted. Use a recent CLI with terminal title status support.
 
@@ -73,6 +73,7 @@ in Codex if prompted. Use a recent CLI with terminal title status support.
 ondeck --codex ~/src/my-project       # open or reattach to my-project-codex
 ondeck --codex -n ~/src/my-project    # another independent session
 ondeck --codex -r THREAD_ID ~/src/my-project
+ondeck --codex --resume ~/src         # browse saved Codex chats across projects
 ```
 
 The Codex head reads the status from the pane title once a second. Ready

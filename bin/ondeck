@@ -66,11 +66,16 @@
 set -euo pipefail
 
 CODEX=false
+CODEX_PICK=false
 if [ "${1:-}" = --codex ]; then
   CODEX=true
   shift
+  if [ "${1:-}" = --resume ]; then
+    CODEX_PICK=true
+    shift
+  fi
 fi
-FORCE_NEW=false
+FORCE_NEW="$CODEX_PICK"
 DETACHED=false
 WORKTREE_MODE=""   # "" = decide from config; "force"/"skip" from -w/-W
 worktree_mode_set() {
@@ -100,6 +105,10 @@ done
 shift $((OPTIND - 1))
 
 if [ "$CODEX" = true ]; then
+  if [ "$CODEX_PICK" = true ] && [ -n "$RESUME_ID" ]; then
+    echo "ondeck: choose --resume or -r THREAD_ID" >&2
+    exit 1
+  fi
   if [ -n "$ACCOUNT_FLAG" ] || [ "$WORKTREE_MODE" = force ]; then
     echo "ondeck: -a and -w are Claude-only. Open a worktree directory directly for Codex." >&2
     exit 1
@@ -1414,7 +1423,9 @@ create_session() {
   # function — leaving the name unresolved is what lets that keep working.
   if [ "$CODEX" = true ]; then
     claude_cmd="$(printf '%q -c %q' "$codex_bin" 'tui.terminal_title=["status"]')"
-    if [ -n "$RESUME_ID" ]; then
+    if [ "$CODEX_PICK" = true ]; then
+      claude_cmd+=" resume --all"
+    elif [ -n "$RESUME_ID" ]; then
       claude_cmd+=" resume $RESUME_ID"
     fi
   else

@@ -130,9 +130,9 @@ func TestSwNewPickerOpensWithProjects(t *testing.T) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
 	}
-	// Single account: no account line, no tab hint.
-	if strings.Contains(view, "account:") || strings.Contains(view, "tab account") {
-		t.Errorf("a single-account picker must not show the account line:\n%s", view)
+	// Even a single Claude account can switch to ChatGPT.
+	if !strings.Contains(view, "account: Claude") || !strings.Contains(view, "tab account") {
+		t.Errorf("a single-account picker must show the account line:\n%s", view)
 	}
 }
 
@@ -205,18 +205,22 @@ func TestSwNewPickerTabCyclesAccounts(t *testing.T) {
 	}
 	tab, back := tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyShiftTab}
 	var seen []string
-	for range 3 {
+	for range 4 {
 		m, _ = swPickPress(t, m, tab)
 		seen = append(seen, m.newPick.account)
 	}
-	if want := []string{"home", "work", ""}; !slices.Equal(seen, want) {
+	if want := []string{"home", "work", codexChoice, ""}; !slices.Equal(seen, want) {
 		t.Errorf("tab cycle = %q, want %q", seen, want)
+	}
+	m, _ = swPickPress(t, m, back)
+	if m.newPick.account != codexChoice || !strings.Contains(ansi.Strip(m.View()), "account: ChatGPT") {
+		t.Fatal("missing ChatGPT")
 	}
 	m, _ = swPickPress(t, m, back)
 	if m.newPick.account != "work" {
 		t.Errorf("shift+tab from project default = %q, want work", m.newPick.account)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: work") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: Claude work") {
 		t.Errorf("account line must name the choice:\n%s", view)
 	}
 	_, cmd := swPickPress(t, m, tea.KeyMsg{Type: tea.KeyEnter})
@@ -225,10 +229,10 @@ func TestSwNewPickerTabCyclesAccounts(t *testing.T) {
 	}
 }
 
-func TestSwNewPickerTabInertSingleAccount(t *testing.T) {
+func TestSwNewPickerTabSingleAccount(t *testing.T) {
 	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), tea.KeyMsg{Type: tea.KeyTab})
-	if m.newPick.account != "" || m.createInput != "" {
-		t.Errorf("tab in a single-account picker must do nothing: account=%q input=%q", m.newPick.account, m.createInput)
+	if m.newPick.account != codexChoice || m.createInput != "" {
+		t.Errorf("tab in a single-account picker must choose ChatGPT: account=%q input=%q", m.newPick.account, m.createInput)
 	}
 }
 
@@ -286,7 +290,7 @@ func TestSwNewPickerPreselectsWhenDefaultMaxed(t *testing.T) {
 		t.Fatalf("maxed default must preselect the first unmaxed account: %+v", m.newPick)
 	}
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"account: work", "5h 12% · wk 40%", "(default maxed)"} {
+	for _, want := range []string{"account: Claude work", "5h 12% · wk 40%", "(default maxed)"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}

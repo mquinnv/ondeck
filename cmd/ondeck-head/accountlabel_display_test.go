@@ -71,7 +71,7 @@ func TestLobbyShowsLabels(t *testing.T) {
 func TestLobbyPickerShowsLabels(t *testing.T) {
 	cc := labelled(t)
 	m := swPickModel(t, cc)
-	if got := ansi.Strip(m.accountChoiceText("bespoke", time.Now())); !strings.HasPrefix(got, "B") || strings.Contains(got, "bespoke") {
+	if got := ansi.Strip(m.accountChoiceText("bespoke", time.Now())); !strings.HasPrefix(got, "Claude B") || strings.Contains(got, "bespoke") {
 		t.Errorf("choice text = %q, want B", got)
 	}
 }

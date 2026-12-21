@@ -26,7 +26,6 @@ import (
 
 // swNewPicker is the picker's own state; the zero value is a closed picker.
 type swNewPicker struct {
-	codex bool
 	// projects is the listing, read once when the picker opens (a quick dir
 	// scan, but still filesystem work that has no business in every
 	// keystroke). matches indexes into it in display order for the current
@@ -47,10 +46,17 @@ type swNewPicker struct {
 	acctCursor    int
 }
 
+// The colon is outside accountNameRE. Never send this picker value to -a.
+const codexChoice = ":codex"
+
 // swNewPickChoices is the account cycle: "" (project default) and then every
 // configured account, in ClaudeConfig.Names order.
 func swNewPickChoices(cc ClaudeConfig) []string {
-	return append([]string{""}, cc.Names()...)
+	choices := []string{""}
+	if cc.Multi() {
+		choices = append(choices, cc.Names()...)
+	}
+	return append(choices, codexChoice)
 }
 
 // swFilterProjects returns the indexes of projects whose name contains query
@@ -233,11 +239,8 @@ func (m *swModel) refilter() {
 }
 
 // cycleAccount moves the account choice by step through swNewPickChoices,
-// wrapping. A no-op in single-account mode, where there is no account line.
+// wrapping between Claude and ChatGPT even with one Claude account.
 func (m *swModel) cycleAccount(step int) {
-	if !m.claude.Multi() {
-		return
-	}
 	choices := swNewPickChoices(m.claude)
 	i := 0
 	for j, c := range choices {
@@ -255,14 +258,6 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	key := msg.String()
 	if key == "esc" || key == "ctrl+c" {
 		m.closeNewPicker()
-		return m, nil
-	}
-	if key == "ctrl+g" {
-		p.codex = !p.codex
-		p.accountsFocus = false
-		return m, nil
-	}
-	if p.codex && (key == "tab" || key == "shift+tab") {
 		return m, nil
 	}
 	if p.accountsFocus {
@@ -289,7 +284,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			// project outside the roots).
 			target = strings.TrimSpace(m.createInput)
 		}
-		account, codex := p.account, p.codex
+		account := p.account
 		m.closeNewPicker()
 		if target == "" {
 			return m, nil
@@ -297,7 +292,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		m.createBusy = true
 		m.createErr = ""
 		m.createErrReopen = false
-		return m, swCreateCmd(target, account, codex)
+		return m, swCreateCmd(target, account)
 	case "up", "ctrl+p":
 		if p.cursor > 0 {
 			p.cursor--
@@ -364,24 +359,27 @@ func (m swModel) accountUsage(name string, now time.Time) string {
 // accountChoiceText renders one account choice: "project default", or the
 // account's colour badge and usage.
 func (m swModel) accountChoiceText(name string, now time.Time) string {
+	if name == codexChoice {
+		return "ChatGPT"
+	}
 	if name == "" {
+		if !m.claude.Multi() {
+			return "Claude"
+		}
 		if m.claude.LeastUsed() {
 			return "auto (least used)"
 		}
 		return "project default"
 	}
-	return accountBadge(m.claude.Label(name), accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))
+	return "Claude " + accountBadge(m.claude.Label(name), accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))
 }
 
-// newPickAccountLine is the picker's account line, "" in single-account mode.
+// newPickAccountLine shows the selected provider and any Claude usage.
 func (m swModel) newPickAccountLine(now time.Time) string {
-	if m.newPick.codex {
-		return ""
-	}
-	if !m.claude.Multi() {
-		return ""
-	}
 	line := "account: " + m.accountChoiceText(m.newPick.account, now)
+	if m.newPick.account == codexChoice {
+		return line
+	}
 	switch m.newPick.why {
 	case preselectDefaultMaxed:
 		line += swWaitStyle.Render("  (default maxed)")
@@ -461,9 +459,7 @@ func (m swModel) newPickBox(now time.Time, maxW, maxH int) []string {
 
 	// A filter too long for the box keeps its end, where the typing is.
 	input := "new session: " + m.createInput + "▌"
-	if p.codex {
-		input = "Codex: " + m.createInput + "▌"
-	}
+
 	if over := ansi.StringWidth(input) - inner; over > 0 {
 		input = ansi.TruncateLeft(input, over+1, "…")
 	}
@@ -567,12 +563,5 @@ func (m swModel) newPickFooter() string {
 	if m.newPick.accountsFocus {
 		return "↑↓ account · enter choose · esc cancel"
 	}
-	if m.newPick.codex {
-		return "ctrl+g Claude · ↑↓ select · enter create · esc cancel"
-	}
-	s := "ctrl+g Codex · type to filter · ↑↓ select · enter create"
-	if m.claude.Multi() {
-		s += " · tab account"
-	}
-	return s + " · esc cancel"
+	return "tab account · type to filter · ↑↓ select · enter create · esc cancel"
 }
