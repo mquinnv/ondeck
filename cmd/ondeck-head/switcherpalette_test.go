@@ -439,3 +439,50 @@ func TestSwitcherHeaderHints(t *testing.T) {
 		}
 	}
 }
+
+// A typed prefix of an action's word wins over the same letters scattered
+// across word starts: "new" finds New session, not Next waiting.
+func TestActionPrefixBeatsScattered(t *testing.T) {
+	m := newTestSwitcher(swRows("c", "a"), "c", nil)
+	m.conduct = conductPublishValue("conducting", swTestNow)
+	acts := m.actions()
+	for _, q := range []string{"n", "ne", "new", "New"} {
+		bestKind, best := switcherActionKind(-1), -1
+		for _, a := range acts {
+			if sc := switcherActionScore(a, q); sc > best {
+				bestKind, best = a.kind, sc
+			}
+		}
+		if bestKind != swActNew {
+			t.Errorf("%q: top action kind %v (score %d), want New session", q, bestKind, best)
+		}
+	}
+}
+
+func TestSessionPrefixBeatsScattered(t *testing.T) {
+	rows := []swSession{
+		{Name: "r-e-m", State: "idle", Context: -1},
+		{Name: "remix", State: "idle", Context: -1},
+	}
+	if got := swNames(switcherFilter(rows, "rem")); len(got) != 2 || got[0] != "remix" {
+		t.Errorf("rem = %v, want remix first", got)
+	}
+}
+
+func TestSwPrefixMatch(t *testing.T) {
+	for _, c := range []struct {
+		q, text string
+		want    bool
+	}{
+		{"new", "New session", true},
+		{" Ses ", "New session", true},
+		{"rem", "my-remix", true},
+		{"ew", "New session", false},
+		{"nse", "New session", false},
+		{"", "New session", false},
+	} {
+		if got := swPrefixMatch(c.q, c.text); got != c.want {
+			t.Errorf("swPrefixMatch(%q, %q) = %v, want %v", c.q, c.text, got, c.want)
+		}
+	}
+}

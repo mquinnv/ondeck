@@ -117,7 +117,44 @@ const (
 	// ahead of any name match, so a session starting with x cannot take `x`
 	// from End. One more letter and it is a search again.
 	swActionKeyScore = 500
+	// swPrefixScore is added to a fuzzy score when the query is a prefix of
+	// the text or of one of its words, so "new" finds New session ahead of
+	// Next waiting session, whose word starts happen to spell n-e-w.
+	swPrefixScore = 200
 )
+
+// swPrefixWord is the index of the first word of text that the trimmed,
+// case-folded query is a prefix of, or -1. Words split on space, - _ . / and
+// an em dash.
+func swPrefixWord(query, text string) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return -1
+	}
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return strings.ContainsRune(" -_./—", r)
+	})
+	for i, w := range words {
+		if strings.HasPrefix(w, q) {
+			return i
+		}
+	}
+	return -1
+}
+
+// swPrefixMatch reports whether the query is a prefix of text or of any word
+// in it.
+func swPrefixMatch(query, text string) bool { return swPrefixWord(query, text) >= 0 }
+
+// swPrefixBonus is swPrefixScore for a prefix match, less the matching word's
+// position so an earlier word wins a tie: "pr" finds "Open PR in browser"
+// ahead of "Stay for its next prompt". 0 when query is no prefix.
+func swPrefixBonus(query, text string) int {
+	if i := swPrefixWord(query, text); i >= 0 {
+		return swPrefixScore - min(i, swPrefixScore)
+	}
+	return 0
+}
 
 // switcherSessionScore scores s against query; -1 for no match.
 func switcherSessionScore(s swSession, query string) int {
@@ -130,6 +167,7 @@ func switcherSessionScore(s swSession, query string) int {
 		return swTextScore
 	}
 	if f, ok := swFuzzyScore(query, s.Name); ok {
+		f += swPrefixBonus(query, s.Name)
 		return swNameBase + f
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -279,6 +317,7 @@ func switcherActionScore(a switcherAction, query string) int {
 	best := -1
 	for _, w := range a.match {
 		if f, ok := swFuzzyScore(query, w); ok {
+			f += swPrefixBonus(query, w)
 			best = max(best, swNameBase+f)
 		}
 	}

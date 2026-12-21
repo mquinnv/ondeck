@@ -97,7 +97,7 @@ func TestSwitcherPanelKeys(t *testing.T) {
 		t.Errorf("panel header missing:\n%s", v)
 	}
 	// Typing filters the panel; ← returns with the main query restored.
-	m = switcherType(m, "pr")
+	m = switcherType(m, "pull")
 	if got := actionTitles(m); len(got) == 0 || got[0] != "Open PR in browser" {
 		t.Errorf("filtered panel %v", got)
 	}
