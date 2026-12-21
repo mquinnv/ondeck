@@ -754,7 +754,10 @@ func TestCmdSInLobbyMovesDown(t *testing.T) {
 	}
 	q := palType(m, "e")
 	before := q.pal.sel
-	if n, _ := palPress(q, down); n.pal.sel == before && len(n.palItems()) > 1 {
+	if n := len(q.palItems()); n < 2 {
+		t.Fatalf("query %q matches %d items; need at least 2 for the Down check", "e", n)
+	}
+	if n, _ := palPress(q, down); n.pal.sel == before {
 		t.Errorf("query: highlight stayed at %d", before)
 	}
 	m.palDefers = []liveDefer{{name: "api", mark: "1", event: "deploy"}, {name: "web", mark: "1", event: "build"}}
@@ -780,5 +783,39 @@ func TestArrivalOfOtherClientNoOrigin(t *testing.T) {
 	next, _ := m.Update(swSnapshotMsg{at: now, snap: arrived})
 	if got := next.(swModel).arrivedFrom; got != "" {
 		t.Errorf("arrivedFrom %q from another client's arrival", got)
+	}
+}
+
+// The origin session ending while the user is in the lobby: the Back row
+// would name a session that is gone, and Esc would switch to nothing.
+func TestBackForgetsAnOriginThatEnded(t *testing.T) {
+	now := time.Now()
+	m := swTestModel()
+	m.snap.Sessions = []swSession{
+		{Name: "api", State: "Idle", Since: now.Add(-time.Minute), Context: -1},
+		{Name: "remix", State: "Thinking", Since: now, Context: -1},
+	}
+	m.snap.Clients = map[string]string{"/dev/ttys001": "remix"}
+	m.cond.phase = swPaused
+	arrived := m.snap
+	arrived.Clients = map[string]string{"/dev/ttys001": "switchboard"}
+	arrived.ClientLast = map[string]string{"/dev/ttys001": "remix"}
+	next, _ := m.Update(swSnapshotMsg{at: now, snap: arrived})
+	m = next.(swModel)
+	if m.arrivedFrom != "remix" {
+		t.Fatalf("arrivedFrom %q, want remix", m.arrivedFrom)
+	}
+	// remix ends; the client is still in the lobby.
+	ended := arrived
+	ended.Sessions = []swSession{arrived.Sessions[0]}
+	next, _ = m.Update(swSnapshotMsg{at: now, snap: ended})
+	m = next.(swModel)
+	if m.arrivedFrom != "" {
+		t.Errorf("arrivedFrom %q after its session ended, want empty", m.arrivedFrom)
+	}
+	for _, a := range m.palActions() {
+		if a.kind == swActBack {
+			t.Errorf("Back row %q still offered", a.label)
+		}
 	}
 }

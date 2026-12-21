@@ -1480,6 +1480,13 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if c := m.cond.client; c != "" && msg.snap.Clients[c] != msg.snap.Lobby {
 			m.arrivedFrom = ""
 		}
+		// An origin that ended while the client sat in the lobby has nothing
+		// to go back to: drop it, so the Back row goes and Esc/⌫ fall back.
+		if m.arrivedFrom != "" {
+			if _, live := msg.snap.session(m.arrivedFrom); !live {
+				m.arrivedFrom = ""
+			}
+		}
 		m.snap = msg.snap
 		if m.web != nil {
 			m.web.setSamples(m.pctSamples)
