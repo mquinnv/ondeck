@@ -1103,7 +1103,8 @@ For each waiting session it shows:
   tool. Messages waiting or being sent come after it.
 - **What the page is sent.** The conversation carries no tool output, diffs or
   Claude's thinking, and the raw transcript never goes to the page. It is sent
-  the items above, and nothing else from the transcript. The answers you gave
+  the items above, and nothing else of its content (ids such as the
+  conversation's and the tool calls' go with them, as metadata). The answers you gave
   to a question prompt come from a tool result, recognised by its shape
   (questions with choices, and answers to them) rather than by the tool's
   name. But the session's
@@ -1350,7 +1351,8 @@ domains are refused at startup. Someone who signs in but isn't listed can still 
 the status page. On `/remote` they see the address they signed in with, and the token
 box.
 A page opened with the token at the tailnet address offers "Sign in with Cloudflare" in
-its header, when Access is configured. It isn't shown on the Access host itself.
+its header, when both `web.control_users` and `web.cloudflare_access.hostname` are
+set. It isn't shown on the Access host itself.
 
 What you accept: whoever can pass your Access login as a listed address can type into
 your sessions. With the token, they needed that too. An Access token keeps working

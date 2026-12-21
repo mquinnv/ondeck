@@ -636,6 +636,22 @@ test('settlePending: a queued message with the same text hides it, at any rev, u
   assert.deepEqual(shown(settlePending(frozen(q), frozen(create('alpha')), 60000)), []);
 });
 
+test('settlePending: an unconfirmed entry seen in the queue arrived: it is sent again, with 30 s once it leaves', () => {
+  // Its POST timed out, so it started unconfirmed; then Claude Code queued it.
+  const q = settlePending(frozen([ent({ state: 'unconfirmed' })]), cvOf({ queued: ['run the tests'] }), 2000);
+  assert.deepEqual([q[0].state, q[0].queued], ['sent', true]);
+  assert.deepEqual(shown(q), []);
+  // Out of the queue with no prompt: sent, not "Not seen", for 30 s more.
+  const back = settlePending(frozen(q), cvOf(), 60000);
+  assert.deepEqual(shown(back).map((x) => [x.state, x.at]), [['sent', 60000]]);
+  assert.equal(settlePending(frozen(back), cvOf(), 89999)[0].state, 'sent');
+  assert.equal(settlePending(frozen(back), cvOf(), 90000)[0].state, 'unconfirmed');
+  // Queued again while unconfirmed and still marked queued (pendSettle ran
+  // after the match): it leaves the queue as sent.
+  const late = frozen([ent({ state: 'unconfirmed', queued: true })]);
+  assert.deepEqual(settlePending(late, cvOf(), 60000).map((x) => [x.state, x.at, x.queued]), [['sent', 60000, undefined]]);
+});
+
 test('settlePending: with keepQueued, a queued entry with no prompt for it stays queued, however old', () => {
   const q = settlePending(frozen([ent({ state: 'sent', at: 1000 })]), cvOf({ queued: ['run the tests'] }), 2000);
   assert.equal(q[0].queued, true);

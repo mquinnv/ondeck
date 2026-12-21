@@ -503,7 +503,8 @@ const WebConvo = (() => {
   // ---- the conversation as the page holds it ----
   //
   // cv = { name, id, rev, start, more, items, open, queued } is one session's
-  // conversation. Item ids are "<line offset>-<n>", so they sort by position.
+  // conversation. Item ids are "<byte offset where the line starts>-<n>";
+  // they sort by position when the numeric prefix is compared.
 
   const create = (name) => ({ name, id: '', rev: 0, start: 0, more: false, items: [], open: [], queued: [] });
 
@@ -511,7 +512,9 @@ const WebConvo = (() => {
   // after them (atEnd) or before. Ids already held are skipped. A question
   // with a tool_id already held is the same dialog seen twice: the copy from
   // the newer part of the transcript wins whatever its answer says, and takes
-  // the older copy's place and id, so the row does not jump or re-key.
+  // the older copy's place and id, so a newer copy appended at the end does
+  // not jump or re-key the row (one from a Load-earlier page moves the held
+  // row up to its own place and takes the older id).
   function merge(have, add, atEnd) {
     const out = have.slice();
     const ids = new Set(have.map((x) => x.id));
@@ -662,7 +665,7 @@ const WebConvo = (() => {
   // settlePending returns pending brought up to date with cv: the page keeps
   // the result, and draws what shownSends picks from it. pending is
   // [{ name, text, id, rev, state, at, seen, queued }]; id and rev are cv's
-  // when the text was sent. state is 'sending' (the POST is out), 'sent',
+  // when the text was sent, or '' and -1 when no conversation was held. state is 'sending' (the POST is out), 'sent',
   // 'seen' (its prompt is in the conversation) or 'unconfirmed'; queued is
   // set while the message waits in Claude Code's queue.
   //
@@ -676,7 +679,9 @@ const WebConvo = (() => {
   // prompt for it, in its session's loaded conversation, is not queued any
   // more, and its `at` restarts, so it has 30 s more for its prompt to turn up
   // (Claude Code takes it out of the queue a moment before it writes the
-  // prompt). With opts.keepQueued, a queued entry with no prompt for it stays
+  // prompt). Being queued proves the send arrived, so an `unconfirmed` entry
+  // (its POST timed out) that is seen in the queue is `sent` again. With
+  // opts.keepQueued, a queued entry with no prompt for it stays
   // as it is: for a cv that is being left, whose queue says nothing of where
   // the entry is now. Each prompt and each queued message settles one entry,
   // oldest first, so two identical sends settle one each.
@@ -718,7 +723,10 @@ const WebConvo = (() => {
       const q = queued.find((x) => !x.used && x.text === qWant);
       if (q) {
         q.used = true;
-        out.push(p.queued ? p : { ...p, queued: true });
+        // Being in the queue proves the send arrived: an entry whose POST
+        // could not be confirmed is sent after all.
+        out.push(p.queued && p.state !== 'unconfirmed' ? p
+          : { ...p, queued: true, state: p.state === 'unconfirmed' ? 'sent' : p.state });
         continue;
       }
       // Not loaded yet: what it was, queued or not, holds until it is.
@@ -733,9 +741,10 @@ const WebConvo = (() => {
           continue;
         }
         // Out of the queue with no prompt for it: on its way to the prompt,
-        // or pulled back. Its 30 s start again from here.
+        // or pulled back. Its 30 s start again from here, as a sent entry
+        // (it was seen in the queue, so it did arrive).
         const { queued: _, ...rest } = n;
-        n = { ...rest, at: now };
+        n = { ...rest, at: now, state: rest.state === 'unconfirmed' ? 'sent' : rest.state };
       }
       if (n.state === 'sent' && now - n.at >= UNCONFIRMED_AFTER_MS && covers(cv, n)) n = { ...n, state: 'unconfirmed' };
       out.push(n);

@@ -19,7 +19,7 @@ import (
 const convoTextRunes = 50_000
 
 type convoItem struct {
-	ID     string    `json:"id"`   // "<line offset>-<n>", n counting the line's items from 0
+	ID     string    `json:"id"`   // "<byte offset where the line starts>-<n>", n counting the line's items from 0; ids sort by position when the numeric prefix is compared
 	Kind   string    `json:"kind"` // prompt | text | tool | question | plan | divider
 	Text   string    `json:"text,omitempty"`
 	Tool   string    `json:"tool,omitempty"`    // kind tool: the tool's name
@@ -287,7 +287,8 @@ func convoResultIDs(content json.RawMessage) []string {
 // have an "answers" object with anything in it. toolUseResult is often a
 // string or an array, so a failed decode is normal.
 // The line's toolUseResult is not tied to one of its tool_result blocks, so
-// the caller's first id is taken; AskUserQuestion is the only call in its turn.
+// the caller's first id is taken (assumed: AskUserQuestion is the only call in
+// its turn).
 func convoAnswerItem(toolID string, toolUseResult json.RawMessage) (convoItem, bool) {
 	var res struct {
 		Questions []struct {

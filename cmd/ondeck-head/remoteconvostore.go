@@ -24,15 +24,17 @@ import (
 // tailed into records (remoteconvo.go), and served a page at a time.
 
 const (
-	// convoHeld is how many of a transcript's newest records are kept.
+	// convoHeld is how many of a transcript's newest records are served (up
+	// to twice that many are held in memory).
 	convoHeld = 800
 	// convoNewestItems is the least the newest page holds, when there is that
 	// much; convoOlderItems is when a page above it stops reading further up.
 	convoNewestItems = 60
 	convoOlderItems  = 40
 	// An older page reads convoWindowMin back from where the last one started,
-	// doubling to convoWindowMax, which is also all that one request reads. It
-	// must exceed transcriptLineCap, so that a line that counts always fits.
+	// doubling to convoWindowMax, which is also all that one request reads.
+	// convoWindowMax must exceed transcriptLineCap, so that a line that counts
+	// always fits.
 	convoWindowMin = 1 << 20
 	convoWindowMax = 8 << 20
 

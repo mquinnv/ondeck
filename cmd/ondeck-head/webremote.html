@@ -3047,8 +3047,9 @@ function convoTail(ds) {
   if (work.textContent !== line) work.textContent = line;
   // A settled send is kept in CV.pending (seen, or queued: not drawn) until it
   // is old, so that a prompt settles one send only and the same text sent
-  // twice settles once each. Only a send of CV.cv's own session, with it
-  // loaded, can turn unconfirmed.
+  // twice settles once each. A sent entry turns unconfirmed by itself
+  // (settlePending) only while CV.cv is its own session, loaded; one whose
+  // POST could not be confirmed is unconfirmed from the start (pendSettle).
   CV.pending = WebConvo.settlePending(CV.pending, CV.cv, now);
   const mine = WebConvo.shownSends(CV.pending, ds.name);
   const list = CV.cv.queued.map(t => ['queued', t, null]).concat(mine
@@ -3324,8 +3325,10 @@ function liveChips(ds, fc, sg) {
   // look when the dialog still asks a question (see needsCallLocked).
   // The one exception is a dialog the page sees but can't read (typing
   // into the free-text row at the desk reads as an unrecognised dialog):
-  // the text chips still fit and only the key chips go, since their
-  // question can't be checked (suggestionChip drops them). With no
+  // the draft is not stale, and only the key chips go, since their
+  // question can't be checked (suggestionChip drops them), so `unread`
+  // only suppresses the key marks. (Text chips are not offered over a
+  // dialog at all: the caller only marks key picks there.) With no
   // dialog in focus at all the chips are stale, not unread, so a text
   // chip drafted for the closed dialog can't reach the prompt. That
   // includes a draft for an unrecognised dialog: it carries no question

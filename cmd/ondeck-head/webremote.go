@@ -1056,7 +1056,8 @@ func dialogBlockText(plain string) string {
 // ones count, skipped rules don't): with no such rule in reach, that is the
 // last maxLines lines, which can include scrollback. Rules inside the block
 // are dropped. "" when the capture is blank. cut is true when the walk ended
-// without reaching a rule line, so the dialog's top is not in text.
+// without reaching a rule line that has at least three non-blank lines below
+// it, so the dialog's top is not in text.
 func dialogBlock(plain string, maxLines int) (text string, cut bool) {
 	lines := strings.Split(plain, "\n")
 	end := len(lines) - 1
