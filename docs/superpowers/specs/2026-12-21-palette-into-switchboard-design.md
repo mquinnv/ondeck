@@ -62,8 +62,9 @@ separate dialog, and the same for every action that takes an argument.
   list rather than dimming non-matches as `/` find mode does, because actions must
   appear in the list too.)*
 - `↑`/`↓`, `Ctrl+P`/`Ctrl+N`, `Tab`/`Shift+Tab` move, `Enter` runs the highlighted row.
-  `Alt+1`–`Alt+9` jump to a session row. `Esc` clears the search; on an empty
-  search it does nothing special (see Cmd+S below for `⌫`).
+  `Alt+1`–`Alt+9` jump to a session row. `Esc` clears the search. On an empty
+  search, `Esc` and `⌫` keep today's lobby meaning: back to your last session
+  (`swSwitchLastCmd`). *(My call.)*
 - The `→` per-session panel (`switcherpanel.go`) moves into the lobby unchanged:
   `→` on a session row lists that session's actions, filtered by typing; `←`/`Esc`
   returns with the search as it was.
@@ -90,9 +91,12 @@ The reboot restore strip's own keys (it takes `s` while showing) become rows of 
 
 `j`/`k` and `/` go away: the arrows move, and typing is always find. `Ctrl+R`
 keeps running at once, and `Ctrl+C` quits, since neither is text. Where a lobby key
-acted on the *selected row* (`d`, `s`, `p`, …), the action acts on the highlighted
-session when it is a session row, else on the session you came from, else it is
-not offered. *(My call: mirrors the popup's "this session" actions.)*
+acted on the *selected row* (`d`, `s`, `p`, …), the action acts on **the row the
+cursor was on when you started typing**. Once you type, the highlight is on the
+action row, so it can't be the target. After a Cmd+S arrival that row is the
+origin, because the cursor is placed there. The label names the target
+(`Defer remix-3…`), so it is never a guess. To act on another session, arrow to it
+before typing, or use its `→` panel. *(My call.)*
 
 `Space` is text inside a search. On an empty search it does what `Space` does in
 the lobby today (toggle conducting). *(My call. The popup's "Space on empty = go
@@ -140,11 +144,10 @@ query with no match goes to the launcher as a path or zoxide query.
 - The conductor does not move you while the search line is non-empty or a morphed
   action is open, as it already waits while a lobby prompt is open (`m.creating`,
   `m.deferring`, …). That keeps you from being carried off mid-word.
-- `⌫` on an empty search, after a Cmd+S arrival, goes back to the session you came
-  from, and that is not counted as a walk-away (today's popup semantics). In the
-  lobby otherwise, `⌫` does what `Esc` does. *(The popup's `⌫` went to the
-  session before the current one; from the lobby the origin is the useful target.
-  My call.)*
+- `Esc`/`⌫` on an empty search after a Cmd+S arrival go back to the origin, which
+  is the last session, through the same path as above. Going back is not a
+  walk-away: the origin keeps its place in line and is not snoozed (today's popup
+  `⌫` semantics). *(My call.)*
 - Pressing Cmd+S again while in the lobby moves the highlight down, as it did in
   the popup.
 - Leaving the origin for the lobby counts as skipping it (snoozed), as Cmd+S then
