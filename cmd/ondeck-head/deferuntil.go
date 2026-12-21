@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -307,10 +308,18 @@ func (p untilPicker) or(prompt string) string {
 
 // untilPromptKey gives the picker first claim on a blocker prompt's key,
 // returning the prompt's new input and whether the key was taken.
-func untilPromptKey(p *untilPicker, input string, msg tea.KeyMsg, now time.Time) (string, bool) {
-	switch msg.String() {
+// A preset's key opens it on the preset (openPreset).
+func untilPromptKey(p *untilPicker, input string, msg tea.KeyMsg, now time.Time, presets []DeferPreset) (string, bool) {
+	key := msg.String()
+	if i := slices.IndexFunc(presets, func(pr DeferPreset) bool { return pr.Key == key }); i >= 0 {
+		if q, ok := openPreset(input, presets[i], now); ok {
+			*p = q
+			return p.text(), true
+		}
+	}
+	switch key {
 	case "ctrl+t", "ctrl+d":
-		*p = openUntil(input, msg.String() == "ctrl+d", now)
+		*p = openUntil(input, key == "ctrl+d", now)
 	default:
 		if !p.open {
 			return input, false
@@ -318,6 +327,47 @@ func untilPromptKey(p *untilPicker, input string, msg tea.KeyMsg, now time.Time)
 		p.key(msg, now)
 	}
 	return p.text(), true
+}
+
+// openPreset is the picker on a preset's time, dated when that is not
+// today. The preset's reason replaces the typed one; without one, what was
+// typed (less any time in it) stays the reason.
+func openPreset(input string, pr DeferPreset, now time.Time) (untilPicker, bool) {
+	at, ok := parseUntil(pr.At, now)
+	if !ok {
+		return untilPicker{}, false
+	}
+	reason := sanitizeDeferReason(pr.Reason)
+	if reason == "" {
+		if _, typed, ok := untilInText(input, now); ok {
+			reason = typed
+		} else {
+			reason = sanitizeDeferReason(input)
+		}
+	}
+	return openUntil(joinUntil(at.Format("Mon Jan 2 3:04 PM"), reason), !sameDay(at, now), now), true
+}
+
+// presetHints is the presets as the empty prompt lists them:
+// "^P PM deploy 9pm".
+func presetHints(presets []DeferPreset) string {
+	var out []string
+	for _, pr := range presets {
+		hint := "^" + strings.ToUpper(strings.TrimPrefix(pr.Key, "ctrl+"))
+		if r := sanitizeDeferReason(pr.Reason); r != "" {
+			hint += " " + r
+		}
+		out = append(out, hint+" "+pr.At)
+	}
+	return strings.Join(out, " · ")
+}
+
+// withPresetHints adds the presets to an empty prompt's key help.
+func withPresetHints(text, input string, presets []DeferPreset) string {
+	if h := presetHints(presets); input == "" && h != "" {
+		return text + " · " + h
+	}
+	return text
 }
 
 const untilFooterHint = "←→ 15 min · ↑↓ hour"

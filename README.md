@@ -748,6 +748,15 @@ the time it understood, and text it can't read as a time stays a free-text block
 no day is the next one to come. This also works in the phone remote's blocker field. An agent
 uses `ondeck-head defer --until "3:30 PM" --reason "<goal>"`.
 
+For a defer you make often, set a key for it in `defer.presets`:
+
+    defer:
+      presets:
+        - {key: ctrl+p, at: 9pm, reason: PM deploy}
+
+Then `d`, `^P`, `Enter` defers until 9 PM with that reason (tomorrow's 9 PM once today's has
+passed). The picker opens on the preset, so the arrows can still move it first.
+
 When the time comes the session is released the way an event releases one: after the 20-second
 grace the mark clears and Claude is told to pick up where it left off (unless
 `defer.auto_nudge` is off, it is mid-turn, or its input holds a draft), and a sleeping session is
@@ -1800,6 +1809,7 @@ teardown:
 
 defer:
   auto_nudge: true
+  presets: []          # e.g. - {key: ctrl+p, at: 9pm, reason: PM deploy}
 
 conductor:
   banner: scoreboard   # scoreboard (default), train, or none
@@ -1959,6 +1969,10 @@ web:
 - `defer.auto_nudge` — when a linked defer's blocking session stops or closes, the head
   clears the defer and, if this is on (the default), also types a prompt into the
   session's `claude` pane; set it to `false` to clear the defer without typing anything.
+- `defer.presets` — keys for a defer you make often. Each has `key` (`ctrl+` a letter, not
+  one the prompt or terminal already uses: c, d, h, i, j, m, q, s, t, z), `at` (any time the
+  prompt reads: `9pm`, `21:00`, `tomorrow 9am`) and an optional `reason`. In a blocker prompt
+  the key opens the time picker on that time and reason; `Enter` defers. None by default.
 - `conductor.banner` — the card shown when the conductor brings you to a session:
   `scoreboard` (the default), `train`, or `none` (see **The switchboard** above).
   Any other value is a config error.

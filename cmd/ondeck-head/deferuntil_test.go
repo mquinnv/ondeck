@@ -208,3 +208,48 @@ func TestDeferCommandUntil(t *testing.T) {
 		t.Errorf("a refused time wrote %v", writes[1:])
 	}
 }
+
+// A preset key opens the picker already on the preset's time and reason, so
+// the prompt is one key and enter away from the defer.
+func TestUntilPreset(t *testing.T) {
+	presets := []DeferPreset{{Key: "ctrl+p", At: "9pm", Reason: "PM deploy"}}
+	ctrlP := tea.KeyMsg{Type: tea.KeyCtrlP}
+	var p untilPicker
+	in, ok := untilPromptKey(&p, "", ctrlP, untilNow, presets)
+	if !ok || !p.open || p.dated {
+		t.Fatalf("ctrl+p: ok=%v open=%v dated=%v", ok, p.open, p.dated)
+	}
+	if in != "until Sat Dec 19 9:00 PM · PM deploy" {
+		t.Errorf("input = %q", in)
+	}
+	// The arrows still move it.
+	in, _ = untilPromptKey(&p, in, tea.KeyMsg{Type: tea.KeyUp}, untilNow, presets)
+	if in != "until Sat Dec 19 10:00 PM · PM deploy" {
+		t.Errorf("after up = %q", in)
+	}
+
+	// Typed text is kept as the reason when the preset has none.
+	p = untilPicker{}
+	in, _ = untilPromptKey(&p, "portal resize", ctrlP, untilNow,
+		[]DeferPreset{{Key: "ctrl+p", At: "9pm"}})
+	if in != "until Sat Dec 19 9:00 PM · portal resize" {
+		t.Errorf("no preset reason = %q", in)
+	}
+
+	// Past the time today, it is tomorrow's, on the dated picker.
+	p = untilPicker{}
+	late := time.Date(2026, 12, 19, 22, 0, 0, 0, time.Local)
+	in, _ = untilPromptKey(&p, "", ctrlP, late, presets)
+	if !p.dated || in != "until Sun Dec 20 9:00 PM · PM deploy" {
+		t.Errorf("late: dated=%v input=%q", p.dated, in)
+	}
+
+	// A key no preset names is the prompt's own.
+	p = untilPicker{}
+	if _, ok := untilPromptKey(&p, "x", tea.KeyMsg{Type: tea.KeyCtrlN}, untilNow, presets); ok || p.open {
+		t.Error("ctrl+n taken with no preset on it")
+	}
+	if got := presetHints(presets); got != "^P PM deploy 9pm" {
+		t.Errorf("hints = %q", got)
+	}
+}

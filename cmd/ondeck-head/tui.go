@@ -373,6 +373,8 @@ type model struct {
 	// deferAutoNudge is defer.auto_nudge: whether a release also types a
 	// prompt into the claude pane. The clear itself always happens.
 	deferAutoNudge bool
+	// deferPresets is defer.presets: keys in the blocker prompt.
+	deferPresets []DeferPreset
 	// deferRelease is the release in flight (watchClear or watchClearNudge),
 	// watchNone when there is none. While one is in flight the watcher is not
 	// stepped, so a mark that still reads set from a poll racing the clear
@@ -845,6 +847,7 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		showFirst:          cfg.Head.ShowFirst,
 		teardownCmdText:    cfg.Teardown.Command,
 		deferAutoNudge:     cfg.Defer.AutoNudge,
+		deferPresets:       cfg.Defer.Presets,
 		events:             eventReaderFor(eventLogPathFn()),
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
 		launchLayout:       launchLayoutOf(cfg.Launch.Layout),
@@ -4092,7 +4095,7 @@ func (m model) deferPromptKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		m.deferInput = deferInputKey(m.deferInput, msg)
 		return m, nil
 	}
-	if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now()); ok {
+	if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now(), m.deferPresets); ok {
 		m.deferComplete.reset()
 		m.deferInput = in
 		return m, nil
@@ -4232,13 +4235,13 @@ func (m model) deferChipText() string {
 		self, rows := m.deferScope()
 		_, link, ev := deferSubmit(m.deferInput, self, rows, time.Now())
 		if m.deferSleeping {
-			text := m.deferUntil.or(sleepPromptText(m.deferInput, link.set() || ev.set()))
+			text := m.deferUntil.or(withPresetHints(sleepPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets))
 			if m.sleepNote != "" {
 				text += " (" + m.sleepNote + ")"
 			}
 			return swDeferStyle.Render(text)
 		}
-		return swDeferStyle.Render(m.deferUntil.or(deferPromptText(m.deferInput, link.set() || ev.set())))
+		return swDeferStyle.Render(m.deferUntil.or(withPresetHints(deferPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets)))
 	}
 	if m.sleepNote != "" {
 		return swDeferStyle.Render("◆ " + m.sleepNote)

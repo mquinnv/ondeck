@@ -944,3 +944,37 @@ func TestConductorBannerRejectsATypo(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigDeferPresets(t *testing.T) {
+	writeConfig(t, "defer:\n  presets:\n    - key: ctrl+p\n      at: 9pm\n      reason: PM deploy\n")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []DeferPreset{{Key: "ctrl+p", At: "9pm", Reason: "PM deploy"}}
+	if !slices.Equal(cfg.Defer.Presets, want) {
+		t.Errorf("presets = %+v", cfg.Defer.Presets)
+	}
+	if !cfg.Defer.AutoNudge {
+		t.Error("presets must not reset auto_nudge")
+	}
+}
+
+func TestLoadConfigBadDeferPresetIsFatal(t *testing.T) {
+	for name, preset := range map[string]string{
+		"no ctrl":   "key: p\n      at: 9pm",
+		"taken key": "key: ctrl+t\n      at: 9pm",
+		"tab key":   "key: ctrl+i\n      at: 9pm",
+		"bad time":  "key: ctrl+p\n      at: nine",
+		"bare hour": "key: ctrl+p\n      at: \"9\"",
+	} {
+		writeConfig(t, "defer:\n  presets:\n    - "+preset+"\n")
+		if _, err := loadConfig(); err == nil {
+			t.Errorf("%s: loadConfig() error = nil", name)
+		}
+	}
+	writeConfig(t, "defer:\n  presets:\n    - key: ctrl+p\n      at: 9pm\n    - key: ctrl+p\n      at: 8am\n")
+	if _, err := loadConfig(); err == nil {
+		t.Error("duplicate key: loadConfig() error = nil")
+	}
+}

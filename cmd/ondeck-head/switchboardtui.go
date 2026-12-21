@@ -558,6 +558,8 @@ type swModel struct {
 	// as the head reads it: whether that watch's wake also types a nudge.
 	sleepWatch     map[string]*deferWatch
 	deferAutoNudge bool
+	// deferPresets is defer.presets: keys in the blocker prompt.
+	deferPresets []DeferPreset
 	// banner is conductor.banner: which arrival card the conductor shows.
 	banner string
 	// sleeping names the sleeps in flight (sleepStart), cleared by their
@@ -1685,7 +1687,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// the next enter.
 				m.sleepRefused = ""
 				if !m.deferClearing {
-					if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now()); ok {
+					if in, ok := untilPromptKey(&m.deferUntil, m.deferInput, msg, time.Now(), m.deferPresets); ok {
 						m.deferComplete.reset()
 						m.deferInput = in
 						return m, nil
@@ -2552,7 +2554,7 @@ func (m swModel) View() string {
 		statusStyled = false
 	case m.deferring && m.deferSleeping:
 		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.deferUntil.or(sleepPromptText(m.deferInput, link.set() || ev.set()))
+		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.deferUntil.or(withPresetHints(sleepPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets))
 		if m.sleepRefused != "" {
 			status += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
 		}
@@ -2563,7 +2565,7 @@ func (m swModel) View() string {
 			verb = "blocker "
 		}
 		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		status = swDeferStyle.Render(verb+m.deferName+" ") + m.deferUntil.or(deferPromptText(m.deferInput, link.set() || ev.set()))
+		status = swDeferStyle.Render(verb+m.deferName+" ") + m.deferUntil.or(withPresetHints(deferPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets))
 		statusStyled = false
 	case m.createBusy:
 		status = "creating session…"
@@ -2828,6 +2830,7 @@ func runSwitchboard(stderr io.Writer) int {
 	m.compact = readLobbyCompact(m.compactPath)
 	m.accountDirs = accountDirsOf(cfg.Claude)
 	m.deferAutoNudge = cfg.Defer.AutoNudge
+	m.deferPresets = cfg.Defer.Presets
 	m.banner = cfg.Conductor.Banner
 	m.projectDirs = slices.Clone(cfg.Launch.ProjectDirs)
 	web, werr := startSwitchboardWeb(cfg, tailscaleIPv4, tailscaleStatusAllow)

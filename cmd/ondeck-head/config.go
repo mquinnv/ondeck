@@ -250,8 +250,53 @@ type TeardownConfig struct {
 // away; the defer itself is always cleared automatically. It is on by default
 // and a real bool, not "unset": loadConfig decodes into defaults, so an
 // explicit `auto_nudge: false` overrides the default.
+//
+// Presets are keys for the blocker prompt (`d`, `D`, `s`, `S`, head and
+// lobby): each opens the time picker already on its time and reason, so a
+// defer you make often ("until 9 PM · PM deploy") is the key and enter. None
+// by default: what a team defers on is its own business, not the binary's.
 type DeferConfig struct {
-	AutoNudge bool `yaml:"auto_nudge"`
+	AutoNudge bool          `yaml:"auto_nudge"`
+	Presets   []DeferPreset `yaml:"presets"`
+}
+
+// DeferPreset is one blocker-prompt key. Key is "ctrl+<letter>"; At is any
+// time the prompt reads ("9pm", "21:00", "tomorrow 9am"), taken when the key
+// is pressed, so a bare clock time is its next occurrence; Reason, when set,
+// replaces what was typed.
+type DeferPreset struct {
+	Key    string `yaml:"key"`
+	At     string `yaml:"at"`
+	Reason string `yaml:"reason"`
+}
+
+// presetKeyRE is the keys a preset may take. reservedPresetKeys are the ones
+// already spoken for in the prompt (^T, ^D, ^C) or that a terminal sends for
+// another key or swallows: ^H backspace, ^I tab, ^J/^M enter, ^S/^Q flow
+// control, ^Z suspend.
+var (
+	presetKeyRE        = regexp.MustCompile(`^ctrl\+[a-z]$`)
+	reservedPresetKeys = []string{"ctrl+c", "ctrl+d", "ctrl+t", "ctrl+h", "ctrl+i", "ctrl+j", "ctrl+m", "ctrl+s", "ctrl+q", "ctrl+z"}
+)
+
+func validateDeferPresets(presets []DeferPreset) error {
+	seen := map[string]bool{}
+	for i, pr := range presets {
+		switch {
+		case !presetKeyRE.MatchString(pr.Key):
+			return fmt.Errorf("defer.presets[%d].key is %q: must be ctrl+<letter>", i, pr.Key)
+		case slices.Contains(reservedPresetKeys, pr.Key):
+			return fmt.Errorf("defer.presets[%d].key is %q: that key is taken; free keys are ctrl+ any letter but %s",
+				i, pr.Key, strings.Join(reservedPresetKeys, ", "))
+		case seen[pr.Key]:
+			return fmt.Errorf("defer.presets[%d].key %q is used twice", i, pr.Key)
+		}
+		seen[pr.Key] = true
+		if _, ok := parseUntil(pr.At, time.Now()); !ok {
+			return fmt.Errorf("defer.presets[%d].at is %q: not a time (try 9pm, 21:00 or tomorrow 9am)", i, pr.At)
+		}
+	}
+	return nil
 }
 
 // WebConfig is the switchboard's web status page (webserver.go). Listen is
@@ -546,6 +591,9 @@ func resolveProjectDirs(cfg *Config) {
 
 // validate rejects configurations that parse but cannot mean what they say.
 func (c Config) validate() error {
+	if err := validateDeferPresets(c.Defer.Presets); err != nil {
+		return err
+	}
 	// A negative floor is always a mistake, and a costly one: canSummarize
 	// compares elapsed >= MinInterval, so any negative value is unconditionally
 	// true and removes the rate limit entirely — the opposite of what someone
