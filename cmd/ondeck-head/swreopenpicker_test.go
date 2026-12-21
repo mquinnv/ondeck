@@ -36,7 +36,8 @@ func recentClosed(name, id string, ago time.Duration) sessionRecord {
 
 func TestReopenPickerListsNewestFirst(t *testing.T) {
 	m := reopenModel(t, recentClosed("old", "i1", 2*time.Hour), recentClosed("new", "i2", time.Minute))
-	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
+	// As a head's request opens it: a box, digits on its rows.
+	m.openReopenPicker(time.Now())
 	if m.reopen == nil || len(m.reopen.recs) != 2 || m.reopen.recs[0].Rec.SessionName != "new" {
 		t.Fatalf("picker = %+v", m.reopen)
 	}
@@ -162,7 +163,7 @@ func TestReopenPickerDigitLaunches(t *testing.T) {
 	orig := swReopenLaunch
 	t.Cleanup(func() { swReopenLaunch = orig })
 	swReopenLaunch = func(context.Context, []string) (string, error) { return "a2", nil }
-	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
+	m.openReopenPicker(time.Now()) // a head's request: the digits are the picker's
 	if m2, cmd := swPickPress(t, m, swRunes("2")); m2.reopen == nil || cmd != nil {
 		t.Fatal("2 past the end must leave the picker open")
 	}
@@ -175,7 +176,7 @@ func TestReopenPickerDigitLaunches(t *testing.T) {
 func TestReopenBoxFitsAndCenters(t *testing.T) {
 	m := reopenModel(t, recentClosed("api", "i1", time.Minute))
 	m.width, m.height = 120, 30
-	m, _ = swPickPress(t, m, swRunes("u"), palEnter)
+	m.openReopenPicker(time.Now()) // a head's request: a morph draws no box
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
 	top := -1
 	for i, l := range lines {

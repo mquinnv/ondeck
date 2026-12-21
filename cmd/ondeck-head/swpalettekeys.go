@@ -81,13 +81,26 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		return m, nil
 	case tea.KeyEnter:
 		if it, ok := m.palHighlighted(); ok {
+			// An action that takes an argument completes into a morph
+			// (swmorph.go) rather than running.
+			if palMorphable(it) {
+				m.palComplete(it.act)
+				return m, nil
+			}
 			return m.palRun(it)
 		}
 		return m, nil
 	case tea.KeyUp, tea.KeyShiftTab, tea.KeyCtrlP:
 		m.palMove(-1)
 		return m, nil
-	case tea.KeyDown, tea.KeyTab, tea.KeyCtrlN:
+	case tea.KeyTab:
+		if it, ok := m.palHighlighted(); ok && palMorphable(it) {
+			m.palComplete(it.act)
+			return m, nil
+		}
+		m.palMove(1)
+		return m, nil
+	case tea.KeyDown, tea.KeyCtrlN:
 		m.palMove(1)
 		return m, nil
 	case tea.KeyBackspace, tea.KeyDelete:
@@ -96,6 +109,12 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeySpace:
+		// Space after the highlighted action's key or the first word of
+		// its label completes it; anywhere else it is text.
+		if it, ok := m.palHighlighted(); ok && palMorphable(it) && swSpaceCompletes(m.pal.query, it.act) {
+			m.palComplete(it.act)
+			return m, nil
+		}
 		m.palSetQuery(m.pal.query + " ")
 		return m, nil
 	case tea.KeyRunes:

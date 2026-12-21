@@ -724,8 +724,9 @@ func TestSwModelNKeyOpensCreatePrompt(t *testing.T) {
 	if !m.creating {
 		t.Fatal("n must open the create prompt")
 	}
+	// n and Enter complete New session on the search line (a morph).
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "new session:") {
+	if !strings.Contains(view, "New session › ") {
 		t.Errorf("view must show the create prompt:\n%s", view)
 	}
 	if !strings.Contains(view, "esc cancel") {

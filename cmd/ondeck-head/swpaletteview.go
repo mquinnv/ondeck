@@ -42,10 +42,13 @@ func (m swModel) paletteStatus(w int) string {
 		lead = m.pal.panel + " › "
 	}
 	s := lead + m.pal.query + "▌"
+	if m.pal.morph != nil {
+		s = m.morphStatus()
+	}
 	switch {
 	case m.pal.err != "":
 		s += "  " + swWaitStyle.Render(m.pal.err)
-	case len(m.palItems()) == 0:
+	case m.pal.morph == nil && len(m.palItems()) == 0:
 		s += swWaitStyle.Render("  no match")
 	}
 	if w > 0 {
@@ -89,6 +92,9 @@ func (m swModel) paletteBody(w int, now time.Time) (body []string, selLine int) 
 // paletteWant is the lines the palette's list area wants at width w: its
 // rows and the blocker area.
 func (m swModel) paletteWant(w int) int {
+	if m.pal.morph != nil {
+		return len(m.morphRows(w, 0))
+	}
 	body, _ := m.paletteBody(w, time.Now())
 	return len(body) + len(m.palBlockerArea(w))
 }
@@ -98,6 +104,9 @@ func (m swModel) paletteWant(w int) int {
 // area, which gives way when the rows do not all fit and it would leave
 // fewer than three of them.
 func (m swModel) paletteRows(w, h int) []string {
+	if m.pal.morph != nil {
+		return m.morphRows(w, h)
+	}
 	body, selLine := m.paletteBody(w, time.Now())
 	blocker := m.palBlockerArea(w)
 	if h > 0 && len(body)+len(blocker) > h && h-len(blocker) < 3 {

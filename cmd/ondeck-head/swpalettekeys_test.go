@@ -63,13 +63,13 @@ func TestPaletteLetterEnterRunsAction(t *testing.T) {
 		check func(*testing.T, swModel, tea.Cmd, *[]wrapCall)
 	}{
 		{"n", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
-			if !m.creating {
-				t.Error("new picker not open")
+			if !m.creating || m.pal.morph == nil {
+				t.Error("new picker not open on the search line")
 			}
 		}},
 		{"u", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
-			if m.reopen == nil {
-				t.Error("reopen picker not open")
+			if m.reopen == nil || m.pal.morph == nil {
+				t.Error("reopen picker not open on the search line")
 			}
 		}},
 		{"d", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
@@ -122,7 +122,8 @@ func TestPaletteLetterEnterRunsAction(t *testing.T) {
 			}
 			m = palType(m, c.key)
 			m, cmd := palPress(m, palEnter)
-			if m.pal.active() {
+			// A morph keeps the palette: it is the search line.
+			if m.pal.active() && m.pal.morph == nil {
 				t.Errorf("palette still active (query %q)", m.pal.query)
 			}
 			c.check(t, m, cmd, &calls)

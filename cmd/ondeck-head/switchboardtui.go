@@ -1344,11 +1344,19 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	// A prompt or picker opened by any path, a head's request on a poll as
 	// much as a key, lets a pending Forget go: the next Enter belongs to it.
-	if sm, ok := next.(swModel); ok && sm.forgetAsk != "" && sm.modalOpen() {
-		sm.forgetAsk = ""
-		return sm, cmd
+	sm, ok := next.(swModel)
+	if !ok {
+		return next, cmd
 	}
-	return next, cmd
+	if sm.forgetAsk != "" && sm.modalOpen() {
+		sm.forgetAsk = ""
+	}
+	// A morph goes with the picker under it, however that closed: a launch,
+	// or anything else that shut it.
+	if sm.pal.morph != nil && !sm.morphOpen() {
+		sm.palClear()
+	}
+	return sm, cmd
 }
 
 // modalOpen reports whether a prompt, picker or the help has the keys.
@@ -1730,6 +1738,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
+		}
+		if m.pal.morph != nil {
+			return m.morphKey(msg)
 		}
 		if m.creating {
 			return m.newPickKey(msg)
@@ -2192,9 +2203,10 @@ func swInlineReason(sess swSession, width, topicW int) string {
 }
 
 func (m swModel) View() string {
-	if (m.reopen != nil || m.creating) && !m.helpVisible {
+	if (m.reopen != nil || m.creating) && !m.helpVisible && m.pal.morph == nil {
 		// The pickers float over the lobby as a fitted box, like the
-		// switcher's popup, instead of taking the screen.
+		// switcher's popup, instead of taking the screen. Opened by a
+		// morph, they are the search line and the list instead.
 		under := m
 		under.reopen = nil
 		under.creating = false
@@ -2547,6 +2559,9 @@ func (m swModel) View() string {
 		footerText = "↑↓ select · enter run · → actions · esc clear"
 		if m.pal.panel != "" {
 			footerText = "↑↓ select · enter run · ← back"
+		}
+		if m.pal.morph != nil {
+			footerText = m.morphFooter()
 		}
 	}
 	if m.deferring {

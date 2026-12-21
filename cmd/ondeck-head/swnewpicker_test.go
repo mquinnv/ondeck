@@ -125,7 +125,7 @@ func TestSwNewPickerOpensWithProjects(t *testing.T) {
 		t.Fatalf("picker must list every project: %+v", m.newPick)
 	}
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"new session:", "alpha", "api-gateway", "zapi", "esc cancel"} {
+	for _, want := range []string{"New session › ", "alpha", "api-gateway", "zapi", "esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -232,8 +232,11 @@ func TestSwNewPickerTabInertSingleAccount(t *testing.T) {
 	}
 }
 
+// The picker's own keys, as a head's request opens it (no morph: in one,
+// every letter is text).
 func TestSwNewPickerNFocusesAccounts(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("N"), palEnter)
+	m := swPickModel(t, swPickAccounts())
+	m.openNewPicker(true, time.Now())
 	if !m.creating || !m.newPick.accountsFocus {
 		t.Fatal("N must open the picker on the account list")
 	}

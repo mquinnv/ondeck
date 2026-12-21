@@ -9,10 +9,6 @@ package main
 // went from empty to typed (swPalette.target), not on the highlight: once
 // the user types, the highlight is on an action row.
 
-// swMorph is an argument-taking action completed on the search line, whose
-// own list the rest of the line filters. Nil while none is.
-type swMorph struct{}
-
 // swPalette is the palette's state on the lobby model.
 type swPalette struct {
 	query string
