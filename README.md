@@ -5,7 +5,7 @@ ondeck takes you there. When a session needs you, your terminal moves to it. Ans
 and it moves to the next.
 
 Each session runs in its own tmux workspace: Claude, a shell, and a status bar above
-them. One lobby watches them all and keeps the queue. It needs tmux and Claude Code,
+them. One lobby watches them all and keeps the queue. It needs tmux and your chosen CLI,
 on macOS, Linux or Windows through WSL2. [Install](#install) also covers the shell
 installer and building from source.
 
@@ -60,9 +60,28 @@ then the longest waiting. Move yourself and it stops until you return to the lob
   secrets load into the session when it starts, with no `.env` file on disk.
   [More](#1password).
 
-For a few sessions and no setup, Claude Code's own agent view may be enough. For agents
-besides Claude, native Windows, or a phone app with push notifications, other tools
-fit better.
+For a few sessions and no setup, Claude Code's own agent view may be enough. For native Windows or a phone app with push notifications, other tools fit better.
+
+### Codex CLI (preview)
+
+Press **n** in the lobby, then **Ctrl+G** to switch from Claude to Codex.
+Pick a project and press **Enter**. Ctrl+G again returns to Claude. Codex
+uses its own sign-in, model and permission settings. Sign in with ChatGPT
+in Codex if prompted. Use a recent CLI with terminal title status support.
+
+```bash
+ondeck --codex ~/src/my-project       # open or reattach to my-project-codex
+ondeck --codex -n ~/src/my-project    # another independent session
+ondeck --codex -r THREAD_ID ~/src/my-project
+```
+
+The Codex head reads the status from the pane title once a second. Ready
+puts the session in the waiting queue. Working takes it out. Unknown titles
+stay in Starting. Keep the title set to status and handle approvals directly
+in the pane. Use a closed thread ID for resume. Codex does not check for a
+second copy of the same thread. Open an existing worktree directly if you
+need isolation. Claude account meters, automatic worktrees, transcript
+summaries, head shortcuts, handoffs and sleep/restore are Claude-only.
 
 ### See every session at a glance
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Launch tmux sessions with a Claude Code environment.
-# Usage: ondeck [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]
+# Usage: ondeck [--codex] [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]
 #        ondeck approve [dir ...]                  (approve a project's shell_command/op_env/op_account)
 #        ondeck version|config|project|hook|emit|events ...   (passed to ondeck-head)
 #
@@ -19,6 +19,8 @@
 # failing that, by name against the roots in `launch.project_dirs`.
 #
 # Options:
+#   --codex  First option. Launch Codex CLI with its own login and permissions.
+#            -r takes a Codex thread ID. -a and -w are Claude-only.
 #   -n   Create a new session even if one with the same name exists
 #        (appends -2, -3, ... to the session name).
 #   -d   Detached: create (or find) the session, print its name to stdout, and
@@ -63,6 +65,11 @@
 
 set -euo pipefail
 
+CODEX=false
+if [ "${1:-}" = --codex ]; then
+  CODEX=true
+  shift
+fi
 FORCE_NEW=false
 DETACHED=false
 WORKTREE_MODE=""   # "" = decide from config; "force"/"skip" from -w/-W
@@ -87,10 +94,22 @@ while getopts "ndwWr:a:N:C:" opt; do
     a) ACCOUNT_FLAG="$OPTARG" ;;
     N) EXACT_NAME="$OPTARG" ;;
     C) CLAUDE_DIR="$OPTARG" ;;
-    *) echo "Usage: ondeck [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]" >&2; exit 1 ;;
+    *) echo "Usage: ondeck [--codex] [-n] [-d] [-w|-W] [-a account] [-N name] [-r session-id] [-C dir] [switch|setup|dir|query ...]" >&2; exit 1 ;;
   esac
 done
 shift $((OPTIND - 1))
+
+if [ "$CODEX" = true ]; then
+  if [ -n "$ACCOUNT_FLAG" ] || [ "$WORKTREE_MODE" = force ]; then
+    echo "ondeck: -a and -w are Claude-only. Open a worktree directory directly for Codex." >&2
+    exit 1
+  fi
+  if [ -n "$RESUME_ID" ] && ! [[ "$RESUME_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+    echo "ondeck: invalid Codex thread id" >&2
+    exit 1
+  fi
+  [ "$#" -gt 0 ] || set -- .
+fi
 
 # The id is spliced into claude's command line unquoted (as the head's `c`
 # restart does), so it must be a plain session id — same alphabet as
@@ -1263,6 +1282,10 @@ create_session() {
   local work_dir="$1"
   local session_name clone_suffix=""
   session_name="$(session_base_name "$work_dir")"
+  if [ "$CODEX" = true ]; then
+    session_name="${session_name}-codex"
+    [ -z "$RESUME_ID" ] || FORCE_NEW=true
+  fi
   if [ -n "$EXACT_NAME" ]; then
     # Restore: the name is the whole point, so a clash is an error rather than
     # an attach or a -2 suffix.
@@ -1295,7 +1318,7 @@ create_session() {
   # holder's name when it is held, 1 when it is not, 3 when tmux did not
   # answer, which refuses too. 2 is an older head that does not know the
   # question; that launch goes on as it always did.
-  if [ -n "$RESUME_ID" ] && has_head; then
+  if [ "$CODEX" = false ] && [ -n "$RESUME_ID" ] && has_head; then
     local holder held_rc=0
     holder="$("$HEAD_BIN" session held "$RESUME_ID" 2>/dev/null)" || held_rc=$?
     case "$held_rc" in
@@ -1319,28 +1342,41 @@ create_session() {
   # running session starts no claude, so nothing is resolved or changed there.
   # A failure is fatal, and happens before any tmux session exists.
   local ACCOUNT="" ACCOUNT_DIR="" ACCOUNT_SRC="" acct_out acct_err acct_rc=0 acct_prefix
-  acct_err="$(mktemp)"
-  acct_out="$("$HEAD_BIN" account resolve --dir "$work_dir" \
-    ${ACCOUNT_FLAG:+--account "$ACCOUNT_FLAG"} ${RESUME_ID:+--resume "$RESUME_ID"} 2>"$acct_err")" || acct_rc=$?
-  if [ "$acct_rc" -ne 0 ]; then
-    sed 's/^/ondeck: /' "$acct_err" >&2
+  if [ "$CODEX" = true ]; then
+    acct_prefix=""
+    local codex_bin
+    codex_bin="$(type -P codex || true)"
+    if [ -z "$codex_bin" ]; then
+      codex_bin=/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex
+    fi
+    if [ ! -x "$codex_bin" ]; then
+      echo "ondeck: install Codex CLI or add codex to PATH" >&2
+      exit 1
+    fi
+  else
+    acct_err="$(mktemp)"
+    acct_out="$("$HEAD_BIN" account resolve --dir "$work_dir" \
+      ${ACCOUNT_FLAG:+--account "$ACCOUNT_FLAG"} ${RESUME_ID:+--resume "$RESUME_ID"} 2>"$acct_err")" || acct_rc=$?
+    if [ "$acct_rc" -ne 0 ]; then
+      sed 's/^/ondeck: /' "$acct_err" >&2
+      rm -f "$acct_err"
+      exit 1
+    fi
     rm -f "$acct_err"
-    exit 1
-  fi
-  rm -f "$acct_err"
-  # Not `IFS=$'\t' read`: tab is IFS-whitespace, so the empty CONFIG_DIR of the
-  # ~/.claude account would collapse and shift SOURCE into it.
-  ACCOUNT="${acct_out%%$'\t'*}"
-  acct_out="${acct_out#*$'\t'}"
-  ACCOUNT_DIR="${acct_out%%$'\t'*}"
-  ACCOUNT_SRC="${acct_out#*$'\t'}"
-  # `exec` followed by a bare VAR=val is parsed as the program name (see the
-  # worktree_env note below), so an assignment prefix leads with env.
-  acct_prefix="$(account_env_prefix "$ACCOUNT_DIR")"
-  [ -n "$ACCOUNT_DIR" ] && acct_prefix="env $acct_prefix"
-  if [ -n "$ACCOUNT_DIR" ]; then
-    # Never blocks the launch: a failure only prints.
-    "$HEAD_BIN" account sync-mcp "$ACCOUNT" >&2 || true
+    # Not `IFS=$'\t' read`: tab is IFS-whitespace, so the empty CONFIG_DIR of the
+    # ~/.claude account would collapse and shift SOURCE into it.
+    ACCOUNT="${acct_out%%$'\t'*}"
+    acct_out="${acct_out#*$'\t'}"
+    ACCOUNT_DIR="${acct_out%%$'\t'*}"
+    ACCOUNT_SRC="${acct_out#*$'\t'}"
+    # `exec` followed by a bare VAR=val is parsed as the program name (see the
+    # worktree_env note below), so an assignment prefix leads with env.
+    acct_prefix="$(account_env_prefix "$ACCOUNT_DIR")"
+    [ -n "$ACCOUNT_DIR" ] && acct_prefix="env $acct_prefix"
+    if [ -n "$ACCOUNT_DIR" ]; then
+      # Never blocks the launch: a failure only prints.
+      "$HEAD_BIN" account sync-mcp "$ACCOUNT" >&2 || true
+    fi
   fi
 
   # The project's shell_command, op_env and op_account, only as approved (see
@@ -1376,21 +1412,28 @@ create_session() {
   # name is not merely a safety net: a `claude` that is a shell function or alias
   # exists only inside the shell, and bash's `command -v` cannot see a fish
   # function — leaving the name unresolved is what lets that keep working.
-  claude_bin="$(command -v claude || true)"
-  # The model, passed explicitly because `/model` inside any session silently
-  # becomes Claude Code's default for every session after it. A resume (-r,
-  # reboot restore) gets the model the session last ran on, read from its
-  # transcript; a fresh launch, or a resume whose transcript has no answer
-  # yet, gets launch.model. Both empty passes no --model at all.
-  local launch_model=""
-  if [ -n "$RESUME_ID" ]; then
-    launch_model="$("$HEAD_BIN" session model ${ACCOUNT_DIR:+--config-dir "$ACCOUNT_DIR"} "$RESUME_ID" 2>/dev/null || true)"
+  if [ "$CODEX" = true ]; then
+    claude_cmd="$(printf '%q -c %q' "$codex_bin" 'tui.terminal_title=["status"]')"
+    if [ -n "$RESUME_ID" ]; then
+      claude_cmd+=" resume $RESUME_ID"
+    fi
+  else
+    claude_bin="$(command -v claude || true)"
+    # The model, passed explicitly because `/model` inside any session silently
+    # becomes Claude Code's default for every session after it. A resume (-r,
+    # reboot restore) gets the model the session last ran on, read from its
+    # transcript; a fresh launch, or a resume whose transcript has no answer
+    # yet, gets launch.model. Both empty passes no --model at all.
+    local launch_model=""
+    if [ -n "$RESUME_ID" ]; then
+      launch_model="$("$HEAD_BIN" session model ${ACCOUNT_DIR:+--config-dir "$ACCOUNT_DIR"} "$RESUME_ID" 2>/dev/null || true)"
+    fi
+    if [ -z "$launch_model" ]; then
+      ch_config_get launch.model
+      launch_model="$CH_CONFIG_VALUE"
+    fi
+    claude_cmd="$(claude_base_cmd "${claude_bin:-claude}" "$RESUME_ID" "$session_name" "$proj_color" "$launch_model")"
   fi
-  if [ -z "$launch_model" ]; then
-    ch_config_get launch.model
-    launch_model="$CH_CONFIG_VALUE"
-  fi
-  claude_cmd="$(claude_base_cmd "${claude_bin:-claude}" "$RESUME_ID" "$session_name" "$proj_color" "$launch_model")"
   # A marked session creates its worktree on its FIRST RESPONSE, not at launch:
   # `ondeck-head hook worktree` sees this variable, sees a cwd that is not yet a
   # worktree, and asks the model to call EnterWorktree with a name derived from
@@ -1415,7 +1458,7 @@ create_session() {
   # VAR=val cmd` is valid everywhere, fish included, because env(1) parses its
   # own leading VAR=val arguments regardless of how it was invoked.
   worktree_env=""
-  if worktree_requested "$work_dir"; then
+  if [ "$CODEX" = false ] && worktree_requested "$work_dir"; then
     worktree_env="env CLAUDEMUX_WORKTREE_PENDING=1 "
   fi
   claude_cmd="${acct_prefix}${worktree_env}${claude_cmd}"
@@ -1521,17 +1564,21 @@ create_session() {
   # the head's pane outlives it, and `c` recreates claude's pane from this
   # copy (cmd/ondeck-head/clauderecreate.go). A head that follows the
   # session (the default; not one pinned with --session) keeps it current.
-  tmux set -p -t "$head_pane" @claudemux_claude_cmd "$claude_cmd"
-  run_in_pane "$head_pane" "${acct_prefix}${worktree_env}$(printf '%q' "$head_bin")"
+  if [ "$CODEX" = true ]; then
+    run_in_pane "$head_pane" "$(printf '%q' "$head_bin") --codex-pane $claude_pane"
+  else
+    tmux set -p -t "$head_pane" @claudemux_claude_cmd "$claude_cmd"
+    run_in_pane "$head_pane" "${acct_prefix}${worktree_env}$(printf '%q' "$head_bin")"
 
-  # Record claude's exact command on its pane so ondeck-head can respawn
-  # it later (the head's `c` key: restart claude, with or without --resume).
-  # A pane option rather than a session one: a `-n` clone is its own pane
-  # with its own command. Set before anything runs in the pane, so a restart
-  # is possible from the first second — and stored verbatim, which is why the
-  # head does not try to reverse tmux's own re-quoting of pane_start_command
-  # except for sessions launched before this line existed.
-  tmux set -p -t "$claude_pane" @claudemux_claude_cmd "$claude_cmd"
+    # Record claude's exact command on its pane so ondeck-head can respawn
+    # it later (the head's `c` key: restart claude, with or without --resume).
+    # A pane option rather than a session one: a `-n` clone is its own pane
+    # with its own command. Set before anything runs in the pane, so a restart
+    # is possible from the first second — and stored verbatim, which is why the
+    # head does not try to reverse tmux's own re-quoting of pane_start_command
+    # except for sessions launched before this line existed.
+    tmux set -p -t "$claude_pane" @claudemux_claude_cmd "$claude_cmd"
+  fi
 
   # With an op_env, claude's launch is handed to a background injector so the
   # attach below happens NOW rather than after the 1Password prompt and read

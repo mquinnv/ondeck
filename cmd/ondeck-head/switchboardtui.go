@@ -1061,10 +1061,14 @@ func swLastLine(out string) string {
 // the query, else the best zoxide match, else the best prefix/substring project
 // under launch.project_dirs.
 // The fleet list needs no help picking the session up; the next poll sees it.
-func swCreateCmd(query, account string) tea.Cmd {
+func swCreateCmd(query, account string, codex bool) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
 		defer cancel()
+		if codex {
+			name, err := runLauncher(ctx, codexLaunchArgs(query))
+			return swCreateMsg{name: name, err: err}
+		}
 		name, err := swLaunch(ctx, query, account)
 		return swCreateMsg{name: name, err: err}
 	}

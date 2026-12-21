@@ -26,6 +26,7 @@ import (
 
 // swNewPicker is the picker's own state; the zero value is a closed picker.
 type swNewPicker struct {
+	codex bool
 	// projects is the listing, read once when the picker opens (a quick dir
 	// scan, but still filesystem work that has no business in every
 	// keystroke). matches indexes into it in display order for the current
@@ -256,6 +257,14 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		m.closeNewPicker()
 		return m, nil
 	}
+	if key == "ctrl+g" {
+		p.codex = !p.codex
+		p.accountsFocus = false
+		return m, nil
+	}
+	if p.codex && (key == "tab" || key == "shift+tab") {
+		return m, nil
+	}
 	if p.accountsFocus {
 		n := len(swNewPickChoices(m.claude))
 		switch key {
@@ -280,7 +289,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			// project outside the roots).
 			target = strings.TrimSpace(m.createInput)
 		}
-		account := p.account
+		account, codex := p.account, p.codex
 		m.closeNewPicker()
 		if target == "" {
 			return m, nil
@@ -288,7 +297,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		m.createBusy = true
 		m.createErr = ""
 		m.createErrReopen = false
-		return m, swCreateCmd(target, account)
+		return m, swCreateCmd(target, account, codex)
 	case "up", "ctrl+p":
 		if p.cursor > 0 {
 			p.cursor--
@@ -366,6 +375,9 @@ func (m swModel) accountChoiceText(name string, now time.Time) string {
 
 // newPickAccountLine is the picker's account line, "" in single-account mode.
 func (m swModel) newPickAccountLine(now time.Time) string {
+	if m.newPick.codex {
+		return ""
+	}
 	if !m.claude.Multi() {
 		return ""
 	}
@@ -449,6 +461,9 @@ func (m swModel) newPickBox(now time.Time, maxW, maxH int) []string {
 
 	// A filter too long for the box keeps its end, where the typing is.
 	input := "new session: " + m.createInput + "▌"
+	if p.codex {
+		input = "Codex: " + m.createInput + "▌"
+	}
 	if over := ansi.StringWidth(input) - inner; over > 0 {
 		input = ansi.TruncateLeft(input, over+1, "…")
 	}
@@ -552,7 +567,10 @@ func (m swModel) newPickFooter() string {
 	if m.newPick.accountsFocus {
 		return "↑↓ account · enter choose · esc cancel"
 	}
-	s := "type to filter · ↑↓ select · enter create"
+	if m.newPick.codex {
+		return "ctrl+g Claude · ↑↓ select · enter create · esc cancel"
+	}
+	s := "ctrl+g Codex · type to filter · ↑↓ select · enter create"
 	if m.claude.Multi() {
 		s += " · tab account"
 	}
