@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestCodexStates(t *testing.T) {
@@ -67,8 +68,8 @@ func TestCodexTelemetry(t *testing.T) {
 func TestCodexHeadRows(t *testing.T) {
 	v := parseCodexTitle("Needs approval | GPT-6 medium | Context 40% used | weekly 90% left | Test\x1b task")
 	r := codexRepo{project: "ondeck", branch: "feature", pr: " · PR #42 OPEN"}
-	rows := codexRows(v, r, time.Minute, "1", "review", 120, 4)
-	for _, part := range []string{"ondeck", "approval", "feature", "PR #42 OPEN", "GPT-6 medium", "Context 40% used", "weekly 90% left", "Test task", "DEFERRED", "review"} {
+	rows := ansi.Strip(codexRows(v, r, time.Minute, "1", "review", 120, 4))
+	for _, part := range []string{"ondeck", "approval", "feature", "PR #42 OPEN", "GPT-6 medium", "Context", "40% used", "weekly", "90% left", "Test task", "DEFERRED", "review"} {
 		if !strings.Contains(rows, part) {
 			t.Errorf("missing %q from %q", part, rows)
 		}
@@ -81,5 +82,19 @@ func TestCodexHeadRows(t *testing.T) {
 	}
 	if !isWaiting(statePublishValue(parseCodexTitle("Waiting for input | GPT-6").state)) {
 		t.Fatal("question not queued")
+	}
+}
+
+func TestCodexMeterWidths(t *testing.T) {
+	v := parseCodexTitle("Ready | GPT-6.3-Astra medium | Context 53% used | 5h 80% left | weekly 96% left | Review")
+	for _, w := range []int{60, 80, 120, 214} {
+		line := ansi.Strip(codexMeters(v, w))
+		if ansi.StringWidth(line) > w || !strings.Contains(line, "53%") || !strings.Contains(line, "20%") || !strings.Contains(line, "4%") || !strings.ContainsAny(line, "█░") {
+			t.Errorf("width %d: %q", w, line)
+		}
+	}
+	v = parseCodexTitle("Ready | GPT-6 medium | Context 0% used | weekly 96% left")
+	if line := ansi.Strip(codexMeters(v, 120)); strings.Contains(line, "5h") || !strings.Contains(line, "96% left") {
+		t.Fatal(line)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,7 +75,7 @@ func parseCodexTitle(title string) codexView {
 	return v
 }
 
-type codexRepo struct{ dir, project, color, branch, pr string }
+type codexRepo struct{ dir, project, color, fg, branch, pr string }
 
 var codexOrigin = regexp.MustCompile(`^(?:https://github\.com/|git@github\.com:)([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+?)(?:\.git)?$`)
 
@@ -87,7 +88,7 @@ func codexRepoInfo(dir string, prev codexRepo, refresh bool) codexRepo {
 		if r.project == "" {
 			r.project = stripControls(filepath.Base(dir))
 		}
-		r.color, _ = projectStyleFor(ctx, dir)
+		r.color, r.fg = projectStyleFor(ctx, dir)
 		refresh = true
 	}
 	data, err := gitCmd(ctx, dir, "symbolic-ref", "--short", "HEAD").Output()
@@ -125,32 +126,91 @@ func codexRepoInfo(dir string, prev codexRepo, refresh bool) codexRepo {
 	return r
 }
 
-func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason string, width, height int) string {
-	project := r.project
-	if r.color != "" {
-		project = lipgloss.NewStyle().Foreground(lipgloss.Color("#" + r.color)).Bold(true).Render(project)
+// Codex reports remaining quota. All ondeck bars fill as usage increases.
+// Only draw windows present in the title, keeping numeric values on narrow panes.
+func codexMeters(v codexView, width int) string {
+	type gauge struct {
+		label, short string
+		used         int
 	}
-	status := fmt.Sprintf("  %s  ·  Codex  ·  %s  %s", project, v.state.Label(), elapsed.Round(time.Second))
+	var gauges []gauge
+	if pct, err := strconv.Atoi(v.context); err == nil && pct >= 0 && pct <= 100 {
+		gauges = append(gauges, gauge{"Context", "ctx", pct})
+	}
+	for _, limit := range strings.Split(v.limits, " · ") {
+		fields := strings.Fields(limit)
+		if len(fields) != 3 {
+			continue
+		}
+		left, err := strconv.Atoi(strings.TrimSuffix(fields[1], "%"))
+		if err != nil || left < 0 || left > 100 {
+			continue
+		}
+		label, short := "weekly", "wk"
+		if !strings.EqualFold(fields[0], "weekly") {
+			label, short = "5h", "5h"
+		}
+		gauges = append(gauges, gauge{label, short, 100 - left})
+	}
+	if len(gauges) == 0 {
+		return ""
+	}
+	build := func(compact bool, barWidth int) string {
+		var parts []string
+		for _, g := range gauges {
+			label := g.label
+			suffix := fmt.Sprintf("%d%% used", g.used)
+			if compact {
+				label = g.short
+				suffix = fmt.Sprintf("%d%%", g.used)
+			} else if g.short != "ctx" {
+				suffix += fmt.Sprintf(" (%d%% left)", 100-g.used)
+			}
+			bar := ""
+			if barWidth > 0 {
+				bar = renderBar(barWidth, float64(g.used), thresholdColor(float64(g.used))) + " "
+			}
+			parts = append(parts, label+" "+bar+suffix)
+		}
+		return strings.Join(parts, " · ")
+	}
+	compact := ansi.StringWidth(build(false, 0))+7*len(gauges) > width
+	space := width - ansi.StringWidth(build(compact, 0))
+	return build(compact, max(0, space/len(gauges)-1))
+}
+
+func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason string, width, height int) string {
+	bg, fg := "#087f77", "#ffffff"
+	if r.color != "" {
+		bg, fg = "#"+r.color, r.fg
+	}
+	badge := lipgloss.NewStyle().Background(lipgloss.Color(bg)).Foreground(lipgloss.Color(fg)).Bold(true)
+	project := badge.Render(" " + r.project + " ")
+	_, stateStyle := swRowState(swSession{State: statePublishValue(v.state)}, time.Time{}, false)
+	if v.state.Kind == StateError {
+		stateStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
+	}
+	status := fmt.Sprintf(" %s  ·  Codex  ·  %s  %s", project, stateStyle.Bold(true).Render(v.state.Label()), elapsed.Round(time.Second))
+	if v.model != "" {
+		status += "  ·  " + promptEmphasisStyle.Render(v.model)
+	}
 	if r.branch != "" {
 		status += "  ·  " + r.branch + r.pr
 	}
-	meter := "  " + v.model
-	if v.context != "" {
-		meter += "  ·  Context " + v.context + "% used"
-	}
-	if v.limits != "" {
-		meter += "  ·  " + v.limits
-	}
-	task := "  " + v.task
+	meter := "  " + codexMeters(v, max(1, width-4))
+	task := "  " + promptEmphasisStyle.Render(v.task)
 	if v.task == "" {
 		task = "  Waiting for a task title"
 	}
-	controls := "  d defer  ·  Enter to return to Codex"
+	controls := "  " + swBusyStyle.Bold(true).Render("d") + " defer  ·  " + swBusyStyle.Bold(true).Render("Enter") + " to return to Codex"
 	if isDeferValue(mark) {
-		controls = "  DEFERRED  ·  d resume  ·  " + stripControls(reason)
+		controls = "  " + swWaitStyle.Bold(true).Render("DEFERRED") + "  ·  d resume"
+		if reason != "" {
+			controls += "  ·  " + stripControls(reason)
+		}
 	}
 	if mark == deferWaitValue {
-		controls = "  WAIT  ·  manage in lobby  ·  " + stripControls(reason)
+		controls = "  " + swWaitStyle.Bold(true).Render("WAIT") + "  ·  manage in lobby  ·  " + stripControls(reason)
 	}
 	rows := []string{status, meter, task, controls}
 	for i, line := range rows {
@@ -163,6 +223,8 @@ func runCodexHead(self, pane string) {
 	if !paneIDRE.MatchString(self) || !paneIDRE.MatchString(pane) || self == pane {
 		return
 	}
+	// Avoid terminal background queries competing with the head key reader.
+	lipgloss.SetHasDarkBackground(true)
 	stamp, watch := launchBinStamp()
 	restart := false
 	defer func() {
@@ -193,18 +255,19 @@ func runCodexHead(self, pane string) {
 	busy := false
 	last, meta, mark := "", "", ""
 	for {
-		raw, err := execTmux("display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_dead}\t#{pane_current_path}\t#{"+deferOption+"}\t#{"+deferReasonOption+"}\t#{pane_title}")
+		raw, err := execTmux("display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_dead}\t#{pane_current_path}\t#{"+deferOption+"}\t#{"+deferReasonOption+"}\t#{client_theme}\t#{pane_title}")
 		if err != nil {
 			<-ticker.C
 			continue
 		}
-		fields := strings.SplitN(strings.TrimSuffix(raw, "\n"), "\t", 6)
-		if len(fields) != 6 || fields[0] != pane || fields[1] == "1" {
+		fields := strings.SplitN(strings.TrimSuffix(raw, "\n"), "\t", 7)
+		if len(fields) != 7 || fields[0] != pane || fields[1] == "1" {
 			return
 		}
 		dir := fields[2]
 		mark = fields[3]
-		v := parseCodexTitle(fields[5])
+		swApplyTheme(fields[5])
+		v := parseCodexTitle(fields[6])
 		now := time.Now()
 		if watch && binChanged(stamp, now) {
 			restart = true
