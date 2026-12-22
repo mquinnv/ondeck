@@ -26,13 +26,10 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	k := msg.String()
 	// ⌫ on an empty query leaves (or closes a panel) only after a quiet
 	// gap: a held ⌫ autorepeats every ~30ms, and the repeat that empties
-	// the query must not be followed by one that leaves. Every ⌫ restamps,
-	// the ones that edit and the ones swallowed alike.
+	// the query must not be followed by one that leaves.
 	bsQuiet := true
 	if msg.Type == tea.KeyBackspace || msg.Type == tea.KeyDelete {
-		now := m.palNow()
-		bsQuiet = m.palBSAt.IsZero() || now.Sub(m.palBSAt) >= palBackspaceGap
-		m.palBSAt = now
+		bsQuiet = m.palBackspaceQuiet()
 	}
 	switch msg.Type {
 	case tea.KeyCtrlC:
@@ -201,6 +198,15 @@ func (m swModel) lobbyKey(msg tea.KeyMsg, bsQuiet bool) (swModel, tea.Cmd) {
 // empty query leaves: longer than any autorepeat interval, shorter than a
 // deliberate second press.
 const palBackspaceGap = 300 * time.Millisecond
+
+// palBackspaceQuiet reports whether this ⌫ comes after a quiet gap. Every ⌫
+// restamps, the ones that edit and the ones swallowed alike.
+func (m *swModel) palBackspaceQuiet() bool {
+	now := m.palNow()
+	quiet := m.palBSAt.IsZero() || now.Sub(m.palBSAt) >= palBackspaceGap
+	m.palBSAt = now
+	return quiet
+}
 
 // palNow is the lobby's clock for the palette (the clock seam, else
 // time.Now).

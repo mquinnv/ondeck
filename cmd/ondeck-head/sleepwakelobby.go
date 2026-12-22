@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -148,16 +149,23 @@ func (m *swModel) sleepStart(sess swSession, reason string, typed deferLink, ev 
 	}, true
 }
 
+// wakeCollision is why name cannot be woken when a live session now has it,
+// "" when none does.
+func (m swModel) wakeCollision(name string) string {
+	if slices.Contains(m.sleepCollisions, name) {
+		return swSleepCollisionText([]string{name})
+	}
+	return ""
+}
+
 // wakeStart wakes the named sleeper unless a wake of it is already in
 // flight. A name hidden because a live session now has it refuses with the
 // collision note; a name with no shown record (it woke meanwhile) does
 // nothing.
 func (m *swModel) wakeStart(name string, then wakeThen, note string) tea.Cmd {
-	for _, c := range m.sleepCollisions {
-		if c == name {
-			m.undeferNote = swSleepCollisionText([]string{name})
-			return nil
-		}
+	if why := m.wakeCollision(name); why != "" {
+		m.undeferNote = why
+		return nil
 	}
 	rec, ok := m.sleepers[name]
 	if !ok || m.waking[name] {
@@ -312,36 +320,39 @@ func (m *swModel) openSleepPrompt(sess swSession, capital bool) {
 }
 
 // sleepPromptEnter is enter in the lobby's sleep prompt. The gate is checked
-// against the session as the latest poll has it; a refusal keeps the prompt
-// open with its text and says why.
+// against the session as the latest poll has it; a refusal, a sleep already in
+// flight included, keeps the prompt open with its text and says why.
 func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 	sess, ok := m.snap.session(m.deferName)
 	if !ok || sess.Sleeping {
 		m.closeDeferPrompt()
 		return m, nil
 	}
-	if why := sleepRefusal(sess.State); why != "" {
-		m.sleepRefused = why
+	if m.sleepRefused = sleepRefusal(sess.State); m.sleepRefused != "" {
 		return m, nil
 	}
 	rows := fleetFromSnapshot(m.snap.Sessions)
 	reason, typed, ev := deferSubmit(m.deferInput, m.deferName, rows, time.Now())
 	note, _ := newEventNote(m.events, m.deferInput, m.deferName, rows)
-	editValue, wait := m.deferEditValue, m.sleepWait
+	cmd, ok := m.sleepStart(sess, reason, typed, ev, m.deferEditValue, m.sleepWait)
+	if !ok {
+		m.pal.err = sleepInFlightText(sess.Name)
+		return m, nil
+	}
 	m.closeDeferPrompt()
-	cmd, ok := m.sleepStart(sess, reason, typed, ev, editValue, wait)
-	switch {
-	case !ok:
-		m.undeferNote = sleepInFlightText(sess.Name)
-	case note != "":
+	if note != "" {
 		m.undeferNote = note
 	}
 	return m, cmd
 }
 
 // wakePromptEnter is enter in the unblocked prompt on a sleeper: wake it,
-// then type the note (or, on a blank line, just clear the defer).
+// then type the note (or, on a blank line, just clear the defer). A live
+// session that has taken the name keeps the prompt open with its text.
 func (m swModel) wakePromptEnter() (tea.Model, tea.Cmd) {
+	if m.pal.err = m.wakeCollision(m.deferName); m.pal.err != "" {
+		return m, nil
+	}
 	name, was, input := m.deferName, m.deferWas, m.deferInput
 	m.closeDeferPrompt()
 	note := ""
@@ -357,15 +368,16 @@ func (m swModel) wakePromptEnter() (tea.Model, tea.Cmd) {
 // when the text names a session, so a reworded linked blocker stays linked.
 func (m swModel) sleeperEditEnter() (tea.Model, tea.Cmd) {
 	name, input := m.deferName, m.deferInput
-	m.closeDeferPrompt()
 	// A record gone or waking meanwhile is left alone silently; only a
-	// failed write is worth a note.
+	// failed write is worth saying, in the prompt still open with its text.
 	var le *remoteLobbyError
 	err := m.rewriteSleeper(name, input)
-	switch {
-	case errors.As(err, &le) && le.code == "write":
-		m.undeferNote = le.msg
-	case err == nil:
+	if errors.As(err, &le) && le.code == "write" {
+		m.pal.err = le.msg
+		return m, nil
+	}
+	m.closeDeferPrompt()
+	if err == nil {
 		m.undeferNote, _ = newEventNote(m.events, input, name, fleetFromSnapshot(m.snap.Sessions))
 	}
 	return m, nil

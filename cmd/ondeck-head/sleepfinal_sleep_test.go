@@ -137,7 +137,7 @@ func TestLobbySleepInFlightGuard(t *testing.T) {
 	if !m.sleeping["api"] {
 		t.Fatal("a sleep in flight must be guarded")
 	}
-	// Again from the keys: refused with a note.
+	// Again from the keys: refused in the dialog.
 	next, _ = swLetter(m, "s")
 	next, cmd2 := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd2 != nil {
@@ -146,8 +146,8 @@ func TestLobbySleepInFlightGuard(t *testing.T) {
 	if len(slept) != 0 {
 		t.Fatalf("slept = %v before any cmd ran", slept)
 	}
-	if !strings.Contains(next.(swModel).undeferNote, "already going to sleep") {
-		t.Errorf("note = %q", next.(swModel).undeferNote)
+	if l := dialogLines(next.(swModel)); palLineOf(l, "already going to sleep") < 0 {
+		t.Errorf("dialog = %q", l)
 	}
 	// Again from the phone: refused.
 	done := make(chan error, 1)

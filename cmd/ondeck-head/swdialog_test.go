@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -227,21 +228,35 @@ func TestDialogEscReturnsToList(t *testing.T) {
 	}
 }
 
-// ⌫ held past an emptied input steps back and eats the query, and stops
-// there: it never leaves the switchboard.
+// ⌫ held past an emptied input stops there, the dialog open and the search
+// below as it was; a ⌫ after a quiet gap goes back one step.
 func TestDialogHeldBackspaceStays(t *testing.T) {
 	for _, c := range dialogCases {
 		m := dialogTestModel(t)
 		now := time.Unix(1_000_000, 0)
 		m.clock = func() time.Time { return now }
 		m = c.open(m)
+		query := m.pal.query
+		if c.input {
+			m = palType(m, "x")
+		} else {
+			now = now.Add(30 * time.Millisecond)
+			m.palBSAt = now // the hold began before it opened
+		}
 		for i := range 60 {
 			now = now.Add(30 * time.Millisecond)
-			var cmd tea.Cmd
 			back := palBackRec(t)
-			if m, cmd = palPress(m, palBS); *back != "" {
-				t.Fatalf("%s: held ⌫ %d left the lobby (cmd %v)", c.name, i+1, cmd != nil)
+			if m, _ = palPress(m, palBS); *back != "" {
+				t.Fatalf("%s: held ⌫ %d left the lobby", c.name, i+1)
 			}
+			if l := dialogLines(m); len(l) == 0 || l[0] != c.title || m.pal.query != query {
+				t.Fatalf("%s: held ⌫ %d: dialog %q query %q, want %q and %q", c.name, i+1, l, m.pal.query, c.title, query)
+			}
+		}
+		now = now.Add(palBackspaceGap)
+		m, _ = palPress(m, palBS)
+		if dialogLines(m) != nil || m.pal.query != c.query {
+			t.Errorf("%s: ⌫ after the gap: dialog %q query %q, want the search with %q", c.name, dialogLines(m), m.pal.query, c.query)
 		}
 	}
 }
@@ -418,6 +433,89 @@ func TestDialogRefusedSleepShown(t *testing.T) {
 	m, _ = palPress(palType(m, "s"), palEnter, palEnter)
 	if l := strings.Join(dialogLines(m), "\n"); !strings.Contains(l, "can't sleep: "+sleepRefusal("Thinking")) {
 		t.Errorf("the refusal is not in the dialog:\n%s", l)
+	}
+}
+
+// dialogRefused checks that an Enter was refused inside the dialog: still
+// open with input, and why in it rather than a status note, until an edit.
+func dialogRefused(t *testing.T, m swModel, title, input, why string) swModel {
+	t.Helper()
+	l := dialogLines(m)
+	if len(l) == 0 || l[0] != title || palLineOf(l, "› "+input+"▌") != 1 {
+		t.Fatalf("want %q open with %q:\n%s", title, input, ansi.Strip(m.View()))
+	}
+	if palLineOf(l, why) < 0 || m.undeferNote != "" {
+		t.Errorf("want %q in the dialog and no status note, got note %q:\n%s", why, m.undeferNote, ansi.Strip(m.View()))
+	}
+	m = palType(m, "x")
+	if l := dialogLines(m); palLineOf(l, "› "+input+"x▌") != 1 || palLineOf(l, why) >= 0 {
+		t.Errorf("an edit must clear the reason:\n%s", ansi.Strip(m.View()))
+	}
+	return m
+}
+
+// A live session takes the sleeper's name while its wake prompt is open.
+func TestDialogRefusedWakeShown(t *testing.T) {
+	calls := recordWakes(t)
+	m := dialogTestModel(t)
+	palSelectRow(&m, "nap")
+	m, _ = palPress(palType(m, "s"), palEnter)
+	m = palType(m, "done")
+	snap := m.snap
+	snap.Sessions = append(append([]swSession{}, snap.Sessions[:2]...),
+		swSession{Name: "nap", State: "Idle", ClaudePane: "%5", HeadPane: "%6", Context: -1})
+	next, _ := m.Update(swSnapshotMsg{at: time.Now(), snap: snap,
+		sleepers: []sleepRecord{testSleepRecord("nap", "sid-1")},
+		liveIDs:  map[string]string{"nap": "someone-else"}})
+	m, cmd := palPress(next.(swModel), palEnter)
+	if cmd != nil || len(*calls) != 0 {
+		t.Errorf("a refused wake ran: %+v", *calls)
+	}
+	m = dialogRefused(t, m, "Wake nap", "done", swSleepCollisionText([]string{"nap"}))
+
+	// The name free again, the same prompt wakes it.
+	m.sleepCollisions = nil
+	m.sleepers = map[string]sleepRecord{"nap": testSleepRecord("nap", "sid-1")}
+	if m, _ = palPress(m, palEnter); len(*calls) != 1 || m.deferring {
+		t.Errorf("wakes %+v, prompt open %v", *calls, m.deferring)
+	}
+}
+
+// A second sleep while the first is in flight, also after a busy refusal.
+func TestDialogSleepInFlightShown(t *testing.T) {
+	m := dialogTestModel(t)
+	m.snap.Sessions[0].State = "Thinking"
+	m, _ = palPress(palType(m, "s"), palEnter)
+	m, _ = palPress(palType(m, "ci"), palEnter)
+	m.snap.Sessions[0].State = "Idle"
+	m.sleeping = map[string]bool{"work": true}
+	m, cmd := palPress(m, palEnter)
+	if cmd != nil {
+		t.Error("a sleep already in flight ran again")
+	}
+	dialogRefused(t, m, "Sleep work", "ci", sleepInFlightText("work"))
+}
+
+// The sleeper's record cannot be written.
+func TestDialogFailedEditShown(t *testing.T) {
+	m := dialogTestModel(t)
+	palSelectRow(&m, "nap")
+	m, _ = palPress(palType(m, "S"), palEnter)
+	m = palType(m, "!")
+	dir := sleepDirFn()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	m, _ = palPress(m, palEnter)
+	m = dialogRefused(t, m, "Edit nap's sleep blocker", "Ana's review!", "nap blocker not saved")
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = palPress(m, palEnter)
+	if recs := readSleepRecords(dir); m.deferring || len(recs) != 1 || recs[0].DeferReason != "Ana's review!x" {
+		t.Errorf("prompt open %v, records %+v", m.deferring, recs)
 	}
 }
 

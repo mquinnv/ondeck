@@ -313,7 +313,8 @@ func (m *swModel) morphSetArg(arg string) {
 }
 
 // morphKey is a key while a morph is open. Ctrl+c closes everything; esc,
-// and ⌫ on an empty argument, go back one step. Then a morph that edits its
+// and ⌫ on an empty argument, go back one step; that ⌫ only after a quiet
+// gap, so a held one stops at the empty argument. Then a morph that edits its
 // argument takes text and ⌫, and every other key is the kind's own
 // (swMorphOps.key): arrows, Enter, and on New, tab through the accounts; a
 // prompt under the morph has every key.
@@ -332,11 +333,11 @@ func (m swModel) morphKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		m.palUncomplete()
 		return m, nil
 	case tea.KeyBackspace, tea.KeyDelete:
-		// Stamped as paletteKey stamps it, so a held ⌫ that runs on past
-		// going back and empties the query still never leaves.
-		m.palBSAt = m.palNow()
+		quiet := m.palBackspaceQuiet()
 		if mo.arg == "" {
-			m.palUncomplete()
+			if quiet {
+				m.palUncomplete()
+			}
 			return m, nil
 		}
 	}
