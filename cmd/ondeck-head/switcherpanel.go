@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -79,23 +80,14 @@ func switcherWrapOffered(s swSession) bool {
 
 // switcherCtx is what the action lists read besides the session itself:
 // whether a lobby is live to carry out the requests that need one, the armed
-// stays, the sleepers and whether a clipboard is at hand. The popup builds it
-// from its poll (switcherModel.ctx), the lobby from its own state
-// (swModel.palCtx), so both list the same actions the same way.
+// stays, the sleepers and whether a clipboard is at hand. The lobby builds it
+// from its own state (swModel.palCtx).
 type switcherCtx struct {
 	live      bool
 	stayArmed map[string]bool
 	sleepers  []string
 	clipboard bool
 }
-
-// ctx is the popup's switcherCtx.
-func (m switcherModel) ctx() switcherCtx {
-	return switcherCtx{live: m.lobbyLive(), stayArmed: m.stayArmed, sleepers: m.sleepers, clipboard: m.clipboard}
-}
-
-// sessionActions is the → panel for s, in display order.
-func (m switcherModel) sessionActions(s swSession) []switcherAction { return m.ctx().sessionActions(s) }
 
 // sessionActions is the → panel for s, in display order.
 func (c switcherCtx) sessionActions(s swSession) []switcherAction {
@@ -212,67 +204,6 @@ func (c switcherCtx) wakeActions() []switcherAction {
 	return out
 }
 
-// switcherSleepersFrom is the sleepers worth a Wake row: records whose name
-// no live session has (the lobby hides those behind the live row too).
-func switcherSleepersFrom(records []sleepRecord, live []swSession) []string {
-	names := map[string]bool{}
-	for _, s := range live {
-		names[s.Name] = true
-	}
-	var out []string
-	for _, r := range records {
-		if r.SessionName != "" && !names[r.SessionName] {
-			names[r.SessionName] = true
-			out = append(out, r.SessionName)
-		}
-	}
-	return out
-}
-
-// runSessionAction performs a per-session action on the session a names.
-func (m switcherModel) runSessionAction(a switcherAction) error {
-	if a.kind == swActWake {
-		return m.promptFn(m.client, newRequestSleep, a.arg)
-	}
-	s, ok := m.session(a.arg)
-	if !ok {
-		return fmt.Errorf("%s is gone", a.arg)
-	}
-	switch a.kind {
-	case swActPriority:
-		return m.priorityFn(swDeferTarget(s), !s.Priority)
-	case swActDefer:
-		return m.promptFn(m.client, newRequestDefer, s.Name)
-	case swActDeferEdit:
-		return m.promptFn(m.client, newRequestDeferEdit, s.Name)
-	case swActDeferToday:
-		return m.promptFn(m.client, newRequestDeferToday, s.Name)
-	case swActDeferAt:
-		return m.promptFn(m.client, newRequestDeferAt, s.Name)
-	case swActSleep:
-		return m.promptFn(m.client, newRequestSleep, s.Name)
-	case swActSleepEdit:
-		return m.promptFn(m.client, newRequestSleepEdit, s.Name)
-	case swActWrap:
-		return m.endFn(s.HeadPane, endVerbWrap)
-	case swActEnd:
-		return m.endFn(s.HeadPane, endVerbEnd)
-	case swActOpenPR:
-		return m.openFn(prURL(s.PRRepo, s.PRNumber))
-	case swActCopyPR:
-		return m.copyFn(prURL(s.PRRepo, s.PRNumber))
-	}
-	return nil
-}
-
-// switcherSetPriority is the default priorityFn: the lobby's `p` write.
-func switcherSetPriority(target string, on bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
-	defer cancel()
-	_, err := swTmux(ctx, priorityArgs(target, on)...)
-	return switcherExecErr(err)
-}
-
 // switcherEndRequest is the default endFn: the end request the phone remote
 // writes (endRequestArgs), which the session's head reads on its next poll
 // and decides. The popup closes at once; a refusal shows on the head's chip.
@@ -312,4 +243,18 @@ func switcherCopy(text string) error {
 func switcherHasClipboard() bool {
 	_, err := exec.LookPath("pbcopy")
 	return err == nil
+}
+
+// switcherExecErr puts tmux's own explanation (its stderr, on one line) in
+// front of a bare "exit status 1"; other errors pass through unchanged.
+func switcherExecErr(err error) error {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return err
+	}
+	msg := strings.Join(strings.Fields(string(ee.Stderr)), " ")
+	if msg == "" {
+		return err
+	}
+	return fmt.Errorf("%s (%w)", msg, err)
 }

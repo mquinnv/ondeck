@@ -600,8 +600,8 @@ func TestPaletteQuitNeedsLetterOrWord(t *testing.T) {
 	}
 }
 
-// A prompt opened by a non-key path (a head's request on a poll) lets a
-// pending Forget go: the Enter that follows is the prompt's.
+// A prompt opened by a non-key path (on a poll) lets a pending Forget go:
+// the Enter that follows is the prompt's.
 func TestPaletteForgetCancelledByRequestedPrompt(t *testing.T) {
 	m := forgetModel(t)
 	m = palType(m, "X")
@@ -609,8 +609,8 @@ func TestPaletteForgetCancelledByRequestedPrompt(t *testing.T) {
 	if m.forgetAsk != "nap" {
 		t.Fatalf("forgetAsk %q, want nap", m.forgetAsk)
 	}
-	now := time.Now()
-	next, _ := m.Update(swSnapshotMsg{snap: m.snap, at: now, newReq: newRequestValueFor(newRequestDefer, "api", now)})
+	m.openDeferPrompt(m.snap.Sessions[0])
+	next, _ := m.Update(swSnapshotMsg{snap: m.snap, at: time.Now()})
 	m = next.(swModel)
 	if !m.deferring || m.forgetAsk != "" {
 		t.Fatalf("deferring %v forgetAsk %q, want the prompt open and the forget gone", m.deferring, m.forgetAsk)

@@ -122,10 +122,13 @@ func (m swModel) reopenAt(i int) (swModel, tea.Cmd) {
 const swReopenHeader = "Reopen session — enter reopen · esc cancel"
 
 // The picker draws as a box sized to its rows and centered over the lobby,
-// like the switcher's popup (switcherfit.go), rather than taking the screen.
+// over the lobby, rather than taking the screen.
 const (
 	swReopenBoxMinW   = 40
-	swReopenBoxMargin = 4 // columns of lobby left showing, as the switcher's
+	swReopenBoxMargin = 4 // columns of lobby left showing
+	// swReopenBoxHMargin is the height margin: rows are the scarcer axis, and
+	// the view scrolls, so it gives up less of it.
+	swReopenBoxHMargin = 2
 )
 
 // swReopenRowText is row i's plain text: the switcher's digit shortcut, the

@@ -464,11 +464,10 @@ func TestMorphCtrlCCloses(t *testing.T) {
 	}
 }
 
-// A defer prompt opened by another path (a head's request) draws as it
-// always has: its own status line and footer, no palette.
+// A defer prompt opened without the palette draws as it always has: its own status line and footer, no palette.
 func TestDeferPromptWithoutMorphUnchanged(t *testing.T) {
 	m := deferMorphModel(t)
-	m.openRequestedPrompt(lobbyRequest{kind: newRequestDefer, arg: "remix-3"})
+	m.openDeferPrompt(m.snap.Sessions[0])
 	if !m.deferring || m.pal.active() {
 		t.Fatalf("deferring=%v pal=%+v", m.deferring, m.pal)
 	}

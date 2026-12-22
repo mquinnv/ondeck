@@ -13,7 +13,6 @@ import (
 // A full answer: every part read, the heartbeat written.
 func TestParseLobbyPoll(t *testing.T) {
 	out := "R\treq 1\nR\treq 1\n" +
-		"H\tclient 2\nH\tclient 2\n" +
 		"S\talpha\tIdle\nS\tbeta\tTool\n" +
 		"P\talpha\t%1\tclaude\tw\n" +
 		"K\t/dev/ttys001\talpha\tbeta\n" +
@@ -23,8 +22,8 @@ func TestParseLobbyPoll(t *testing.T) {
 	if !p.beat || !p.listed {
 		t.Fatalf("beat %v listed %v, want both", p.beat, p.listed)
 	}
-	if p.conductReq != "req 1" || p.switcherHold != "client 2" || p.theme != "light" {
-		t.Errorf("globals %q %q %q", p.conductReq, p.switcherHold, p.theme)
+	if p.conductReq != "req 1" || p.theme != "light" {
+		t.Errorf("globals %q %q", p.conductReq, p.theme)
 	}
 	if p.sessOut != "alpha\tIdle\nbeta\tTool\n" || p.paneOut != "alpha\t%1\tclaude\tw\n" || p.clientOut != "/dev/ttys001\talpha\tbeta\n" {
 		t.Errorf("listings %q / %q / %q", p.sessOut, p.paneOut, p.clientOut)
@@ -35,14 +34,14 @@ func TestParseLobbyPoll(t *testing.T) {
 // come first and the theme last, so a failure late in the list keeps what
 // was read before it.
 func TestParseLobbyPollPartial(t *testing.T) {
-	p := parseLobbyPoll("R\treq\nH\t\nS\talpha\tIdle\n")
+	p := parseLobbyPoll("R\treq\nS\talpha\tIdle\n")
 	if p.listed {
 		t.Error("listings without the end marker read as complete")
 	}
 	if !p.beat || p.conductReq != "req" {
 		t.Errorf("the parts read before the failure were lost: %+v", p)
 	}
-	p = parseLobbyPoll("R\t\nH\t\nS\ta\nZ\n")
+	p = parseLobbyPoll("R\t\nS\ta\nZ\n")
 	if !p.listed || p.theme != "" {
 		t.Errorf("a missing theme must not cost the listings: %+v", p)
 	}
@@ -78,7 +77,6 @@ func TestLobbyPollAgainstRealTmux(t *testing.T) {
 	tm("new-session", "-d", "-s", "beta", "sleep 600")
 	tm("set-option", "-t", "beta", infoSummaryOption, "doing things")
 	tm("set-option", "-g", conductRequestOption, "1754700000000000000")
-	tm("set-option", "-g", switcherOption, "/dev/ttys009 1754700000")
 	self := strings.TrimSpace(tm("display-message", "-p", "-t", "alpha:0.0", "#{pane_id}"))
 
 	ctx := context.Background()
@@ -98,8 +96,8 @@ func TestLobbyPollAgainstRealTmux(t *testing.T) {
 		if want := tm("list-clients", "-F", swClientListFormat); p.clientOut != want {
 			t.Errorf("pane %s: clients %q, want %q", pane, p.clientOut, want)
 		}
-		if p.conductReq != "1754700000000000000" || p.switcherHold != "/dev/ttys009 1754700000" {
-			t.Errorf("pane %s: globals %q %q", pane, p.conductReq, p.switcherHold)
+		if p.conductReq != "1754700000000000000" {
+			t.Errorf("pane %s: conduct request %q", pane, p.conductReq)
 		}
 		if got := strings.TrimSpace(tm("show-option", "-gqv", conductOption)); got != beat {
 			t.Errorf("pane %s: heartbeat %q, want %q", pane, got, beat)

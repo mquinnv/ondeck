@@ -277,34 +277,6 @@ type switcherAction struct {
 	wordOnly bool
 }
 
-// actions lists what the palette can do from here, in the order equal
-// matches are shown. Back is offered only when there is a session to go back
-// to. The conduct toggle is offered only while a lobby is live to apply it,
-// and says which way it will flip from the mode that lobby published.
-func (m switcherModel) actions() []switcherAction {
-	var out []switcherAction
-	if t := m.backTarget(); t != "" {
-		// Matched on its verb, not on the target's name: typing a name
-		// already finds that session's own row.
-		out = append(out, switcherAction{kind: swActBack, label: "Back to " + t,
-			match: []string{"Back to previous session", "return"}})
-	}
-	out = append(out, switcherNewActions()...)
-	out = append(out, switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}})
-	c := m.ctx()
-	if s, ok := m.currentSession(); ok {
-		out = append(out, c.currentActions(s, switcherThisSession)...)
-	}
-	out = append(out, c.wakeActions()...)
-	if c.live {
-		out = append(out, switcherLobbyActions()...)
-	}
-	if mode, ok := parseConductValue(m.conduct, m.now()); ok {
-		out = append(out, switcherConductAction(conductOn(mode)))
-	}
-	return out
-}
-
 // switcherNewActions are the actions that start or bring back a session.
 func switcherNewActions() []switcherAction {
 	return []switcherAction{
@@ -332,19 +304,6 @@ func switcherConductAction(on bool) switcherAction {
 		label = "Pause conducting"
 	}
 	return switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}}
-}
-
-// lobbyLive reports whether a lobby published a fresh heartbeat, so a
-// request only it carries out has someone to carry it out.
-func (m switcherModel) lobbyLive() bool {
-	_, ok := parseConductValue(m.conduct, m.now())
-	return ok
-}
-
-// currentSession is the session the client is on, when it is a listed
-// ondeck session: never the lobby, which is not a row.
-func (m switcherModel) currentSession() (swSession, bool) {
-	return m.session(m.cur)
 }
 
 // stayAction is the stay toggle for s: armLabel while nothing is armed,
@@ -406,16 +365,6 @@ func (it switcherItem) key() string {
 	return "s:" + it.sess.Name
 }
 
-// items is the visible list: with no query, the sessions alone in
-// last-attached order; with one, the matching sessions and then the matching
-// actions, each group best first.
-func (m switcherModel) items() []switcherItem {
-	if m.panel != "" {
-		return m.panelItems()
-	}
-	return switcherList(m.rows(), m.query, m.actions(), m.events)
-}
-
 // switcherList is the main list for query: rows, already filtered and in
 // order, then the actions and events query matches, best first. With no
 // query it is the rows alone.
@@ -440,15 +389,6 @@ func switcherList(rows []swSession, query string, actions []switcherAction, even
 	acts = append(acts, switcherEventItems(query, events)...)
 	sort.SliceStable(acts, func(i, j int) bool { return acts[i].score > acts[j].score })
 	return append(out, acts...)
-}
-
-// panelItems is the → panel's list (switcherPanelList).
-func (m switcherModel) panelItems() []switcherItem {
-	s, ok := m.session(m.panel)
-	if !ok {
-		return nil
-	}
-	return switcherPanelList(m.sessionActions(s), m.query)
 }
 
 // switcherPanelList is a → panel's list: the session's actions, all of them
@@ -483,44 +423,4 @@ func switcherBest(items []switcherItem, current string) int {
 		}
 	}
 	return max(best, 0)
-}
-
-// switcherPrefixKeys turns tmux's prefix and prefix2 options into the key
-// strings bubbletea reports for them, so the popup can recognise the chord
-// Cmd+S sends (prefix, then S) when it arrives inside the popup, where tmux
-// passes it through. Only forms that map cleanly are kept: C-x, M-x and a
-// single character; "None", empty and anything else are dropped.
-func switcherPrefixKeys(prefixes ...string) []string {
-	var out []string
-	for _, p := range prefixes {
-		switch {
-		case p == "" || p == "None":
-		case p == "C-Space" || p == "C-@":
-			out = append(out, "ctrl+@")
-		case strings.HasPrefix(p, "C-") && len([]rune(p)) == 3:
-			out = append(out, "ctrl+"+strings.ToLower(p[2:]))
-		case strings.HasPrefix(p, "M-") && len([]rune(p)) == 3:
-			out = append(out, "alt+"+p[2:])
-		case len([]rune(p)) == 1:
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// switcherGlobalsFormat is appended to the last-attached listing so the
-// popup learns the lobby's published conduct mode and the tmux prefix with no
-// extra tmux call: global options expand the same on every session's line.
-const switcherGlobalsFormat = "\t#{" + conductOption + "}\t#{prefix}\t#{prefix2}"
-
-// parseSwitcherGlobals reads the globals from the first line of the
-// last-attached listing: name, last-attached, conduct value, prefix,
-// prefix2. Empty when the listing is.
-func parseSwitcherGlobals(out string) (conduct string, prefixKeys []string) {
-	line, _, _ := strings.Cut(out, "\n")
-	f := strings.Split(line, "\t")
-	if len(f) < 5 {
-		return "", nil
-	}
-	return f[2], switcherPrefixKeys(f[3], f[4])
 }

@@ -161,16 +161,6 @@ type swSnapshotMsg struct {
 	// error: standby is a local flag, and a wedged tmux is no reason to drop a
 	// key the user pressed.
 	conductReq string
-	// switcherHold is the raw @claudemux_switcher value — the session
-	// switcher popup's heartbeat. Like conductReq it survives a fleet-listing
-	// error, so the lobby never loses track of an open popup.
-	switcherHold string
-	// newReq is the raw @claudemux_new_request value — the switcher
-	// popup's `n` asking the lobby to open its new-session picker.
-	newReq string
-	// backReq is the raw @claudemux_back_request value — the switcher
-	// popup's ⌫ naming the session it went back from.
-	backReq string
 	// theme is the lobby's client's #{client_theme} ("light", "dark", or ""
 	// when tmux cannot tell), read every poll so a system appearance switch
 	// reaches the adaptive colours without a restart (see swApplyTheme).
@@ -388,22 +378,10 @@ type swModel struct {
 	// Empty at startup, which needs no seeding — anything left in the option
 	// from before this lobby existed is stale by then (see parseConductRequest).
 	conductReq string
-	// switcherHold is the latest popup heartbeat, copied from every snapshot;
-	// switcherHeld says whether it is still fresh.
-	switcherHold string
-	// newReq is the last popup new-session request this lobby applied, the
-	// already-applied marker, as conductReq is for a head's space.
-	newReq string
-	// backReq is the last popup back request this lobby noted, the same kind
-	// of marker.
-	backReq string
-	// nextReq is the client a popup's "Next waiting session" asked to move
-	// on, "" when none is pending: set where requests are read, carried out
-	// where the conductor steps, on the fresh snapshot (applyNextRequest).
+	// nextReq is the client "Next waiting session" asked to move on, "" when
+	// none is pending: set by the palette, carried out where the conductor
+	// steps, on the fresh snapshot (applyNextRequest).
 	nextReq string
-	// restartReq is a popup's "Restart all heads" waiting for the fresh
-	// snapshot, whose sessions the sweep restarts (restartFleet).
-	restartReq bool
 	// standby stops all conducting (space toggles it): the lobby keeps
 	// showing live states but the conductor is never stepped, so the user
 	// can sit and look at the fleet without being dispatched.
@@ -590,8 +568,8 @@ type swModel struct {
 	arrivedFrom string
 	stayArmed   map[string]bool
 	clipboard   bool
-	// The palette's side effects, as the popup's (switcherModel): nil
-	// means the popup's default (switcherEndRequest, switcherEmit,
+	// The palette's side effects: nil means the default
+	// (switcherEndRequest, switcherEmit,
 	// switcherStayArm, switcherOpenURL, switcherCopy; see palRun), so tests
 	// can watch what a run does without tmux.
 	endFn  func(pane string, verb endVerb) error
@@ -1047,7 +1025,7 @@ func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd 
 		// still lands on a poll whose fleet listing fails — see
 		// swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: at, rl: rls, rlErr: rlErrs, conductReq: p.conductReq,
-			switcherHold: p.switcherHold, newReq: p.newReq, backReq: p.backReq, theme: p.theme, beat: p.beat, beatMode: mode}
+			theme: p.theme, beat: p.beat, beatMode: mode}
 		if !p.listed {
 			if err == nil {
 				err = errors.New("tmux listing incomplete")
@@ -1346,8 +1324,8 @@ func swNextTick() tea.Cmd {
 
 func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
-	// A prompt or picker opened by any path, a head's request on a poll as
-	// much as a key, lets a pending Forget go: the next Enter belongs to it.
+	// A prompt or picker opened by any path lets a pending Forget go: the
+	// next Enter belongs to it.
 	sm, ok := next.(swModel)
 	if !ok {
 		return next, cmd
@@ -1397,7 +1375,6 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.applyRateLimits(msg, acct)
 			}
 		}
-		m.switcherHold = msg.switcherHold
 		// Apply a head's space before publishing below, so the mode this poll
 		// announces already includes a toggle this same poll picked up rather
 		// than lagging it by a beat. The token is the raw request value: the
@@ -1407,20 +1384,6 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if tok, ok := parseConductRequest(msg.conductReq, msg.at); ok && tok != m.conductReq {
 			m.conductReq = tok
 			m.toggleStandby()
-		}
-		// Before the conductor steps below, so it already sees the picker
-		// open and sits out rather than escorting the client away from it.
-		if tok, req, ok := parseNewRequest(msg.newReq, msg.at); ok && tok != m.newReq {
-			m.newReq = tok
-			m.applyLobbyRequest(req, msg.at)
-		}
-		// Also before the conductor steps: the popup publishes the request
-		// before it switches, so the poll that first sees the client off its
-		// escortee already carries the reason, and the walk-away branch can
-		// spare the session the user went back from.
-		if tok, left, ok := parseBackRequest(msg.backReq, msg.at); ok && tok != m.backReq {
-			m.backReq = tok
-			m.cond.noteBack(left, msg.at)
 		}
 		// The conduct-mode heartbeat goes out on every poll, tmux error or
 		// not: the heads' staleness window (conductStaleAfter) is sized
@@ -1530,8 +1493,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// mid-checklist) would yank the user off the prompt, and dispatching
 		// while a launch is in flight would race the switch the launch is
 		// about to issue itself. It also sits out undeferHold: the session the
-		// user just told why it is unblocked would otherwise pull them in. And
-		// the switcher popup: the user is choosing where to go.
+		// user just told why it is unblocked would otherwise pull them in.
 		// Only while a client is on the lobby: nobody sees the preview
 		// otherwise. Moving the selection still captures (the keys), and a
 		// client arriving gets one on the poll that sees it arrive.
@@ -1549,18 +1511,14 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// An enter-wake in flight is about to switch the client itself
 		// (woke): stepping now would move it first, and the wake's switch
 		// would then yank it back.
-		// A popup's "Next waiting session" goes first: it is a decision the
+		// The palette's "Next waiting session" goes first: it is a decision the
 		// user just made, and the step below would otherwise judge the same
 		// client on the old phase.
-		if m.restartReq {
-			m.restartReq = false
-			wakes = tea.Batch(wakes, m.restartFleet())
-		}
 		if act, ok := m.applyNextRequest(now); ok {
 			return m, tea.Batch(swNextTick(),
 				swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
 		}
-		if m.conductorFree(now) && !m.switcherHeld(now) {
+		if m.conductorFree(now) {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
 					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
@@ -2231,15 +2189,15 @@ func swInlineReason(sess swSession, width, topicW int) string {
 
 func (m swModel) View() string {
 	if (m.reopen != nil || m.creating) && !m.helpVisible && m.pal.morph == nil {
-		// The pickers float over the lobby as a fitted box, like the
-		// switcher's popup, instead of taking the screen. Opened by a
+		// The pickers float over the lobby as a fitted box instead of taking
+		// the screen. Opened by a
 		// morph, they are the search line and the list instead.
 		under := m
 		under.reopen = nil
 		under.creating = false
 		maxH := 0
 		if m.height > 0 {
-			maxH = m.height - switcherPopupHMargin
+			maxH = m.height - swReopenBoxHMargin
 		}
 		maxW := 0
 		if m.width > 0 {
@@ -3016,9 +2974,7 @@ func (m *swModel) restartFleet() tea.Cmd {
 
 // conductorFree reports whether nothing in the lobby asks the conductor to
 // sit out: standby, a prompt or picker open, a launch or wake in flight, the
-// undefer hold. The switcher popup's hold is checked apart (switcherHeld),
-// because a request the popup made is the user's choice, not an
-// interruption of it.
+// undefer hold.
 func (m swModel) conductorFree(now time.Time) bool {
 	return !m.standby && !m.creating && m.reopen == nil && !m.pal.active() && !m.createBusy && !m.deferring &&
 		!m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0

@@ -12,35 +12,14 @@ import (
 // the same code path as the command (emitEvent), with no note.
 //
 // Known events are the ones some session waits on and the ones in the event
-// log. The popup reads both on its own poll, never while it opens: the live
-// waiters ride on the last-attached listing it already makes
-// (switcherDeferFormat) and the sleepers and the log are two small file
-// reads, so the list costs no tmux call of its own and no delay to the first
-// frame.
+// log. The lobby reads both on its own poll: the live waiters ride on its
+// batched listing (swDeferListFormat) and the sleepers and the log are two
+// small file reads, so the list costs no tmux call of its own.
 
 // swEvent is one known event and the sessions its emit would release.
 type swEvent struct {
 	name    string
 	waiters []string
-}
-
-// switcherDeferFormat is appended to the last-attached listing, after the
-// globals: each session's defer mark and the event it is deferred on.
-const switcherDeferFormat = "\t#{" + deferOption + "}\t#{" + deferEventOption + "}"
-
-// switcherEventsFrom builds the known events from the last-attached listing
-// (name, last-attached, the three globals, defer mark, defer event), the
-// sleepers' records and the event log's latest entries. Waited-on events come
-// first, then the rest, each by name.
-func switcherEventsFrom(lastOut string, records []sleepRecord, logged map[string]eventEntry) []swEvent {
-	var live []liveDefer
-	for _, line := range strings.Split(lastOut, "\n") {
-		f := strings.Split(line, "\t")
-		if len(f) >= 7 {
-			live = append(live, liveDefer{name: f[0], mark: f[5], event: f[6]})
-		}
-	}
-	return switcherEventsOf(live, records, logged)
 }
 
 // switcherEventsOf builds the known events from the live sessions' defers,

@@ -24,6 +24,8 @@ import (
 // column lines up, used only with it.
 type switcherCols struct{ nameW, prW int }
 
+var swFaint = lipgloss.NewStyle().Faint(true)
+
 // palWidth is the width the palette draws to: the pane's, or the popup's
 // fallback before the first resize.
 func (m swModel) palWidth() int {
