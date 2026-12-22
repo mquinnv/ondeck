@@ -109,8 +109,9 @@ Transfer does its own teardown, not the head's wrap-up/`/exit` path
    and continue" in Claude Code's dialog. Ondeck symlinks every account's
    `projects` to the shared `~/.claude/projects` (`accountdir.go`), so there
    is no copy: the rewrite is in place, after saving the originals as a
-   backup (the rollback). If the target's `projects` is not the shared one
-   (a replaced symlink), copy the files there instead and rewrite the copy.
+   backup (the rollback). If the target's `projects` does not resolve to
+   the same directory as the source's (a replaced symlink), transfer
+   refuses before touching the source.
    If the dialog appears anyway (format change), the existing detection
    reports `Blocked:account`; transfer treats that as a failed launch.
 
