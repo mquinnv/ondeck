@@ -25,7 +25,7 @@ const swSleepStaleGrace = 15 * time.Second
 // stay empty: there is no tmux session to read them from.
 func sleeperSession(r sleepRecord) swSession {
 	return swSession{
-		Name:          r.SessionName,
+		Name: r.SessionName, Codex: r.Codex,
 		Deferred:      true,
 		DeferWait:     r.DeferWait,
 		DeferReason:   r.DeferReason,
