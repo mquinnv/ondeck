@@ -119,3 +119,29 @@ func TestCodexSwitchboardModel(t *testing.T) {
 		t.Fatalf("unexpected model labels:\n%s", view)
 	}
 }
+
+func TestCodexApprovalOverridesWorkingTitle(t *testing.T) {
+	const menu = "  Would you like to run the following command?\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n\n"
+	screen := menu
+	run := func(args ...string) (string, error) {
+		if strings.Join(args, " ") != "capture-pane -p -J -t %94" {
+			t.Fatal(args)
+		}
+		return screen, nil
+	}
+	title := "Working | GPT-6.3-Astra medium | Context 50% used"
+	v := codexPaneView(run, "%94", title)
+	if got := statePublishValue(v.state); got != "Blocked:approval" || !isWaiting(got) || v.context != "50" {
+		t.Fatal(v)
+	}
+	screen = strings.Replace(strings.Replace(menu, "› 1.", "  1.", 1), "  3.", "› 3.", 1)
+	if !isWaiting(statePublishValue(codexPaneView(run, "%94", title).state)) {
+		t.Fatal("selection moved")
+	}
+	for _, s := range []string{menu + "• Working (1s • esc to interrupt)\n› Ask Codex to do anything", "Press enter to confirm or esc to cancel", strings.ReplaceAll(menu, "›", " ")} {
+		screen = s
+		if got := codexPaneView(run, "%94", title); got.state.Kind != StateThinking {
+			t.Fatal("stale or quoted menu", got)
+		}
+	}
+}
