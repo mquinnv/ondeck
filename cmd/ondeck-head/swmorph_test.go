@@ -255,7 +255,7 @@ var palCtrlC = tea.KeyMsg{Type: tea.KeyCtrlC}
 // and fail silently.
 func TestMorphKindsComplete(t *testing.T) {
 	want := []switcherActionKind{swActNew, swActNewAccounts, swActReopen, swActEmit, swActWake,
-		swActDefer, swActDeferEdit, swActDeferToday, swActDeferAt, swActSleep, swActSleepEdit, swActForget}
+		swActDefer, swActDeferEdit, swActDeferToday, swActDeferAt, swActSleep, swActSleepEdit, swActForget, swActTransfer}
 	for _, k := range want {
 		if !swMorphs(k) {
 			t.Errorf("kind %v does not morph", k)
@@ -266,7 +266,7 @@ func TestMorphKindsComplete(t *testing.T) {
 	}
 	for k, ops := range swMorphTable {
 		if ops.open == nil || ops.close == nil || ops.isOpen == nil || ops.key == nil ||
-			ops.dialog.title == nil || ops.dialog.input == nil || ops.dialog.rows == nil || ops.dialog.footer == nil ||
+			ops.dialog.title == nil || (ops.dialog.input == nil) != (k == swActTransfer) || ops.dialog.rows == nil || ops.dialog.footer == nil ||
 			(ops.setArg == nil) == (ops.argOf == nil) {
 			t.Errorf("kind %v: incomplete ops %+v", k, ops)
 		}

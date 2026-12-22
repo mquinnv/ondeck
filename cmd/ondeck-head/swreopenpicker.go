@@ -124,19 +124,22 @@ func swReopenRecText(r loadedRecord, now time.Time) string {
 	return l + "  closed " + swSleepAge(now.Sub(time.Unix(r.Rec.ClosedAt, 0))) + " ago"
 }
 
-// swBoxFrame draws a titled border around body, the title and each line
-// fitted to inner cells.
+// swBoxFrame draws a dialog's border around body, its title in it and each
+// line fitted to inner cells, a blank column on either side.
 func swBoxFrame(title string, body []string, inner int) []string {
-	title = ansi.Truncate(title, inner, "…")
-	out := []string{"┌" + title + strings.Repeat("─", max(inner-ansi.StringWidth(title), 0)) + "┐"}
+	w := inner + 2
+	title = ansi.Truncate(title, w, "…")
+	bar := swDialogStyle.Render("│")
+	out := []string{swDialogStyle.Render("┌") + swDialogStyle.Bold(true).Render(title) +
+		swDialogStyle.Render(strings.Repeat("─", max(w-ansi.StringWidth(title), 0))+"┐")}
 	for _, l := range body {
 		l = ansi.Truncate(l, inner, "…")
 		if pad := inner - ansi.StringWidth(l); pad > 0 {
 			l += strings.Repeat(" ", pad)
 		}
-		out = append(out, "│"+l+"\x1b[0m│")
+		out = append(out, bar+" "+l+"\x1b[0m "+bar)
 	}
-	return append(out, "└"+strings.Repeat("─", inner)+"┘")
+	return append(out, swDialogStyle.Render("└"+strings.Repeat("─", w)+"┘"))
 }
 
 // swOverlayCenter draws box centered over base (a rendered screen of width

@@ -79,6 +79,31 @@ func init() {
 				footer: func(swModel) string { return "enter reopen · esc back · ↑↓ select" },
 			},
 		},
+		swActTransfer: {
+			open: func(m *swModel, mo *swMorph) bool {
+				if m.createBusy {
+					m.pal.err = "a launch is in flight"
+					return false
+				}
+				if _, ok := m.palSession(mo.act.arg); !ok {
+					m.pal.err = mo.act.arg + " is gone"
+					return false
+				}
+				m.palSelect(mo.act.arg)
+				m.openTransferPicker()
+				return m.transfer != nil
+			},
+			close:  func(m *swModel) { m.transfer = nil },
+			isOpen: func(m swModel) bool { return m.transfer != nil },
+			argOf:  func(swModel) string { return "" }, // nothing is typed in it
+			key:    swModel.transferKey,
+			dialog: swDialogOps{
+				title:  func(m swModel) string { return "Transfer " + m.transfer.name },
+				rows:   swModel.transferRows,
+				area:   swModel.transferArea,
+				footer: swModel.transferFooter,
+			},
+		},
 		swActDefer:      swDeferMorph(),
 		swActDeferEdit:  swDeferMorph(),
 		swActDeferToday: swDeferMorph(),

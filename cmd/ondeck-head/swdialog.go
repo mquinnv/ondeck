@@ -14,6 +14,10 @@ import (
 // read from the model's state, so a picker or prompt draws the same however
 // it was opened.
 
+// swDialogStyle is a dialog's border and title, brighter than the frame of
+// the preview box behind it.
+var swDialogStyle = lipgloss.NewStyle().Foreground(swBannerAccent(""))
+
 // swDialog is one dialog's text.
 type swDialog struct {
 	title    string // the action and its target
@@ -46,6 +50,9 @@ const (
 	// showing around the box; a pane too short to spare them gives them up.
 	swDialogMarginW = 4
 	swDialogMarginH = 2
+	// swDialogFrameW is the cells the border and the blank column inside it
+	// take from a box's width.
+	swDialogFrameW = 4
 )
 
 // dialogOps is the open dialog's, the innermost when one was opened from
@@ -58,6 +65,8 @@ func (m swModel) dialogOps() (swDialogOps, bool) {
 		return swNewMorph().dialog, true
 	case m.reopen != nil:
 		return swMorphTable[swActReopen].dialog, true
+	case m.transfer != nil:
+		return swMorphTable[swActTransfer].dialog, true
 	case m.deferring:
 		return swDeferMorph().dialog, true
 	case m.pal.panel != "":
@@ -100,6 +109,8 @@ func (m swModel) dialogNote() string {
 		return "can't sleep: " + m.sleepRefused
 	case m.pal.err != "":
 		return m.pal.err
+	case m.transfer != nil:
+		return m.transfer.result
 	case m.deferring && m.deferClearing && !m.deferWaking:
 		if sess, ok := m.snap.session(m.deferName); ok {
 			if why := undeferBlocked(sess.State, sess.ClaudePane); why != "" {
@@ -115,7 +126,7 @@ func (m swModel) dialogNote() string {
 func (m swModel) dialogBox() []string {
 	maxW, maxH := 0, 0
 	if m.width > 0 {
-		maxW = max(m.width-swDialogMarginW, 3)
+		maxW = max(m.width-swDialogMarginW, swDialogFrameW+1)
 	}
 	if m.height > 0 {
 		maxH = m.height
@@ -135,13 +146,13 @@ func (m swModel) dialogBox() []string {
 	return swDialogBox(d, maxW, maxH)
 }
 
-// swDialogInner is the cells inside the border of a box at most maxW wide
+// swDialogInner is the cells of text across a box at most maxW wide
 // (0 for no limit).
 func swDialogInner(maxW int) int {
 	if maxW <= 0 {
 		return swDialogMaxInner
 	}
-	return max(min(swDialogMaxInner, maxW-2), 1)
+	return max(min(swDialogMaxInner, maxW-swDialogFrameW), 1)
 }
 
 // swDialogNote is d's note as drawn, wrapped to inner cells.
@@ -211,7 +222,7 @@ func (m swModel) underDialog() swModel {
 	if _, ok := m.dialogOps(); !ok {
 		return m
 	}
-	m.creating, m.reopen, m.deferring = false, nil, false
+	m.creating, m.reopen, m.transfer, m.deferring = false, nil, nil, false
 	m.pal.morph = nil
 	m.pal.err = "" // the dialog shows it (dialogNote)
 	if m.pal.panel != "" {

@@ -141,15 +141,15 @@ func TestPaletteRunErrorShown(t *testing.T) {
 	m, cmd := palPress(m, palEnter)
 	next, _ := m.Update(cmd())
 	m = next.(swModel)
-	if m.pal.err != "no status pane to ask" {
-		t.Fatalf("err %q", m.pal.err)
+	if m.runErr != "no status pane to ask" {
+		t.Fatalf("err %q", m.runErr)
 	}
 	if !strings.Contains(m.View(), "no status pane to ask") {
 		t.Error("error not on screen")
 	}
 	m = palType(m, "a")
-	if m.pal.err != "" {
-		t.Errorf("err %q kept after a key", m.pal.err)
+	if m.runErr != "" || strings.Contains(m.View(), "no status pane to ask") {
+		t.Errorf("err %q kept after a key", m.runErr)
 	}
 }
 
@@ -445,11 +445,21 @@ func TestPaletteForgetConfirms(t *testing.T) {
 	if len(readSleepRecords(sleepDirFn())) != 1 {
 		t.Fatal("X and Enter must not forget yet")
 	}
-	// A failed run's line arriving meanwhile shows in it.
+	// An earlier run's failure arriving meanwhile is not this dialog's: it
+	// waits on the status line, through the dialog's keys, until one closes it.
 	next, _ := m.Update(palErrMsg{errors.New("boom")})
-	m = next.(swModel)
-	if l := dialogLines(m); len(l) == 0 || l[0] != "Forget nap" || palLineOf(l, "boom") < 0 {
-		t.Errorf("confirmation and error must both show:\n%s", m.View())
+	m = palType(next.(swModel), "a")
+	if l := dialogLines(m); len(l) == 0 || l[0] != "Forget nap" || palLineOf(l, "boom") >= 0 || swStatusText(m) != "boom" {
+		t.Errorf("want boom on the status line, not in the dialog:\n%s", m.View())
+	}
+	for _, k := range []tea.KeyMsg{palEsc, palCtrlC} {
+		closed, _ := palPress(m, k)
+		if dialogLines(closed) != nil || swStatusText(closed) != "boom" {
+			t.Errorf("after %q: status %q, want boom", k, swStatusText(closed))
+		}
+		if closed = palType(closed, "a"); strings.Contains(closed.View(), "boom") {
+			t.Errorf("boom kept after a key:\n%s", closed.View())
+		}
 	}
 	m, _ = palPress(m, palEnter)
 	if len(readSleepRecords(sleepDirFn())) != 0 {

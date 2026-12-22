@@ -14,12 +14,12 @@ import (
 // on an empty query, ctrl+r and ctrl+c.
 
 // palErrMsg carries a palette run's failure back to the lobby, which shows
-// it as the popup showed its errLine.
+// it on the status line (swModel.runErr).
 type palErrMsg struct{ err error }
 
 // paletteKey handles one key in the lobby proper.
 func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	m.pal.err = "" // a failed run is old news once the user acts again
+	m.pal.err = "" // a refusal is old news once the user acts again
 	if msg.Type == tea.KeyRunes && !msg.Alt && string(msg.Runes) == " " {
 		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: msg.Runes}
 	}
@@ -39,6 +39,9 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 		return m, tea.Quit
 	case tea.KeyCtrlR:
+		if m.pal.panel != "" {
+			return m, nil // the fleet is restarted from the lobby only
+		}
 		cmd := m.restartFleet()
 		return m, cmd
 	}
@@ -380,15 +383,6 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		}
 		arm := !m.stayArmed[s.HeadPane]
 		return m, palCmd(func() error { return fn(s.HeadPane, s.Name, arm) })
-	case swActTransfer:
-		// The lobby's old `t`: one launch at a time, as for New session.
-		if m.createBusy {
-			m.pal.err = "a launch is in flight"
-			return m, nil
-		}
-		m.palSelect(s.Name)
-		m.openTransferPicker()
-		return m, nil
 	case swActPriority:
 		// The row flips at once rather than on the next poll, so the badge
 		// and the queue track the run. A sleeper has no tmux session to

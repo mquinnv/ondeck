@@ -14,10 +14,10 @@ import (
 
 // The lobby's Transfer action (palette row, `t`): move the selected Claude session to another
 // account or to Codex through `ondeck-head transfer` (transfer.go). The
-// picker is one line on the status row — the choices are few and the
-// session is already selected — and the transfer itself runs as a tea.Cmd in
-// a child process, so a transfer that waits out its 30s liveness check never
-// blocks the lobby.
+// picker is a dialog (swMorphTable) that stays open while the transfer runs
+// and shows a failure; the transfer itself runs as a tea.Cmd in a child
+// process, so one that waits out its 30s liveness check never blocks the
+// lobby.
 
 // swTransferTimeout bounds the child: the target's liveness wait is 30s, and
 // a rollback reopen can follow it.
@@ -30,6 +30,10 @@ type swTransferPicker struct {
 	name    string
 	choices []string
 	cursor  int
+	// running is from Enter until the result; result is what went wrong
+	// then, "" until it did. A success closes the picker.
+	running bool
+	result  string
 }
 
 // swTransferMsg is one finished transfer: line is the success line
@@ -123,8 +127,8 @@ func swTransferCmd(name, account string, codex bool) tea.Cmd {
 	}
 }
 
-// openTransferPicker runs the Transfer action (palRun): opens the picker on the selected session,
-// or says why it can't.
+// openTransferPicker opens the picker on the selected session, or says why
+// it can't.
 func (m *swModel) openTransferPicker() {
 	if m.sel >= len(m.snap.Sessions) {
 		return
@@ -134,26 +138,42 @@ func (m *swModel) openTransferPicker() {
 		return
 	}
 	if s.Codex {
-		m.undeferNote = swTransferCodexRefusal
+		m.pal.err = swTransferCodexRefusal
 		return
 	}
 	m.transfer = &swTransferPicker{name: s.Name, choices: swTransferChoices(m.claude, m.claude.SessionAccount(s.Account))}
 }
 
-// transferKey handles keys while the picker is open.
+// transferKey is a key in the dialog. Once Enter has started the transfer
+// there is nothing to choose, and only esc or ctrl+c does anything: they hide
+// the dialog, and the transfer goes on. A failure is read until Enter or esc.
 func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	p := m.transfer
-	n := len(p.choices)
-	switch msg.String() {
-	case "ctrl+c", "esc":
+	key := msg.String()
+	if key == "ctrl+c" || key == "esc" {
 		m.transfer = nil
+		return m, nil
+	}
+	// A copy, so the edits below never reach a model already handed back.
+	p := *m.transfer
+	if p.running {
+		return m, nil
+	}
+	if p.result != "" {
+		if key == "enter" {
+			m.transfer = nil
+		}
+		return m, nil
+	}
+	m.transfer = &p
+	n := len(p.choices)
+	switch key {
 	case "tab", "j", "down":
 		p.cursor = (p.cursor + 1) % n
 	case "shift+tab", "k", "up":
 		p.cursor = (p.cursor - 1 + n) % n
 	case "enter":
 		choice := p.choices[p.cursor]
-		m.transfer = nil
+		p.running = true
 		m.createBusy, m.transferBusy = true, true
 		m.createErr, m.createErrReopen = "", false
 		if choice == codexChoice {
@@ -164,41 +184,86 @@ func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	return m, nil
 }
 
-// transferStatus is the picker's status line: the session and the targets
-// with the cursor's marked.
-func (m swModel) transferStatus() string {
+// transferRows is the dialog's targets, each account with its usage; while
+// the transfer runs, the one it goes to; none once it has failed.
+func (m swModel) transferRows(w, h int) []string {
 	p := m.transfer
-	s := "transfer " + p.name + " →"
-	for i, c := range p.choices {
-		label := c
-		if c == codexChoice {
-			label = "codex"
-		}
-		if i == p.cursor {
-			label = "[" + label + "]"
-		}
-		s += " " + label
+	if p.result != "" {
+		return nil
 	}
-	return s + "  tab/j/k cycle · enter go · esc cancel"
+	now := time.Now()
+	row := func(i int) string {
+		text := "Codex"
+		if p.choices[i] != codexChoice {
+			text = m.accountChoiceText(p.choices[i], now)
+		}
+		return swMorphRow(text, i == p.cursor, w)
+	}
+	if p.running {
+		return []string{"transferring…", row(p.cursor)}[:min(h, 2)]
+	}
+	var out []string
+	if h > 1 { // the one line is the highlighted row's
+		out = append(out, "Move this session to:")
+	}
+	first, last := swMorphWindow(len(p.choices), p.cursor, h-len(out))
+	for i := first; i < last; i++ {
+		out = append(out, row(i))
+	}
+	return out
 }
 
-// transferDone shows a finished transfer on the status row.
+// transferArea is the lines transferRows has when there is room, the same
+// while it runs so the box holds still.
+func (m swModel) transferArea() int {
+	if m.transfer.result != "" {
+		return 0
+	}
+	return 1 + len(m.transfer.choices)
+}
+
+// transferFooter is the dialog's key hints.
+func (m swModel) transferFooter() string {
+	switch {
+	case m.transfer.running:
+		return "esc hide · the transfer goes on"
+	case m.transfer.result != "":
+		return "enter close · esc back"
+	}
+	return "enter transfer · esc back · ↑↓ select"
+}
+
+// transferDone reports a finished transfer: a failure in the dialog that ran
+// it, everything else, and a failure whose dialog was hidden, on the status
+// line. Any other dialog open by then is left alone.
 func (m swModel) transferDone(msg swTransferMsg) swModel {
 	m.createBusy, m.transferBusy = false, false
+	m.createErr, m.createErrReopen = "", false
+	shown := m.transfer != nil && m.transfer.running && m.transfer.name == msg.name
 	if msg.err != nil {
-		// createErrReopen only means "createErr is a complete line, show it as is".
-		m.createErr, m.createErrReopen = msg.err.Error(), true
+		text := msg.err.Error()
 		if msg.line != "" {
 			// Partial success: the target is live; say so before the error.
 			moved := strings.TrimPrefix(msg.line, "transferred ")
 			if i := strings.LastIndex(moved, " ("); i > 0 {
 				moved = moved[:i]
 			}
-			m.createErr = moved + " live; " + msg.err.Error()
+			text = moved + " live; " + text
 		}
+		if shown {
+			p := *m.transfer
+			p.running, p.result = false, text
+			m.transfer = &p
+			return m
+		}
+		// createErrReopen only means "createErr is a complete line, show it as is".
+		m.createErr, m.createErrReopen = text, true
 		return m
 	}
-	m.createErr, m.createErrReopen = "", false
+	if shown {
+		m.transfer = nil
+		m.palClear()
+	}
 	m.undeferNote = msg.line
 	if msg.line == "" {
 		m.undeferNote = "transferred " + msg.name

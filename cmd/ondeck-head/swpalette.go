@@ -29,8 +29,9 @@ type swPalette struct {
 	// morph is the action whose dialog is open over the search or the →
 	// list, which keep their query and highlight.
 	morph *swMorph
-	// err is the last failed run's reason, shown until the next key: in the
-	// open dialog, else on the status line, as the popup's errLine was.
+	// err is why the last key was refused, shown until the next: in the
+	// open dialog, else on the status line, as the popup's errLine was. A
+	// run that fails later is swModel.runErr.
 	err string
 }
 

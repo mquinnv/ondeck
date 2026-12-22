@@ -190,8 +190,8 @@ func TestReopenBoxFitsAndCenters(t *testing.T) {
 	l := lines[top]
 	x := strings.Index(l, "┌")
 	w := ansi.StringWidth(strings.TrimRight(l[x:], " "))
-	if w != swDialogMaxInner+2 {
-		t.Errorf("box width %d, want %d", w, swDialogMaxInner+2)
+	if w != swDialogMaxInner+swDialogFrameW {
+		t.Errorf("box width %d, want %d", w, swDialogMaxInner+swDialogFrameW)
 	}
 	if left := ansi.StringWidth(l[:x]); left < (120-w)/2-1 || left > (120-w)/2+1 {
 		t.Errorf("box at column %d, want centered for width %d", left, w)

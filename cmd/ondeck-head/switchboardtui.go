@@ -482,8 +482,13 @@ type swModel struct {
 	// an undefer sends text, see undeferHold.
 	undeferHoldUntil time.Time
 	// undeferNote says an undefer's message could not be delivered and the
-	// session is still deferred. Shown on the status line until the next key.
+	// session is still deferred. Shown on the status line until the next key
+	// that is not a dialog's.
 	undeferNote string
+	// runErr is why the last palette run failed (palErrMsg). It arrives late,
+	// when an unrelated dialog may be open, so it is the status line's and
+	// never a dialog's, and is kept as undeferNote is.
+	runErr string
 	// events reads the named-event log for the blocker prompt's completion
 	// and new-event note; nil when the log's path is unknown.
 	events *eventLogReader
@@ -1694,12 +1699,15 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case palErrMsg:
-		m.pal.err = msg.err.Error()
+		m.runErr = msg.err.Error()
 		return m, nil
 
 	case tea.KeyMsg:
-		// Any key acknowledges the undefer note.
-		m.undeferNote = ""
+		// Any key acknowledges what the status line said, but one in a dialog:
+		// that arrived behind it, and is kept until the dialog closes.
+		if _, open := m.dialogOps(); !open {
+			m.undeferNote, m.runErr = "", ""
+		}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
 		}
@@ -2487,9 +2495,9 @@ func (m swModel) View() string {
 	case m.pal.err != "":
 		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
-	case m.transfer != nil:
-		status = m.transferStatus()
-		statusStyle = swStatusStyle
+	case m.runErr != "":
+		status = swWaitStyle.Render(m.runErr)
+		statusStyled = false
 	case m.createBusy:
 		status = "creating session…"
 		if m.reopenBusy {

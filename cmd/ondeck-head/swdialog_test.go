@@ -62,6 +62,7 @@ var dialogCases = []dialogCase{
 	{"emit", "work", "emit", palEnter, "Emit an event", "enter emit · esc back", true},
 	{"forget", "work", "forget", palEnter, "Forget a sleeper", "enter forget · esc back", true},
 	{"forget nap", "work", "X", palEnter, "Forget nap", "enter forget · esc back", false},
+	{"transfer", "work", "t", palEnter, "Transfer work", "enter transfer · esc back", false},
 	{"actions", "work", "work", palRight, "Actions for work", "enter run · esc back", true},
 }
 
@@ -84,14 +85,15 @@ func dialogLines(m swModel) []string {
 				continue
 			}
 			top, _, _ := strings.Cut(rest, "┐")
-			x, inner = ansi.StringWidth(before), 1+ansi.StringWidth(top)
+			// The text is a column in from the border on either side.
+			x, inner = ansi.StringWidth(before), ansi.StringWidth(top)-1
 			out = append(out, strings.TrimRight(top, "─ "))
 			continue
 		}
 		if ansi.Cut(l, x, x+1) == "└" {
 			return out
 		}
-		out = append(out, ansi.Cut(l, x+1, x+1+inner))
+		out = append(out, ansi.Cut(l, x+2, x+2+inner))
 	}
 	return nil
 }
@@ -269,7 +271,7 @@ func TestDialogCtrlCClosesAll(t *testing.T) {
 				t.Errorf("%s: ctrl+c quit", c.name)
 			}
 		}
-		if m.pal.active() || m.creating || m.reopen != nil || m.deferring || dialogLines(m) != nil {
+		if m.pal.active() || m.creating || m.reopen != nil || m.deferring || m.transfer != nil || dialogLines(m) != nil {
 			t.Errorf("%s: still open: %+v", c.name, m.pal)
 		}
 	}
@@ -567,6 +569,42 @@ func TestDialogBoxGivesUpRowsFirst(t *testing.T) {
 	}
 	if top := swDialogBox(d, 40, 0)[0]; !strings.HasPrefix(top, "┌ TTT") || !strings.Contains(top, "…") {
 		t.Errorf("long title drawn %q", top)
+	}
+}
+
+// The box stands out from the lobby's own frames: an accent border and a bold
+// title, its text a column in from it.
+func TestDialogBoxStyle(t *testing.T) {
+	orig := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(orig)
+	d := swDialog{title: "Defer api", rows: []string{swMorphRow("one", true, 20)}, footer: "enter defer"}
+	box := swDialogBox(d, 24, 0)
+	if !strings.Contains(box[0], swDialogStyle.Bold(true).Render(" Defer api ")) || !strings.HasPrefix(box[0], swDialogStyle.Render("┌")) {
+		t.Errorf("top border %q", box[0])
+	}
+	for _, l := range box[1 : len(box)-1] {
+		if bar := swDialogStyle.Render("│"); !strings.HasPrefix(l, bar+" ") || !strings.HasSuffix(l, " "+bar) {
+			t.Errorf("line %q, want a padded accent border", l)
+		}
+	}
+	if row := swMorphRow("one", true, 20); !strings.Contains(box[1], row) || ansi.StringWidth(row) != 20 {
+		t.Errorf("highlighted row %q does not span the box: %q", row, box[1])
+	}
+	if last := box[len(box)-2]; !strings.Contains(last, swFaint.Render("enter defer")) {
+		t.Errorf("key hints not faint: %q", last)
+	}
+}
+
+// Ctrl+R restarts the fleet from the lobby, never from behind a dialog.
+func TestDialogCtrlRDoesNothing(t *testing.T) {
+	for _, c := range dialogCases {
+		m := c.open(dialogTestModel(t))
+		want := dialogLines(m)
+		m, cmd := palPress(m, tea.KeyMsg{Type: tea.KeyCtrlR})
+		if cmd != nil || m.fleetRestarting || strings.Join(dialogLines(m), "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s: cmd %v restarting %v dialog %q", c.name, cmd != nil, m.fleetRestarting, dialogLines(m))
+		}
 	}
 }
 
