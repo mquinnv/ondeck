@@ -45,6 +45,7 @@ type xferWorld struct {
 	promptPanes []string
 	promptErr   error
 	caller      string
+	callerErr   error
 	clock       time.Time
 }
 
@@ -128,7 +129,7 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 		switch {
 		case strings.Contains(format, "pane_pid"):
 			return "", nil
-		case strings.Contains(format, "pane_current_command"):
+		case strings.Contains(format, "pane_start_command"):
 			return w.panes[sess], nil
 		}
 		return "%9", nil
@@ -146,7 +147,11 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 	case "list-sessions":
 		var lines []string
 		for n := range w.alive {
-			lines = append(lines, n+"\t\t")
+			if strings.Contains(args[len(args)-1], "session_created") {
+				lines = append(lines, n+"\t1700000000")
+			} else {
+				lines = append(lines, n+"\t\t")
+			}
 		}
 		return strings.Join(lines, "\n"), nil
 	case "display-message":
@@ -186,7 +191,7 @@ func (w *xferWorld) deps() transferDeps {
 			w.prompts = append(w.prompts, text)
 			return w.promptErr
 		},
-		callerSession: func() string { return w.caller },
+		callerSession: func() (string, error) { return w.caller, w.callerErr },
 		meter: func(n string) acctMeter {
 			return acctMeter{State: acctFree, Pressure: 10}
 		},
@@ -295,7 +300,8 @@ func TestTransferRollsBackOnNotLive(t *testing.T) {
 func TestTransferClaudeToCodex(t *testing.T) {
 	w := newXferWorld(t)
 	w.launchName, w.launchState = "src-codex", "Idle"
-	w.panes["src-codex"] = "%7 zsh\n%8 codex\n"
+	// The head pane names the agent pane; the agent shows as node (npm).
+	w.panes["src-codex"] = "%7\tcd '/w' && exec /bin/ondeck-head --codex-pane %8\tondeck-head\n%8\tcodex --yolo\tnode\n"
 	newName, err := transfer(w.cfg, w.deps(), "src", "", true)
 	if err != nil || newName != "src-codex" {
 		t.Fatalf("transfer = %q, %v", newName, err)
@@ -412,5 +418,81 @@ func TestTransferRefusesUnsharedProjects(t *testing.T) {
 	}
 	if len(readSessionRecords(w.hb)) != 1 {
 		t.Fatal("source heartbeat must stay")
+	}
+}
+
+func TestTransferRollbackWithoutClosedRecord(t *testing.T) {
+	w := newXferWorld(t)
+	// A regular file where the closed dir should be: archiving fails after
+	// the kill, and closeSessionRecord still drops the heartbeat.
+	if err := os.WriteFile(w.closed, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.launchName, w.launchState = "src", "Idle"
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	if err == nil || !strings.Contains(err.Error(), "transfer failed, source restored: ") {
+		t.Fatalf("err = %v", err)
+	}
+	if w.index("tmux kill-session -t =src") < 0 {
+		t.Fatalf("source not killed: %q", w.events)
+	}
+	if len(w.launches) != 1 || !containsSeq(w.launches[0], "-r", xferID) || !containsSeq(w.launches[0], "-a", "a") {
+		t.Fatalf("want the source reopened on a from the in-memory record; launches %q", w.launches)
+	}
+	data, _ := os.ReadFile(w.jsonl)
+	if !bytes.Equal(data, w.original) {
+		t.Fatal("transcript must not be rewritten")
+	}
+}
+
+func TestTransferRefusesUnknownCaller(t *testing.T) {
+	w := newXferWorld(t)
+	w.callerErr = errors.New("tmux did not answer")
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	want := "can't tell which session this is running in; run ondeck transfer from the lobby (t) or another session"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if len(w.events) != 0 || len(w.launches) != 0 {
+		t.Fatalf("nothing may run: %q", w.events)
+	}
+}
+
+func TestTransferRestampsThroughFakeTmux(t *testing.T) {
+	w := newXferWorld(t)
+	rec := sessionRecord{SessionName: "src", SessionID: xferID, LaunchDir: w.work, ClaudeCwd: w.work, Account: "a",
+		State: "Idle", LastSeen: 1, Deferred: true, DeferReason: "waiting", DeferOn: "other", Parent: "other"}
+	if err := writeSessionRecord(w.hb, rec); err != nil {
+		t.Fatal(err)
+	}
+	w.launchName, w.launchState = "src", "Idle"
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err != nil {
+		t.Fatal(err)
+	}
+	launch := w.index("launch ")
+	var deferSet, parentSet, deferLink bool
+	for _, e := range w.events[launch+1:] {
+		if !strings.HasPrefix(e, "tmux set-option") || !strings.Contains(e, "src:") {
+			continue
+		}
+		deferSet = deferSet || strings.Contains(e, deferOption)
+		parentSet = parentSet || strings.Contains(e, parentOption+" other")
+		deferLink = deferLink || strings.Contains(e, deferOnOption+" other")
+	}
+	if !deferSet || !parentSet || !deferLink {
+		t.Fatalf("restamp did not go through the fake (defer %v parent %v link %v): %q", deferSet, parentSet, deferLink, w.events[launch+1:])
+	}
+}
+
+func TestTransferCodexPaneFallsBackToCurrentCommand(t *testing.T) {
+	tm := func(args ...string) (string, error) {
+		return "%3\tzsh\tzsh\n%4\tcodex\tcodex\n", nil
+	}
+	if p, err := codexPane(tm, "x"); err != nil || p != "%4" {
+		t.Fatalf("codexPane = %q, %v; want %%4", p, err)
+	}
+	none := func(args ...string) (string, error) { return "%3\tzsh\tzsh\n", nil }
+	if _, err := codexPane(none, "x"); err == nil {
+		t.Fatal("want an error with no codex pane")
 	}
 }

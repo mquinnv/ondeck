@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -34,10 +35,12 @@ func transferPrompt(path string) string { return fmt.Sprintf(transferPromptFmt, 
 // transferDeps is everything transfer does to the outside world; tests fake
 // all of it.
 type transferDeps struct {
-	tmux          tmuxRunner
-	launch        func(ctx context.Context, args []string) (string, error)
-	sendPrompt    func(pane, text string) error
-	callerSession func() string
+	tmux       tmuxRunner
+	launch     func(ctx context.Context, args []string) (string, error)
+	sendPrompt func(pane, text string) error
+	// callerSession is the tmux session this command runs in ("" outside
+	// tmux); an error means it could not be told.
+	callerSession func() (string, error)
 	meter         func(string) acctMeter
 	now           func() time.Time
 	sleep         func(time.Duration)
@@ -48,16 +51,16 @@ func productionTransferDeps(cfg Config) transferDeps {
 		tmux:       transferTmux,
 		launch:     runLauncher,
 		sendPrompt: func(pane, text string) error { return sendPromptKeys(pane, text, nil) },
-		callerSession: func() string {
+		callerSession: func() (string, error) {
 			pane := os.Getenv("TMUX_PANE")
 			if pane == "" {
-				return ""
+				return "", nil
 			}
 			out, err := transferTmux("display-message", "-p", "-t", pane, "#{session_name}")
-			if err != nil {
-				return ""
+			if err == nil && out == "" {
+				err = errors.New("empty session name")
 			}
-			return out
+			return out, err
 		},
 		meter: func(n string) acctMeter {
 			rl, err := readRateLimits(rateLimitsPathFor(n, cfg.Claude.Multi()))
@@ -149,7 +152,11 @@ func transferTo(cfg Config, d transferDeps, name, account string, codex bool) (s
 	if !found {
 		return "", "", fmt.Errorf("no ondeck session record for %s (Codex sessions can't be transferred yet)", name)
 	}
-	if d.callerSession() == name {
+	caller, err := d.callerSession()
+	if err != nil {
+		return "", "", errors.New("can't tell which session this is running in; run ondeck transfer from the lobby (t) or another session")
+	}
+	if caller == name {
 		return "", "", fmt.Errorf("refusing to transfer %s from inside it: closing it would end this command; run it from another session", name)
 	}
 	cwd := rec.ClaudeCwd
@@ -221,7 +228,7 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 	}
 
 	moved.SessionName = newName
-	reopenRestamp(moved, transferLiveNames(d))
+	reopenRestamp(d.tmux, moved, transferLiveNames(d))
 	if err := os.RemoveAll(backup); err != nil {
 		warnLogf("transfer: removing backup %s failed: %v", backup, err)
 	}
@@ -284,16 +291,16 @@ func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName 
 			warnLogf("transfer: removing backup failed: %v", err)
 		}
 	}
-	var closed *loadedRecord
+	// The closed record, or, when archiving it failed (closeSessionRecord
+	// drops the heartbeat even then), the record read before the close.
+	from := loadedRecord{Rec: rec}
 	for _, l := range readSessionRecords(closedDirFn()) {
 		if l.Rec.SessionID == rec.SessionID {
-			closed = &l
+			from = l
 			break
 		}
 	}
-	if closed == nil {
-		problems = append(problems, "reopening the source: no closed record for session "+rec.SessionID)
-	} else if _, err := reopenClosed(*closed, cfg.Claude, transferLiveNames(d), d.launch); err != nil {
+	if _, err := reopenClosed(from, cfg.Claude, transferLiveNames(d), d.launch, d.tmux); err != nil {
 		problems = append(problems, fmt.Sprintf("reopening the source: %v", err))
 	}
 	if len(problems) > 0 {
@@ -351,14 +358,31 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 	return newName, errors.Join(errs...)
 }
 
-// codexPane is the pane of session name running codex.
+// codexPaneRe finds the agent pane in the Codex head's start command: the
+// launcher runs the head as `ondeck-head --codex-pane <pane id>`.
+var codexPaneRe = regexp.MustCompile(`--codex-pane '?(%[0-9]+)`)
+
+// codexPane is the pane of session name running Codex: the one the head's
+// --codex-pane names, else (a head started some other way) the pane whose
+// current command is codex. An npm install shows as node, hence the first.
 func codexPane(tmux tmuxRunner, name string) (string, error) {
-	out, err := tmux("list-panes", "-s", "-t", "="+name+":", "-F", "#{pane_id} #{pane_current_command}")
+	out, err := tmux("list-panes", "-s", "-t", "="+name+":", "-F", "#{pane_id}\t#{pane_start_command}\t#{pane_current_command}")
 	if err != nil {
 		return "", fmt.Errorf("list panes of %s: %w", name, err)
 	}
+	var rows [][]string
 	for _, line := range strings.Split(out, "\n") {
-		if f := strings.Fields(line); len(f) == 2 && f[1] == "codex" {
+		if f := strings.Split(strings.TrimRight(line, "\r"), "\t"); len(f) == 3 && f[0] != "" {
+			rows = append(rows, f)
+		}
+	}
+	for _, f := range rows {
+		if m := codexPaneRe.FindStringSubmatch(f[1]); m != nil {
+			return m[1], nil
+		}
+	}
+	for _, f := range rows {
+		if strings.TrimSpace(f[2]) == "codex" {
 			return f[0], nil
 		}
 	}

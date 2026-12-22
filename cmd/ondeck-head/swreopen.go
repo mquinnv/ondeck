@@ -5,9 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -129,7 +127,7 @@ func ensureResumable(rec sessionRecord, cfg ClaudeConfig, exists func(string) bo
 // On failure the record stays so the user can try again.
 func swReopenCmd(l loadedRecord, cfg ClaudeConfig, liveNames map[string]bool) tea.Cmd {
 	return func() tea.Msg {
-		name, err := reopenClosed(l, cfg, liveNames, swReopenLaunch)
+		name, err := reopenClosed(l, cfg, liveNames, swReopenLaunch, execTmux)
 		if err != nil {
 			return swReopenMsg{name: l.Rec.SessionName, path: l.Path, err: err}
 		}
@@ -139,8 +137,9 @@ func swReopenCmd(l loadedRecord, cfg ClaudeConfig, liveNames map[string]bool) te
 
 // reopenClosed is swReopenCmd's work with the launch passed in, so a
 // transfer's rollback reopens the source the same way undo-close does. It
-// returns the name the launcher started.
-func reopenClosed(l loadedRecord, cfg ClaudeConfig, liveNames map[string]bool, launch func(context.Context, []string) (string, error)) (string, error) {
+// returns the name the launcher started. tmux runs the restamp. A record
+// with no Path (one never written to the closed pile) has nothing to remove.
+func reopenClosed(l loadedRecord, cfg ClaudeConfig, liveNames map[string]bool, launch func(context.Context, []string) (string, error), tmux tmuxRunner) (string, error) {
 	rec := l.Rec
 	// Args first: a vanished launch dir must fail before any transcript
 	// is copied.
@@ -158,30 +157,29 @@ func reopenClosed(l loadedRecord, cfg ClaudeConfig, liveNames map[string]bool, l
 		return "", err
 	}
 	rec.SessionName = name
-	reopenRestamp(rec, liveNames)
-	removeClosedRecord(l.Path)
+	reopenRestamp(tmux, rec, liveNames)
+	if l.Path != "" {
+		removeClosedRecord(l.Path)
+	}
 	return name, nil
 }
 
 // reopenRestamp puts back what the old tmux session's options held: the
 // defer mark, and the parent / blocker links to sessions that are still live.
 // Best-effort: a failure leaves the session unlinked, not unopened.
-func reopenRestamp(rec sessionRecord, liveNames map[string]bool) {
+func reopenRestamp(tmux tmuxRunner, rec sessionRecord, liveNames map[string]bool) {
 	name := rec.SessionName
 	if rec.Deferred {
-		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
-		_ = exec.CommandContext(ctx, "tmux", deferRestoreArgs(name, rec)...).Run()
-		cancel()
+		_, _ = tmux(deferRestoreArgs(name, rec)...)
 	}
 	if !(rec.Parent != "" && liveNames[rec.Parent]) && !(rec.Deferred && rec.DeferOn != "" && liveNames[rec.DeferOn]) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	created, ok := tmuxSessionCreated(ctx)
-	if !ok {
+	out, err := tmux("list-sessions", "-F", "#{session_name}\t#{session_created}")
+	if err != nil {
 		return
 	}
+	created := parseSessionCreated(out)
 	// relinkArgs / deferRelinkArgs link a child to a parent present in the
 	// restored set; the live parent stands in as a record-less member.
 	set := []lostSession{{loadedRecord: loadedRecord{Rec: rec}}}
@@ -191,9 +189,9 @@ func reopenRestamp(rec sessionRecord, liveNames map[string]bool) {
 		}
 	}
 	for _, a := range relinkArgs(set, created) {
-		_ = exec.CommandContext(ctx, "tmux", a...).Run()
+		_, _ = tmux(a...)
 	}
 	for _, a := range deferRelinkArgs(set, created, nil) {
-		_ = exec.CommandContext(ctx, "tmux", a...).Run()
+		_, _ = tmux(a...)
 	}
 }
