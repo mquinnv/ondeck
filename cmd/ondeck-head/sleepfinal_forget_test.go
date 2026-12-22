@@ -74,6 +74,23 @@ func TestLobbyForgetKeepsASleeperItCannotDelete(t *testing.T) {
 	}
 }
 
+// The row above the cursor goes: the cursor stays on its session.
+func TestLobbyForgetAboveKeepsTheCursor(t *testing.T) {
+	m := forgetModel(t)
+	first, last := testSleepRecord("first", "sid-2"), testSleepRecord("last", "sid-3")
+	if err := writeSleepRecord(sleepDirFn(), first); err != nil {
+		t.Fatal(err)
+	}
+	m.snap.Sessions = []swSession{sleeperSession(first), m.snap.Sessions[m.sel], sleeperSession(last)}
+	m.sel = 1
+	if err := m.forgetSleeper("first"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.snap.Sessions[m.sel].Name; got != "nap" {
+		t.Errorf("cursor on %q, want nap", got)
+	}
+}
+
 func TestSwitchboardHelpListsForget(t *testing.T) {
 	if !slices.Contains(switchboardShortcuts, "X Forget a sleeper") {
 		t.Error("the lobby help must list X")

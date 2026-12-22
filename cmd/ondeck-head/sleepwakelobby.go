@@ -98,6 +98,9 @@ func (m *swModel) forgetSleeper(name string) error {
 	for i, s := range m.snap.Sessions {
 		if s.Name == name && s.Sleeping {
 			m.snap.Sessions = append(m.snap.Sessions[:i:i], m.snap.Sessions[i+1:]...)
+			if i < m.sel {
+				m.sel-- // the cursor stays on its session
+			}
 			break
 		}
 	}

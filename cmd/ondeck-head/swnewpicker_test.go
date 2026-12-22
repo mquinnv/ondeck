@@ -984,7 +984,7 @@ func TestNewPickConfirmNeedsQuietGap(t *testing.T) {
 }
 
 // A project that names an account this machine lacks starts on the default;
-// the log line says why.
+// the log line and the status line say why.
 func TestNewPickLogsUnconfiguredProjectAccount(t *testing.T) {
 	m := swMaxPickModel(t, selectProject)
 	file := filepath.Join(m.projectDirs[0], "alpha", projectConfigName)
@@ -993,12 +993,16 @@ func TestNewPickLogsUnconfiguredProjectAccount(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv(warnLogDirEnv, dir)
-	swPickPress(t, m, swRunes("n"), palEnter, palEnter)
+	m.width = 200
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter, palEnter)
 	data, err := os.ReadFile(filepath.Join(dir, launchLogName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	note := fmt.Sprintf("%s names claude account %q, which is not configured here; using ameriglide", projectConfigName, "nosuch")
+	if v := ansi.Strip(m.View()); !strings.Contains(v, note+" · creating session…") {
+		t.Errorf("status line lacks %q:\n%s", note, v)
+	}
 	for _, w := range []string{" resolved=ameriglide ", fmt.Sprintf(" note=%q\n", note)} {
 		if !strings.Contains(string(data), w) {
 			t.Errorf("log line lacks %q:\n%s", w, data)

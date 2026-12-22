@@ -246,13 +246,18 @@ func (m *swModel) palHome() {
 
 // palReselect keeps the highlight on its row across a snapshot, or falls
 // back to the best match when the row is gone; so does an open morph's. A
-// panel whose session is gone closes, back to the main list as it was.
+// panel whose session is gone closes, back to the main list as it was, and
+// says so, but not in a dialog opened from it: that says so itself on Enter,
+// and has notes of its own to show (dialogNote).
 func (m *swModel) palReselect() {
 	if m.pal.morph != nil {
 		m.morphReselect()
 	}
 	if m.pal.panel != "" {
 		if _, ok := m.palSession(m.pal.panel); !ok {
+			if m.pal.morph == nil {
+				m.pal.err = m.pal.panel + " is gone"
+			}
 			m.pal.panel, m.pal.query, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedKey
 			if m.pal.query == "" {
 				m.pal.target = ""

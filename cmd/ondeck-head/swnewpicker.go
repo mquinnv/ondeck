@@ -398,6 +398,9 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			logged = "(launcher)"
 		}
 		m.logLaunch(target, logged, note, maxed, now)
+		if note != "" {
+			m.undeferNote = note
+		}
 		m.closeNewPicker()
 		m.createBusy = true
 		m.createErr = ""

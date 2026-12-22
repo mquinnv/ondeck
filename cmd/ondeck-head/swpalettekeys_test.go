@@ -153,6 +153,31 @@ func TestPaletteRunErrorShown(t *testing.T) {
 	}
 }
 
+// A key under Help, or one that clears a refusal, reads nothing on the status
+// line: a failed run and a note are up after it, and the next key clears them.
+func TestPaletteCoveredStatusOutlivesKey(t *testing.T) {
+	for name, cover := range map[string]func(*swModel){
+		"help":    func(m *swModel) { m.helpVisible = true },
+		"refusal": func(m *swModel) { m.pal.err = "refused" },
+	} {
+		for want, msg := range map[string]tea.Msg{
+			"boom":                  palErrMsg{errors.New("boom")},
+			"web " + undeferNotSent: undeferDoneMsg{name: "web"},
+		} {
+			m := palTestModel("api", "web")
+			cover(&m)
+			next, _ := m.Update(msg)
+			m, _ = palPress(next.(swModel), palEsc)
+			if got := swStatusText(m); got != want {
+				t.Errorf("%s: after esc: status %q, want %q", name, got, want)
+			}
+			if m = palType(m, "a"); m.runErr != "" || m.undeferNote != "" {
+				t.Errorf("%s: a key kept %q %q", name, m.runErr, m.undeferNote)
+			}
+		}
+	}
+}
+
 // The conductor waits while anything is typed.
 func TestPaletteQueryHoldsConductor(t *testing.T) {
 	m := palTestModel("api", "web")

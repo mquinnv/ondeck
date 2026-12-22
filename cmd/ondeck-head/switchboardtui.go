@@ -496,7 +496,7 @@ type swModel struct {
 	undeferHoldUntil time.Time
 	// undeferNote says an undefer's message could not be delivered and the
 	// session is still deferred. Shown on the status line until the next key
-	// that is not a dialog's.
+	// that is not a dialog's and finds it on screen (statusCovered).
 	undeferNote string
 	// undeferUnsent is, by session, what the user typed in an Undefer dialog
 	// that could not be sent: that session's next one starts with it, until it
@@ -1787,11 +1787,11 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		// Any key acknowledges what the status line said, but one in a dialog:
-		// that arrived behind it, and is kept until the dialog closes.
-		if _, open := m.dialogOps(); !open {
+		// that arrived behind it, and is kept until the dialog closes. So is
+		// what anything else hides (statusCovered).
+		if _, open := m.dialogOps(); !open && !m.statusCovered() {
 			m.undeferNote, m.runErrOver = "", ""
-			ack := !m.runErrCovered() && (msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter)
-			if !m.runErrUnread || ack {
+			if !m.runErrUnread || msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter {
 				m.runErr, m.runErrUnread = "", false
 			}
 		}
@@ -2466,10 +2466,11 @@ func (m swModel) moreLine(more string) string {
 	return line
 }
 
-// runErrCovered reports whether, with no dialog open, runErr is off screen:
-// View returns before the status line for the help and the restore checklist,
-// and a refusal (pal.err) takes the line. Keep it in step with View.
-func (m swModel) runErrCovered() bool {
+// statusCovered reports whether, with no dialog open, runErr and undeferNote
+// are off screen: View returns before the status line for the help and the
+// restore checklist, and a refusal (pal.err) takes the line. Keep it in step
+// with View.
+func (m swModel) statusCovered() bool {
 	return m.helpVisible || (m.restore != nil && m.restore.picking) || m.pal.err != ""
 }
 
@@ -2646,7 +2647,9 @@ func (m swModel) View() string {
 		if m.transferBusy {
 			status = "transferring session…"
 		}
-		statusStyle = swStatusStyle
+		// Work still going on: a note beside it is taken as the newer.
+		status = m.withUndeferNote(swStatusStyle.Render(status), true)
+		statusStyled = false
 	case m.createErr != "":
 		status = "create failed: " + m.createErr
 		if m.createErrReopen {
@@ -2656,8 +2659,8 @@ func (m swModel) View() string {
 		status = m.withUndeferNote(swStatusStyle.Render(status), true)
 		statusStyled = false
 	case len(m.transfers) > 0:
-		status = m.transfersStatus()
-		statusStyle = swStatusStyle
+		status = m.withUndeferNote(swStatusStyle.Render(m.transfersStatus()), true)
+		statusStyled = false
 	case m.undeferNote != "":
 		status = swDeferStyle.Render(m.undeferNote)
 		statusStyled = false

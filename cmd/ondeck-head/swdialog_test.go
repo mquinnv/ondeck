@@ -385,8 +385,8 @@ func TestDialogSessionGone(t *testing.T) {
 	for _, c := range dialogCases {
 		m := gone(c.open(dialogTestModel(t)))
 		if l := dialogLines(m); c.name == "actions" {
-			if l != nil || m.pal.query != "work" {
-				t.Errorf("the actions of a gone session are still open: %+v", m.pal)
+			if l != nil || m.pal.query != "work" || swStatusText(m) != "work is gone" {
+				t.Errorf("the actions of a gone session are still open, or closed unsaid (%q): %+v", swStatusText(m), m.pal)
 			}
 		} else if len(l) == 0 || l[0] != c.title {
 			t.Errorf("%s: dialog %q after the poll, want %q", c.name, l, c.title)

@@ -513,8 +513,8 @@ func TestSwTransferHiddenFailureOutlivesCovers(t *testing.T) {
 			t.Fatalf("%s: does not cover the failure:\n%s", name, v)
 		}
 		m, _ = palPress(m, palEsc)
-		if m.runErrCovered() || swStatusText(m) != "boom" {
-			t.Errorf("%s: after esc: covered %v status %q, want boom", name, m.runErrCovered(), swStatusText(m))
+		if m.statusCovered() || swStatusText(m) != "boom" {
+			t.Errorf("%s: after esc: covered %v status %q, want boom", name, m.statusCovered(), swStatusText(m))
 		}
 		if m, _ = palPress(m, palEsc); m.runErr != "" || swStatusText(m) == "boom" {
 			t.Errorf("%s: a second esc kept %q", name, m.runErr)
@@ -764,6 +764,10 @@ func TestSwTransferStatusNamesBoth(t *testing.T) {
 	m = swTransferPoll(t, m, snap, x, y)
 	if v := m.View(); !strings.Contains(v, "transferring x → b… · transferring y → codex…") {
 		t.Errorf("view:\n%s", v)
+	}
+	noted, _ := m.Update(undeferDoneMsg{name: "cx"})
+	if got, want := swStatusText(noted.(swModel)), "cx "+undeferNotSent+" · transferring x → b… · "; !strings.HasPrefix(got, want) {
+		t.Errorf("with a note: status %q, want %q first", got, want)
 	}
 
 	// The lobby's own: the names replace the generic text.
