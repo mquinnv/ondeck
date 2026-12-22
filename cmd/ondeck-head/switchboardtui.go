@@ -1567,11 +1567,14 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		} else if held {
 			// step() isn't there to replace a client that has gone, and the
-			// lobby's keys need the one that is waiting. The new client did
-			// not walk away from the old one's escort, so that just ends.
-			if m.cond.resolveClient(m.snap) && m.cond.phase == swEscorting {
-				m.cond.phase, m.cond.escortee = swParked, ""
-			}
+			// lobby's keys need the one that is waiting.
+			m.cond.resolveClient(m.snap)
+			// What the conductor knew was about the old session. The new one,
+			// or a restored source, can come up busy, and an escort or a
+			// hand-back carried over would take the user straight out of it.
+			// Paused with nothing seen makes the landing a first look.
+			m.cond.phase, m.cond.escortee = swPaused, ""
+			m.cond.clearPaused()
 		} else if m.standby {
 			// step() is what keeps the driven client current, and in standby
 			// it never runs. The client can still be replaced meanwhile — the

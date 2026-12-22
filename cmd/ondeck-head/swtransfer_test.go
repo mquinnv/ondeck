@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -246,6 +247,16 @@ func swTransferPoll(t *testing.T, m swModel, snap swSnapshot, transfers ...inFli
 	return next.(swModel)
 }
 
+// swTransferDispatch polls until the conductor moves the client, twice at
+// most: the first look after a hold only sees where the client is.
+func swTransferDispatch(t *testing.T, m swModel, snap swSnapshot) swModel {
+	t.Helper()
+	for i := 0; i < 2 && m.cond.phase != swEscorting; i++ {
+		m = swTransferPoll(t, m, snap)
+	}
+	return m
+}
+
 // The session under the user is moving and another one waits: the conductor
 // would take the parked client there, away from the session it is owed.
 func TestSwTransferHoldsConductor(t *testing.T) {
@@ -253,19 +264,24 @@ func TestSwTransferHoldsConductor(t *testing.T) {
 	snap := snapAt("switchboard", waiting("other", 100))
 	for range 3 {
 		m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
-		if m.cond.phase != swParked || m.cond.escortee != "" {
+		if m.cond.phase == swEscorting || m.cond.escortee != "" {
 			t.Fatalf("held client dispatched: phase %v escortee %q", m.cond.phase, m.cond.escortee)
 		}
 	}
 }
 
+// The client is still in the lobby when the record goes, as after a failed
+// transfer: whatever the conductor was doing before, it dispatches again.
 func TestSwTransferHoldEndsWithRecord(t *testing.T) {
-	m := swTestModel()
 	snap := snapAt("switchboard", waiting("other", 100))
-	m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
-	m = swTransferPoll(t, m, snap)
-	if m.cond.phase != swEscorting || m.cond.escortee != "other" {
-		t.Fatalf("no dispatch once the record is gone: phase %v escortee %q", m.cond.phase, m.cond.escortee)
+	for name, c := range swTransferBefore() {
+		m := swTestModel()
+		m.cond = c
+		m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
+		m = swTransferDispatch(t, m, snap)
+		if m.cond.phase != swEscorting || m.cond.escortee != "other" {
+			t.Errorf("%s: no dispatch within two polls: phase %v escortee %q", name, m.cond.phase, m.cond.escortee)
+		}
 	}
 }
 
@@ -299,7 +315,7 @@ func TestSwTransferHoldsClientAboutToBeAdopted(t *testing.T) {
 		if len(m.cond.snoozed) != 0 {
 			t.Errorf("had %q: snoozed %v", had, m.cond.snoozed)
 		}
-		if m = swTransferPoll(t, m, snap); m.cond.escortee != "other" {
+		if m = swTransferDispatch(t, m, snap); m.cond.escortee != "other" {
 			t.Errorf("had %q: no dispatch after the hold: phase %v", had, m.cond.phase)
 		}
 	}
@@ -316,27 +332,80 @@ func TestSwTransferNextStillWorks(t *testing.T) {
 	}
 }
 
-// Escorted to the source, held in the lobby, then landed on the new session
-// under the same name: the escort goes on, and still ends on a hand-back.
-func TestSwTransferLandingKeepsEscort(t *testing.T) {
-	m := swTestModel()
-	m.cond.phase, m.cond.escortee = swEscorting, "api"
+// swTransferBefore is what the conductor may have been doing with the client
+// of session api when its transfer began.
+func swTransferBefore() map[string]conductor {
+	at := func(set func(*conductor)) conductor {
+		c := newConductor()
+		c.client = swTransferClient
+		set(&c)
+		return c
+	}
+	return map[string]conductor{
+		"parked":    at(func(c *conductor) {}),
+		"escorting": at(func(c *conductor) { c.phase, c.escortee = swEscorting, "api" }),
+		"paused":    at(func(c *conductor) { c.phase, c.pausedCur, c.pausedCurWaiting = swPaused, "api", true }),
+		"paused, handed back": at(func(c *conductor) {
+			c.phase, c.pausedCur, c.pausedHandedBack = swPaused, "api", true
+		}),
+	}
+}
+
+// swTransferLeftAlone fails unless the last poll left the client where it is.
+func swTransferLeftAlone(t *testing.T, m swModel, when string) {
+	t.Helper()
+	if m.cond.phase == swEscorting && m.cond.escortee == "api" {
+		return
+	}
+	if m.cond.phase != swPaused {
+		t.Fatalf("%s: the user was moved: phase %v escortee %q", when, m.cond.phase, m.cond.escortee)
+	}
+}
+
+// Landed on the new session, or back on a restored source, under the same
+// name. A session moved mid-turn or with a prompt pending comes up busy, and
+// that is not the user handing it back: they stay, although another session
+// waits.
+func TestSwTransferLandingBusyStays(t *testing.T) {
 	other := waiting("other", 100)
 	rec := swMoving("api", "work", swTransferClient)
-	m = swTransferPoll(t, m, snapAt("api", waiting("api", 50), other), rec)
-	m = swTransferPoll(t, m, snapAt("switchboard", other), rec)
-	for range 3 {
-		m = swTransferPoll(t, m, snapAt("api", waiting("api", 200), other))
-		if m.cond.phase != swEscorting || m.cond.escortee != "api" {
-			t.Fatalf("landed: phase %v escortee %q, want still escorting api", m.cond.phase, m.cond.escortee)
+	for name, c := range swTransferBefore() {
+		for _, state := range []string{"Thinking", "Tool:Bash", "Background"} {
+			t.Run(name+"/"+state, func(t *testing.T) {
+				m := swTestModel()
+				m.cond = c
+				m = swTransferPoll(t, m, snapAt("switchboard", other), rec)
+				landed := busy("api")
+				landed.State = state
+				for i := range 4 {
+					m = swTransferPoll(t, m, snapAt("api", landed, other))
+					swTransferLeftAlone(t, m, fmt.Sprintf("poll %d", i))
+				}
+			})
 		}
 	}
-	if len(m.cond.snoozed) != 0 {
-		t.Errorf("the wait read as walking away: snoozed %v", m.cond.snoozed)
-	}
-	m = swTransferPoll(t, m, snapAt("api", busy("api"), other))
-	if m.cond.escortee != "other" {
-		t.Errorf("handed back: escortee %q, want other", m.cond.escortee)
+}
+
+// Landed idle: the user stays until they hand the session back themselves,
+// and is then taken on as usual.
+func TestSwTransferLandingIdleThenHandBack(t *testing.T) {
+	other := waiting("other", 100)
+	rec := swMoving("api", "work", swTransferClient)
+	for name, c := range swTransferBefore() {
+		m := swTestModel()
+		m.cond = c
+		m = swTransferPoll(t, m, snapAt("switchboard", other), rec)
+		for i := range 3 {
+			m = swTransferPoll(t, m, snapAt("api", waiting("api", 200), other))
+			swTransferLeftAlone(t, m, fmt.Sprintf("%s, poll %d", name, i))
+		}
+		if len(m.cond.snoozed) != 0 {
+			t.Errorf("%s: the wait read as walking away: snoozed %v", name, m.cond.snoozed)
+		}
+		m = swTransferPoll(t, m, snapAt("api", busy("api"), other))
+		if m.cond.phase != swEscorting || m.cond.escortee != "other" {
+			t.Errorf("%s: handed back: phase %v escortee %q, want other", name, m.cond.phase, m.cond.escortee)
+		}
 	}
 }
 
@@ -346,26 +415,20 @@ func TestSwTransferLandingKeepsEscort(t *testing.T) {
 func TestSwTransferLandingUnderNewNameStays(t *testing.T) {
 	other := waiting("other", 100)
 	rec := swMoving("api", "codex", swTransferClient)
-	for _, phase := range []swPhase{swEscorting, swPaused, swParked} {
+	for name, c := range swTransferBefore() {
 		m := swTestModel()
-		m.cond.phase = phase
-		switch phase {
-		case swEscorting:
-			m.cond.escortee = "api"
-		case swPaused:
-			m.cond.pausedCur, m.cond.pausedCurWaiting = "api", true
-		}
+		m.cond = c
 		m = swTransferPoll(t, m, snapAt("switchboard", other), rec)
 		for i, s := range []swSession{busy("api-codex"), busy("api-codex"), busy("api-codex"),
 			waiting("api-codex", 300), waiting("api-codex", 300)} {
 			m = swTransferPoll(t, m, snapAt("api-codex", s, other))
 			if m.cond.phase != swPaused || m.cond.escortee != "" {
-				t.Fatalf("from phase %v, poll %d: phase %v escortee %q, want left alone", phase, i, m.cond.phase, m.cond.escortee)
+				t.Fatalf("from %s, poll %d: phase %v escortee %q, want left alone", name, i, m.cond.phase, m.cond.escortee)
 			}
 		}
 		m = swTransferPoll(t, m, snapAt("api-codex", busy("api-codex"), other))
 		if m.cond.escortee != "other" {
-			t.Errorf("from phase %v: handed back, escortee %q, want other", phase, m.cond.escortee)
+			t.Errorf("from %s: handed back, escortee %q, want other", name, m.cond.escortee)
 		}
 	}
 }
