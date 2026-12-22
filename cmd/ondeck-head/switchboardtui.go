@@ -436,6 +436,11 @@ type swModel struct {
 	// transferBusy marks the in-flight launch as a transfer (wording only).
 	transfer     *swTransferPicker
 	transferBusy bool
+	// transferClient is the client the lobby's last transfer was told to take
+	// along, "" for none and once it has been seen to leave or to stay after
+	// transferEnded, when that transfer's result came (transferLeft).
+	transferClient string
+	transferEnded  time.Time
 	// transfers are the transfers running now, whoever started them, as of
 	// the last poll: the conductor leaves the clients they name alone
 	// (transferHolds) and the status row says what is moving.
@@ -1487,7 +1492,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.snap = msg.snap
-		m.transferLeft()
+		m.transferLeft(msg.at)
 		if m.web != nil {
 			m.web.setSamples(m.pctSamples)
 			m.web.publish(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, msg.at, m.webAccounts()...)
@@ -1849,10 +1854,13 @@ func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case m.deferSleeperEdit:
 			return m.sleeperEditEnter()
 		}
-		// Gone while the prompt was open: say so and keep the text, rather
-		// than write to a pane that is not there.
-		if _, ok := m.snap.session(m.deferName); !ok {
+		// Gone or put to sleep while the prompt was open: say so and keep
+		// the text, rather than write to a pane that is not there.
+		if sess, ok := m.snap.session(m.deferName); !ok {
 			m.pal.err = m.deferName + " is gone"
+			return m, nil
+		} else if sess.Sleeping {
+			m.pal.err = m.deferName + " is already asleep"
 			return m, nil
 		}
 		// An empty blocker still defers: the reason is a note, not a

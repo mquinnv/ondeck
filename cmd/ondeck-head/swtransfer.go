@@ -37,11 +37,6 @@ type swTransferPicker struct {
 	// then, "" until it did. A success closes the picker.
 	running bool
 	result  string
-	// client is the one the transfer was told to take along, "" for none;
-	// moved is set with a result that came after the move, so the client is
-	// on its way to the new session.
-	client string
-	moved  bool
 }
 
 // swTransferMsg is one finished transfer: line is the success line
@@ -228,13 +223,13 @@ func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	if choice == "" {
 		return m, nil
 	}
-	p.running, p.client = true, m.transferFollower()
+	p.running, m.transferClient = true, m.transferFollower()
 	m.createBusy, m.transferBusy = true, true
 	m.createErr, m.createErrReopen = "", false
 	if choice == codexChoice {
-		return m, swTransferCmd(p.name, "", true, p.client)
+		return m, swTransferCmd(p.name, "", true, m.transferClient)
 	}
-	return m, swTransferCmd(p.name, choice, false, p.client)
+	return m, swTransferCmd(p.name, choice, false, m.transferClient)
 }
 
 // transferFollower is the client a transfer started here takes along: the
@@ -338,16 +333,32 @@ func (m swModel) transferFooter() string {
 	return "enter transfer · esc back · ↑↓ select"
 }
 
-// transferLeft closes a dialog that says what went wrong after the move, once
-// the client taken along has left the lobby: the transfer showed it the error,
-// and an open dialog would hold the conductor until someone came back to it.
-// The status line keeps the error for then. Called on each poll.
-func (m *swModel) transferLeft() {
-	p := m.transfer
-	if p == nil || !p.moved || p.client == "" || m.snap.Clients[p.client] == m.snap.Lobby {
+// transferLeft clears up, on a poll read at at, once a transfer has ended and
+// the client it was to take along is off the lobby: switched to the new
+// session, or gone elsewhere by itself. Nobody is there to read a failure or
+// to clear the search the dialog was opened from, and either would hold the
+// conductor. A failure goes to the status line, for when someone is back. A
+// prompt opened since holds the user's own text and is left open.
+func (m *swModel) transferLeft(at time.Time) {
+	c := m.transferClient
+	if c == "" || m.transferBusy || m.snap.Lobby == "" {
 		return
 	}
-	m.closeTransfer()
+	failed := m.transfer != nil && m.transfer.result != ""
+	if m.snap.Clients[c] == m.snap.Lobby {
+		// It stayed. What it does from here on is not the transfer's, once
+		// the failure is read. A poll from before the end cannot tell.
+		if !failed && at.After(m.transferEnded) {
+			m.transferClient = ""
+		}
+		return
+	}
+	m.transferClient = ""
+	if failed {
+		m.closeTransfer()
+	} else if m.pal.morph != nil {
+		return
+	}
 	m.palClear()
 }
 
@@ -358,6 +369,7 @@ func (m *swModel) transferLeft() {
 // same.
 func (m swModel) transferDone(msg swTransferMsg) swModel {
 	m.createBusy, m.transferBusy = false, false
+	m.transferEnded = time.Now()
 	m.createErr, m.createErrReopen = "", false
 	shown := m.transfer != nil && m.transfer.running && m.transfer.name == msg.name
 	if msg.err != nil {
@@ -372,7 +384,7 @@ func (m swModel) transferDone(msg swTransferMsg) swModel {
 		}
 		if shown {
 			p := *m.transfer
-			p.running, p.result, p.moved = false, text, msg.line != ""
+			p.running, p.result = false, text
 			m.transfer = &p
 			return m
 		}

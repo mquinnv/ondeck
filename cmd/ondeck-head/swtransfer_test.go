@@ -905,24 +905,137 @@ func TestSwTransferHiddenIsNamed(t *testing.T) {
 
 // The dialog and the record both hold the conductor, and neither undoes the
 // other: a failure left unread keeps it off after the record has gone, and
-// once read it dispatches as usual.
+// once read it dispatches as usual. Opened without a morph, the dialog is all
+// that holds it: there is no search or morph under it.
 func TestSwTransferUnreadFailureHoldsConductor(t *testing.T) {
 	swStubTransfer(t, "", errors.New("transfer failed, source restored: boom"))
-	m, snap := swTransferWatched(t)
-	m.cond.phase, m.cond.escortee = swEscorting, "api"
-	m, cmd := palPress(m, palEnter)
-	m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
-	if m.cond.phase != swPaused || m.cond.escortee != "" {
-		t.Fatalf("held under the dialog: phase %v escortee %q", m.cond.phase, m.cond.escortee)
-	}
-	m = swDeliver(m, cmd)
-	for range 3 {
-		if m = swTransferPoll(t, m, snap); m.cond.phase == swEscorting || m.transfer == nil {
-			t.Fatalf("unread: phase %v escortee %q picker %+v", m.cond.phase, m.cond.escortee, m.transfer)
+	for _, morph := range []bool{true, false} {
+		m, snap := swTransferWatched(t)
+		if !morph {
+			m.pal, m.transfer = swPalette{}, nil
+			m.openTransferPicker()
+		}
+		m.cond.phase, m.cond.escortee = swEscorting, "api"
+		m, cmd := palPress(m, palEnter)
+		m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
+		if m.cond.phase != swPaused || m.cond.escortee != "" {
+			t.Fatalf("morph %v, held under the dialog: phase %v escortee %q", morph, m.cond.phase, m.cond.escortee)
+		}
+		m = swDeliver(m, cmd)
+		for range 3 {
+			if m = swTransferPoll(t, m, snap); m.cond.phase == swEscorting || m.transfer == nil {
+				t.Fatalf("morph %v, unread: phase %v escortee %q picker %+v", morph, m.cond.phase, m.cond.escortee, m.transfer)
+			}
+		}
+		m, _ = palPress(palPause(m), palEnter)
+		if m = swTransferDispatch(t, m, snap); m.cond.escortee != "other" {
+			t.Errorf("morph %v, read: phase %v escortee %q, want other", morph, m.cond.phase, m.cond.escortee)
 		}
 	}
-	m, _ = palPress(palPause(m), palEnter)
-	if m = swTransferDispatch(t, m, snap); m.cond.escortee != "other" {
-		t.Errorf("read: phase %v escortee %q, want other", m.cond.phase, m.cond.escortee)
+}
+
+// One Esc hides a running transfer and leaves the search, or the → list, it
+// was opened from. Once the client has been taken along nobody is there to
+// clear it, and it must not hold the conductor: a prompt handed back on the
+// new session is followed by the next waiting one.
+func TestSwTransferHiddenThenTakenAlongFreesConductor(t *testing.T) {
+	for _, c := range []struct {
+		name, line string
+		err        error
+		panel      bool
+	}{
+		{"success", "transferred api → api (work)", nil, false},
+		{"success, from the → list", "transferred api → api (work)", nil, true},
+		{"partial", "transferred api → api (work)", errors.New("relink failed"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			swStubTransfer(t, c.line, c.err)
+			m, snap := swTransferWatched(t)
+			if c.panel {
+				m.pal, m.transfer = swPalette{}, nil
+				palSelectRow(&m, "api")
+				m, _ = palPress(m, palRight)
+				m, _ = palPress(palType(m, "transfer"), palEnter)
+				m = palPause(m)
+			}
+			m, cmd := palPress(m, palEnter)
+			m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
+			m, _ = palPress(m, palEsc)
+			if m.transfer != nil || !m.pal.active() {
+				t.Fatalf("one esc: picker %+v pal %+v", m.transfer, m.pal)
+			}
+			other := waiting("other", 100)
+			m = swDeliver(m, cmd)
+			m = swTransferPoll(t, m, snapAt("api", waiting("api", 200), other))
+			swTransferLeftAlone(t, m, "landed")
+			if m.pal.active() {
+				t.Errorf("the search outlived the client: %+v", m.pal)
+			}
+			m = swTransferPoll(t, m, snapAt("api", busy("api"), other))
+			if m.cond.phase != swEscorting || m.cond.escortee != "other" {
+				t.Errorf("handed back: phase %v escortee %q, want other", m.cond.phase, m.cond.escortee)
+			}
+		})
+	}
+}
+
+// A prompt opened after hiding holds the user's own text: it stays, and holds
+// the conductor, when the client is taken along.
+func TestSwTransferHiddenKeepsLaterPrompt(t *testing.T) {
+	swStubTransfer(t, "transferred api → api (work)", nil)
+	m, snap := swTransferWatched(t)
+	m, cmd := palPress(m, palEnter)
+	m, _ = palPress(m, palEsc, palEsc)
+	m = palType(m, "d ci")
+	was := dialogLines(m)
+	if len(was) == 0 || !strings.HasPrefix(was[0], "Defer ") {
+		t.Fatalf("no Defer dialog: %q", was)
+	}
+	m = swTransferPoll(t, swDeliver(m, cmd), snapAt("api", busy("api"), snap.Sessions[1], waiting("other", 100)))
+	if l := dialogLines(m); len(l) == 0 || l[0] != was[0] || palLineOf(l, "› ci▌") != 1 || m.pal.morph == nil {
+		t.Errorf("the prompt changed: %q, morph %+v", l, m.pal.morph)
+	}
+	if m.conductorFree(time.Now()) {
+		t.Error("conductor free under a prompt")
+	}
+}
+
+// A client that stayed, as after a plain failure, is not one the transfer
+// took: a search typed later is not cleared when it goes elsewhere.
+func TestSwTransferKeepsLaterSearch(t *testing.T) {
+	swStubTransfer(t, "", errors.New("boom"))
+	m, snap := swTransferWatched(t)
+	m, cmd := palPress(m, palEnter)
+	m, _ = palPress(m, palEsc)
+	m = swTransferPoll(t, swDeliver(m, cmd), snap)
+	if m.pal.query != "t" {
+		t.Fatalf("still on the lobby: search %q, want t", m.pal.query)
+	}
+	m = swTransferPoll(t, palType(m, "x"), snapAt("other", snap.Sessions...))
+	if m.pal.query != "tx" {
+		t.Errorf("search %q, want tx", m.pal.query)
+	}
+}
+
+// The user went elsewhere while the transfer ran, and it failed: nobody is on
+// the lobby to read the dialog, so it gives way to the status line.
+func TestSwTransferFailureAfterUserLeft(t *testing.T) {
+	swStubTransfer(t, "", errors.New("transfer failed, source untouched: boom"))
+	for _, hidden := range []bool{false, true} {
+		m, snap := swTransferWatched(t)
+		m, cmd := palPress(m, palEnter)
+		if hidden {
+			m, _ = palPress(m, palEsc)
+		}
+		away := snapAt("other", busy("api"), waiting("other", 100))
+		m = swTransferPoll(t, m, away)
+		m = swTransferPoll(t, swDeliver(m, cmd), away)
+		if m.transfer != nil || m.pal.active() || dialogLines(m) != nil || !m.conductorFree(time.Now()) {
+			t.Errorf("hidden %v: picker %+v pal %+v", hidden, m.transfer, m.pal)
+		}
+		m = swTransferPoll(t, m, snap)
+		if got, want := swStatusText(m), "transfer failed, source untouched: boom"; got != want {
+			t.Errorf("hidden %v: status %q, want %q", hidden, got, want)
+		}
 	}
 }

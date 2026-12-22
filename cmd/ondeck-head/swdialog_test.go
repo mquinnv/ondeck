@@ -667,6 +667,12 @@ func TestDialogEnterKeepsTextWhenItCannotAct(t *testing.T) {
 		{"defer, gone", "work", "d", "Defer work", "ci", drop(0), "work is gone"},
 		{"defer on nothing, gone", "work", "d", "Defer work", "", drop(0), "work is gone"},
 		{"edit blocker, gone", "parked", "D", "Edit parked's blocker", "waiting on Ana, CI", drop(1), "parked is gone"},
+		{"defer, asleep", "work", "d", "Defer work", "ci", func(m swModel) swModel {
+			return dialogPoll(m, swSession{Name: "work", Sleeping: true, Context: -1})
+		}, "work is already asleep"},
+		{"edit blocker, asleep", "parked", "D", "Edit parked's blocker", "waiting on Ana, CI", func(m swModel) swModel {
+			return dialogPoll(m, swSession{Name: "parked", Sleeping: true, Context: -1})
+		}, "parked is already asleep"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			calls := recordWakes(t)
