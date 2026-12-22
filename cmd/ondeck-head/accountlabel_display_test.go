@@ -23,7 +23,7 @@ func labelled(t *testing.T) ClaudeConfig {
 
 func TestHeadBadgeShowsLabel(t *testing.T) {
 	now := time.Now()
-	m := model{width: 120, rateOK: true, account: "bespoke", accountLabel: "B", accountColor: "#4d79ff",
+	m := model{width: 120, rateOK: true, account: "bespoke", accountLabel: "B",
 		rateLimits: RateLimits{FiveHour: Window{UsedPercent: 20, ResetsAt: now.Add(5 * time.Hour)}}}
 	plain := ansi.Strip(renderMetersLine(m, now))
 	if !strings.Contains(plain, " B ctx") || strings.Contains(plain, "bespoke") {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,9 +34,6 @@ func TestHeadUsesAccountCaches(t *testing.T) {
 	if m.account != "bespoke" {
 		t.Fatalf("account = %q, want bespoke", m.account)
 	}
-	if m.accountColor != "#4d79ff" {
-		t.Errorf("accountColor = %q, want #4d79ff", m.accountColor)
-	}
 	if !strings.HasSuffix(m.rateLimitsPath, "rate-limits-bespoke.json") {
 		t.Errorf("rateLimitsPath = %q", m.rateLimitsPath)
 	}
@@ -63,7 +61,7 @@ func TestMetersLineAccountBadge(t *testing.T) {
 	}
 
 	multi := base
-	multi.account, multi.accountColor = "bespoke", "#4d79ff"
+	multi.account = "bespoke"
 	got := renderMetersLine(multi, now)
 	plain := ansi.Strip(got)
 	if !strings.Contains(plain, " bespoke ctx") {
@@ -80,20 +78,50 @@ func TestMetersLineAccountBadge(t *testing.T) {
 	}
 }
 
-func TestAccountColor(t *testing.T) {
-	cc := ClaudeConfig{Accounts: map[string]ClaudeAccount{
-		"a": {Color: "purple"}, "b": {Color: "#ABCDEF"}, "c": {}, "d": {Color: "bogus"},
-	}}
-	if got := accountColor(cc, "a"); got != "#b34dff" {
-		t.Errorf("named = %q", got)
+func TestAccountUsageColor(t *testing.T) {
+	now := time.Now()
+	green, yellow, red := thresholdColor(0), thresholdColor(70), thresholdColor(100)
+	// Both windows are half over, so the projection is twice the used percent.
+	rl := func(five, week int) RateLimits {
+		return RateLimits{
+			FiveHour: Window{UsedPercent: five, ResetsAt: now.Add(fiveHourWindow / 2)},
+			SevenDay: Window{UsedPercent: week, ResetsAt: now.Add(weekWindow / 2)},
+		}
 	}
-	if got := accountColor(cc, "b"); got != "#abcdef" {
-		t.Errorf("hex = %q", got)
+	off := rl(0, 48)
+	off.FiveHour = Window{}
+	for _, c := range []struct {
+		name string
+		rl   RateLimits
+		ok   bool
+		want string
+	}{
+		{"both calm", rl(10, 10), true, green},
+		{"5h warns", rl(48, 10), true, yellow},
+		{"week warns", rl(10, 48), true, yellow},
+		{"5h hot", rl(60, 48), true, red},
+		{"week hot", rl(48, 60), true, red},
+		{"5h off", off, true, yellow},
+		{"unknown", rl(60, 60), false, ""},
+	} {
+		if got := accountUsageColor(c.rl, c.ok, now); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
-	if accountColor(cc, "c") != accountColor(cc, "c") || accountColor(cc, "c") == "" {
-		t.Errorf("hash fallback unstable")
+}
+
+// The lobby colours each account by its own usage, whatever color: says.
+func TestLobbyUsageColor(t *testing.T) {
+	now := time.Now()
+	m := newSwModelFor("", swDeployAccounts(t))
+	next, _ := m.Update(swSnapshotMsg{at: now, snap: swAcctSnap("ameriglide", "bespoke"),
+		rl:    map[string]RateLimits{"bespoke": swRL(100, 10)},
+		rlErr: map[string]error{"ameriglide": errors.New("no such file")}})
+	m = next.(swModel)
+	if got := m.usageColor("bespoke", now); got != thresholdColor(100) {
+		t.Errorf("maxed account = %q, want red", got)
 	}
-	if accountColor(cc, "d") != accountColor(ClaudeConfig{}, "d") {
-		t.Errorf("invalid color should fall back to hash")
+	if got := m.usageColor("ameriglide", now); got != "" {
+		t.Errorf("unread account = %q, want none", got)
 	}
 }

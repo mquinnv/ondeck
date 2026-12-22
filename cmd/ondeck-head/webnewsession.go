@@ -57,7 +57,8 @@ type remoteProjectsView struct {
 	SelectLeastUsed bool `json:"select_least_used,omitempty"`
 }
 
-// remoteAccount is one account choice: its name, badge colour ("#rrggbb"),
+// remoteAccount is one account choice: its name, badge colour ("#rrggbb"
+// by usage, "" when unknown),
 // whether it is the config's default account, and, when the lobby has read
 // its rate-limit cache, its five-hour and weekly used percent (as the
 // lobby's picker shows them, swWindowPct: 0 once a window has reset) and
@@ -95,7 +96,7 @@ func remoteAccountChoices(cc ClaudeConfig, facts []webAccountFacts, now time.Tim
 	def := cc.Default()
 	for _, n := range cc.Names() {
 		f := byName[n]
-		a := remoteAccount{Name: n, Color: accountColor(cc, n), Default: n == def, Meters: f.RLOK}
+		a := remoteAccount{Name: n, Color: accountUsageColor(f.RL, f.RLOK, now), Default: n == def, Meters: f.RLOK}
 		if l := cc.Label(n); l != n {
 			a.Label = l
 		}

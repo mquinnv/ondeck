@@ -830,6 +830,16 @@ func (m *swModel) creditRefreshCmd(msg swSnapshotMsg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// usageColor is the named account's badge colour from its meters
+// (accountUsageColor), "" when the lobby has none for it.
+func (m swModel) usageColor(name string, now time.Time) string {
+	a := m.meters(name)
+	if a == nil {
+		return ""
+	}
+	return accountUsageColor(a.rateLimits, a.rateOK, now)
+}
+
 // webAccounts is the per-account facts for the web page, nil in single mode
 // so the page keeps its legacy shape: the same meter rows the lobby draws
 // (an unreadable cache is a row with no budget). Every configured account has
@@ -841,16 +851,17 @@ func (m swModel) webAccounts() []webAccountFacts {
 	if !m.claude.Multi() {
 		return nil
 	}
+	now := time.Now()
 	var out []webAccountFacts
 	rows := m.meterLineAccounts()
 	for _, n := range rows {
 		a := m.meters(n)
-		out = append(out, webAccountFacts{Name: n, Label: m.claude.Label(n), Color: accountColor(m.claude, n),
+		out = append(out, webAccountFacts{Name: n, Label: m.claude.Label(n), Color: m.usageColor(n, now),
 			RL: a.rateLimits, RLOK: a.rateOK, Windows: a.modelWindows, Samples: append([]pctSample{}, a.pctSamples...)})
 	}
 	for _, n := range m.accountOrder() {
 		if !slices.Contains(rows, n) {
-			f := webAccountFacts{Name: n, Label: m.claude.Label(n), Color: accountColor(m.claude, n), BadgeOnly: true}
+			f := webAccountFacts{Name: n, Label: m.claude.Label(n), Color: m.usageColor(n, now), BadgeOnly: true}
 			if a := m.meters(n); a != nil {
 				f.RL, f.RLOK = a.rateLimits, a.rateOK
 			}
@@ -2047,7 +2058,7 @@ func swMetersLine(m swModel, now time.Time) string {
 	var builds []func(int) gaugeSet
 	var rows []int // index into lines for each build
 	for i, n := range names {
-		badges[i] = swPad(accountBadge(m.claude.Label(n), accountColor(m.claude, n)), nameW+1)
+		badges[i] = swPad(accountBadge(m.claude.Label(n), m.usageColor(n, now)), nameW+1)
 		a := m.meters(n)
 		if !a.rateOK {
 			lines[i] = swUnavailableMetersLine(badges[i], m.width)
@@ -2406,7 +2417,7 @@ func (m swModel) View() string {
 			acct := m.rowAccount(sess)
 			cell := ""
 			if acct != "" {
-				cell = strings.TrimSuffix(accountBadge(m.claude.Label(acct), accountColor(m.claude, acct)), " ")
+				cell = strings.TrimSuffix(accountBadge(m.claude.Label(acct), m.usageColor(acct, now)), " ")
 			}
 			prCell += " " + swPad(cell, acctW-1)
 		}
