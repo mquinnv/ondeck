@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,25 +54,35 @@ func swTransferChoices(cc ClaudeConfig, source string) []string {
 	return append(choices, codexChoice)
 }
 
-// swTransferRun runs the transfer and returns its success line, with the
-// error when it failed (see swTransferResult); a var so tests stub it. The
-// child is this binary, so the lobby needs no launcher on its PATH and the
-// transfer's own refusals (caller inside the source, maxed accounts) come
-// back on its stderr.
-var swTransferRun = func(name, account string, codex bool) (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
+// swTransferArgs is the child's argv. client, "" for none, is the lobby's own
+// client: it is not on the source, so the transfer has to be told to take it
+// to the new session.
+func swTransferArgs(name, account string, codex bool, client string) []string {
 	args := []string{"transfer", name}
 	if codex {
 		args = append(args, "--codex")
 	} else {
 		args = append(args, "-a", account)
 	}
+	if client != "" {
+		args = append(args, "--follow", client)
+	}
+	return args
+}
+
+// swTransferRun runs the transfer and returns its success line, with the
+// error when it failed (see swTransferResult); a var so tests stub it. The
+// child is this binary, so the lobby needs no launcher on its PATH and the
+// transfer's own refusals (caller inside the source, maxed accounts) come
+// back on its stderr.
+var swTransferRun = func(name, account string, codex bool, client string) (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), swTransferTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd := exec.CommandContext(ctx, exe, swTransferArgs(name, account, codex, client)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = swLaunchWaitDelay
@@ -116,9 +127,9 @@ func swTransferResult(stdout, stderr string, runErr error) (string, error) {
 }
 
 // swTransferCmd runs one transfer off the UI goroutine.
-func swTransferCmd(name, account string, codex bool) tea.Cmd {
+func swTransferCmd(name, account string, codex bool, client string) tea.Cmd {
 	return func() tea.Msg {
-		line, err := swTransferRun(name, account, codex)
+		line, err := swTransferRun(name, account, codex, client)
 		return swTransferMsg{name: name, line: line, err: err}
 	}
 }
@@ -157,11 +168,41 @@ func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		m.createBusy, m.transferBusy = true, true
 		m.createErr, m.createErrReopen = "", false
 		if choice == codexChoice {
-			return m, swTransferCmd(p.name, "", true)
+			return m, swTransferCmd(p.name, "", true, m.transferFollower())
 		}
-		return m, swTransferCmd(p.name, choice, false)
+		return m, swTransferCmd(p.name, choice, false, m.transferFollower())
 	}
 	return m, nil
+}
+
+// transferFollower is the client a transfer started here takes along: the
+// conductor's, while it is on the lobby. One elsewhere did not press the key.
+func (m swModel) transferFollower() string {
+	if c := m.cond.client; c != "" && m.snap.Lobby != "" && m.snap.Clients[c] == m.snap.Lobby {
+		return c
+	}
+	return ""
+}
+
+// transferHolds reports whether the conductor's client is waiting for a
+// running transfer, which will switch it itself. The client is the one step
+// would drive, so one it would adopt and dispatch in the same tick counts
+// too; the copy keeps step's own view of the change intact.
+func (m swModel) transferHolds() bool {
+	c := m.cond
+	c.resolveClient(m.snap)
+	return c.client != "" && slices.ContainsFunc(m.transfers, func(t inFlightTransfer) bool {
+		return slices.Contains(t.Clients, c.client)
+	})
+}
+
+// transfersStatus is the status line while transfers run.
+func (m swModel) transfersStatus() string {
+	parts := make([]string, len(m.transfers))
+	for i, t := range m.transfers {
+		parts[i] = "transferring " + t.Source + " → " + t.Target + "…"
+	}
+	return strings.Join(parts, " · ")
 }
 
 // transferStatus is the picker's status line: the session and the targets

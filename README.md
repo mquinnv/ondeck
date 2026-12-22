@@ -624,8 +624,10 @@ restarts every session's status pane and then the lobby, and `Ctrl+C` quits, wit
 
 **Transfer to another account…** (`t`, `Enter`, or `→` on the session and that row) moves the
 selected Claude session to another account, or to Codex: a target picker opens on the status line
-(`Tab`/`↑`/`↓` cycle, `Esc` cancels), and `Enter` runs `ondeck transfer` for it. It isn't offered
-for a sleeper or a Codex session. See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
+(`Tab`/`↑`/`↓` cycle, `Esc` cancels), and `Enter` runs `ondeck transfer` for it and takes you to the
+new session when it is ready. While any transfer runs, the status line says what is moving, and
+the conductor leaves whoever is waiting for it alone. It isn't offered for a sleeper or a Codex
+session. See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
 
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;

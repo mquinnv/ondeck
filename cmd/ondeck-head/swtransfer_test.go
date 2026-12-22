@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -27,12 +29,13 @@ func swTransferModel(t *testing.T) swModel {
 // the transfer action on the selected session.
 var swEnter = tea.KeyMsg{Type: tea.KeyEnter}
 
+// swStubTransfer records each run as "name|account|codex|client".
 func swStubTransfer(t *testing.T, line string, err error) *[]string {
 	t.Helper()
 	var calls []string
 	orig := swTransferRun
-	swTransferRun = func(name, account string, codex bool) (string, error) {
-		calls = append(calls, name+"|"+account+"|"+map[bool]string{true: "codex", false: ""}[codex])
+	swTransferRun = func(name, account string, codex bool, client string) (string, error) {
+		calls = append(calls, name+"|"+account+"|"+map[bool]string{true: "codex", false: ""}[codex]+"|"+client)
 		return line, err
 	}
 	t.Cleanup(func() { swTransferRun = orig })
@@ -72,7 +75,7 @@ func TestSwTransferEnterRunsSelected(t *testing.T) {
 		t.Fatalf("after enter: picker %+v busy %v cmd nil %v", m.transfer, m.createBusy, cmd == nil)
 	}
 	msg := cmd()
-	if !slices.Equal(*calls, []string{"api|work|"}) {
+	if !slices.Equal(*calls, []string{"api|work||"}) {
 		t.Fatalf("calls = %v", *calls)
 	}
 	next, _ := m.Update(msg)
@@ -87,7 +90,7 @@ func TestSwTransferEnterRunsSelected(t *testing.T) {
 	m2, _ = swPickPress(t, m2, swRunes("t"), swEnter, swRunes("j"))
 	_, cmd = swPickPress(t, m2, tea.KeyMsg{Type: tea.KeyEnter})
 	cmd()
-	if !slices.Equal(*calls, []string{"api||codex"}) {
+	if !slices.Equal(*calls, []string{"api||codex|"}) {
 		t.Fatalf("codex calls = %v", *calls)
 	}
 }
@@ -222,5 +225,238 @@ func TestSwTransferPartialSuccessShowsLiveTarget(t *testing.T) {
 	m = next.(swModel)
 	if want := "api → api-codex live; the takeover prompt was not sent (x): paste it yourself:"; !strings.Contains(m.View(), want) {
 		t.Errorf("want %q in view:\n%s", want, m.View())
+	}
+}
+
+const swTransferClient = "/dev/ttys001"
+
+// swMoving is a running transfer of src that clients wait for.
+func swMoving(src, target string, clients ...string) inFlightTransfer {
+	return inFlightTransfer{Source: src, Target: target, Clients: clients}
+}
+
+// swTransferPoll feeds m one poll. The returned cmds switch clients on
+// whatever tmux the suite runs under; they are not run, and the conductor's
+// decision is read off its phase and escortee.
+func swTransferPoll(t *testing.T, m swModel, snap swSnapshot, transfers ...inFlightTransfer) swModel {
+	t.Helper()
+	next, _ := m.Update(swSnapshotMsg{at: time.Now(), snap: snap, transfers: transfers})
+	return next.(swModel)
+}
+
+// The session under the user is moving and another one waits: the conductor
+// would take the parked client there, away from the session it is owed.
+func TestSwTransferHoldsConductor(t *testing.T) {
+	m := swTestModel()
+	snap := snapAt("switchboard", waiting("other", 100))
+	for range 3 {
+		m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
+		if m.cond.phase != swParked || m.cond.escortee != "" {
+			t.Fatalf("held client dispatched: phase %v escortee %q", m.cond.phase, m.cond.escortee)
+		}
+	}
+}
+
+func TestSwTransferHoldEndsWithRecord(t *testing.T) {
+	m := swTestModel()
+	snap := snapAt("switchboard", waiting("other", 100))
+	m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
+	m = swTransferPoll(t, m, snap)
+	if m.cond.phase != swEscorting || m.cond.escortee != "other" {
+		t.Fatalf("no dispatch once the record is gone: phase %v escortee %q", m.cond.phase, m.cond.escortee)
+	}
+}
+
+func TestSwTransferHoldOnlyForItsClients(t *testing.T) {
+	m := swTransferPoll(t, swTestModel(), snapAt("switchboard", waiting("other", 100)),
+		swMoving("api", "work", "/dev/ttys777"))
+	if m.cond.escortee != "other" {
+		t.Fatalf("another client's transfer held this one: escortee %q", m.cond.escortee)
+	}
+}
+
+// A conductor with no client, or whose client detached, adopts one on the
+// lobby and dispatches it in the same step. That one may be waiting too.
+func TestSwTransferHoldsClientAboutToBeAdopted(t *testing.T) {
+	snap := snapAt("switchboard", waiting("other", 100))
+	for _, had := range []string{"", "/dev/ttys777"} {
+		m := swTestModel()
+		m.cond.client = had
+		if had != "" {
+			m.cond.phase, m.cond.escortee = swEscorting, "api"
+		}
+		m = swTransferPoll(t, m, snap, swMoving("api", "work", swTransferClient))
+		if m.cond.escortee != "" {
+			t.Fatalf("had %q: held client dispatched to %q", had, m.cond.escortee)
+		}
+		// The lobby's own keys act on the conductor's client.
+		if m.cond.client != swTransferClient {
+			t.Errorf("had %q: client %q, want the one on the lobby", had, m.cond.client)
+		}
+		// Adopting it is not the user walking away from api.
+		if len(m.cond.snoozed) != 0 {
+			t.Errorf("had %q: snoozed %v", had, m.cond.snoozed)
+		}
+		if m = swTransferPoll(t, m, snap); m.cond.escortee != "other" {
+			t.Errorf("had %q: no dispatch after the hold: phase %v", had, m.cond.phase)
+		}
+	}
+}
+
+// "Next waiting session" is the user's own request, so the hold does not
+// stop it.
+func TestSwTransferNextStillWorks(t *testing.T) {
+	m, snap := nextModel(time.Now())
+	m = runNextRow(t, m)
+	m = swTransferPoll(t, m, snap, swMoving("gone", "work", swTransferClient))
+	if m.cond.phase != swEscorting || m.cond.escortee != "api" || m.nextReq != "" {
+		t.Fatalf("phase %v escortee %q pending %q", m.cond.phase, m.cond.escortee, m.nextReq)
+	}
+}
+
+// Escorted to the source, held in the lobby, then landed on the new session
+// under the same name: the escort goes on, and still ends on a hand-back.
+func TestSwTransferLandingKeepsEscort(t *testing.T) {
+	m := swTestModel()
+	m.cond.phase, m.cond.escortee = swEscorting, "api"
+	other := waiting("other", 100)
+	rec := swMoving("api", "work", swTransferClient)
+	m = swTransferPoll(t, m, snapAt("api", waiting("api", 50), other), rec)
+	m = swTransferPoll(t, m, snapAt("switchboard", other), rec)
+	for range 3 {
+		m = swTransferPoll(t, m, snapAt("api", waiting("api", 200), other))
+		if m.cond.phase != swEscorting || m.cond.escortee != "api" {
+			t.Fatalf("landed: phase %v escortee %q, want still escorting api", m.cond.phase, m.cond.escortee)
+		}
+	}
+	if len(m.cond.snoozed) != 0 {
+		t.Errorf("the wait read as walking away: snoozed %v", m.cond.snoozed)
+	}
+	m = swTransferPoll(t, m, snapAt("api", busy("api"), other))
+	if m.cond.escortee != "other" {
+		t.Errorf("handed back: escortee %q, want other", m.cond.escortee)
+	}
+}
+
+// Landed under a new name (Codex, already busy with the takeover prompt):
+// the user stays there while it works and when it finishes, whatever the
+// conductor was doing before, until they hand it back themselves.
+func TestSwTransferLandingUnderNewNameStays(t *testing.T) {
+	other := waiting("other", 100)
+	rec := swMoving("api", "codex", swTransferClient)
+	for _, phase := range []swPhase{swEscorting, swPaused, swParked} {
+		m := swTestModel()
+		m.cond.phase = phase
+		switch phase {
+		case swEscorting:
+			m.cond.escortee = "api"
+		case swPaused:
+			m.cond.pausedCur, m.cond.pausedCurWaiting = "api", true
+		}
+		m = swTransferPoll(t, m, snapAt("switchboard", other), rec)
+		for i, s := range []swSession{busy("api-codex"), busy("api-codex"), busy("api-codex"),
+			waiting("api-codex", 300), waiting("api-codex", 300)} {
+			m = swTransferPoll(t, m, snapAt("api-codex", s, other))
+			if m.cond.phase != swPaused || m.cond.escortee != "" {
+				t.Fatalf("from phase %v, poll %d: phase %v escortee %q, want left alone", phase, i, m.cond.phase, m.cond.escortee)
+			}
+		}
+		m = swTransferPoll(t, m, snapAt("api-codex", busy("api-codex"), other))
+		if m.cond.escortee != "other" {
+			t.Errorf("from phase %v: handed back, escortee %q, want other", phase, m.cond.escortee)
+		}
+	}
+}
+
+func TestSwTransferPassesFollow(t *testing.T) {
+	if got, want := swTransferArgs("api", "work", false, swTransferClient),
+		[]string{"transfer", "api", "-a", "work", "--follow", swTransferClient}; !slices.Equal(got, want) {
+		t.Errorf("args %v, want %v", got, want)
+	}
+	if got, want := swTransferArgs("api", "", true, ""), []string{"transfer", "api", "--codex"}; !slices.Equal(got, want) {
+		t.Errorf("args %v, want %v", got, want)
+	}
+
+	for _, c := range []struct{ at, client string }{
+		{"switchboard", swTransferClient},
+		{"cx", ""}, // elsewhere: it did not press t here, and is not taken along
+	} {
+		calls := swStubTransfer(t, "transferred api → api (work)", nil)
+		m := swTransferModel(t)
+		m.snap.Lobby = "switchboard"
+		m.snap.Clients = map[string]string{swTransferClient: c.at}
+		m, _ = swPickPress(t, m, swRunes("t"), swEnter)
+		_, cmd := swPickPress(t, m, swEnter)
+		cmd()
+		if want := []string{"api|work||" + c.client}; !slices.Equal(*calls, want) {
+			t.Errorf("client on %s: calls %v, want %v", c.at, *calls, want)
+		}
+	}
+}
+
+func TestSwTransferStatusNamesBoth(t *testing.T) {
+	m := swTestModel()
+	snap := snapAt("switchboard")
+	x, y := swMoving("x", "b", swTransferClient), swMoving("y", "codex")
+	m = swTransferPoll(t, m, snap, x)
+	if v := m.View(); !strings.Contains(v, "transferring x → b…") {
+		t.Errorf("view:\n%s", v)
+	}
+	m = swTransferPoll(t, m, snap, x, y)
+	if v := m.View(); !strings.Contains(v, "transferring x → b… · transferring y → codex…") {
+		t.Errorf("view:\n%s", v)
+	}
+
+	// The lobby's own: the names replace the generic text.
+	own := m
+	own.createBusy, own.transferBusy = true, true
+	if v := own.View(); !strings.Contains(v, "transferring x → b…") || strings.Contains(v, "transferring session…") {
+		t.Errorf("own transfer, view:\n%s", v)
+	}
+	// Its failure shows even while the last poll still lists the record.
+	own = own.transferDone(swTransferMsg{name: "x", err: errors.New("transfer failed, source restored: boom")})
+	if v := own.View(); !strings.Contains(v, "source restored: boom") || strings.Contains(v, "transferring") {
+		t.Errorf("failed, view:\n%s", v)
+	}
+
+	picking := m
+	picking.transfer = &swTransferPicker{name: "z", choices: []string{"b"}}
+	if v := picking.View(); !strings.Contains(v, "transfer z →") || strings.Contains(v, "transferring") {
+		t.Errorf("picker open, view:\n%s", v)
+	}
+
+	m = swTransferPoll(t, m, snap)
+	if v := m.View(); strings.Contains(v, "transferring") {
+		t.Errorf("finished, view:\n%s", v)
+	}
+}
+
+// The poll reads the records before it asks tmux where the clients are, and
+// a listing that fails still delivers them. The tmux here removes the
+// records and fails.
+func TestSwTransferPollReadsRecordsFirst(t *testing.T) {
+	dir := transferInFlightDirFn()
+	h, err := beginInFlight(dir, "poll-order", swMoving("api", "work", swTransferClient), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.end)
+	bin := t.TempDir()
+	script := "#!/bin/sh\n/bin/rm -f '" + h.path + "'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	msg := swPollCmd("%9", nil, "conducting")().(swSnapshotMsg)
+	if _, err := os.Stat(h.path); !os.IsNotExist(err) {
+		t.Fatalf("the stub tmux did not run: %v", err)
+	}
+	if msg.err == nil || len(msg.transfers) != 1 || msg.transfers[0].Source != "api" {
+		t.Fatalf("err %v transfers %+v", msg.err, msg.transfers)
+	}
+	next, _ := swTestModel().Update(msg)
+	if got := next.(swModel).transfers; len(got) != 1 {
+		t.Errorf("model dropped them on the listing error: %+v", got)
 	}
 }
