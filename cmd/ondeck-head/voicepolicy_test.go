@@ -1,0 +1,84 @@
+package main
+
+import "testing"
+
+func TestPrivilegedCommand(t *testing.T) {
+	match := map[string]string{
+		"npx prisma migrate deploy":                       "a database migration",
+		"prisma migrate dev":                              "a database migration",
+		"alembic upgrade head":                            "a database migration",
+		"rails db:migrate":                                "a database migration",
+		"helm upgrade --install web ./chart":              "a deploy",
+		"kubectl rollout restart deploy/web":              "a deploy",
+		"kubectl delete pod x":                            "a deploy",
+		"kubectl apply -f k.yaml":                         "a deploy",
+		"terraform apply":                                 "an infrastructure apply",
+		"tofu apply":                                      "an infrastructure apply",
+		"fly deploy":                                      "a deploy",
+		"gh workflow run deploy.yml":                      "a deploy",
+		"gh pr merge 1306 --squash":                       "a merge",
+		"git push origin main":                            "a push to main",
+		"git push origin HEAD:master":                     "a push to main",
+		"git push -f origin main":                         "a push to main",
+		"Bash command\n  git push origin main\n  Push it": "a push to main",
+	}
+	for cmd, want := range match {
+		got, ok := privilegedCommand(cmd)
+		if !ok || got != want {
+			t.Errorf("privilegedCommand(%q) = %q, %v; want %q", cmd, got, ok, want)
+		}
+	}
+	for _, cmd := range []string{
+		"kubectl get pods", "terraform plan", "git push origin feature-x",
+		"git push -u origin worktree-voice-conductor", "git push origin main-fix",
+		"git push origin feature/main", "gh pr view 1306",
+		"psql $DATABASE_URL -c 'select 1'", `psql -c "ALTER TABLE x ADD y int"`,
+		"go test ./...", "prisma generate",
+	} {
+		if got, ok := privilegedCommand(cmd); ok {
+			t.Errorf("privilegedCommand(%q) matched (%q); want no match", cmd, got)
+		}
+	}
+}
+
+func TestPrivilegedCommandTruncated(t *testing.T) {
+	got, ok := privilegedCommand("Bash command\n  kubectl get pods -n very-long-namespace --sel…\n  List")
+	if !ok || got != "a truncated command" {
+		t.Errorf("got %q, %v", got, ok)
+	}
+}
+
+func TestVoiceDetail(t *testing.T) {
+	opts := []remoteOption{
+		{ID: "key:1", Label: "Yes"},
+		{ID: "key:2", Label: "Yes, always", Broad: true},
+		{ID: "key:3", Label: "No"},
+	}
+	for _, kind := range []string{"ask", "permit", "plan"} {
+		d := remoteDetail{Kind: kind, Body: "b", Options: opts, Episode: "x"}
+		got := voiceDetail(d, paneDialog{Kind: dialogAsk, Prompt: "git push origin main"})
+		if got.Kind != kind {
+			t.Errorf("%s: kind became %q", kind, got.Kind)
+		}
+		if len(got.Options) != 2 || got.Options[0].ID != "key:1" || got.Options[1].ID != "key:3" {
+			t.Errorf("%s: broad not dropped: %+v", kind, got.Options)
+		}
+	}
+	if len(opts) != 3 || !opts[1].Broad {
+		t.Error("input options mutated")
+	}
+
+	d := remoteDetail{Kind: "permit", Body: "b", Options: opts, Episode: "x"}
+	got := voiceDetail(d, paneDialog{Kind: dialogPermit, Prompt: "gh pr merge 1306 --squash"})
+	if got.Kind != "desk" || got.Note != noteVoiceDesk+"a merge" || len(got.Options) != 0 || got.Options == nil {
+		t.Errorf("privileged permit: %+v", got)
+	}
+	if got.Episode == "" || got.Episode == "x" {
+		t.Errorf("episode not recomputed: %q", got.Episode)
+	}
+
+	safe := voiceDetail(d, paneDialog{Kind: dialogPermit, Prompt: "go test ./..."})
+	if safe.Kind != "permit" || len(safe.Options) != 2 {
+		t.Errorf("safe permit: %+v", safe)
+	}
+}
