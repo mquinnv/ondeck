@@ -595,6 +595,9 @@ type swModel struct {
 	// last ⌫, for the quiet gap a ⌫ on an empty query needs to leave.
 	clock   func() time.Time
 	palBSAt time.Time
+	// lobbyClientsFn lists tmux's clients for claimClient. Only the running
+	// lobby has one (swLobbyClients); nil, as in tests, claims nothing.
+	lobbyClientsFn func() (string, error)
 }
 
 func newSwModel(selfPane string) swModel {
@@ -2877,6 +2880,7 @@ func runSwitchboard(stderr io.Writer) int {
 		return 1
 	}
 	m := newSwModel(selfPane)
+	m.lobbyClientsFn = swLobbyClients
 	m.compactPath = lobbyCompactPath()
 	m.compact = readLobbyCompact(m.compactPath)
 	m.accountDirs = accountDirsOf(cfg.Claude)

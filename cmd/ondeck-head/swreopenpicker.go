@@ -111,6 +111,7 @@ func (m swModel) reopenAt(i int) (swModel, tea.Cmd) {
 		live[s.Name] = true
 	}
 	m.reopen = nil
+	m.claimClient()
 	m.createBusy = true
 	m.reopenBusy = true
 	m.createErr = ""

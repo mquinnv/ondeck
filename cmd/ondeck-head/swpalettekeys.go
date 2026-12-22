@@ -228,6 +228,7 @@ var (
 // was not a skip, so the snooze goes. With no origin recorded it is tmux's
 // own last session for the client.
 func (m swModel) backToOrigin() (swModel, tea.Cmd) {
+	m.claimClient()
 	if m.cond.client == "" {
 		return m, nil
 	}
@@ -298,6 +299,7 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	m.palClear()
 	if !it.isAction {
 		s := it.sess
+		m.claimClient()
 		// A sleeper has no tmux session: switching to "name:" could
 		// prefix-match a live one. It is woken, and the switch follows once
 		// it is up (swWokeMsg).
@@ -321,6 +323,7 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	case swActNext:
 		// Carried out where the conductor steps, on the fresh snapshot
 		// (applyNextRequest), not here on the previous one.
+		m.claimClient()
 		if m.cond.client == "" {
 			m.pal.err = "no client to move on"
 			return m, nil

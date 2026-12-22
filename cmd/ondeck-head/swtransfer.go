@@ -190,6 +190,7 @@ func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	if choice == "" {
 		return m, nil
 	}
+	m.claimClient()
 	m.createBusy, m.transferBusy = true, true
 	m.createErr, m.createErrReopen = "", false
 	if choice == codexChoice {

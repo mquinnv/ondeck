@@ -306,6 +306,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		if target == "" {
 			return m, nil
 		}
+		m.claimClient()
 		m.createBusy = true
 		m.createErr = ""
 		m.createErrReopen = false
