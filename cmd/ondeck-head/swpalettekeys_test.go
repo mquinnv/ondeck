@@ -64,12 +64,12 @@ func TestPaletteLetterEnterRunsAction(t *testing.T) {
 	}{
 		{"n", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
 			if !m.creating || m.pal.morph == nil {
-				t.Error("new picker not open on the search line")
+				t.Error("new picker not open")
 			}
 		}},
 		{"u", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
 			if m.reopen == nil || m.pal.morph == nil {
-				t.Error("reopen picker not open on the search line")
+				t.Error("reopen picker not open")
 			}
 		}},
 		{"d", nil, func(t *testing.T, m swModel, _ tea.Cmd, _ *[]wrapCall) {
@@ -122,7 +122,7 @@ func TestPaletteLetterEnterRunsAction(t *testing.T) {
 			}
 			m = palType(m, c.key)
 			m, cmd := palPress(m, palEnter)
-			// A morph keeps the palette: it is the search line.
+			// A dialog keeps the search below it.
 			if m.pal.active() && m.pal.morph == nil {
 				t.Errorf("palette still active (query %q)", m.pal.query)
 			}
@@ -433,8 +433,8 @@ func TestPaletteLobbyKeyActions(t *testing.T) {
 	}
 }
 
-// X and Enter asks on the status line; only a second Enter forgets. Esc or
-// any other key lets it go, and the other key still types.
+// X and Enter asks in a dialog; only a second Enter forgets. Esc goes back
+// to the search, and any other key is nothing there.
 func TestPaletteForgetConfirms(t *testing.T) {
 	m := forgetModel(t)
 	m = palType(m, "X")
@@ -445,14 +445,11 @@ func TestPaletteForgetConfirms(t *testing.T) {
 	if len(readSleepRecords(sleepDirFn())) != 1 {
 		t.Fatal("X and Enter must not forget yet")
 	}
-	if !strings.Contains(m.View(), "forget nap? enter") {
-		t.Fatalf("no confirmation on the status line:\n%s", m.View())
-	}
-	// A failed run's line arriving meanwhile shows beside it.
+	// A failed run's line arriving meanwhile shows in it.
 	next, _ := m.Update(palErrMsg{errors.New("boom")})
 	m = next.(swModel)
-	if v := m.View(); !strings.Contains(v, "forget nap? enter") || !strings.Contains(v, "boom") {
-		t.Errorf("confirmation and error must both show:\n%s", v)
+	if l := dialogLines(m); len(l) == 0 || l[0] != "Forget nap" || palLineOf(l, "boom") < 0 {
+		t.Errorf("confirmation and error must both show:\n%s", m.View())
 	}
 	m, _ = palPress(m, palEnter)
 	if len(readSleepRecords(sleepDirFn())) != 0 {
@@ -466,19 +463,14 @@ func TestPaletteForgetConfirms(t *testing.T) {
 	m = forgetModel(t)
 	m = palType(m, "X")
 	m, cmd := palPress(m, palEnter, palEsc)
-	if cmd != nil || strings.Contains(m.View(), "forget nap?") {
-		t.Errorf("esc: cmd %v, view still asks", cmd != nil)
+	if cmd != nil || dialogLines(m) != nil || m.pal.query != "X" {
+		t.Errorf("esc: cmd %v, query %q, dialog %q", cmd != nil, m.pal.query, dialogLines(m))
 	}
-	m, _ = palPress(m, palEnter)
-	if len(readSleepRecords(sleepDirFn())) != 1 {
-		t.Fatal("Enter after esc must not forget")
-	}
-	// Another key cancels and is typed.
-	m = palType(m, "X")
+	// Another key neither forgets nor is typed anywhere.
 	m, _ = palPress(m, palEnter)
 	m = palType(m, "a")
-	if m.pal.query != "a" || strings.Contains(m.View(), "forget nap?") {
-		t.Errorf("query %q after cancelling with a", m.pal.query)
+	if l := dialogLines(m); len(l) == 0 || l[0] != "Forget nap" || m.pal.query != "X" {
+		t.Errorf("after a: dialog %q query %q", l, m.pal.query)
 	}
 	if len(readSleepRecords(sleepDirFn())) != 1 {
 		t.Fatal("a typed key must not forget")
@@ -597,30 +589,6 @@ func TestPaletteQuitNeedsLetterOrWord(t *testing.T) {
 				t.Errorf("%q lists %q", q, ti)
 			}
 		}
-	}
-}
-
-// A prompt opened by a non-key path (on a poll) lets a pending Forget go:
-// the Enter that follows is the prompt's.
-func TestPaletteForgetCancelledByRequestedPrompt(t *testing.T) {
-	m := forgetModel(t)
-	m = palType(m, "X")
-	m, _ = palPress(m, palEnter)
-	if m.forgetAsk != "nap" {
-		t.Fatalf("forgetAsk %q, want nap", m.forgetAsk)
-	}
-	m.openDeferPrompt(m.snap.Sessions[0])
-	next, _ := m.Update(swSnapshotMsg{snap: m.snap, at: time.Now()})
-	m = next.(swModel)
-	if !m.deferring || m.forgetAsk != "" {
-		t.Fatalf("deferring %v forgetAsk %q, want the prompt open and the forget gone", m.deferring, m.forgetAsk)
-	}
-	if strings.Contains(m.View(), "forget nap?") {
-		t.Error("the stale question is still on screen")
-	}
-	m, _ = palPress(m, palEnter)
-	if len(readSleepRecords(sleepDirFn())) != 1 {
-		t.Fatal("Enter on the prompt forgot the sleeper")
 	}
 }
 
@@ -820,30 +788,21 @@ func TestBackForgetsAnOriginThatEnded(t *testing.T) {
 	}
 }
 
-// A Forget's question lapses after sleepForgetWindow: a later Enter is an
-// ordinary Enter (here, waking the selected sleeper), never a forget.
-func TestPaletteForgetExpires(t *testing.T) {
+// Forget's question does not lapse: it is a dialog, so an Enter however much
+// later answers it, and never wakes the selected sleeper.
+func TestPaletteForgetDoesNotExpire(t *testing.T) {
 	calls := recordWakes(t)
 	m := forgetModel(t)
 	now := time.Now()
 	m.clock = func() time.Time { return now }
 	m = palType(m, "X")
 	m, _ = palPress(m, palEnter)
-	if m.forgetAsk != "nap" || !strings.Contains(m.View(), "forget nap? enter") {
-		t.Fatalf("no question asked: forgetAsk=%q", m.forgetAsk)
-	}
-	now = now.Add(sleepForgetWindow + time.Second)
-	if strings.Contains(m.View(), "forget nap?") {
-		t.Error("an expired question is still on the status line")
+	now = now.Add(time.Hour)
+	if l := dialogLines(m); len(l) == 0 || l[0] != "Forget nap" {
+		t.Fatalf("the question is gone:\n%s", m.View())
 	}
 	m, _ = palPress(m, palEnter)
-	if len(readSleepRecords(sleepDirFn())) != 1 {
-		t.Fatal("an expired question must not forget the sleeper")
-	}
-	if _, ok := m.snap.session("nap"); !ok {
-		t.Error("the sleeper's row must stay")
-	}
-	if m.forgetAsk != "" || len(*calls) != 1 {
-		t.Errorf("forgetAsk=%q wakes=%d, want the Enter to fall through to a wake", m.forgetAsk, len(*calls))
+	if len(readSleepRecords(sleepDirFn())) != 0 || len(*calls) != 0 {
+		t.Errorf("records %d wakes %d, want nap forgotten", len(readSleepRecords(sleepDirFn())), len(*calls))
 	}
 }

@@ -9,7 +9,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The lobby's new-session picker (`n`, `N`). It used to be a bare text
+// The lobby's new-session picker (`n`, `N`), drawn as a dialog
+// (swNewMorph). It used to be a bare text
 // prompt: type a path or zoxide query, enter. Now it lists the same projects
 // the phone remote's New picker does (listRemoteProjects over
 // launch.project_dirs), filters them as you type, and, when more than one
@@ -423,75 +424,9 @@ func swPickList(projects []remoteProject, matches []int, cursor int) (list []swP
 	return list, at
 }
 
-const swNoProjectsText = "no projects under launch.project_dirs — type a path, project name or zoxide query"
+const swNoProjectsText = "no projects under launch.project_dirs: type a path or zoxide query"
 
-// newPickBox renders the picker as a bordered box no wider than maxW and no
-// taller than maxH (0 = unbounded), for View to center over the lobby: the
-// filter, the account line (multi-account), the projects under their folder
-// headings (or the account choices while `N` has the focus there), and the
-// key legend. It is sized to the whole listing rather than the current
-// matches, so it holds still while you type.
-func (m swModel) newPickBox(now time.Time, maxW, maxH int) []string {
-	p := m.newPick
-	multi := m.claude.Multi()
-	choices := swNewPickChoices(m.claude)
-	footer := m.newPickFooter()
-
-	inner := ansi.StringWidth(footer)
-	for _, pr := range p.projects {
-		inner = max(inner, 2+ansi.StringWidth(pr.Name), 4+ansi.StringWidth(pr.Group))
-	}
-	if len(p.projects) == 0 {
-		inner = max(inner, ansi.StringWidth(swNoProjectsText))
-	}
-	if multi {
-		for _, c := range choices {
-			alt := m
-			alt.newPick.account = c
-			inner = max(inner, ansi.StringWidth(alt.newPickAccountLine(now)))
-		}
-	}
-	// One column of slack each side, like the reopen picker's box.
-	inner += 2
-	if maxW > 0 {
-		inner = max(min(inner, maxW-2), 1)
-	}
-
-	// A filter too long for the box keeps its end, where the typing is.
-	input := "new session: " + m.createInput + "▌"
-
-	if over := ansi.StringWidth(input) - inner; over > 0 {
-		input = ansi.TruncateLeft(input, over+1, "…")
-	}
-	body := []string{input}
-	if l := m.newPickAccountLine(now); l != "" {
-		body = append(body, l)
-	}
-
-	every := make([]int, len(p.projects))
-	for i := range every {
-		every[i] = i
-	}
-	full, _ := swPickList(p.projects, swGroupMatches(p.projects, every), 0)
-	rows := max(len(full), 1)
-	if multi {
-		rows = max(rows, len(choices))
-	}
-	if maxH > 0 {
-		// Besides the list: the borders, the body so far, a blank, the footer.
-		rows = max(min(rows, maxH-2-len(body)-2), 1)
-	}
-
-	list := m.newPickRows(rows, inner, now)
-	for len(list) < rows {
-		list = append(list, "")
-	}
-	body = append(body, list...)
-	body = append(body, "", swFaint.Render(footer))
-	return swBoxFrame(" new session ", body, inner)
-}
-
-// newPickRows is the box's list, at most rows lines: the account choices
+// newPickRows is the picker's list, at most rows lines: the account choices
 // while they have the focus, else the matching projects or why there are none.
 func (m swModel) newPickRows(rows, inner int, now time.Time) []string {
 	p := m.newPick
@@ -558,10 +493,11 @@ func (m swModel) newPickRows(rows, inner int, now time.Time) []string {
 	return lines
 }
 
-// newPickFooter is the footer's key legend while the picker is open.
+// newPickFooter is the key hints while the picker is open. Tab cycles the
+// Claude accounts and ChatGPT even with one account.
 func (m swModel) newPickFooter() string {
 	if m.newPick.accountsFocus {
-		return "↑↓ account · enter choose · esc cancel"
+		return "enter choose · esc back · ↑↓ account"
 	}
-	return "tab account · type to filter · ↑↓ select · enter create · esc cancel"
+	return "enter create · esc back · ↑↓ select · tab account"
 }

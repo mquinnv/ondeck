@@ -52,42 +52,31 @@ func lobbySleepCmd(sess swSession, reason string, typed deferLink, ev deferEvent
 	}
 }
 
-// forgetAskFor is a Forget row run on a sleeper: it asks on the status
-// line, and the next Enter forgets (forgetConfirmed). Forgetting throws away
-// the only way back into that conversation from ondeck, so it is never one
-// keystroke. The question lives sleepForgetWindow: an Enter after that is a
-// plain Enter, so a stale question cannot forget a sleeper hours later. A
-// sleeper whose wake is in flight is left alone: the wake owns its record.
-func (m *swModel) forgetAskFor(name string) {
+// forgetRefusal is why a sleeper cannot be forgotten, "" when it can: its
+// wake is in flight and owns its record, or it is awake.
+func (m swModel) forgetRefusal(name string) string {
 	if m.waking[name] {
-		m.undeferNote = name + " is waking"
-		return
-	}
-	m.forgetAsk = name
-	m.forgetAt = m.palNow()
-}
-
-// sleepForgetWindow is how long a Forget's question stays open.
-const sleepForgetWindow = 5 * time.Second
-
-// forgetLive reports whether a Forget question is open and still inside its
-// window.
-func (m swModel) forgetLive() bool {
-	return m.forgetAsk != "" && m.palNow().Sub(m.forgetAt) < sleepForgetWindow
-}
-
-// forgetConfirmed is the Enter that answers forgetAskFor's question. The
-// sleeper may have woken, or begun to, while it was asked.
-func (m *swModel) forgetConfirmed(name string) {
-	if m.waking[name] {
-		m.undeferNote = name + " is waking"
-		return
+		return name + " is waking"
 	}
 	if s, ok := m.snap.session(name); !ok || !s.Sleeping {
-		m.undeferNote = name + " is no longer asleep"
-		return
+		return name + " is no longer asleep"
 	}
+	return ""
+}
+
+// forgetKey is a key in Forget's dialog: Enter forgets. The sleeper may have
+// woken, or begun to, while it was open; the dialog then says so and stays.
+func (m swModel) forgetKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
+	if msg.Type != tea.KeyEnter {
+		return m, nil
+	}
+	name := m.pal.morph.act.arg
+	if m.pal.err = m.forgetRefusal(name); m.pal.err != "" {
+		return m, nil
+	}
+	m.palClear()
 	m.forgetSleeper(name)
+	return m, nil
 }
 
 // forgetSleeper deletes a sleeper's record and drops its row at once, so the

@@ -65,9 +65,9 @@ func TestPaletteViewEmptyQueryIsLobby(t *testing.T) {
 	}
 }
 
-// The search line shows the query with its cursor, a panel's session or a
-// morph's title before it, inside w; a failed run's error is on the status
-// line, and nothing matching is said in the list.
+// The search line shows the query with its cursor, inside w, and keeps the
+// query under a dialog, which takes the cursor; a failed run's error is on the
+// status line, and nothing matching is said in the list.
 func TestPaletteSearchLineShowsQuery(t *testing.T) {
 	m := palTestModel("api", "remix", "web")
 	m = palType(m, "re")
@@ -88,8 +88,8 @@ func TestPaletteSearchLineShowsQuery(t *testing.T) {
 	m = palTestModel("api", "remix", "web")
 	m = palType(m, "remix")
 	m, _ = palPress(m, palRight)
-	if l := palViewLines(m); palLineOf(l, "remix › ▌") != 1 {
-		t.Errorf("View lacks the panel's search line under the title:\n%s", strings.Join(l, "\n"))
+	if l := palViewLines(m); palLineOf(l, "› remix") != 1 || strings.Contains(l[1], "▌") {
+		t.Errorf("want the query, without a cursor, under the title:\n%s", strings.Join(l, "\n"))
 	}
 	m = palTestModel("api", "remix", "web")
 	m = palType(m, "d ci")
@@ -97,11 +97,8 @@ func TestPaletteSearchLineShowsQuery(t *testing.T) {
 		t.Fatal("d and a space opened no defer morph")
 	}
 	l := palViewLines(m)
-	if palLineOf(l, "› ci▏") != 1 {
-		t.Errorf("View lacks the morph's search line under the title:\n%s", strings.Join(l, "\n"))
-	}
-	if strings.Contains(l[len(l)-2], "blocker") {
-		t.Errorf("the prompt is on the status line too: %q", l[len(l)-2])
+	if palLineOf(l, "› d") != 1 || strings.Contains(l[1], "▌") || palLineOf(dialogLines(m), "› ci▌") != 1 {
+		t.Errorf("want the query under the title and the argument in the dialog:\n%s", strings.Join(l, "\n"))
 	}
 }
 

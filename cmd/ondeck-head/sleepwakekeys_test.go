@@ -61,8 +61,8 @@ func TestLobbySOnSleepingRowOpensUnblocked(t *testing.T) {
 	if !m.deferring || !m.deferClearing || !m.deferWaking || m.deferName != "nap" {
 		t.Fatalf("deferring/clearing/waking/name = %v/%v/%v/%q", m.deferring, m.deferClearing, m.deferWaking, m.deferName)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "◆ unblocked: ") || strings.Contains(view, "can't send") {
-		t.Errorf("status line wants the unblocked prompt, no can't-send footer:\n%s", view)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "┌ Wake nap ─") || strings.Contains(view, "can't send") {
+		t.Errorf("want the wake dialog, no can't-send note:\n%s", view)
 	}
 	m = typeText(m, "done")
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -187,7 +187,7 @@ func TestLobbySleepRefusedWhenBusy(t *testing.T) {
 		t.Errorf("prompt must stay open: %v/%v/%q", got.deferring, got.deferSleeping, got.deferInput)
 	}
 	if view := ansi.Strip(got.View()); !strings.Contains(view, sleepRefusal("Thinking")) {
-		t.Errorf("status line missing the refusal:\n%s", view)
+		t.Errorf("dialog missing the refusal:\n%s", view)
 	}
 
 	// An idle row sleeps.
@@ -312,7 +312,7 @@ func TestLobbySleepPromptEventHelp(t *testing.T) {
 		t.Errorf("empty sleep prompt lacks the Tab hint:\n%s", view)
 	}
 	m = typeText(m, "@beejax-roll")
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Sleep api › @beejax-roll▏ ↳ links") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "› @beejax-roll▌") || !strings.Contains(view, "↳ links") {
 		t.Errorf("sleep prompt lacks the links marker:\n%s", view)
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})

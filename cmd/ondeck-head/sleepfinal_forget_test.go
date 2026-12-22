@@ -21,7 +21,7 @@ func forgetModel(t *testing.T) swModel {
 	return m
 }
 
-// Forget asks first (TestPaletteForgetConfirms); a sleeper whose wake began
+// Forget asks first (TestDialogForgetConfirm); a sleeper whose wake began
 // meanwhile is left to the wake.
 func TestLobbyForgetLeavesAWakingSleeper(t *testing.T) {
 	m := forgetModel(t)
@@ -33,8 +33,13 @@ func TestLobbyForgetLeavesAWakingSleeper(t *testing.T) {
 	if len(readSleepRecords(sleepDirFn())) != 1 {
 		t.Fatal("a waking sleeper must not be forgotten")
 	}
-	if m.undeferNote != "nap is waking" {
-		t.Errorf("note = %q", m.undeferNote)
+	if l := dialogLines(m); palLineOf(l, "nap is waking") < 0 {
+		t.Errorf("the dialog does not say why:\n%s", strings.Join(l, "\n"))
+	}
+	// Asked while the wake is on, it is not even a question.
+	m, _ = palPress(m, palEsc, palEnter)
+	if dialogLines(m) != nil || !strings.Contains(m.View(), "nap is waking") {
+		t.Errorf("want the reason on the status line:\n%s", m.View())
 	}
 }
 

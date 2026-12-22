@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
@@ -42,7 +41,7 @@ func swFilteredFleet(all []swSession, query string) []swSession {
 }
 
 // filtering reports whether the list area is the filtered list: a query is
-// typed, and no → panel or morph has the area instead.
+// typed. Under a dialog that is underDialog's to answer.
 func (m swModel) filtering() bool {
 	return m.pal.query != "" && m.pal.panel == "" && m.pal.morph == nil
 }
@@ -163,29 +162,23 @@ func (m swModel) filterSessionLines(sessions []swSession, rows []int, room, sel 
 }
 
 // searchLine is the line under the title and meters that everything typed
-// in the lobby goes to: the query with its cursor, a → panel's session
-// before it, or a morph's own line. Always exactly one line, cut to w when
-// w > 0; a query too long for it gives up its start, so the end being typed
-// stays in view.
+// in the lobby goes to: the query with its cursor, which an open dialog has
+// instead (underDialog). Always exactly one line, cut to w when w > 0; a
+// query too long for it gives up its start, so the end being typed stays in
+// view.
 func (m swModel) searchLine(w int) string {
-	// A paste may carry line breaks and tabs.
-	oneLine := strings.NewReplacer("\n", " ", "\r", " ", "\t", " ").Replace
-	var s string
-	if m.pal.morph != nil {
-		s = oneLine(m.morphStatus())
-	} else {
-		lead := "› "
-		if m.pal.panel != "" {
-			lead = m.pal.panel + " › "
-		}
-		query := oneLine(m.pal.query)
-		if w > 0 {
-			query = swKeepEnd(query, w-lipgloss.Width(lead+"▌"))
-		}
-		s = lead + query + "▌"
-		if !m.pal.active() {
-			s += swFaint.Render(" search sessions and actions")
-		}
+	const lead = "› "
+	cursor := "▌"
+	if m.underlay {
+		cursor = ""
+	}
+	query := swOneLine(m.pal.query)
+	if w > 0 {
+		query = swKeepEnd(query, w-lipgloss.Width(lead+cursor))
+	}
+	s := lead + query + cursor
+	if !m.pal.active() {
+		s += swFaint.Render(" search sessions and actions")
 	}
 	if w > 0 {
 		s = clipLine(s, w)

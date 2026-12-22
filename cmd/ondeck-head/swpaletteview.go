@@ -1,16 +1,13 @@
 package main
 
 import (
-	"time"
-
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
-// What the palette puts in the lobby's list area: the filtered list
-// (swfilter.go) while a query is typed, or a → panel's actions, or a morph's
-// rows (swmorph.go). The title, meters, preview box, status line and footer
-// stay; what is typed shows on the search line above the list (searchLine).
+// What the palette's rows are drawn with: the filtered list has the lobby's
+// list area (swfilter.go), and a → list or a morph is a dialog over it
+// (swdialog.go).
 
 var swFaint = lipgloss.NewStyle().Faint(true)
 
@@ -23,57 +20,14 @@ func (m swModel) palWidth() int {
 	return 80
 }
 
-// paletteWant is the lines the palette's list area wants at width w.
-func (m swModel) paletteWant(w int) int {
-	switch {
-	case m.filtering():
-		return m.filterWant()
-	case m.pal.morph != nil:
-		return len(m.morphRows(w, 0))
-	}
-	return max(len(m.palItems()), 1) // 1: "no actions"
-}
-
-// paletteRows is the palette's list area in at most h lines (h <= 0 for no
-// cap), the highlighted row among them.
-func (m swModel) paletteRows(w, h int) []string {
-	switch {
-	case m.filtering():
-		return m.filterLines(h, time.Now())
-	case m.pal.morph != nil:
-		return m.morphRows(w, h)
-	}
-	return m.panelRows(w, h)
-}
-
-// panelRows is a → panel's actions, a window of them that holds the
-// highlighted one.
-func (m swModel) panelRows(w, h int) []string {
-	items := m.palItems()
-	if len(items) == 0 {
-		return []string{swFaint.Render("no actions")}
-	}
-	first, last := swMorphWindow(len(items), m.pal.sel, h)
-	out := make([]string, 0, last-first)
-	for i := first; i < last; i++ {
-		out = append(out, palRenderAction(items[i].act, i == m.pal.sel, w))
-	}
-	return out
-}
-
-// previewSel is the session the preview box shows: the highlighted session
-// row, the → panel's session, or, with an action highlighted or no palette,
-// the lobby's selected row (the actions' target).
+// previewSel is the session the preview box shows, in the lobby below any
+// dialog: the highlighted session row, or, with an action highlighted or
+// nothing typed, the lobby's selected row (the actions' target).
 func (m swModel) previewSel() int {
-	name := m.pal.panel
-	if name == "" {
-		if it, ok := m.palHighlighted(); ok && !it.isAction {
-			name = it.sess.Name
-		}
-	}
-	if name != "" {
+	m = m.underDialog()
+	if it, ok := m.palHighlighted(); ok && !it.isAction {
 		for i, s := range m.snap.Sessions {
-			if s.Name == name {
+			if s.Name == it.sess.Name {
 				return i
 			}
 		}

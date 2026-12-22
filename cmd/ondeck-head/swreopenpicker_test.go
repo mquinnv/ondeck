@@ -36,14 +36,13 @@ func recentClosed(name, id string, ago time.Duration) sessionRecord {
 
 func TestReopenPickerListsNewestFirst(t *testing.T) {
 	m := reopenModel(t, recentClosed("old", "i1", 2*time.Hour), recentClosed("new", "i2", time.Minute))
-	// As a head's request opens it: a box, digits on its rows.
 	m.openReopenPicker(time.Now())
 	if m.reopen == nil || len(m.reopen.recs) != 2 || m.reopen.recs[0].Rec.SessionName != "new" {
 		t.Fatalf("picker = %+v", m.reopen)
 	}
-	v := m.View()
-	if !strings.Contains(v, "1 new") || !strings.Contains(v, "closed sessions") {
-		t.Errorf("view:\n%s", v)
+	l := dialogLines(m)
+	if n, o := palLineOf(l, "▸ new"), palLineOf(l, "  old"); n < 0 || o != n+1 {
+		t.Errorf("view:\n%s", m.View())
 	}
 }
 
@@ -163,7 +162,7 @@ func TestReopenPickerDigitLaunches(t *testing.T) {
 	orig := swReopenLaunch
 	t.Cleanup(func() { swReopenLaunch = orig })
 	swReopenLaunch = func(context.Context, []string) (string, error) { return "a2", nil }
-	m.openReopenPicker(time.Now()) // a head's request: the digits are the picker's
+	m.openReopenPicker(time.Now()) // no morph: the digits are the picker's
 	if m2, cmd := swPickPress(t, m, swRunes("2")); m2.reopen == nil || cmd != nil {
 		t.Fatal("2 past the end must leave the picker open")
 	}
@@ -176,11 +175,11 @@ func TestReopenPickerDigitLaunches(t *testing.T) {
 func TestReopenBoxFitsAndCenters(t *testing.T) {
 	m := reopenModel(t, recentClosed("api", "i1", time.Minute))
 	m.width, m.height = 120, 30
-	m.openReopenPicker(time.Now()) // a head's request: a morph draws no box
+	m.openReopenPicker(time.Now())
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
 	top := -1
 	for i, l := range lines {
-		if strings.Contains(l, "┌ closed sessions") {
+		if strings.Contains(l, "┌ Reopen a closed session") {
 			top = i
 			break
 		}
@@ -191,8 +190,8 @@ func TestReopenBoxFitsAndCenters(t *testing.T) {
 	l := lines[top]
 	x := strings.Index(l, "┌")
 	w := ansi.StringWidth(strings.TrimRight(l[x:], " "))
-	if w >= 100 || w < swReopenBoxMinW {
-		t.Errorf("box width %d, want fitted", w)
+	if w != swDialogMaxInner+2 {
+		t.Errorf("box width %d, want %d", w, swDialogMaxInner+2)
 	}
 	if left := ansi.StringWidth(l[:x]); left < (120-w)/2-1 || left > (120-w)/2+1 {
 		t.Errorf("box at column %d, want centered for width %d", left, w)

@@ -26,14 +26,16 @@ type swPalette struct {
 	panel      string
 	savedQuery string
 	savedKey   string
-	morph      *swMorph
-	// err is the last failed run's reason, shown on the status line until
-	// the next key, as the popup's errLine was.
+	// morph is the action whose dialog is open over the search or the →
+	// list, which keep their query and highlight.
+	morph *swMorph
+	// err is the last failed run's reason, shown until the next key: in the
+	// open dialog, else on the status line, as the popup's errLine was.
 	err string
 }
 
-// active reports whether the palette has the list area: the filtered list,
-// a → panel's or a morph's, not the whole fleet.
+// active reports whether the palette is in use: a query typed, or a → list
+// or a morph's dialog open.
 func (p swPalette) active() bool { return p.query != "" || p.panel != "" || p.morph != nil }
 
 // palCtx is the lobby's switcherCtx: the lobby is live by definition.
@@ -85,9 +87,9 @@ func (m swModel) palActions() []switcherAction {
 	if ok && s.Sleeping {
 		out = append(out, switcherAct(s, swActSleepEdit, "S", "Edit "+s.Name+"'s sleep blocker…", "reason", "sleeping"))
 	}
-	// The bare Wake and Forget morph over the sleepers (swmorph.go); each
-	// sleeper's own rows run at once. The bare ones lead, so "wake" and
-	// "forget" find them first and a space completes them.
+	// The bare Wake and Forget list the sleepers (swmorph.go); each
+	// sleeper's own rows go straight to it. The bare ones lead, so "wake"
+	// and "forget" find them first and a space opens them.
 	if len(c.sleepers) > 0 {
 		out = append(out, switcherAction{kind: swActWake, label: "Wake a sleeper…", match: []string{"Wake a sleeper", "sleeping"}})
 	}
@@ -101,7 +103,7 @@ func (m swModel) palActions() []switcherAction {
 		out = append(out, switcherAction{kind: swActForget, label: "Forget a sleeper…", match: []string{"Forget a sleeper", "forget"}})
 	}
 	out = append(out, m.palForgetActions(s, ok)...)
-	// Emit's morph lists the known events (swmorph.go); a query naming one
+	// Emit's dialog lists the known events (swmorph.go); a query naming one
 	// ("@deploy") still finds its own row (palItems).
 	out = append(out, switcherAction{kind: swActEmit, label: "Emit @event…", match: []string{"Emit @event", "emit", "event"}})
 	out = append(out, switcherLobbyActions()...)
@@ -111,7 +113,7 @@ func (m swModel) palActions() []switcherAction {
 
 // palForgetActions is one Forget row per sleeper, answering to X: the
 // target's first when it is a sleeper, so X on a sleeper's row asks about
-// that one. Forgetting asks again on the status line (swModel.forgetAsk).
+// that one (swForgetMorph).
 func (m swModel) palForgetActions(target swSession, ok bool) []switcherAction {
 	var out []switcherAction
 	for _, n := range m.palCtx().sleepers {
@@ -189,7 +191,7 @@ func (m swModel) palItems() []switcherItem {
 		return nil
 	}
 	// Event rows only once the query names one ("@dep", "em dep"): a bare
-	// "emit" or "@" finds the Emit action, whose morph lists them all.
+	// "emit" or "@" finds the Emit action, whose dialog lists them all.
 	var events []swEvent
 	if rest, ok := switcherEventQuery(m.pal.query); ok && rest != "" {
 		events = m.palEvents()
@@ -242,9 +244,12 @@ func (m *swModel) palHome() {
 }
 
 // palReselect keeps the highlight on its row across a snapshot, or falls
-// back to the best match when the row is gone. A panel whose session is
-// gone closes, back to the main list as it was.
+// back to the best match when the row is gone; so does an open morph's. A
+// panel whose session is gone closes, back to the main list as it was.
 func (m *swModel) palReselect() {
+	if m.pal.morph != nil {
+		m.morphReselect()
+	}
 	if m.pal.panel != "" {
 		if _, ok := m.palSession(m.pal.panel); !ok {
 			m.pal.panel, m.pal.query, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedKey

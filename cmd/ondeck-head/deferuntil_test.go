@@ -165,7 +165,7 @@ func TestLobbyUntilRequest(t *testing.T) {
 	m.deferUntil = openUntil(m.deferInput, true, time.Now())
 	m.deferInput = m.deferUntil.text()
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "⧗ until: ‹ ") || !strings.Contains(view, "enter defer · ←→ day") {
+	if !strings.Contains(view, "⧗ until: ‹ ") || !strings.Contains(view, "enter defer · esc back · ←→ day") {
 		t.Fatalf("selector not shown:\n%s", view)
 	}
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})

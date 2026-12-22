@@ -8,36 +8,33 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Morphing: an action that takes an argument is completed on the search
-// line rather than run. Tab or Enter on its highlighted row, or space after
-// its key or the first word of its label, turns the line into
-// "<label> › <arg>▏", and the list area shows the action's own list (the
-// projects, the closed sessions), which the argument filters. The picker or
-// prompt under it holds the state and does the work; the morph only gives it
-// the search line and the list area in place of an overlay. ⌫ on an empty
-// argument takes the completion back; esc closes it and the palette.
+// Morphing: an action that takes an argument, or asks before it runs, opens
+// a dialog (swdialog.go) rather than running. Tab or Enter on its highlighted
+// row, or space after its key or the first word of its label, opens it. The
+// picker or prompt under it holds the state and does the work; the morph is
+// what ties it to the search it came from. Esc, and ⌫ on an empty argument,
+// go back one step, to the search or the dialog it was opened from, as it
+// was; ctrl+c closes everything.
 
-// swMorph is an argument-taking action completed on the search line, whose
-// own list the rest of the line filters. Nil while none is.
+// swMorph is an action whose dialog is open. Nil while none is.
 type swMorph struct {
-	act switcherAction // the completed action
-	arg string         // text after "<label> › "
-	// typed is the query that completed it, the key letter or the word as
-	// typed (or whatever was typed before Tab or Enter), which ⌫ on an
-	// empty argument gives back.
-	typed string
+	act switcherAction // the action
+	arg string         // what is typed in its dialog
 	// sel is the highlighted row of a morph that keeps its own list: Wake,
 	// Forget and Emit. The pickers and prompts keep theirs.
 	sel int
+	// prev is the morph this one was opened from (the Wake and Forget lists
+	// open a sleeper's own), nil when it was the search or a → dialog.
+	prev *swMorph
+	// cursor is the session the lobby's cursor was on when it opened: a
+	// prompt moves the cursor to its own session.
+	cursor string
 }
 
 // swMorphOps is one morphing kind: how its morph opens the picker or
 // prompt under it, edits, draws and closes. Every kind that morphs has one
-// (swMorphTable), so no piece can be missed for a kind and fail silently.
+// (swMorphOpsOf), so no piece can be missed for a kind and fail silently.
 type swMorphOps struct {
-	// title names the morph on the search line; "" for the action's label,
-	// its ellipsis dropped.
-	title string
 	// open opens what is under the morph, false (with the reason on the
 	// palette's error line, if it has one) when it cannot.
 	open   func(m *swModel, mo *swMorph) bool
@@ -46,26 +43,23 @@ type swMorphOps struct {
 	// Exactly one of setArg and argOf. setArg: the morph edits the argument
 	// (text and ⌫) and puts it in the state under it. argOf: the prompt
 	// under it edits its own text, every key but esc, ctrl+c and the ⌫ that
-	// takes the completion back is its own, and the argument is read back.
+	// goes back is its own, and the argument is read back.
 	setArg func(m *swModel, arg string)
 	argOf  func(m swModel) string
 	// key is every key the morph does not take itself.
-	key func(m swModel, msg tea.KeyMsg) (swModel, tea.Cmd)
-	// status, when set and not "", replaces "<title> › <arg>▏".
-	status func(m swModel) string
-	rows   func(m swModel, w, h int) []string
-	footer func(m swModel) string
+	key    func(m swModel, msg tea.KeyMsg) (swModel, tea.Cmd)
+	dialog swDialogOps
 }
 
-// swMorphTable is every kind that takes an argument, so completes into a
-// morph rather than running. Filled in init: the kinds' own functions read
-// it (morphTitle), which a variable's initializer may not.
+// swMorphTable is every kind that takes an argument, so opens a dialog
+// rather than running. Filled in init: the kinds' own functions read it
+// (dialogOps), which a variable's initializer may not.
 var swMorphTable map[switcherActionKind]swMorphOps
 
 func init() {
 	swMorphTable = map[switcherActionKind]swMorphOps{
-		swActNew:         swNewMorph,
-		swActNewAccounts: swNewMorph,
+		swActNew:         swNewMorph(),
+		swActNewAccounts: swNewMorph(),
 		swActReopen: {
 			open: func(m *swModel, _ *swMorph) bool {
 				if m.createBusy {
@@ -78,123 +72,165 @@ func init() {
 			isOpen: func(m swModel) bool { return m.reopen != nil },
 			setArg: func(m *swModel, arg string) { m.reopen.query, m.reopen.cursor = arg, 0 },
 			key:    swModel.reopenKey,
-			rows:   swModel.morphReopenRows,
-			footer: func(swModel) string {
-				return "type to filter · ↑↓ select · enter reopen · ⌫ back · esc cancel"
+			dialog: swDialogOps{
+				title:  func(swModel) string { return "Reopen a closed session" },
+				input:  func(m swModel) string { return m.reopen.query },
+				rows:   swModel.morphReopenRows,
+				footer: func(swModel) string { return "enter reopen · esc back · ↑↓ select" },
 			},
 		},
-		swActDefer:      swDeferMorph,
-		swActDeferEdit:  swDeferMorph,
-		swActDeferToday: swDeferMorph,
-		swActDeferAt:    swDeferMorph,
-		swActSleep:      swDeferMorph,
-		swActSleepEdit:  swDeferMorph,
-		swActWake:       swSleeperMorph("Wake", "wake"),
-		swActForget:     swSleeperMorph("Forget", "forget"),
+		swActDefer:      swDeferMorph(),
+		swActDeferEdit:  swDeferMorph(),
+		swActDeferToday: swDeferMorph(),
+		swActDeferAt:    swDeferMorph(),
+		swActSleep:      swDeferMorph(),
+		swActSleepEdit:  swDeferMorph(),
+		swActWake:       swSleeperMorph("Wake a sleeper", "wake"),
+		swActForget:     swSleeperMorph("Forget a sleeper", "forget"),
 		swActEmit: {
-			title:  "Emit",
 			open:   func(*swModel, *swMorph) bool { return true },
 			close:  func(*swModel) {},
 			isOpen: func(m swModel) bool { return m.pal.morph != nil },
 			setArg: func(m *swModel, _ string) { m.pal.morph.sel = 0 },
 			key:    swModel.morphEmitKey,
-			rows:   swModel.morphEmitRows,
-			footer: func(swModel) string {
-				return "type an event · ↑↓ select · enter emit · ⌫ back · esc cancel"
+			dialog: swDialogOps{
+				title:  func(swModel) string { return "Emit an event" },
+				input:  func(m swModel) string { return m.pal.morph.arg },
+				rows:   swModel.morphEmitRows,
+				footer: func(swModel) string { return "enter emit · esc back · ↑↓ select" },
 			},
 		},
 	}
 }
 
-// swNewMorph is New session's, with or without the account first.
-var swNewMorph = swMorphOps{
-	open: func(m *swModel, mo *swMorph) bool {
-		if m.createBusy {
-			return false
+// swMorphOpsOf is a's morph. A Wake or Forget that names its sleeper has
+// nothing to pick: its morph is that sleeper's wake prompt, or the question
+// whether to forget it.
+func swMorphOpsOf(a switcherAction) swMorphOps {
+	if a.arg != "" {
+		switch a.kind {
+		case swActWake:
+			return swDeferMorph()
+		case swActForget:
+			return swForgetMorph()
 		}
-		m.openNewPicker(mo.act.kind == swActNewAccounts, time.Now())
-		return true
-	},
-	close:  (*swModel).closeNewPicker,
-	isOpen: func(m swModel) bool { return m.creating },
-	setArg: func(m *swModel, arg string) { m.createInput = arg; m.refilter() },
-	key:    swModel.newPickKey,
-	rows:   swModel.morphNewRows,
-	footer: func(m swModel) string {
-		if m.newPick.accountsFocus {
-			return m.newPickFooter()
-		}
-		// Tab cycles the Claude accounts and ChatGPT even with one account.
-		return "tab account · type to filter · ↑↓ select · enter create · ⌫ back · esc cancel"
-	},
+	}
+	return swMorphTable[a.kind]
 }
 
-// swDeferMorph is the defer, blocker and sleep prompts', Defer until…'s
-// time selector included: the prompt under the morph (palOpenPrompt) edits
-// its own text and keeps its completions, and its enter is the one the
-// prompt always had (deferKey).
-var swDeferMorph = swMorphOps{
-	open: func(m *swModel, mo *swMorph) bool {
-		m.palOpenPrompt(mo.act)
-		return m.deferring
-	},
-	close:  (*swModel).closeDeferPrompt,
-	isOpen: func(m swModel) bool { return m.deferring },
+// swNewMorph is New session's, with or without the account first.
+func swNewMorph() swMorphOps {
+	return swMorphOps{
+		open: func(m *swModel, mo *swMorph) bool {
+			if m.createBusy {
+				return false
+			}
+			m.openNewPicker(mo.act.kind == swActNewAccounts, time.Now())
+			return true
+		},
+		close:  (*swModel).closeNewPicker,
+		isOpen: func(m swModel) bool { return m.creating },
+		setArg: func(m *swModel, arg string) { m.createInput = arg; m.refilter() },
+		key:    swModel.newPickKey,
+		dialog: swDialogOps{
+			title:  func(swModel) string { return "New session" },
+			input:  func(m swModel) string { return m.createInput },
+			rows:   swModel.morphNewRows,
+			footer: swModel.newPickFooter,
+		},
+	}
+}
+
+// swDeferMorph is the defer, blocker, sleep and named wake prompts', Defer
+// until…'s time selector included: the prompt under the morph
+// (palOpenPrompt) edits its own text and keeps its completions, and its
+// enter is the one the prompt always had (deferKey).
+func swDeferMorph() swMorphOps {
 	// With the time selector open the argument is its reason: the time is
 	// the arrows'.
-	argOf: func(m swModel) string {
+	arg := func(m swModel) string {
 		if m.deferUntil.open {
 			return m.deferUntil.reason
 		}
 		return m.deferInput
-	},
-	key: func(m swModel, msg tea.KeyMsg) (swModel, tea.Cmd) {
-		next, cmd := m.deferKey(msg)
-		return next.(swModel), cmd
-	},
-	status: swModel.morphDeferStatus,
-	rows:   swModel.morphDeferRows,
-	footer: swModel.deferFooter,
+	}
+	return swMorphOps{
+		open: func(m *swModel, mo *swMorph) bool {
+			m.palOpenPrompt(mo.act)
+			return m.deferring
+		},
+		close:  (*swModel).closeDeferPrompt,
+		isOpen: func(m swModel) bool { return m.deferring },
+		argOf:  arg,
+		key: func(m swModel, msg tea.KeyMsg) (swModel, tea.Cmd) {
+			next, cmd := m.deferKey(msg)
+			return next.(swModel), cmd
+		},
+		dialog: swDialogOps{
+			title:  swModel.deferTitle,
+			input:  arg,
+			rows:   swModel.morphDeferRows,
+			area:   swModel.deferArea,
+			footer: swModel.deferFooter,
+		},
+	}
 }
 
-// swSleeperMorph is a morph over the sleepers, the argument narrowing
-// them: the bare Wake's, whose enter opens that sleeper's wake prompt, and
-// the bare Forget's, whose enter asks on the status line (forgetAskFor).
+// swSleeperMorph is a morph over the sleepers, the argument narrowing them:
+// the bare Wake's and Forget's, whose enter opens that sleeper's own.
 func swSleeperMorph(title, verb string) swMorphOps {
 	return swMorphOps{
-		title:  title,
 		open:   func(*swModel, *swMorph) bool { return true },
 		close:  func(*swModel) {},
 		isOpen: func(m swModel) bool { return m.pal.morph != nil },
 		setArg: func(m *swModel, _ string) { m.pal.morph.sel = 0 },
 		key:    swModel.morphSleeperKey,
-		rows:   swModel.morphSleeperRows,
-		footer: func(swModel) string {
-			return "type to filter · ↑↓ select · enter " + verb + " · ⌫ back · esc cancel"
+		dialog: swDialogOps{
+			title:  func(swModel) string { return title },
+			input:  func(m swModel) string { return m.pal.morph.arg },
+			rows:   swModel.morphSleeperRows,
+			footer: func(swModel) string { return "enter " + verb + " · esc back · ↑↓ select" },
+		},
+	}
+}
+
+// swForgetMorph asks before a sleeper is forgotten. Forgetting throws away
+// the only way back into that conversation from ondeck, so it is never one
+// keystroke. Nothing is typed in it.
+func swForgetMorph() swMorphOps {
+	return swMorphOps{
+		open: func(m *swModel, mo *swMorph) bool {
+			m.pal.err = m.forgetRefusal(mo.act.arg)
+			return m.pal.err == ""
+		},
+		close:  func(*swModel) {},
+		isOpen: func(m swModel) bool { return m.pal.morph != nil },
+		argOf:  func(swModel) string { return "" },
+		key:    swModel.forgetKey,
+		dialog: swDialogOps{
+			title: func(m swModel) string { return "Forget " + m.pal.morph.act.arg },
+			rows: func(_ swModel, w, h int) []string {
+				text := strings.Split(ansi.Wrap("Its conversation can't be woken from ondeck after this.", w, ""), "\n")
+				return text[:min(len(text), h)]
+			},
+			area:   func(swModel) int { return 2 },
+			footer: func(swModel) string { return "enter forget · esc back" },
 		},
 	}
 }
 
 // swMorphs reports whether an action of kind k takes an argument, so
-// completes into a morph rather than running.
+// opens a dialog rather than running.
 func swMorphs(k switcherActionKind) bool {
 	_, ok := swMorphTable[k]
 	return ok
 }
 
-// palMorphable reports whether palette row it completes into a morph. A
-// row that already names its event or sleeper ("Emit @deploy", "Wake
-// nap…", "Forget nap…") has nothing left to pick, so Enter runs it: only
-// the bare Emit, Wake and Forget actions ask for one.
+// palMorphable reports whether palette row it opens a dialog. An event's
+// own row ("Emit @deploy") has nothing left to pick, so Enter runs it: only
+// the bare Emit asks for one.
 func palMorphable(it switcherItem) bool {
-	if !it.isAction || !swMorphs(it.act.kind) {
-		return false
-	}
-	switch it.act.kind {
-	case swActEmit, swActWake, swActForget:
-		return it.act.arg == ""
-	}
-	return true
+	return it.isAction && swMorphs(it.act.kind) && (it.act.kind != swActEmit || it.act.arg == "")
 }
 
 // swLabelWord is the first word of an action's label, its ellipsis dropped:
@@ -221,34 +257,44 @@ func swSpaceCompletes(query string, a switcherAction) bool {
 	return w != "" && strings.EqualFold(query, w)
 }
 
-// palComplete opens a's morph: the picker or prompt under it, and the
-// search line given over to its argument. When that cannot open (one
-// launch at a time, as the keys were; a session gone) the palette just
-// clears, keeping the reason on its error line.
+// palComplete opens a's dialog over the search or the dialog it was run
+// from, which keep their query and highlight. When it cannot open (one launch
+// at a time, as the keys were; a session gone) the reason is on the palette's
+// error line, and a dialog it was run from stays; the search clears.
 func (m *swModel) palComplete(a switcherAction) {
-	ops := swMorphTable[a.kind]
-	mo := &swMorph{act: a, typed: m.pal.query}
+	ops := swMorphOpsOf(a)
+	mo := &swMorph{act: a, prev: m.pal.morph}
+	if m.sel >= 0 && m.sel < len(m.snap.Sessions) {
+		mo.cursor = m.snap.Sessions[m.sel].Name
+	}
+	m.pal.err = ""
 	if !ops.open(m, mo) {
-		m.palClear()
+		if mo.prev == nil && m.pal.panel == "" {
+			m.palClear()
+		}
 		return
 	}
-	p := m.pal
-	m.pal = swPalette{target: p.target, panel: p.panel, savedQuery: p.savedQuery, savedKey: p.savedKey, morph: mo}
+	m.pal.morph = mo
 	if ops.argOf != nil {
 		mo.arg = ops.argOf(*m)
 	}
 }
 
-// palUncomplete takes the morph back: the picker or prompt closes, and the
-// query is what was typed to complete it, as if typed up to the space.
+// palUncomplete goes back one step: the morph's dialog closes, and what it
+// was opened from is as it was, the lobby's cursor included.
 func (m *swModel) palUncomplete() {
 	mo := m.pal.morph
 	if mo == nil {
 		return
 	}
-	swMorphTable[mo.act.kind].close(m)
-	m.pal.morph = nil
-	m.palSetQuery(mo.typed)
+	swMorphOpsOf(mo.act).close(m)
+	m.pal.morph = mo.prev
+	if m.pal.morph != nil {
+		m.morphReselect() // its rows may have changed meanwhile
+	}
+	if m.sel >= 0 && m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Name == mo.act.arg {
+		m.palSelect(mo.cursor)
+	}
 }
 
 // morphOpen reports whether the picker or prompt under the morph is still
@@ -257,34 +303,37 @@ func (m swModel) morphOpen() bool {
 	if m.pal.morph == nil {
 		return false
 	}
-	return swMorphTable[m.pal.morph.act.kind].isOpen(m)
+	return swMorphOpsOf(m.pal.morph.act).isOpen(m)
 }
 
-// morphSetArg puts arg on the search line and in the state under it.
+// morphSetArg puts arg in the dialog and in the state under it.
 func (m *swModel) morphSetArg(arg string) {
 	m.pal.morph.arg = arg
-	swMorphTable[m.pal.morph.act.kind].setArg(m, arg)
+	swMorphOpsOf(m.pal.morph.act).setArg(m, arg)
 }
 
-// morphKey is a key while a morph is open. Esc and ctrl+c close it, and ⌫
-// on an empty argument takes it back. Then a morph that edits its argument
-// takes text and ⌫, and every other key is the kind's own (swMorphOps.key):
-// arrows, Enter, and on New, tab through the accounts; a prompt under the
-// morph has every key.
+// morphKey is a key while a morph is open. Ctrl+c closes everything; esc,
+// and ⌫ on an empty argument, go back one step. Then a morph that edits its
+// argument takes text and ⌫, and every other key is the kind's own
+// (swMorphOps.key): arrows, Enter, and on New, tab through the accounts; a
+// prompt under the morph has every key.
 func (m swModel) morphKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	m.pal.err = ""
 	// A copy, so the edits below never reach a model already handed back.
 	mo := *m.pal.morph
 	m.pal.morph = &mo
-	ops := swMorphTable[mo.act.kind]
+	ops := swMorphOpsOf(mo.act)
 	switch msg.Type {
-	case tea.KeyEsc, tea.KeyCtrlC:
+	case tea.KeyCtrlC:
 		ops.close(&m)
 		m.pal = swPalette{}
 		return m, nil
+	case tea.KeyEsc:
+		m.palUncomplete()
+		return m, nil
 	case tea.KeyBackspace, tea.KeyDelete:
 		// Stamped as paletteKey stamps it, so a held ⌫ that runs on past
-		// the uncomplete and empties the query still never leaves.
+		// going back and empties the query still never leaves.
 		m.palBSAt = m.palNow()
 		if mo.arg == "" {
 			m.palUncomplete()
@@ -320,43 +369,13 @@ func (m swModel) morphKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	return m, cmd
 }
 
-// morphTitle names the morph on the search line.
-func (m swModel) morphTitle() string {
-	mo := m.pal.morph
-	if t := swMorphTable[mo.act.kind].title; t != "" {
-		return t
-	}
-	return strings.TrimRight(mo.act.label, "…")
-}
-
-// morphStatus is the search line in a morph: "<title> › <arg>▏".
-func (m swModel) morphStatus() string {
-	if f := swMorphTable[m.pal.morph.act.kind].status; f != nil {
-		if s := f(m); s != "" {
-			return s
-		}
-	}
-	return m.morphTitle() + " › " + m.pal.morph.arg + "▏"
-}
-
-// morphFooter is the footer's key legend in a morph.
-func (m swModel) morphFooter() string {
-	return swMorphTable[m.pal.morph.act.kind].footer(m)
-}
-
-// morphRows is the morph's list in at most h lines at width w (h <= 0 for
-// no cap): the picker's rows, drawn in the list area rather than a box.
-func (m swModel) morphRows(w, h int) []string {
-	return swMorphTable[m.pal.morph.act.kind].rows(m, w, h)
-}
-
 // swMorphWindow is the [first, last) of n rows that h lines show, holding
 // the cursor (h <= 0 for all of them).
 func swMorphWindow(n, cursor, h int) (first, last int) {
 	if h <= 0 || n <= h {
 		return 0, n
 	}
-	first = max(cursor-h+1, 0)
+	first = min(max(cursor-h+1, 0), n-h)
 	return first, first + h
 }
 
@@ -373,8 +392,8 @@ func swMorphRow(text string, selected bool, w int) string {
 func (m swModel) morphNewRows(w, h int) []string {
 	now := time.Now()
 	var out []string
-	if l := m.newPickAccountLine(now); l != "" {
-		out = append(out, l)
+	if h != 1 { // the one line is the highlighted row's
+		out = append(out, m.newPickAccountLine(now))
 	}
 	p := m.newPick
 	n := 1
@@ -392,7 +411,7 @@ func (m swModel) morphNewRows(w, h int) []string {
 }
 
 // morphReopenRows is the closed sessions the argument matches, a window of
-// them that holds the cursor. No digit before each: digits are text here.
+// them that holds the cursor.
 func (m swModel) morphReopenRows(w, h int) []string {
 	p := m.reopen
 	recs := p.shown()
@@ -411,27 +430,24 @@ func (m swModel) morphReopenRows(w, h int) []string {
 	return out
 }
 
-// morphDeferStatus is the search line of a prompt under a morph: the
-// argument, then what the prompt says after it (that it links, the time it
-// waits for, on an empty line how to complete it), or the time selector in
-// its place; and why a sleep was refused.
-func (m swModel) morphDeferStatus() string {
-	if m.deferClearing {
-		return m.morphTitle() + " › " + m.deferInput + "▏"
-	}
-	return m.morphTitle() + " › " + m.blockerPromptTail("", "▏")
-}
-
-// morphDeferRows is the prompt's completions (session names, then
-// @events) that what is typed so far begins, the one Tab has put on the
-// line highlighted. What unblocked a session, and the time selector, have
-// none.
+// morphDeferRows is the prompt's hints (blockerHint), then the completions
+// (session names, then @events) that what is typed so far begins, the one Tab
+// has put on the line highlighted. What unblocked a session, and the time
+// selector, have none.
 func (m swModel) morphDeferRows(w, h int) []string {
-	switch {
-	case m.deferUntil.open:
-		return []string{swFaint.Render("due " + untilIn(m.deferUntil.at, time.Now()))}
-	case m.deferClearing:
+	if m.deferClearing {
 		return []string{swFaint.Render("what unblocked it, in your words")}
+	}
+	var out []string
+	if hint := m.blockerHint(); hint != "" {
+		out = strings.Split(ansi.Wrap(hint, w, ""), "\n")
+	}
+	if len(out) >= h {
+		return out[:h]
+	}
+	h = min(h-len(out), swBlockerRows)
+	if m.deferUntil.open {
+		return out
 	}
 	base := m.deferInput
 	if m.deferComplete.cycling {
@@ -444,14 +460,13 @@ func (m swModel) morphDeferRows(w, h int) []string {
 		}
 	}
 	if len(matches) == 0 {
-		return []string{swFaint.Render("no completions · enter takes the text as typed")}
+		return append(out, swFaint.Render("no completions · enter takes the text as typed"))
 	}
 	cursor := -1
 	if m.deferComplete.cycling {
 		cursor = m.deferComplete.idx
 	}
 	first, last := swMorphWindow(len(matches), max(cursor, 0), h)
-	var out []string
 	for i := first; i < last; i++ {
 		out = append(out, swMorphRow(matches[i], i == cursor, w))
 	}
@@ -479,13 +494,7 @@ func (m swModel) morphSleeperKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	if m.pal.morph.sel >= len(list) {
 		return m, nil
 	}
-	name, kind := list[m.pal.morph.sel].Name, m.pal.morph.act.kind
-	m.palClear()
-	if kind == swActForget {
-		m.forgetAskFor(name)
-	} else {
-		m.palOpenPrompt(switcherAction{kind: swActWake, arg: name})
-	}
+	m.palComplete(switcherAction{kind: m.pal.morph.act.kind, arg: list[m.pal.morph.sel].Name})
 	return m, nil
 }
 
@@ -501,6 +510,23 @@ func (m *swModel) morphMove(msg tea.KeyMsg, n int) {
 	if d != 0 && n > 0 {
 		m.pal.morph.sel = ((m.pal.morph.sel+d)%n + n) % n
 	}
+}
+
+// morphReselect puts the highlight of a morph's own list back on its best
+// match when a poll has left fewer rows than that.
+func (m *swModel) morphReselect() {
+	mo := *m.pal.morph
+	n := 0
+	switch {
+	case mo.act.kind == swActEmit:
+		n = len(m.morphEvents())
+	case (mo.act.kind == swActWake || mo.act.kind == swActForget) && mo.act.arg == "":
+		n = len(m.morphSleepers(mo.arg))
+	}
+	if mo.sel >= n {
+		mo.sel = 0
+	}
+	m.pal.morph = &mo
 }
 
 // morphSleeperRows is the sleepers the argument matches, each with what it
@@ -546,17 +572,11 @@ func (m swModel) morphEmitKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	return m.palRun(items[m.pal.morph.sel])
 }
 
-// morphEmitRows is Emit's list, drawn as the palette draws its rows.
+// morphEmitRows is Emit's list.
 func (m swModel) morphEmitRows(w, h int) []string {
 	items := m.morphEvents()
 	if len(items) == 0 {
 		return []string{swStatusStyle.Render("type an event name")}
 	}
-	sel := m.pal.morph.sel
-	first, last := swMorphWindow(len(items), sel, h)
-	var out []string
-	for i := first; i < last; i++ {
-		out = append(out, palRenderAction(items[i].act, i == sel, w))
-	}
-	return out
+	return swActionRows(items, m.pal.morph.sel, w, h)
 }

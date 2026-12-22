@@ -1,0 +1,485 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
+)
+
+// dialogTestModel is a 100x30 lobby: work awake, parked deferred on a
+// blocker and nap asleep (its record on disk), the cursor on work, with a
+// project and a closed session to pick.
+func dialogTestModel(t *testing.T) swModel {
+	t.Helper()
+	reopenModel(t, recentClosed("oldie", "i1", time.Minute)) // the closed dir
+	m := newSwModelFor("%9", swPickAccounts())
+	m.width, m.height = 100, 30
+	m.cond.client = "/dev/ttys001"
+	m.projectDirs = []string{swPickRoot(t, "acme", "beta")}
+	rec := testSleepRecord("nap", "sid-1")
+	if err := writeSleepRecord(useSleepDir(t), rec); err != nil {
+		t.Fatal(err)
+	}
+	m.sleepers = map[string]sleepRecord{"nap": rec}
+	m.snap.Sessions = []swSession{
+		{Name: "work", HeadPane: "%1", ClaudePane: "%11", State: "Idle", Context: -1},
+		{Name: "parked", HeadPane: "%2", ClaudePane: "%12", State: "Idle", Context: -1, Deferred: true, DeferReason: "waiting on Ana"},
+		sleeperSession(rec),
+	}
+	return m
+}
+
+// dialogCase opens one dialog from the search, as the user does.
+type dialogCase struct {
+	name   string
+	row    string // the row the cursor is on
+	query  string // what is typed, up to the key that opens it
+	key    tea.KeyMsg
+	title  string
+	footer string // how its key hints begin
+	input  bool
+}
+
+var dialogCases = []dialogCase{
+	{"new", "work", "new", palEnter, "New session", "enter create · esc back", true},
+	{"new accounts", "work", "N", palEnter, "New session", "enter choose · esc back", true},
+	{"reopen", "work", "reopen", palEnter, "Reopen a closed session", "enter reopen · esc back", true},
+	{"defer", "work", "defer", palEnter, "Defer work", "enter defer · esc back", true},
+	{"defer until", "work", "until", palEnter, "Defer work until", "enter defer · esc back", true},
+	{"edit blocker", "parked", "D", palEnter, "Edit parked's blocker", "enter save · esc back", true},
+	{"undefer", "parked", "d", palEnter, "Undefer parked", "enter undefer · esc back", true},
+	{"sleep", "work", "s", palEnter, "Sleep work", "enter sleep · esc back", true},
+	{"wake", "work", "wake", palEnter, "Wake a sleeper", "enter wake · esc back", true},
+	{"wake nap", "nap", "s", palEnter, "Wake nap", "enter wake", true},
+	{"edit sleeper", "nap", "S", palEnter, "Edit nap's sleep blocker", "enter save · esc back", true},
+	{"emit", "work", "emit", palEnter, "Emit an event", "enter emit · esc back", true},
+	{"forget", "work", "forget", palEnter, "Forget a sleeper", "enter forget · esc back", true},
+	{"forget nap", "work", "X", palEnter, "Forget nap", "enter forget · esc back", false},
+	{"actions", "work", "work", palRight, "Actions for work", "enter run · esc back", true},
+}
+
+func (c dialogCase) open(m swModel) swModel {
+	palSelectRow(&m, c.row)
+	m, _ = palPress(palType(m, c.query), c.key)
+	return m
+}
+
+// dialogLines is the text inside the dialog on screen, its title first and
+// its key hints last. Nil when none is drawn. Only a dialog's border has a
+// space before its title: the preview box's has a rule.
+func dialogLines(m swModel) []string {
+	var out []string
+	x, inner := 0, 0
+	for _, l := range palViewLines(m) {
+		if out == nil {
+			before, rest, ok := strings.Cut(l, "┌ ")
+			if !ok {
+				continue
+			}
+			top, _, _ := strings.Cut(rest, "┐")
+			x, inner = ansi.StringWidth(before), 1+ansi.StringWidth(top)
+			out = append(out, strings.TrimRight(top, "─ "))
+			continue
+		}
+		if ansi.Cut(l, x, x+1) == "└" {
+			return out
+		}
+		out = append(out, ansi.Cut(l, x+1, x+1+inner))
+	}
+	return nil
+}
+
+// Every follow-up is the one dialog: its title, its key hints inside it, and
+// the search as it was below, with no cursor of its own.
+func TestDialogForEveryFollowUp(t *testing.T) {
+	old := swBinChanged
+	swBinChanged = func(binStamp, time.Time) bool { return true }
+	t.Cleanup(func() { swBinChanged = old })
+	for _, c := range dialogCases {
+		t.Run(c.name, func(t *testing.T) {
+			m := dialogTestModel(t)
+			m.launchBinOK = true
+			if !m.conductorFree(time.Now()) || !m.shouldAutoRestart(time.Now()) {
+				t.Fatal("the lobby is held with no dialog open")
+			}
+			m = c.open(m)
+			v := ansi.Strip(m.View())
+			l := dialogLines(m)
+			if len(l) == 0 || l[0] != c.title {
+				t.Fatalf("dialog %q, want %q:\n%s", l, c.title, v)
+			}
+			if f := l[len(l)-1]; !strings.HasPrefix(f, c.footer) {
+				t.Errorf("last line %q, want the key hints %q", f, c.footer)
+			}
+			if got := palViewLines(m); palLineOf(got, "› "+c.query) != 1+m.meterRows() {
+				t.Errorf("the search below lost %q:\n%s", c.query, v)
+			}
+			want := 0
+			if c.input {
+				want = 1
+			}
+			if n := strings.Count(v, "▌"); n != want {
+				t.Errorf("%d cursors, want %d:\n%s", n, want, v)
+			}
+			swAssertFits(t, m, m.View())
+			swAssertWidth(t, m, m.View())
+			if m.conductorFree(time.Now()) || m.shouldAutoRestart(time.Now()) {
+				t.Error("the conductor or the auto-restart is free with a dialog open")
+			}
+		})
+	}
+}
+
+// A prompt opened without a morph draws the same dialog.
+func TestDialogWithoutMorph(t *testing.T) {
+	for title, open := range map[string]func(*swModel){
+		"New session":             func(m *swModel) { m.openNewPicker(false, time.Now()) },
+		"Reopen a closed session": func(m *swModel) { m.openReopenPicker(time.Now()) },
+		"Defer work":              func(m *swModel) { m.openDeferPrompt(m.snap.Sessions[0]) },
+		"Wake nap":                func(m *swModel) { m.openSleepPrompt(m.snap.Sessions[2], false) },
+	} {
+		m := dialogTestModel(t)
+		open(&m)
+		if l := dialogLines(m); len(l) == 0 || l[0] != title || strings.Count(m.View(), "▌") != 1 {
+			t.Errorf("dialog %q, want %q:\n%s", l, title, ansi.Strip(m.View()))
+		}
+	}
+}
+
+func TestDialogUnderIsDimmed(t *testing.T) {
+	orig := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(orig)
+	m := dialogTestModel(t)
+	m.snap.Sessions[0].Color = "#ff0000"
+	line := func(m swModel) string {
+		for _, l := range strings.Split(m.View(), "\n") {
+			if strings.Contains(ansi.Strip(l), " work ") {
+				return l
+			}
+		}
+		t.Fatalf("no work row:\n%s", ansi.Strip(m.View()))
+		return ""
+	}
+	if l := line(m); !strings.Contains(l, "38;5;") {
+		t.Fatalf("the lobby's row has no colour to lose: %q", l)
+	}
+	m.openDeferPrompt(m.snap.Sessions[0])
+	if l := line(m); strings.Contains(l, "38;") || !strings.Contains(l, "\x1b[2m") {
+		t.Errorf("row under the dialog %q, want it faint and uncoloured", l)
+	}
+}
+
+func TestDialogEscReturnsToSearch(t *testing.T) {
+	m := palType(dialogTestModel(t), "def")
+	sel := palSelected(m)
+	m, _ = palPress(m, palEnter)
+	if dialogLines(m) == nil {
+		t.Fatal("no dialog")
+	}
+	m, _ = palPress(palType(m, "x"), palEsc)
+	if dialogLines(m) != nil || m.deferring || m.pal.query != "def" || palSelected(m) != sel {
+		t.Errorf("after esc: query %q, selected %q, want def, %q:\n%s", m.pal.query, palSelected(m), sel, ansi.Strip(m.View()))
+	}
+
+	// From a → dialog: back to it, then to the search.
+	m = palType(dialogTestModel(t), "work")
+	m, _ = palPress(m, palRight)
+	m, _ = palPress(palType(m, "def"), palEnter)
+	if l := dialogLines(m); len(l) == 0 || l[0] != "Defer work" {
+		t.Fatalf("dialog %q, want Defer work", l)
+	}
+	m, _ = palPress(m, palEsc)
+	if l := dialogLines(m); len(l) == 0 || l[0] != "Actions for work" || m.pal.query != "def" {
+		t.Errorf("after esc: dialog %q query %q, want the actions as they were", l, m.pal.query)
+	}
+	m, _ = palPress(m, palEsc)
+	if dialogLines(m) != nil || m.pal.query != "work" || palSelected(m) != "work" {
+		t.Errorf("after the second esc: query %q, selected %q", m.pal.query, palSelected(m))
+	}
+}
+
+// The Wake and Forget lists open a dialog of their own; esc there gives the
+// list back as it was, and the lobby's cursor returns to its row.
+func TestDialogEscReturnsToList(t *testing.T) {
+	for query, title := range map[string]string{"wake": "Wake nap", "forget": "Forget nap"} {
+		m, _ := palPress(palType(dialogTestModel(t), query), palEnter)
+		m, _ = palPress(palType(m, "na"), palEnter)
+		if l := dialogLines(m); len(l) == 0 || l[0] != title {
+			t.Fatalf("dialog %q, want %q", l, title)
+		}
+		m, _ = palPress(m, palEsc)
+		if m.pal.morph == nil || m.pal.morph.act.arg != "" || m.pal.morph.arg != "na" || m.deferring {
+			t.Fatalf("%s: morph %+v deferring %v, want the list with na typed", query, m.pal.morph, m.deferring)
+		}
+		if m.sel != 0 {
+			t.Errorf("%s: cursor on row %d, want work's", query, m.sel)
+		}
+		if m, _ = palPress(m, palEsc); m.pal.morph != nil || m.pal.query != query {
+			t.Errorf("morph %+v query %q, want the search", m.pal.morph, m.pal.query)
+		}
+	}
+}
+
+// ⌫ held past an emptied input steps back and eats the query, and stops
+// there: it never leaves the switchboard.
+func TestDialogHeldBackspaceStays(t *testing.T) {
+	for _, c := range dialogCases {
+		m := dialogTestModel(t)
+		now := time.Unix(1_000_000, 0)
+		m.clock = func() time.Time { return now }
+		m = c.open(m)
+		for i := range 60 {
+			now = now.Add(30 * time.Millisecond)
+			var cmd tea.Cmd
+			back := palBackRec(t)
+			if m, cmd = palPress(m, palBS); *back != "" {
+				t.Fatalf("%s: held ⌫ %d left the lobby (cmd %v)", c.name, i+1, cmd != nil)
+			}
+		}
+	}
+}
+
+func TestDialogCtrlCClosesAll(t *testing.T) {
+	for _, c := range dialogCases {
+		m, cmd := palPress(c.open(dialogTestModel(t)), palCtrlC)
+		if cmd != nil {
+			if _, quit := cmd().(tea.QuitMsg); quit {
+				t.Errorf("%s: ctrl+c quit", c.name)
+			}
+		}
+		if m.pal.active() || m.creating || m.reopen != nil || m.deferring || dialogLines(m) != nil {
+			t.Errorf("%s: still open: %+v", c.name, m.pal)
+		}
+	}
+	// A dialog over a dialog over the search: all of it.
+	m, _ := palPress(palType(dialogTestModel(t), "work"), palRight)
+	m, _ = palPress(palType(m, "d"), palEnter, palCtrlC)
+	if m.pal.active() || m.deferring {
+		t.Errorf("from the actions: %+v", m.pal)
+	}
+}
+
+func TestDialogForgetConfirm(t *testing.T) {
+	kept := func() bool { return len(readSleepRecords(sleepDirFn())) == 1 }
+	open := func() swModel {
+		m := dialogTestModel(t)
+		now := time.Unix(1_000_000, 0)
+		m.clock = func() time.Time { now = now.Add(time.Hour); return now }
+		m, _ = palPress(palType(m, "X"), palEnter)
+		if l := dialogLines(m); len(l) == 0 || l[0] != "Forget nap" || !kept() {
+			t.Fatalf("dialog %q, record kept %v", l, kept())
+		}
+		return m
+	}
+	// Typing is nothing here, and the question does not expire.
+	m, _ := palPress(palType(open(), "ab"), palEnter)
+	if kept() || m.pal.active() {
+		t.Errorf("enter: record kept %v, pal %+v", kept(), m.pal)
+	}
+	if _, ok := m.snap.session("nap"); ok || !strings.Contains(m.View(), "forgot nap") {
+		t.Errorf("nap still listed %v:\n%s", ok, ansi.Strip(m.View()))
+	}
+	m, _ = palPress(open(), palEsc)
+	if !kept() || m.pal.morph != nil || m.pal.query != "X" {
+		t.Errorf("esc: record kept %v, pal %+v", kept(), m.pal)
+	}
+	// nap wakes while it is open.
+	m = open()
+	snap := m.snap
+	snap.Sessions = append([]swSession{}, snap.Sessions...)
+	snap.Sessions[2] = swSession{Name: "nap", HeadPane: "%3", State: "Idle"}
+	next, _ := m.Update(swSnapshotMsg{snap: snap, at: time.Now()})
+	m, _ = palPress(next.(swModel), palEnter)
+	if l := strings.Join(dialogLines(m), "\n"); !kept() || !strings.Contains(l, "nap is no longer asleep") {
+		t.Errorf("record kept %v, dialog:\n%s", kept(), l)
+	}
+}
+
+func TestDialogSmallPane(t *testing.T) {
+	for _, c := range dialogCases {
+		m := dialogTestModel(t)
+		m.width, m.height = 40, 10
+		m = c.open(m)
+		swAssertFits(t, m, m.View())
+		swAssertWidth(t, m, m.View())
+		l := dialogLines(m)
+		if len(l) < 2 {
+			t.Fatalf("%s: no dialog:\n%s", c.name, ansi.Strip(m.View()))
+		}
+		if c.input != strings.Contains(l[1], "▌") || !strings.HasPrefix(l[len(l)-1], c.footer) {
+			t.Errorf("%s: input or key hints missing:\n%s", c.name, strings.Join(l, "\n"))
+		}
+	}
+	// The highlighted row is among the few left, however short the pane.
+	for h := 5; h <= 14; h++ {
+		m := dialogTestModel(t)
+		m.width, m.height = 40, h
+		m, _ = palPress(palType(m, "work"), palRight)
+		for range m.palItems() {
+			m, _ = palPress(m, palDown)
+			swAssertFits(t, m, m.View())
+			if l := dialogLines(m); palLineOf(l, "▸ "+palSelected(m)[:8]) < 0 {
+				t.Errorf("height %d: %q off screen:\n%s", h, palSelected(m), strings.Join(l, "\n"))
+			}
+		}
+	}
+	// Before the first resize nothing is known of the pane.
+	m := dialogTestModel(t)
+	m.width, m.height = 0, 0
+	if m = palType(m, "new "); dialogLines(m) == nil {
+		t.Errorf("unknown size: no dialog:\n%s", ansi.Strip(m.View()))
+	}
+}
+
+func TestDialogLongInputKeepsEnd(t *testing.T) {
+	for _, r := range []string{"a", "漢"} {
+		for _, query := range []string{"new ", "defer ", "emit "} {
+			m := palType(dialogTestModel(t), query+strings.Repeat(r, 200)+"END")
+			l := dialogLines(m)
+			if len(l) < 2 || !strings.Contains(l[1], "END▌") {
+				t.Fatalf("%q: end cut off: %q", query, l)
+			}
+			for _, in := range l[1:] {
+				if w := lipgloss.Width(in); w != swDialogMaxInner {
+					t.Errorf("%q: %d cells inside the border, want %d: %q", query, w, swDialogMaxInner, in)
+				}
+			}
+			swAssertWidth(t, m, m.View())
+		}
+	}
+}
+
+func TestDialogSessionGone(t *testing.T) {
+	gone := func(m swModel) swModel {
+		snap := m.snap
+		snap.Sessions = []swSession{m.snap.Sessions[1]}
+		next, _ := m.Update(swSnapshotMsg{snap: snap, at: time.Now()})
+		_ = next.(swModel).View()
+		return next.(swModel)
+	}
+	for _, c := range dialogCases {
+		m := gone(c.open(dialogTestModel(t)))
+		if c.name == "actions" && (dialogLines(m) != nil || m.pal.query != "work") {
+			t.Errorf("the actions of a gone session are still open: %+v", m.pal)
+		}
+		m, _ = palPress(m, palDown, palEnter)
+		_ = m.View()
+	}
+	// Defer opened from the → dialog: esc has only the search to go to.
+	m, _ := palPress(palType(dialogTestModel(t), "work"), palRight)
+	m, _ = palPress(palType(m, "d"), palEnter)
+	m, _ = palPress(gone(m), palEsc)
+	if dialogLines(m) != nil || m.pal.query != "work" || m.deferring {
+		t.Errorf("after esc: pal %+v", m.pal)
+	}
+}
+
+// A list that shrinks under its highlight, on screen or behind the dialog it
+// opened, puts it back on the first row.
+func TestDialogListShrinks(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		m := dialogTestModel(t)
+		var all []swSession
+		for i := range 30 {
+			all = append(all, swSession{Name: fmt.Sprintf("nap-%02d", i), Sleeping: true, Context: -1})
+		}
+		m.snap.Sessions = all
+		m, _ = palPress(palType(m, "forget"), palEnter, tea.KeyMsg{Type: tea.KeyUp})
+		if l := dialogLines(m); palLineOf(l, "▸ nap-29") < 0 {
+			t.Fatalf("dialog:\n%s", strings.Join(l, "\n"))
+		}
+		if nested {
+			m, _ = palPress(m, palEnter)
+		}
+		snap := m.snap
+		snap.Sessions = all[:15]
+		m.snap = snap
+		_ = m.View() // before anything has looked at the new list
+		m.palReselect()
+		if nested {
+			m, _ = palPress(m, palEsc)
+		}
+		if l := dialogLines(m); palLineOf(l, "▸ nap-00") < 0 {
+			t.Errorf("nested %v:\n%s", nested, strings.Join(l, "\n"))
+		}
+	}
+}
+
+func TestDialogRefusedSleepShown(t *testing.T) {
+	m := dialogTestModel(t)
+	m.snap.Sessions[0].State = "Thinking"
+	m, _ = palPress(palType(m, "s"), palEnter, palEnter)
+	if l := strings.Join(dialogLines(m), "\n"); !strings.Contains(l, "can't sleep: "+sleepRefusal("Thinking")) {
+		t.Errorf("the refusal is not in the dialog:\n%s", l)
+	}
+}
+
+// The box holds still while its input is typed.
+func TestDialogHoldsStill(t *testing.T) {
+	for _, c := range dialogCases {
+		m := c.open(dialogTestModel(t))
+		n := len(dialogLines(m))
+		for _, k := range []string{"n", "a", "p", " ", "z"} {
+			if m = palType(m, k); len(dialogLines(m)) != n {
+				t.Errorf("%s: %d lines after typing, want %d:\n%s", c.name, len(dialogLines(m)), n, ansi.Strip(m.View()))
+				break
+			}
+		}
+	}
+}
+
+// The → dialog leads with what the session is blocked on, on one line.
+func TestDialogActionsShowBlocker(t *testing.T) {
+	m := dialogTestModel(t)
+	m.snap.Sessions[1].DeferReason = "waiting on Ana " + strings.Repeat("and more ", 20)
+	m, _ = palPress(palType(m, "parked"), palRight)
+	l := dialogLines(m)
+	if len(l) < 4 || !strings.Contains(l[2], "waiting on Ana") || strings.Contains(l[3], "and more") {
+		t.Errorf("dialog:\n%s", strings.Join(l, "\n"))
+	}
+	m, _ = palPress(palType(dialogTestModel(t), "work"), palRight)
+	if l := dialogLines(m); !strings.Contains(l[2], "First in line") {
+		t.Errorf("no blocker, yet the first row is %q", l[2])
+	}
+}
+
+func TestDialogBoxGivesUpRowsFirst(t *testing.T) {
+	d := swDialog{title: strings.Repeat("T", 90), input: "in", hasInput: true, note: "careful", rows: []string{"r1", "r2", "r3"}, footer: "enter go"}
+	for h := 4; h <= 12; h++ {
+		box := swDialogBox(d, 40, h)
+		s := ansi.Strip(strings.Join(box, "\n"))
+		if len(box) > h || !strings.Contains(s, "in▌") || !strings.Contains(s, "enter go") {
+			t.Errorf("height %d:\n%s", h, s)
+		}
+		if strings.Contains(s, "r1") && !strings.Contains(s, "careful") {
+			t.Errorf("height %d: the note went before the rows:\n%s", h, s)
+		}
+		for _, l := range box {
+			if ansi.StringWidth(l) != 40 {
+				t.Errorf("height %d: line %d wide, want 40: %q", h, ansi.StringWidth(l), l)
+			}
+		}
+	}
+	if top := swDialogBox(d, 40, 0)[0]; !strings.HasPrefix(top, "┌ TTT") || !strings.Contains(top, "…") {
+		t.Errorf("long title drawn %q", top)
+	}
+}
+
+// A wide character the box's edge falls inside does not push the line out.
+func TestOverlayCutsWideCharacters(t *testing.T) {
+	base := strings.Repeat("漢", 10)
+	for _, box := range []string{"abc", "abcd", "abcde"} {
+		for _, w := range []int{20, 21} {
+			if got := ansi.StringWidth(swOverlayCenter(base, []string{box}, w, 1)); got > 20 {
+				t.Errorf("box %q in %d: %d wide", box, w, got)
+			}
+		}
+	}
+}

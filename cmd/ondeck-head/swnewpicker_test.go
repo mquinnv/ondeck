@@ -125,7 +125,7 @@ func TestSwNewPickerOpensWithProjects(t *testing.T) {
 		t.Fatalf("picker must list every project: %+v", m.newPick)
 	}
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"New session › ", "alpha", "api-gateway", "zapi", "esc cancel"} {
+	for _, want := range []string{"┌ New session ─", "alpha", "api-gateway", "zapi", "esc back"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -236,8 +236,7 @@ func TestSwNewPickerTabSingleAccount(t *testing.T) {
 	}
 }
 
-// The picker's own keys, as a head's request opens it (no morph: in one,
-// every letter is text).
+// The picker's own keys, with no morph: in one, every letter is text.
 func TestSwNewPickerNFocusesAccounts(t *testing.T) {
 	m := swPickModel(t, swPickAccounts())
 	m.openNewPicker(true, time.Now())
@@ -262,7 +261,7 @@ func TestSwNewPickerNFocusesAccounts(t *testing.T) {
 		t.Errorf("launch account = %q, want work", a)
 	}
 
-	// Esc on the account list backs out entirely.
+	// Esc on the account list closes the picker.
 	m, _ = swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("N"), palEnter, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.creating {
 		t.Error("esc on the account list must close the picker")
@@ -459,7 +458,7 @@ func TestSwNewPickerBoxGroupsByFolder(t *testing.T) {
 	}
 	m.refilter()
 	view := ansi.Strip(m.View())
-	for _, want := range []string{long, "── ~/Projects ─", "── ~/Projects/org ─", "┌ new session ─"} {
+	for _, want := range []string{long, "── ~/Projects ─", "── ~/Projects/org ─", "┌ New session ─"} {
 		if strings.Count(view, want) != 1 {
 			t.Errorf("want %q exactly once:\n%s", want, view)
 		}
@@ -467,7 +466,7 @@ func TestSwNewPickerBoxGroupsByFolder(t *testing.T) {
 	corner := func(v string) (x, y, h int) {
 		y = -1
 		for i, l := range strings.Split(v, "\n") {
-			if before, _, ok := strings.Cut(l, "┌ new session"); ok {
+			if before, _, ok := strings.Cut(l, "┌ New session"); ok {
 				x, y = ansi.StringWidth(before), i
 			}
 			if y >= 0 && strings.Contains(l, "└") {

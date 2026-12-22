@@ -411,7 +411,7 @@ type swModel struct {
 	// cursor.
 	scroll int
 	// New-session picker (`n`/`N`, swnewpicker.go): creating means the
-	// picker is open and the status line is its filter, where every
+	// picker's dialog is open with its filter as the input, where every
 	// printable key is a literal character of createInput. newPick is the
 	// picker's listing, highlight and account choice. createBusy marks a
 	// launch in flight (one at a time); createErr keeps the last failed
@@ -437,7 +437,7 @@ type swModel struct {
 	// the phone remote's New picker gets them.
 	projectDirs []string
 	// Defer input mode (`d` on a row that isn't deferred, or `D` on any row):
-	// the status line collects the blocker, like creating does a query. The
+	// a dialog collects the blocker, like creating does a query. The
 	// target and name are captured at the keypress, not re-read from the
 	// selection on enter — a poll can reorder the list while the user types.
 	// deferEditing marks the `D`-on-a-deferred-row case, where the prompt
@@ -548,11 +548,6 @@ type swModel struct {
 	// sleptMsg or sleepFailedMsg, so a second sleep of the same session
 	// cannot race the first.
 	sleeping map[string]bool
-	// forgetAsk is the sleeper a Forget row asked about (forgetAskFor), ""
-	// when none: the next Enter within sleepForgetWindow of forgetAt forgets it,
-	// any other key lets it go, and a later one is an ordinary key.
-	forgetAsk string
-	forgetAt  time.Time
 	// autoWaking names the wakes in flight that the blocker watch started.
 	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
 	// to the record's SleptAt: the watch leaves it alone until a manual wake
@@ -588,6 +583,8 @@ type swModel struct {
 	// last ⌫, for the quiet gap a ⌫ on an empty query needs to leave.
 	clock   func() time.Time
 	palBSAt time.Time
+	// underlay marks the lobby drawn below a dialog (underDialog).
+	underlay bool
 }
 
 func newSwModel(selfPane string) swModel {
@@ -1335,14 +1332,9 @@ func swNextTick() tea.Cmd {
 
 func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
-	// A prompt or picker opened by any path lets a pending Forget go: the
-	// next Enter belongs to it.
 	sm, ok := next.(swModel)
 	if !ok {
 		return next, cmd
-	}
-	if sm.forgetAsk != "" && sm.modalOpen() {
-		sm.forgetAsk = ""
 	}
 	// A morph goes with the picker under it, however that closed: a launch,
 	// or anything else that shut it.
@@ -1350,12 +1342,6 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		sm.palClear()
 	}
 	return sm, cmd
-}
-
-// modalOpen reports whether a prompt, picker or the help has the keys.
-func (m swModel) modalOpen() bool {
-	return m.helpVisible || m.creating || m.reopen != nil || m.transfer != nil || m.deferring ||
-		(m.restore != nil && m.restore.picking)
 }
 
 func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -1712,28 +1698,15 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		// Any key acknowledges the undefer note, and answers a Forget's
-		// question: Enter forgets, Esc only cancels, and any other key
-		// cancels and goes on to do what it does.
+		// Any key acknowledges the undefer note.
 		m.undeferNote = ""
-		if name := m.forgetAsk; name != "" {
-			live := m.forgetLive()
-			m.forgetAsk = ""
-			switch {
-			case !live:
-				// Expired: the key is an ordinary one.
-			case msg.Type == tea.KeyEnter:
-				m.forgetConfirmed(name)
-				return m, nil
-			case msg.Type == tea.KeyEsc:
-				return m, nil
-			}
-		}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
 		}
 		if m.pal.morph != nil {
-			return m.morphKey(msg)
+			next, cmd := m.morphKey(msg)
+			cmd = next.previewFollow(m, cmd)
+			return next, cmd
 		}
 		if m.creating {
 			return m.newPickKey(msg)
@@ -1770,20 +1743,24 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// r, s and x (palRestoreActions).
 		}
 		next, cmd := m.paletteKey(msg)
-		// A palette highlight moving onto another session moves the preview
-		// with it (previewSel).
-		if next.selectedPane() != m.selectedPane() {
-			cmd = tea.Batch(cmd, next.previewCmd())
-		}
+		cmd = next.previewFollow(m, cmd)
 		return next, cmd
 	}
 	return m, nil
 }
 
-// deferKey is a key while the defer, blocker, sleep or wake prompt is open,
-// whichever path opened it: the lobby's prompt keys, and a morph's
-// (swmorph.go), which hands it every key but esc, ctrl+c and the ⌫ that
-// takes the completion back.
+// previewFollow is cmd, with a capture when a key moved the preview onto
+// another session than was's (previewSel).
+func (m *swModel) previewFollow(was swModel, cmd tea.Cmd) tea.Cmd {
+	if m.selectedPane() == was.selectedPane() {
+		return cmd
+	}
+	return tea.Batch(cmd, m.previewCmd())
+}
+
+// deferKey is a key while the defer, blocker, sleep or wake prompt is open.
+// A morph (swmorph.go) hands it every key but esc, ctrl+c and the ⌫ that
+// goes back.
 func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "ctrl+c":
@@ -2365,31 +2342,11 @@ func (m swModel) moreLine(more string) string {
 }
 
 func (m swModel) View() string {
-	if (m.reopen != nil || m.creating) && !m.helpVisible && m.pal.morph == nil {
-		// The pickers float over the lobby as a fitted box instead of taking
-		// the screen. Opened by a
-		// morph, they are the search line and the list instead.
-		under := m
-		under.reopen = nil
-		under.creating = false
-		maxH := 0
-		if m.height > 0 {
-			maxH = m.height - swReopenBoxHMargin
-		}
-		maxW := 0
-		if m.width > 0 {
-			maxW = m.width - swReopenBoxMargin
-		}
-		var box []string
-		if m.reopen != nil {
-			box = swReopenBox(m.reopen, time.Now(), maxW, maxH)
-		} else {
-			box = m.newPickBox(time.Now(), maxW, maxH)
-		}
-		return swOverlayCenter(under.View(), box, m.width, m.height)
-	}
 	if m.helpVisible {
 		return renderShortcutHelp("Switchboard shortcuts", switchboardShortcuts, m.width, m.height, m.helpOffset)
+	}
+	if box := m.dialogBox(); box != nil {
+		return swOverlayCenter(swDimmed(m.underDialog().View()), box, m.width, m.height)
 	}
 	now := time.Now()
 	var b strings.Builder
@@ -2447,17 +2404,17 @@ func (m swModel) View() string {
 		b.WriteString(strip + "\n")
 	}
 	b.WriteString(m.searchLine(m.width) + "\n")
-	if len(m.snap.Sessions) == 0 && !m.pal.active() {
+	if len(m.snap.Sessions) == 0 && !m.filtering() {
 		b.WriteString(swUnknownStyle.Render("no ondeck sessions") + "\n")
 	}
 
 	lay, start, end := m.listWindow()
-	if m.pal.active() {
-		// The filtered list, a → panel or a morph takes the list area; the
-		// window over the whole fleet below is empty.
+	if m.filtering() {
+		// The filtered list takes the list area; the window over the whole
+		// fleet below is empty.
 		_, want := m.listRows()
 		_, limit := m.listLimit(want)
-		for _, l := range m.paletteRows(m.palWidth(), limit) {
+		for _, l := range m.filterLines(limit, now) {
 			b.WriteString(l + "\n")
 		}
 	}
@@ -2467,7 +2424,7 @@ func (m swModel) View() string {
 			b.WriteString(l + "\n")
 		}
 	}
-	if more := swMoreText(start, len(m.snap.Sessions)-end); more != "" && !m.pal.active() {
+	if more := swMoreText(start, len(m.snap.Sessions)-end); more != "" && !m.filtering() {
 		b.WriteString(m.moreLine(more) + "\n")
 	}
 
@@ -2514,7 +2471,7 @@ func (m swModel) View() string {
 	}
 	// The status texts below borrow the status line rather than adding one,
 	// so the layout (and computePreviewLayout's accounting of it) never
-	// shifts. (The new-session picker draws its own, above.)
+	// shifts.
 	statusStyled := true
 	// Tinted to match the title badge — conducting green, standby orange — so
 	// both ends of the screen agree about the mode. The create texts keep the
@@ -2526,26 +2483,7 @@ func (m swModel) View() string {
 	case "standby":
 		statusStyle = swStatusStandbyStyle
 	}
-	// A morph draws its prompt or picker on the search line instead.
-	prompting := m.deferring && m.pal.morph == nil
 	switch {
-	case prompting && m.deferWaking:
-		status = swDeferStyle.Render("wake "+m.deferName+" ") + undeferPromptText(m.deferInput)
-		statusStyled = false
-	case prompting && m.deferClearing:
-		status = swDeferStyle.Render("undefer "+m.deferName+" ") + undeferPromptText(m.deferInput)
-		statusStyled = false
-	case prompting && m.deferSleeping:
-		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.blockerPromptTail("◆ sleep: ", "▌")
-		statusStyled = false
-	case prompting:
-		verb := "defer "
-		if m.deferEditing {
-			verb = "blocker "
-		}
-		status = swDeferStyle.Render(verb+m.deferName+" ") + m.blockerPromptTail("◆ blocker: ", "▌")
-		statusStyled = false
-	// After the prompts: a run's error must not cover a prompt it opened.
 	case m.pal.err != "":
 		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
@@ -2575,11 +2513,6 @@ func (m swModel) View() string {
 	if statusStyled {
 		statusLine = statusStyle.Render(status)
 	}
-	// A Forget's question goes in front of whatever else the line says, a
-	// prompt or an error included, so neither hides the other.
-	if m.forgetLive() {
-		statusLine = swWaitStyle.Render("forget "+m.forgetAsk+"? enter") + swStatusStyle.Render(" · esc cancel · ") + statusLine
-	}
 	if m.width > 0 {
 		statusLine = clipLine(statusLine, m.width)
 	}
@@ -2594,17 +2527,8 @@ func (m swModel) View() string {
 	// Cosmetic footer, but clipped for the same reason as the rows above it:
 	// consistency, and a narrow pane shouldn't wrap it either.
 	footerText := "type to search sessions and actions · ↑↓ select · enter jump · → actions · esc back · space conduct/standby · ^R restart all"
-	if m.pal.active() {
+	if m.filtering() {
 		footerText = "↑↓ select · enter run · → actions · esc clear"
-		if m.pal.panel != "" {
-			footerText = "↑↓ select · enter run · ← back"
-		}
-		if m.pal.morph != nil {
-			footerText = m.morphFooter()
-		}
-	}
-	if m.deferring && m.pal.morph == nil {
-		footerText = m.deferFooter()
 	}
 	footer := swStatusStyle.Render(footerText)
 	if m.width > 0 {
@@ -2612,58 +2536,6 @@ func (m swModel) View() string {
 	}
 	b.WriteString(footer)
 	return b.String()
-}
-
-// blockerPromptTail is the blocker or sleep prompt's line after its prefix:
-// label, the input and cursor, then the prompt's hints (that it links, the
-// time it waits for, on an empty line how to complete it), or the time
-// selector in their place; and why a sleep was refused. The lobby's prompt
-// and its morph (morphDeferStatus) each put their own prefix before it.
-func (m swModel) blockerPromptTail(label, cursor string) string {
-	var s string
-	if m.deferUntil.open {
-		s = m.deferUntil.view(time.Now())
-	} else {
-		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		s = withPresetHints(label+m.deferInput+cursor+promptHints(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets)
-	}
-	if m.sleepRefused != "" {
-		s += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
-	}
-	return s
-}
-
-// deferFooter is the footer's key legend while a defer, blocker, sleep or
-// wake prompt is open.
-func (m swModel) deferFooter() string {
-	footerText := "enter defer · tab session · esc cancel"
-	if m.deferEditing {
-		footerText = "enter save · tab session · esc cancel"
-	}
-	if m.deferClearing {
-		footerText = "enter undefer · esc cancel"
-		if sess, ok := m.snap.session(m.deferName); ok {
-			if why := undeferBlocked(sess.State, sess.ClaudePane); why != "" {
-				footerText = "can't send: " + why + " · enter on an empty line undefers silently · esc cancel"
-			}
-		}
-	}
-	// A sleeper has no pane yet: the note waits for it (pendingWake).
-	if m.deferWaking {
-		footerText = "enter wake + undefer · an empty line wakes and undefers silently · esc cancel"
-	}
-	if m.deferSleeping {
-		footerText = "enter sleep · tab session · esc cancel"
-	}
-	if !m.deferClearing {
-		if m.deferUntil.open {
-			verb, _, _ := strings.Cut(footerText, " · ")
-			footerText = verb + " · " + m.deferUntil.footer()
-		} else {
-			footerText += " · ^T until later today · ^D until a date/time"
-		}
-	}
-	return footerText
 }
 
 // listWindow is the one place a render's list geometry is decided: the preview
@@ -2675,11 +2547,14 @@ func (m swModel) deferFooter() string {
 // box is drawn. Before, a hidden or crowded-out box left the list uncapped, and
 // a large fleet simply ran off the bottom of the pane with the status and
 // footer lines, where no key could reach it.
+//
+// Under a dialog it is the lobby below that is laid out.
 func (m swModel) listWindow() (lay swLayout, start, end int) {
+	m = m.underDialog()
 	rows, want := m.listRows()
 	lay, limit := m.listLimit(want)
-	if m.pal.active() {
-		// The palette's rows have the list area, windowed by paletteRows;
+	if m.filtering() {
+		// The filtered list has the list area, windowed by filterLines;
 		// the lobby's scroll is kept for when its list comes back.
 		return lay, m.scroll, m.scroll
 	}
@@ -2752,12 +2627,13 @@ func (m swModel) previewOff() bool {
 }
 
 // listRows is each session's row count in the list, its divider included, and
-// their total: what the fleet needs to render whole. While the palette is
-// active the total is what its lines need (paletteWant), and the lobby's own
-// list has no rows.
+// their total: what the fleet needs to render whole. While a query is typed
+// the total is what the filtered list needs (filterWant), and the lobby's own
+// list has no rows. Under a dialog it is the list below that counts.
 func (m swModel) listRows() (rows []int, want int) {
-	if m.pal.active() {
-		return nil, m.paletteWant(m.palWidth())
+	m = m.underDialog()
+	if m.filtering() {
+		return nil, m.filterWant()
 	}
 	return m.sessionRows(m.snap.Sessions)
 }

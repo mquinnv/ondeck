@@ -36,6 +36,10 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	}
 	switch msg.Type {
 	case tea.KeyCtrlC:
+		if m.pal.panel != "" {
+			m.pal = swPalette{}
+			return m, nil
+		}
 		return m, tea.Quit
 	case tea.KeyCtrlR:
 		cmd := m.restartFleet()
@@ -81,7 +85,7 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		return m, nil
 	case tea.KeyEnter:
 		if it, ok := m.palHighlighted(); ok {
-			// An action that takes an argument completes into a morph
+			// An action that takes an argument opens its dialog
 			// (swmorph.go) rather than running.
 			if palMorphable(it) {
 				m.palComplete(it.act)
@@ -110,7 +114,7 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		return m, nil
 	case tea.KeySpace:
 		// Space after the highlighted action's key or the first word of
-		// its label completes it; anywhere else it is text.
+		// its label opens its dialog; anywhere else it is text.
 		if it, ok := m.palHighlighted(); ok && palMorphable(it) && swSpaceCompletes(m.pal.query, it.act) {
 			m.palComplete(it.act)
 			return m, nil
@@ -291,9 +295,9 @@ func (m *swModel) palClear() {
 
 // palRun runs a palette row: a session is switched to (a sleeper woken
 // first), an action carried out here in the lobby. The palette clears
-// either way. Actions that take an argument complete into a morph instead
+// either way. Actions that take an argument open a dialog instead
 // (palMorphable, swmorph.go), which runs them itself; of those only the
-// rows that already name theirs (an event, a sleeper) come here.
+// rows that already name their event come here.
 func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	m.palClear()
 	if !it.isAction {
@@ -337,9 +341,6 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		}
 		name := a.arg
 		return m, palCmd(func() error { return fn(name) })
-	case swActWake:
-		m.palOpenPrompt(a)
-		return m, nil
 	case swActPreview:
 		cmd := m.togglePreview()
 		return m, cmd
@@ -356,9 +357,6 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		// runSwitchboard re-exec the binary from disk.
 		m.restart = true
 		return m, tea.Quit
-	case swActForget:
-		m.forgetAskFor(a.arg)
-		return m, nil
 	case swActRestoreAll, swActRestorePick, swActRestoreDismiss:
 		cmd := m.palRestore(a.kind)
 		return m, cmd
@@ -449,7 +447,7 @@ func (m *swModel) palRestore(kind switcherActionKind) tea.Cmd {
 	return nil
 }
 
-// palOpenPrompt opens the defer, blocker or sleep prompt a names, on its
+// palOpenPrompt opens the defer, blocker, sleep or wake prompt a names, on its
 // session, with the lobby's cursor moved to that row as the key would have
 // had it. A defer asked of a sleeper, which has no tmux session to mark, is
 // dropped.

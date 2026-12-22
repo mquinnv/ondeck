@@ -283,8 +283,8 @@ func setDeferCmd(target string, on bool, reason string) tea.Cmd {
 	return deferWriteCmd(deferArgs(target, on, reason))
 }
 
-// undeferPromptText is the text of the "what unblocked it?" prompt both
-// surfaces show while `d` on a deferred session is collecting a note: the
+// undeferPromptText is the text of the "what unblocked it?" prompt the
+// session head shows while `d` on a deferred session is collecting a note: the
 // typed input with a cursor after it.
 func undeferPromptText(input string) string {
 	return "◆ unblocked: " + input + "▌"
