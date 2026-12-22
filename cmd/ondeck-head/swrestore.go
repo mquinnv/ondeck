@@ -365,8 +365,13 @@ func tmuxSessionCreated(ctx context.Context) (map[string]int64, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return parseSessionCreated(string(out)), true
+}
+
+// parseSessionCreated reads "#{session_name}\t#{session_created}" lines.
+func parseSessionCreated(out string) map[string]int64 {
 	created := map[string]int64{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		name, ts, ok := strings.Cut(line, "\t")
 		if !ok {
 			continue
@@ -375,7 +380,7 @@ func tmuxSessionCreated(ctx context.Context) (map[string]int64, bool) {
 			created[name] = v
 		}
 	}
-	return created, true
+	return created
 }
 
 // swRelinkCmd re-stamps handoff parent links and defer links on the

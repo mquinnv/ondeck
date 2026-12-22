@@ -421,3 +421,25 @@ func TestBadSwRowWarnedOnceAndForgotten(t *testing.T) {
 		t.Errorf("%d warnings after the row broke again, want 3", n)
 	}
 }
+
+func TestBuildSwSnapshotMarksCodex(t *testing.T) {
+	sess := func(n string) string {
+		return n + "\tIdle\t1754700000\t10\t\t\t\t\t\t\t\t\t\t\t0\t\t\t\t\t/p/" + n + "\t\t"
+	}
+	sessOut := sess("cx-node") + "\n" + sess("cx-cmd") + "\n" + sess("cl")
+	paneOut := strings.Join([]string{
+		"cx-node\t%1\tondeck-head\ttopic\tondeck-head --codex-pane '%2'",
+		"cx-node\t%2\tnode\tcodex\tcodex",
+		"cx-cmd\t%3\tondeck-head\ttopic\tondeck-head",
+		"cx-cmd\t%4\tcodex\tcodex\tcodex",
+		"cl\t%5\tondeck-head\ttopic\tondeck-head",
+		"cl\t%6\tclaude\tclaude\tclaude",
+	}, "\n")
+	s := buildSwSnapshot(sessOut, paneOut, "", "")
+	for name, want := range map[string]bool{"cx-node": true, "cx-cmd": true, "cl": false} {
+		got, ok := s.session(name)
+		if !ok || got.Codex != want {
+			t.Errorf("%s: ok=%v Codex=%v, want %v", name, ok, got.Codex, want)
+		}
+	}
+}

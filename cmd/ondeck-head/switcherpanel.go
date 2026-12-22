@@ -27,7 +27,9 @@ import (
 //     the phone remote uses, with endVerbWrap for the first `x`;
 //   - first in line is the priority mark the lobby's `p` writes, written
 //     the same way (priorityArgs);
-//   - the stay is the head's armed stay (stayarm.go).
+//   - the stay is the head's armed stay (stayarm.go);
+//   - transfer opens the lobby's transfer picker (swtransfer.go) on the
+//     session, which runs `ondeck-head transfer` in a child.
 
 // The per-session action kinds. Each takes the session's name as its arg.
 const (
@@ -43,6 +45,9 @@ const (
 	swActCopyPR
 	swActDeferToday
 	swActDeferAt
+	// swActTransfer opens the transfer target picker (swtransfer.go) on
+	// the session: another account, or Codex.
+	swActTransfer
 )
 
 // switcherEndValid reports whether "End session" would be taken: the head's
@@ -75,6 +80,13 @@ func sleepKeys(s swSession) string {
 // blocked on a dialog, still starting) is the head's call.
 func switcherWrapOffered(s swSession) bool {
 	return s.HeadPane != "" && s.Closing == ""
+}
+
+// switcherTransferOffered reports whether "Transfer…" is offered: the lobby
+// runs it, and only an awake Claude session can move (a sleeper has no pane
+// to close, and Codex sessions can't be transferred yet).
+func switcherTransferOffered(c switcherCtx, s swSession) bool {
+	return c.live && !s.Sleeping && !s.Codex
 }
 
 // switcherCtx is what the action lists read besides the session itself:
@@ -117,6 +129,9 @@ func (c switcherCtx) sessionActions(s swSession) []switcherAction {
 		if s.Deferred {
 			out = append(out, act(swActSleepEdit, "S", "Sleep, edit blocker…", "park", "reason"))
 		}
+	}
+	if switcherTransferOffered(c, s) {
+		out = append(out, act(swActTransfer, "t", "Transfer to another account…", "move", "account", "codex"))
 	}
 	if switcherWrapOffered(s) {
 		out = append(out, act(swActWrap, "x", "Wrap up (/done)", "done", "finish", "close"))
@@ -178,6 +193,9 @@ func (c switcherCtx) currentActions(s swSession, who switcherWho) []switcherActi
 		if s.Deferred {
 			out = append(out, act(swActSleepEdit, "S", "Sleep "+n+", edit blocker…"))
 		}
+	}
+	if switcherTransferOffered(c, s) {
+		out = append(out, act(swActTransfer, "t", "Transfer "+n+" to another account…", "transfer", "move", "account", "codex"))
 	}
 	if switcherWrapOffered(s) {
 		out = append(out, act(swActWrap, "x", "Wrap up "+n, "done", "wrap", "finish", "close"))

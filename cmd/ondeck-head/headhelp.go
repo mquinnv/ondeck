@@ -25,7 +25,7 @@ var switchboardShortcuts = []string{
 	"Letter + Enter runs its action:",
 	"n New session (project picker)", "N New session, choose account first", "u Reopen a closed session",
 	"d Defer (Tab session, @event, ^T/^D time) / undefer and say why", "D Edit blocker", "p First (front of the queue)",
-	"s Sleep / wake+undefer", "S Sleep, edit blocker", "x Wrap up / end", "X Forget a sleeper",
+	"s Sleep / wake+undefer", "S Sleep, edit blocker", "t Transfer to another account or Codex", "x Wrap up / end", "X Forget a sleeper",
 	"v Toggle preview", "c Compact / full list", "R Restart switchboard", "q Quit switchboard", "? Help",
 	"Ctrl+R Reload all heads", "Ctrl+C Quit switchboard",
 	"Restore offer: r restore all / s select / x dismiss (+ Enter)",

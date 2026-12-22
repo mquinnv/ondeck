@@ -42,7 +42,7 @@ const (
 // swPaneListFormat and swClientListFormat are the lobby's list-panes and
 // list-clients formats, as buildSwSnapshot reads them.
 const (
-	swPaneListFormat   = "#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}"
+	swPaneListFormat   = "#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}\t#{pane_start_command}"
 	swClientListFormat = "#{client_name}\t#{client_session}\t#{client_last_session}"
 )
 

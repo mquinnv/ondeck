@@ -428,6 +428,11 @@ type swModel struct {
 	newPick         swNewPicker
 	// reopen is the closed-session picker (`u`, swreopenpicker.go); nil = closed.
 	reopen *swReopenPicker
+	// transfer is the transfer target picker (the Transfer palette action,
+	// swtransfer.go); nil = closed.
+	// transferBusy marks the in-flight launch as a transfer (wording only).
+	transfer     *swTransferPicker
+	transferBusy bool
 	// projectDirs are launch.project_dirs, the roots the picker lists, as
 	// the phone remote's New picker gets them.
 	projectDirs []string
@@ -888,7 +893,7 @@ func (m swModel) webSnapshot() swSnapshot {
 // carries it too.
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
-	return !m.creating && m.reopen == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
+	return !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
 		m.launchBinOK && swBinChanged(m.launchBin, now)
 }
 
@@ -1349,7 +1354,7 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // modalOpen reports whether a prompt, picker or the help has the keys.
 func (m swModel) modalOpen() bool {
-	return m.helpVisible || m.creating || m.reopen != nil || m.deferring ||
+	return m.helpVisible || m.creating || m.reopen != nil || m.transfer != nil || m.deferring ||
 		(m.restore != nil && m.restore.picking)
 }
 
@@ -1638,6 +1643,8 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Tick(accountRecheckInterval, func(time.Time) tea.Msg { return swAccountRecheckMsg{} })
 	case swAccountRecheckMsg:
 		return m, accountCheckCmd(m.accountDirs)
+	case swTransferMsg:
+		return m.transferDone(msg), nil
 	case swReopenMsg:
 		m.createBusy = false
 		m.reopenBusy = false
@@ -1733,6 +1740,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.reopen != nil {
 			return m.reopenKey(msg)
+		}
+		if m.transfer != nil {
+			return m.transferKey(msg)
 		}
 		if m.deferring {
 			return m.deferKey(msg)
@@ -2505,10 +2515,16 @@ func (m swModel) View() string {
 	case m.pal.err != "":
 		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
+	case m.transfer != nil:
+		status = m.transferStatus()
+		statusStyle = swStatusStyle
 	case m.createBusy:
 		status = "creating session…"
 		if m.reopenBusy {
 			status = "reopening session…"
+		}
+		if m.transferBusy {
+			status = "transferring session…"
 		}
 		statusStyle = swStatusStyle
 	case m.createErr != "":
@@ -2985,7 +3001,7 @@ func (m *swModel) restartFleet() tea.Cmd {
 // sit out: standby, a prompt or picker open, a launch or wake in flight, the
 // undefer hold.
 func (m swModel) conductorFree(now time.Time) bool {
-	return !m.standby && !m.creating && m.reopen == nil && !m.pal.active() && !m.createBusy && !m.deferring &&
+	return !m.standby && !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring &&
 		!m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0
 }
 

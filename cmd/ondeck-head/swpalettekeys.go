@@ -376,6 +376,15 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		}
 		arm := !m.stayArmed[s.HeadPane]
 		return m, palCmd(func() error { return fn(s.HeadPane, s.Name, arm) })
+	case swActTransfer:
+		// The lobby's old `t`: one launch at a time, as for New session.
+		if m.createBusy {
+			m.pal.err = "a launch is in flight"
+			return m, nil
+		}
+		m.palSelect(s.Name)
+		m.openTransferPicker()
+		return m, nil
 	case swActPriority:
 		// The row flips at once rather than on the next poll, so the badge
 		// and the queue track the run. A sleeper has no tmux session to
@@ -477,6 +486,18 @@ func (m *swModel) palOpenPrompt(a switcherAction) {
 	}
 	m.sel = i
 	m.followSelection()
+}
+
+// palSelect moves the lobby's cursor to the row called name, as the key on
+// that row would have had it.
+func (m *swModel) palSelect(name string) {
+	for i, s := range m.snap.Sessions {
+		if s.Name == name {
+			m.sel = i
+			m.followSelection()
+			return
+		}
+	}
 }
 
 // palCmd runs fn off the update loop, reporting a failure as palErrMsg.

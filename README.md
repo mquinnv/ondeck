@@ -518,7 +518,7 @@ line). The bare **Wake a sleeper…** and **Forget a sleeper…** open a filtere
 place, filtered by typing like the main list; `←` or `Esc` goes back with your search as it was:
 **First in line** / **Not first**, **Defer…** / **Undefer…** and **Edit blocker…**
 (`d`, `D`), **Defer until later today…** and **Defer until a date and time…**, **Stay for its next prompt** / **Cancel stay**, **Sleep…** and **Sleep, edit
-blocker…** (`s`, `S`), **Wrap up (/done)** and, when the wrap-up is ready, **End session** (the
+blocker…** (`s`, `S`), **Transfer to another account…** (`t`; a Claude session that is awake), **Wrap up (/done)** and, when the wrap-up is ready, **End session** (the
 status pane's `x`, decided by that session's head), and for a session with a pull request **Open PR
 in browser** and **Copy PR link** (macOS).
 
@@ -621,6 +621,11 @@ below), `v` hides or shows the preview box, `c` switches between the compact lis
 `n` starts a new session (`N` picks its account first), `u` reopens a recently closed one, `R`
 restarts the lobby in place (to pick up a new binary), `?` lists every key, `q` quits. `Ctrl+R`
 restarts every session's status pane and then the lobby, and `Ctrl+C` quits, with nothing typed first.
+
+**Transfer to another account…** (`t`, `Enter`, or `→` on the session and that row) moves the
+selected Claude session to another account, or to Codex: a target picker opens on the status line
+(`Tab`/`↑`/`↓` cycle, `Esc` cancels), and `Enter` runs `ondeck transfer` for it. It isn't offered
+for a sleeper or a Codex session. See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
 
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;
@@ -1696,10 +1701,34 @@ session rooted in the other directory (`ondeck -n -d -w <dir>`), find it with
 when the peer goes idle.
 
 It is installed the same way as the hooks: `hook ensure` writes it to
-`~/.claude/skills/ondeck-handoff/` on every channel, and rewrites it when an upgrade
-changes it. The skill is embedded in `ondeck-head` (source:
+`~/.claude/skills/ondeck-handoff/` on every channel (as it does `ondeck-transfer`), and
+rewrites it when an upgrade changes it. The skill is embedded in `ondeck-head` (source:
 `cmd/ondeck-head/skills/`), so it always matches the launcher flags it documents.
 ondeck owns that directory, and a local edit to it is replaced on the next launch.
+
+## Moving a session to another account or to Codex
+
+When a session's account runs out of usage, carry the conversation to another one:
+
+```bash
+ondeck transfer <session>               # the other Claude account with the most headroom
+ondeck transfer <session> -a <account>  # a specific Claude account
+ondeck transfer <session> --codex       # continue in Codex
+```
+
+The source session is closed and a new one opens on the target with the same conversation.
+It prints `transferred <name> → <newName> (<account|codex>)` on success. If the new Claude
+session doesn't come up within 30 seconds, the source is restored on its original account and
+the command exits 1 with `transfer failed, source restored: …`. A Codex target is started before
+the source is closed, so if it fails the source is untouched (`transfer failed, source untouched: …`).
+Exit 1 *with* the `transferred` line means the target is live and only a later step failed
+(relinking dependents, or typing the Codex takeover prompt, which is printed for you to paste);
+don't rerun it. It refuses to run inside the session being moved, for Codex sources, for a
+session that isn't running, when no other account has headroom (pass `-a` to override), when the
+two accounts don't share a projects folder, and when an interrupted earlier transfer left a
+transcript backup behind. The lobby's **Transfer to another account…** action (`t`, `Enter` on the selected
+session) does the same with a picker, and
+the bundled `ondeck-transfer` skill lets a Claude session run it for you.
 
 ## The statusline command and the account meters
 
