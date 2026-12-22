@@ -83,9 +83,14 @@ func sleepCmd(rec sleepRecord, pane string) tea.Cmd {
 		if err := writeSleepRecord(sleepDirFn(), rec); err != nil {
 			return sleepFailedMsg{name: rec.SessionName, err: err}
 		}
-		removeSessionRecord(heartbeatDirFn(), rec.SessionName)
+		if !rec.Codex {
+			removeSessionRecord(heartbeatDirFn(), rec.SessionName)
+		}
 		if kill := sleepKill(pane); kill != nil {
-			kill()
+			if failed, ok := kill().(killFailedMsg); ok && rec.Codex {
+				removeSleepRecordIfSame(sleepDirFn(), rec)
+				return sleepFailedMsg{name: rec.SessionName, err: failed.err}
+			}
 		}
 		return sleptMsg{name: rec.SessionName}
 	}
@@ -98,6 +103,9 @@ func sleepCmd(rec sleepRecord, pane string) tea.Cmd {
 // built without them could never wake.
 func sleepSessionCmd(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
 	return func() tea.Msg {
+		if sess.Codex {
+			return sleepCodex(sess, reason, link, ev, wait)
+		}
 		var hb sessionRecord
 		for _, lr := range readSessionRecords(heartbeatDirFn()) {
 			if lr.Rec.SessionName == sess.Name {

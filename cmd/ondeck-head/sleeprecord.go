@@ -18,6 +18,7 @@ import (
 // read the file.
 type sleepRecord struct {
 	sessionRecord
+	Codex   bool  `json:"codex,omitempty"`
 	SleptAt int64 `json:"slept_at"`
 	Created int64 `json:"created"`
 	// ParentCreated is the parent's #{session_created} as the session's

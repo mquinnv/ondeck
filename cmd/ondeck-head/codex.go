@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/term"
 )
 
 func codexLaunchArgs(query string) []string {
@@ -75,11 +75,19 @@ func parseCodexTitle(title string) codexView {
 	return v
 }
 
-type codexRepo struct{ dir, project, color, fg, branch, pr string }
+type codexRepo struct {
+	dir, project, color, fg, branch, pr, tree, gitDir string
+	source                                            codexSource
+}
 
 var codexOrigin = regexp.MustCompile(`^(?:https://github\.com/|git@github\.com:)([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+?)(?:\.git)?$`)
 
-func codexRepoInfo(dir string, prev codexRepo, refresh bool) codexRepo {
+func codexRepoInfo(dir, pid string, prev codexRepo, refresh bool) codexRepo {
+	tree, source := codexWorktree(dir, pid, prev.source)
+	gitDir := dir
+	if tree.path != "" {
+		gitDir = tree.path
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	r := prev
@@ -91,7 +99,11 @@ func codexRepoInfo(dir string, prev codexRepo, refresh bool) codexRepo {
 		r.color, r.fg = projectStyleFor(ctx, dir)
 		refresh = true
 	}
-	data, err := gitCmd(ctx, dir, "symbolic-ref", "--short", "HEAD").Output()
+	if gitDir != prev.gitDir {
+		refresh = true
+	}
+	r.gitDir, r.tree, r.source = gitDir, stripControls(tree.name), source
+	data, err := gitCmd(ctx, gitDir, "symbolic-ref", "--short", "HEAD").Output()
 	if err != nil {
 		r.branch = ""
 		r.pr = ""
@@ -103,7 +115,7 @@ func codexRepoInfo(dir string, prev codexRepo, refresh bool) codexRepo {
 	}
 	r.branch = branch
 	r.pr = ""
-	origin, err := gitCmd(ctx, dir, "config", "--get", "remote.origin.url").Output()
+	origin, err := gitCmd(ctx, gitDir, "config", "--get", "remote.origin.url").Output()
 	match := codexOrigin.FindStringSubmatch(strings.TrimSpace(string(origin)))
 	if err != nil || match == nil || branch == "main" || branch == "master" || strings.HasPrefix(branch, "-") {
 		return r
@@ -179,7 +191,7 @@ func codexMeters(v codexView, width int) string {
 	return build(compact, max(0, space/len(gauges)-1))
 }
 
-func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason, note string, width, height int) string {
+func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason string, width, height int) string {
 	bg, fg := "#087f77", "#ffffff"
 	if r.color != "" {
 		bg, fg = "#"+r.color, r.fg
@@ -190,15 +202,14 @@ func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason, no
 	if v.state.Kind == StateError {
 		stateStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
 	}
-	if note != "" {
-		// Right after the badge: the row's end is cut off on a narrow pane.
-		project += "  ·  " + swWaitStyle.Bold(true).Render(note)
-	}
 	status := fmt.Sprintf(" %s  ·  Codex  ·  %s  %s", project, stateStyle.Bold(true).Render(v.state.Label()), elapsed.Round(time.Second))
+	if r.tree != "" {
+		status += "  ·  " + chipSegment(r.branch, r.tree, max(1, width-ansi.StringWidth(status)-6)) + r.pr
+	}
 	if v.model != "" {
 		status += "  ·  " + promptEmphasisStyle.Render(v.model)
 	}
-	if r.branch != "" {
+	if r.branch != "" && r.tree == "" {
 		status += "  ·  " + r.branch + r.pr
 	}
 	meter := "  " + codexMeters(v, max(1, width-4))
@@ -206,15 +217,15 @@ func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason, no
 	if v.task == "" {
 		task = "  Waiting for a task title"
 	}
-	controls := "  " + swBusyStyle.Bold(true).Render("d") + " defer  ·  " + swBusyStyle.Bold(true).Render("Enter") + " to return to Codex"
+	controls := "  " + swBusyStyle.Bold(true).Render("d") + " defer  ·  s sleep  ·  x /done  ·  X force end  ·  t shell  ·  ? help  ·  Enter Codex"
 	if isDeferValue(mark) {
-		controls = "  " + swWaitStyle.Bold(true).Render("DEFERRED") + "  ·  d resume"
+		controls = "  " + swWaitStyle.Bold(true).Render("DEFERRED") + "  ·  d resume · S sleep · t shell · ? help"
 		if reason != "" {
 			controls += "  ·  " + stripControls(reason)
 		}
 	}
 	if mark == deferWaitValue {
-		controls = "  " + swWaitStyle.Bold(true).Render("WAIT") + "  ·  manage in lobby  ·  " + stripControls(reason)
+		controls = "  " + swWaitStyle.Bold(true).Render("WAIT") + "  ·  D edit · S sleep · t shell · ? help  ·  " + stripControls(reason)
 	}
 	rows := []string{status, meter, task, controls}
 	for i, line := range rows {
@@ -223,124 +234,146 @@ func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason, no
 	return strings.Join(rows[:min(len(rows), max(1, height))], "\r\n")
 }
 
-// codexKeyNote is what the status row says after a key, until the next one.
-func codexKeyNote(k byte) string {
-	if k == 't' {
-		return swTransferCodexRefusal
-	}
-	return ""
+type codexHead struct {
+	self, pane          string
+	stamp               binStamp
+	watch, restart      bool
+	repo                codexRepo
+	next, prNext, since time.Time
+	last, meta          string
+	fetching            bool
+	v                   codexView
+	sess                swSession
+	// Share the defer editor and watcher. Never enable Claude prompt nudges.
+	editor                  model
+	width, height, offset   int
+	help                    bool
+	note                    string
+	forceUntil, submitted   time.Time
+	working, ready, pending bool
 }
 
 func runCodexHead(self, pane string) {
 	if !paneIDRE.MatchString(self) || !paneIDRE.MatchString(pane) || self == pane {
 		return
 	}
-	// Avoid terminal background queries competing with the head key reader.
 	lipgloss.SetHasDarkBackground(true)
-	stamp, watch := launchBinStamp()
-	restart := false
-	defer func() {
-		if restart {
-			restartSelf(os.Stderr)
-		}
-	}()
-	keys := make(chan byte, 1)
-	if old, err := term.MakeRaw(os.Stdin.Fd()); err == nil {
-		defer term.Restore(os.Stdin.Fd(), old)
-		go func() {
-			var b [1]byte
-			for {
-				if _, err := os.Stdin.Read(b[:]); err != nil {
-					return
-				}
-				keys <- b[0]
-			}
-		}()
+	cfg, _ := loadConfig()
+	wd, _ := os.Getwd()
+	h := &codexHead{self: self, pane: pane, width: 80, height: 4}
+	h.stamp, h.watch = launchBinStamp()
+	h.editor = model{selfPane: self, shellSplitSize: shellSplitSize(projectConfigPath(wd), cfg.Launch.ShellSize), deferPresets: cfg.Defer.Presets, events: eventReaderFor(eventLogPathFn())}
+	if _, err := tea.NewProgram(h, tea.WithAltScreen()).Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 	}
-	fmt.Print("\033[?25l")
-	defer fmt.Print("\033[?25h")
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	var repo codexRepo
-	result := make(chan codexRepo, 1)
-	var next, prNext, since time.Time
-	busy := false
-	last, meta, mark, note := "", "", "", ""
-	for {
-		raw, err := execTmux("display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_dead}\t#{pane_current_path}\t#{"+deferOption+"}\t#{"+deferReasonOption+"}\t#{client_theme}\t#{pane_title}")
-		if err != nil {
-			<-ticker.C
-			continue
+	if h.restart {
+		restartSelf(os.Stderr)
+	}
+}
+
+type codexTick struct{}
+
+func (h *codexHead) Init() tea.Cmd { return func() tea.Msg { return codexTick{} } }
+
+func (h *codexHead) poll() tea.Cmd {
+	now := time.Now()
+	if h.watch && !h.pending && binChanged(h.stamp, now) {
+		h.restart = true
+		return tea.Quit
+	}
+	tick := tea.Tick(time.Second, func(time.Time) tea.Msg { return codexTick{} })
+	raw, err := execTmux("display-message", "-p", "-t", h.pane, "#{pane_id}\t#{pane_dead}\t#{pane_current_path}\t#{session_name}\t#{session_created}\t#{client_theme}\t#{"+conductOption+"}\t#{"+parentOption+"}\t#{pane_pid}\t"+deferMarkFormat()+"\t#{pane_title}")
+	if err != nil {
+		h.forceUntil = time.Time{}
+		return tick
+	}
+	f := strings.SplitN(strings.TrimSuffix(raw, "\n"), "\t", 10+deferMarkFields)
+	if len(f) != 10+deferMarkFields || f[0] != h.pane || f[1] == "1" {
+		return tea.Quit
+	}
+	dir := f[2]
+	swApplyTheme(f[5])
+	h.v = parseCodexTitle(f[len(f)-1])
+	created, _ := strconv.ParseInt(f[4], 10, 64)
+	ctx := -1
+	if h.v.context != "" {
+		ctx, _ = strconv.Atoi(h.v.context)
+	}
+	value := statePublishValue(h.v.state)
+	label := strings.TrimSpace("Codex " + h.v.model)
+	h.sess = swSession{Codex: true, ClaudePane: h.pane, HeadPane: h.self, Name: f[3], Created: created, State: value, Color: h.repo.color, Model: label, Context: ctx, Parent: f[7]}
+	m := &h.editor
+	m.sessionName, m.paneDir, m.state, m.conductRaw = f[3], dir, h.v.state, f[6]
+	m.deferMark = parseDeferMark(strings.Join(f[9:len(f)-1], "\t"))
+	if m.deferPrompting || m.deferMark.Link.set() {
+		h.loadFleet()
+	}
+	if value != h.last {
+		h.since = now
+	}
+	signature := label + "\t" + h.v.context + "\t" + h.repo.color
+	if h.last != value || h.meta != signature {
+		args, _ := statePublishArgs(h.self, value, h.since, false)
+		for _, kv := range [][2]string{{infoModelOption, label}, {infoContextOption, h.v.context}, {infoColorOption, h.repo.color}} {
+			args = append(args, ";", "set-option", "-t", h.self, kv[0], sanitizeOptionValue(kv[1]))
 		}
-		fields := strings.SplitN(strings.TrimSuffix(raw, "\n"), "\t", 7)
-		if len(fields) != 7 || fields[0] != pane || fields[1] == "1" {
-			return
-		}
-		dir := fields[2]
-		mark = fields[3]
-		swApplyTheme(fields[5])
-		v := parseCodexTitle(fields[6])
-		now := time.Now()
-		if watch && binChanged(stamp, now) {
-			restart = true
-			return
-		}
-		select {
-		case res := <-result:
-			busy = false
-			if res.dir == dir {
-				repo = res
-			}
-		default:
-		}
-		if !busy && (dir != repo.dir || now.After(next)) {
-			busy = true
-			next = now.Add(10 * time.Second)
-			refresh := now.After(prNext)
-			if refresh {
-				prNext = now.Add(2 * time.Minute)
-			}
-			go func(prev codexRepo) { result <- codexRepoInfo(dir, prev, refresh) }(repo)
-		}
-		value := statePublishValue(v.state)
-		if value != last {
-			since = now
-		}
-		model := "Codex"
-		if v.model != "" {
-			model += " " + v.model
-		}
-		signature := model + "\t" + v.context + "\t" + repo.color
-		if last != value || meta != signature {
-			args, _ := statePublishArgs(self, value, since, false)
-			for _, kv := range [][2]string{{infoModelOption, model}, {infoContextOption, v.context}, {infoColorOption, repo.color}} {
-				args = append(args, ";", "set-option", "-t", self, kv[0], sanitizeOptionValue(kv[1]))
-			}
-			if _, err := execTmux(args...); err == nil {
-				last = value
-				meta = signature
-			}
-		}
-		w, h, e := term.GetSize(os.Stdout.Fd())
-		if e != nil {
-			w, h = 80, 4
-		}
-		fmt.Print("\033[H\033[2J", codexRows(v, repo, now.Sub(since), mark, fields[4], note, w, h))
-		select {
-		case <-ticker.C:
-		case k := <-keys:
-			note = codexKeyNote(k)
-			switch k {
-			case 'd':
-				if mark != deferWaitValue {
-					execTmux(deferArgs(self, !isDeferValue(mark), "")...)
-				}
-			case 13, 27:
-				execTmux("select-pane", "-t", pane)
-			case 'R':
-				restart = true
-				return
-			}
+		if _, err := execTmux(args...); err == nil {
+			h.last, h.meta = value, signature
 		}
 	}
+	h.observe(now)
+	var fetch tea.Cmd
+	if !h.fetching && (dir != h.repo.dir || now.After(h.next)) {
+		h.fetching = true
+		h.next = now.Add(10 * time.Second)
+		refresh := now.After(h.prNext)
+		if refresh {
+			h.prNext = now.Add(2 * time.Minute)
+		}
+		prev := h.repo
+		fetch = func() tea.Msg { return codexRepoInfo(dir, f[8], prev, refresh) }
+	}
+	return tea.Batch(tick, fetch, m.watchDefer(now, true))
+}
+
+func (h *codexHead) loadFleet() {
+	raw, err := execTmux("list-sessions", "-F", fleetFormat)
+	h.editor.fleet, h.editor.fleetOK = parseFleet(raw), err == nil
+	h.editor.asleep = sleepingSetOf(readSleepRecords(sleepDirFn()))
+}
+
+func (h *codexHead) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		h.width, h.height = v.Width, v.Height
+	case codexTick:
+		return h, h.poll()
+	case codexRepo:
+		h.fetching = false
+		if v.dir == h.editor.paneDir {
+			h.repo = v
+		}
+	case tea.KeyMsg:
+		return h, h.key(v, time.Now())
+	case shellSplitMsg:
+		h.note = v.note
+	case deferReleasedMsg:
+		if !v.cleared {
+			h.editor.deferRelease = watchNone
+		}
+	case sleepFailedMsg:
+		h.pending = false
+		h.note = v.err.Error()
+	case killFailedMsg:
+		h.pending = false
+		h.note = v.err.Error()
+	case codexSent:
+		h.pending = false
+		if v.err != nil {
+			h.note = v.err.Error()
+		} else {
+			h.submitted = time.Now()
+		}
+	}
+	return h, nil
 }

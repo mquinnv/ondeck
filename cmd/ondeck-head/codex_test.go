@@ -68,7 +68,7 @@ func TestCodexTelemetry(t *testing.T) {
 func TestCodexHeadRows(t *testing.T) {
 	v := parseCodexTitle("Needs approval | GPT-6 medium | Context 40% used | weekly 90% left | Test\x1b task")
 	r := codexRepo{project: "ondeck", branch: "feature", pr: " · PR #42 OPEN"}
-	rows := ansi.Strip(codexRows(v, r, time.Minute, "1", "review", "", 120, 4))
+	rows := ansi.Strip(codexRows(v, r, time.Minute, "1", "review", 120, 4))
 	for _, part := range []string{"ondeck", "approval", "feature", "PR #42 OPEN", "GPT-6 medium", "Context", "40% used", "weekly", "90% left", "Test task", "DEFERRED", "review"} {
 		if !strings.Contains(rows, part) {
 			t.Errorf("missing %q from %q", part, rows)
@@ -77,7 +77,7 @@ func TestCodexHeadRows(t *testing.T) {
 	if strings.Count(rows, "\n") != 3 || strings.Contains(rows, "\x1b") {
 		t.Fatal(rows)
 	}
-	if strings.Count(codexRows(v, r, 0, "", "", "", 20, 2), "\n") != 1 {
+	if strings.Count(codexRows(v, r, 0, "", "", 20, 2), "\n") != 1 {
 		t.Fatal("height overflow")
 	}
 	if !isWaiting(statePublishValue(parseCodexTitle("Waiting for input | GPT-6").state)) {
@@ -99,16 +99,23 @@ func TestCodexMeterWidths(t *testing.T) {
 	}
 }
 
-// `t` in a Codex head says why it does nothing, even on a pane too short or
-// narrow for the rest, and the next key clears it.
-func TestCodexHeadRefusesTransfer(t *testing.T) {
-	v := parseCodexTitle("Ready | GPT-6 medium | Context 40% used")
-	r := codexRepo{project: "ondeck", branch: "feature"}
-	rows := ansi.Strip(codexRows(v, r, 0, "", "", codexKeyNote('t'), 70, 1))
-	if !strings.Contains(rows, swTransferCodexRefusal) {
-		t.Errorf("rows %q", rows)
+// Claude uses t for transfer. Codex has no outbound transfer, so both
+// its t shortcut and the shared ! shortcut open a terminal.
+func TestCodexTerminalKeys(t *testing.T) {
+	h := &codexHead{pane: "%1"}
+	for _, key := range []string{"t", "!"} {
+		if h.key(swRunes(key), time.Now()) == nil {
+			t.Fatalf("%q did not request a terminal", key)
+		}
 	}
-	if got := codexKeyNote('d'); got != "" {
-		t.Errorf("another key leaves %q", got)
+}
+
+func TestCodexSwitchboardModel(t *testing.T) {
+	m := swTestModel()
+	m.snap.Sessions[1].Codex = true
+	m.snap.Sessions[1].Model = "Codex GPT-6.3-Astra medium"
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "6.3 Astra") || !strings.Contains(view, "opus 4.7") || strings.Contains(view, "GPT-") {
+		t.Fatalf("unexpected model labels:\n%s", view)
 	}
 }

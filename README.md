@@ -84,16 +84,34 @@ It can contain the initial prompt until Codex generates a task title. The
 head shows that title locally, model and effort, context used and whichever
 usage limits Codex reports. Handle approvals in the Codex pane.
 
-The head reads the project and Git branch from the pane directory. On
-GitHub feature branches it uses `gh pr view` to check the branch's PR at
-most every two minutes per unchanged branch. Focus the head and press
-**d** to toggle a simple defer, or **Enter** to return to Codex. Use the
-lobby to manage a linked wait.
+The head reads the project from the pane directory. If Codex stays in the
+main checkout while running commands in a linked worktree, the head looks
+for a clear match in this thread’s recent tool calls. It shows the worktree
+and uses its branch for PR status. If there’s no clear match, it uses the
+pane directory. On GitHub feature branches it checks the PR with
+`gh pr view` at most every two minutes per unchanged branch.
+
+Focus the Codex head and press **?** for shortcuts.
+
+| Key | Action |
+| --- | --- |
+| **t** / **!** | Open a terminal to the right in the Codex pane’s directory, using the configured shell size. |
+| **x** | Ask Codex to use the `$done` skill. Once Codex has worked and returned to Ready, review its response and press **x** again to end the session. Ready alone does not establish that cleanup succeeded. |
+| **X** twice | Force end within five seconds. This closes the whole tmux session, including shells, and can discard drafts or interrupt active work. **Esc** cancels the warning. |
+| **s** / **S** | Sleep with a new blocker or edit the existing one. Press **Enter** to save and close. Wake from the lobby to resume the same Codex thread. |
+| **d** / **D** | Defer or resume, or edit the blocker. Use **Tab** for sessions and events, **Ctrl+T** or **Ctrl+D** for time. Manage a WAIT release in the lobby. |
+| **Enter** | Return to Codex. **R** reloads the head and **q** closes just the head. |
+
+Wrap-up and sleep require a Ready pane with an empty input box. Sleep
+uses `lsof` to identify a single open rollout file on the pane process.
+If the thread cannot be identified (for example, with a wrapper process),
+the session stays open. The done skill must be available in Codex for
+wrap-up. **Esc** stops watching a wrap-up without interrupting Codex.
 
 Use a closed thread ID for resume. Codex does not check for a
 second copy of the same thread. Open an existing worktree directly if you
 need isolation. Claude account meters, automatic worktrees, transcript
-summaries, handoffs and sleep/restore are Claude-only.
+summaries, handoffs and crash restore are Claude-only.
 
 ### See every session at a glance
 
@@ -2645,8 +2663,7 @@ chip's place on the top line: `Tab`/`j`/`k` cycle, `Enter` starts the transfer, 
 cancels. You wait in the lobby while it moves and are taken to the new session when
 it is ready, as with the lobby's own transfer; if it can't be moved, you are shown why (see
 [Moving a session](#moving-a-session-to-another-account-or-to-codex)). `t` does nothing
-outside tmux or while a teardown is in flight, and in a Codex session's status pane it
-only says that Codex sessions can't be transferred yet.
+outside tmux or while a teardown is in flight. Codex sessions can’t be transferred yet, so in a Codex head both **t** and **!** open a terminal.
 
 **Opening a shell.** Press `!` (it was `t` before `t` became the transfer key) to split
 a shell off the right of the `claude` pane and move the focus into it — the
