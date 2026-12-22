@@ -490,6 +490,7 @@ func TestRemoteForceAllowed(t *testing.T) {
 		StateWaiting:    false,
 		StateUnsure:     true,
 		StateBlocked:    false,
+		StateLimited:    true,
 	}
 	k := StateIdle
 	for ; k <= StateUnsure || statePublishValue(State{Kind: k, ToolName: "x"}) != ""; k++ {

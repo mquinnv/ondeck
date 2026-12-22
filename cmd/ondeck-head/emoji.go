@@ -200,6 +200,9 @@ func stateEmoji(kind StateKind) string {
 		// it for you: the human has to choose on the dialog itself (today,
 		// the account dialog).
 		return emojiCell("🔒")
+	case StateLimited:
+		// Out of usage until the limit resets: nothing to do here yet.
+		return emojiCell("🪫")
 	}
 	return emojiCell("❔")
 }

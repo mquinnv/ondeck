@@ -494,7 +494,25 @@ func swGroupOf(sess swSession) swGroup {
 	case sess.Deferred:
 		return swGroupDeferred
 	}
+	if _, limited := publishedLimit(sess.State); limited {
+		// Out of usage: nothing to do there until the limit resets, so it
+		// sits with the deferred rows, badged LIMIT (swDeferBadgeLabel).
+		return swGroupDeferred
+	}
 	return swGroupActive
+}
+
+// swBlocker is the blocker a row in the deferred group shows: the defer
+// reason, or for a usage-limited session that is not deferred, when its limit
+// resets.
+func swBlocker(sess swSession) string {
+	if sess.Deferred {
+		return sess.DeferReason
+	}
+	if resets, ok := publishedLimit(sess.State); ok && !resets.IsZero() {
+		return untilReason(resets.Local(), time.Now(), "usage limit")
+	}
+	return ""
 }
 
 // projectOfPath names the project a session started in: the base name of

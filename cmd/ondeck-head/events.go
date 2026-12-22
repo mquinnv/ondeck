@@ -175,6 +175,13 @@ type Event struct {
 	// accountChangedNotice). It is decided here, from the raw line, so that
 	// the line itself need not be kept.
 	AccountChanged bool
+	// UsageLimited marks the synthetic assistant record Claude Code writes in
+	// place of a reply when the account is out of usage ("You've hit your
+	// 5-hour limit · resets 2pm"): `apiError: "usage_limit_reached"`.
+	// LimitResets is its apiErrorParams.rate_limit_info.resetsAt, zero when
+	// the record carries none. See StateLimited.
+	UsageLimited bool
+	LimitResets  time.Time
 }
 
 const (
@@ -516,12 +523,18 @@ func parseEvent(line string) (Event, bool) {
 		// ToolUseResult is the harness's structured record of what a tool
 		// actually did, written beside `message` rather than inside it. Raw
 		// because its shape varies per tool — see extractLaunch.
-		ToolUseResult json.RawMessage `json:"toolUseResult"`
-		ContinuedIn   string          `json:"continuedInSessionId"` // present on type=continued-in
-		PRNumber      int             `json:"prNumber"`             // present on type=pr-link
-		PRRepository  string          `json:"prRepository"`         // present on type=pr-link
-		PRURL         string          `json:"prUrl"`                // present on type=pr-link
-		Origin        struct {
+		ToolUseResult  json.RawMessage `json:"toolUseResult"`
+		ContinuedIn    string          `json:"continuedInSessionId"` // present on type=continued-in
+		PRNumber       int             `json:"prNumber"`             // present on type=pr-link
+		PRRepository   string          `json:"prRepository"`         // present on type=pr-link
+		PRURL          string          `json:"prUrl"`                // present on type=pr-link
+		APIError       string          `json:"apiError"`             // synthetic assistant error records
+		APIErrorParams struct {
+			RateLimitInfo struct {
+				ResetsAt int64 `json:"resetsAt"`
+			} `json:"rate_limit_info"`
+		} `json:"apiErrorParams"`
+		Origin struct {
 			Kind     string `json:"kind"`
 			FromMode string `json:"fromMode"`
 			Handback bool   `json:"handback"`
@@ -537,6 +550,13 @@ func parseEvent(line string) (Event, bool) {
 
 	if raw.Type == "system" && strings.Contains(line, accountChangedNotice) {
 		ev.AccountChanged = true
+	}
+
+	if raw.Type == "assistant" && raw.APIError == usageLimitAPIError {
+		ev.UsageLimited = true
+		if at := raw.APIErrorParams.RateLimitInfo.ResetsAt; at > 0 {
+			ev.LimitResets = time.Unix(at, 0)
+		}
 	}
 
 	if raw.Type == "last-prompt" && raw.LastPrompt != "" {
