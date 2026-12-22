@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -742,14 +743,16 @@ func TestBackfillRateLimits(t *testing.T) {
 		t.Errorf("FiveHour = %+v, want zeroed", got.FiveHour)
 	}
 
+	// A statusline wrote 5% a minute ago, but statuslines report what their
+	// session last saw, and an idle one can be days behind. The probe asked
+	// the server just now, so it wins however fresh the cache is.
 	fresh := filepath.Join(t.TempDir(), "fresh.json")
-	seed(fresh, 5*time.Minute)
-	before, _ := os.ReadFile(fresh)
-	if backfillRateLimits(fresh, u, now) {
-		t.Error("fresh cache overwritten")
+	seed(fresh, time.Minute)
+	if !backfillRateLimits(fresh, u, now) {
+		t.Error("fresh cache not corrected")
 	}
-	if after, _ := os.ReadFile(fresh); string(after) != string(before) {
-		t.Error("fresh cache bytes changed")
+	if got, _ := readRateLimits(fresh); got.SevenDay.UsedPercent != 100 || got.Source != "usage-probe" {
+		t.Errorf("fresh cache = %+v, want the probe's 100", got.SevenDay)
 	}
 
 	stale := filepath.Join(t.TempDir(), "stale.json")
@@ -857,7 +860,8 @@ func TestBackfillMirrorsLegacyForDefaultAccount(t *testing.T) {
 		t.Error("non-default account wrote the legacy file")
 	}
 
-	// A fresh legacy file (a live statusline) is left alone.
+	// The legacy file follows the default account, even one a statusline
+	// wrote a minute ago: the probe's figure is the server's.
 	fresh := rawRateLimitsFile{Source: "claudemux", UpdatedAt: now.Add(-time.Minute).Unix()}
 	fresh.SevenDay.UsedPercentage = 7
 	if err := writeJSONAtomic(legacy, fresh); err != nil {
@@ -866,16 +870,6 @@ func TestBackfillMirrorsLegacyForDefaultAccount(t *testing.T) {
 	if !backfillRateLimits(rateLimitsPathFor("ameriglide", true), u, now) {
 		t.Fatal("ameriglide not written")
 	}
-	if got, _ := readRateLimits(legacy); got.SevenDay.Used != 7 {
-		t.Errorf("fresh legacy overwritten: %+v", got.SevenDay)
-	}
-
-	// A stale one follows the default account.
-	fresh.UpdatedAt = now.Add(-time.Hour).Unix()
-	if err := writeJSONAtomic(legacy, fresh); err != nil {
-		t.Fatal(err)
-	}
-	backfillRateLimits(rateLimitsPathFor("ameriglide", true), u, now.Add(time.Minute*20))
 	if got, _ := readRateLimits(legacy); got.SevenDay.Used != 40 {
 		t.Errorf("legacy = %+v, want mirrored 40", got.SevenDay)
 	}
@@ -933,5 +927,53 @@ func TestUsageQuietOnlyWhenNothingToShow(t *testing.T) {
 	got, _ = m.Update(usageMsg{usage: empty})
 	if got.(model).usageQuietUntil.IsZero() {
 		t.Error("head: empty answer did not arm the quiet window")
+	}
+}
+
+// The probe and the statusline together: a stale idle session cannot pull a
+// maxed account's meter down, and a limit raised mid-week (the server's figure
+// falls within the same window) still lands through the probe and then holds
+// against sessions that saw the old, higher figure.
+func TestProbeAndStatuslineAgreeOnWindowFigure(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "rl.json")
+	t.Setenv("CLAUDEMUX_RATE_LIMITS_PATH", cache)
+	resets := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	render := func(pct int) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%d,"resets_at":%d}}}`, pct, resets.Unix())
+		if code := runStatusline(strings.NewReader(payload)); code != 0 {
+			t.Fatalf("statusline exit %d", code)
+		}
+	}
+	weekly := func() int {
+		t.Helper()
+		rl, err := readRateLimits(cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rl.SevenDay.UsedPercent
+	}
+
+	render(100)
+	render(53) // an idle session's figure from days ago
+	if got := weekly(); got != 100 {
+		t.Fatalf("after stale render: %d, want 100", got)
+	}
+
+	// Limit raised mid-week: the server now says 50% of the new limit.
+	now := time.Now()
+	if !backfillRateLimits(cache, PlanUsage{SevenDay: &Window{UsedPercent: 50, Used: 50, ResetsAt: resets}}, now) {
+		t.Fatal("probe did not write")
+	}
+	if got := weekly(); got != 50 {
+		t.Fatalf("after probe: %d, want the server's 50", got)
+	}
+	render(45) // a session behind the probe
+	if got := weekly(); got != 50 {
+		t.Errorf("after lagging render: %d, want 50 held", got)
+	}
+	render(51) // a session ahead of it
+	if got := weekly(); got != 51 {
+		t.Errorf("after fresh render: %d, want 51", got)
 	}
 }

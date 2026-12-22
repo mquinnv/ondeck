@@ -84,7 +84,7 @@ func writeRateLimitsCache(path string, out rawRateLimitsFile) {
 			prev = &p
 		}
 	}
-	merged, write := mergeRateLimitWrite(prev, out, time.Now())
+	merged, write := mergeRateLimitWrite(prev, out)
 	if !write {
 		return
 	}
@@ -139,39 +139,36 @@ func rateLimitsPathFor(account string, multi bool) string {
 	return filepath.Join(home, ".claude", "claudemux", "rate-limits-"+account+".json")
 }
 
-// statuslineLagWindow is how long a higher percentage outranks a lower one
-// for the same reset. Every running Claude Code renders its statusline with
-// the utilization IT last saw, so the cache is written by N processes that
-// are each a few seconds to a minute behind the others, and the file
-// flip-flopped between adjacent points (21, 22, 21, 22...) as they took
-// turns. A genuine drop — a rescaled limit — persists past this window and
-// lands; a lag never lasts this long.
-const statuslineLagWindow = 60 * time.Second
-
 // mergeRateLimitWrite decides what the cache should hold given what it holds
-// now (prev, nil when absent) and what this render reports (in). Usage cannot
-// fall inside a window, so for each window whose reset time is unchanged, a
-// lower percentage arriving within statuslineLagWindow of prev's write is a
-// lagging process and prev's value is kept. The second return is false when
-// the result is prev exactly, so a lagging write does not touch the file —
-// in particular does not refresh updated_at, which would let a run of lagging
-// writes hold a real drop off indefinitely.
-func mergeRateLimitWrite(prev *rawRateLimitsFile, in rawRateLimitsFile, now time.Time) (rawRateLimitsFile, bool) {
+// now (prev, nil when absent) and what this render reports (in). The second
+// return is false when the result is prev exactly, so a write that changes
+// nothing does not touch the file.
+//
+// Usage cannot fall inside a window, so for each window whose reset time is
+// unchanged a lower percentage is never written over a higher one, however
+// old the higher one is. Every running Claude Code renders its statusline
+// with the utilization it last saw from the API, and an idle session
+// re-renders that figure for as long as it is open: a session idle since
+// Tuesday reports Tuesday's 53% on Friday, when the account is maxed. This
+// used to hold a lower figure off only within a minute of a higher write,
+// which covered processes a few seconds behind one another but not a session
+// days behind; with the busy sessions on another account, the idle ones'
+// figures landed and stayed (the 2026-12-21 "bespoke reset" that wasn't).
+//
+// A new reset time is a new window and lands whatever its figure. A genuine
+// drop inside a window (a limit raised mid-week) cannot come through here:
+// the usage probe, which asks the server, corrects the cache in either
+// direction (backfillRateLimits).
+func mergeRateLimitWrite(prev *rawRateLimitsFile, in rawRateLimitsFile) (rawRateLimitsFile, bool) {
 	if prev == nil {
 		return in, true
 	}
 	out := in
-	age := now.Sub(time.Unix(prev.UpdatedAt, 0))
-	if age < 0 {
-		age = -age
+	if in.FiveHour.ResetsAt == prev.FiveHour.ResetsAt && in.FiveHour.UsedPercentage < prev.FiveHour.UsedPercentage {
+		out.FiveHour = prev.FiveHour
 	}
-	if age < statuslineLagWindow {
-		if in.FiveHour.ResetsAt == prev.FiveHour.ResetsAt && in.FiveHour.UsedPercentage < prev.FiveHour.UsedPercentage {
-			out.FiveHour = prev.FiveHour
-		}
-		if in.SevenDay.ResetsAt == prev.SevenDay.ResetsAt && in.SevenDay.UsedPercentage < prev.SevenDay.UsedPercentage {
-			out.SevenDay = prev.SevenDay
-		}
+	if in.SevenDay.ResetsAt == prev.SevenDay.ResetsAt && in.SevenDay.UsedPercentage < prev.SevenDay.UsedPercentage {
+		out.SevenDay = prev.SevenDay
 	}
 	if out.FiveHour == prev.FiveHour && out.SevenDay == prev.SevenDay {
 		return *prev, false

@@ -128,8 +128,7 @@ func TestStatuslineGarbageExitsZero(t *testing.T) {
 // Every running Claude Code writes its own last-seen percentage into the one
 // cache, so a process that is a few seconds behind overwrites a fresher value
 // with a lower one and the file flip-flops (21, 22, 21, 22...). Usage cannot
-// fall inside a window, so a lower value for the SAME reset, arriving within
-// the lag window of a higher one, is staleness and is held off.
+// fall inside a window, so a lower value for the SAME reset is held off.
 func TestStatuslineMergeHoldsBriefDipInSameWindow(t *testing.T) {
 	now := time.Date(2026, 9, 4, 20, 0, 0, 0, time.UTC)
 	prev := rawRateLimitsFile{Source: statuslineSource, UpdatedAt: now.Add(-5 * time.Second).Unix()}
@@ -139,7 +138,7 @@ func TestStatuslineMergeHoldsBriefDipInSameWindow(t *testing.T) {
 	in.UpdatedAt = now.Unix()
 	in.FiveHour.UsedPercentage = 21
 
-	out, write := mergeRateLimitWrite(&prev, in, now)
+	out, write := mergeRateLimitWrite(&prev, in)
 	if write {
 		t.Fatalf("a lagging write changed nothing, want no write; got %+v", out)
 	}
@@ -148,19 +147,34 @@ func TestStatuslineMergeHoldsBriefDipInSameWindow(t *testing.T) {
 	}
 }
 
-// A drop that persists past the lag window is real — the limit was rescaled —
-// and lands.
-func TestStatuslineMergeLetsPersistentDropLand(t *testing.T) {
+// The 2026-12-21 bug: an idle session re-renders the weekly figure it saw days
+// ago (53%) long after the busy sessions last wrote the account's real 100%.
+// Age does not make a lower figure for the same reset true.
+func TestStatuslineMergeHoldsStaleSessionHoursLater(t *testing.T) {
+	now := time.Date(2026, 12, 21, 22, 18, 0, 0, time.UTC)
+	prev := rawRateLimitsFile{Source: statuslineSource, UpdatedAt: now.Add(-3 * time.Hour).Unix()}
+	prev.SevenDay.UsedPercentage, prev.SevenDay.ResetsAt = 100, 1797984000
+	in := rawRateLimitsFile{Source: statuslineSource, UpdatedAt: now.Unix()}
+	in.SevenDay.UsedPercentage, in.SevenDay.ResetsAt = 53, 1797984000
+
+	out, write := mergeRateLimitWrite(&prev, in)
+	if write || out.SevenDay.UsedPercentage != 100 {
+		t.Errorf("write=%v seven_day=%v, want the stale 53 dropped and 100 kept", write, out.SevenDay.UsedPercentage)
+	}
+}
+
+// A higher figure for the same window always lands.
+func TestStatuslineMergeRiseLands(t *testing.T) {
 	now := time.Date(2026, 9, 4, 20, 0, 0, 0, time.UTC)
-	prev := rawRateLimitsFile{Source: statuslineSource, UpdatedAt: now.Add(-(statuslineLagWindow + time.Second)).Unix()}
-	prev.FiveHour.UsedPercentage, prev.FiveHour.ResetsAt = 22, 1788577200
+	prev := rawRateLimitsFile{Source: statuslineSource, UpdatedAt: now.Add(-time.Second).Unix()}
+	prev.SevenDay.UsedPercentage, prev.SevenDay.ResetsAt = 40, 1788814800
 	in := prev
 	in.UpdatedAt = now.Unix()
-	in.FiveHour.UsedPercentage = 21
+	in.SevenDay.UsedPercentage = 41
 
-	out, write := mergeRateLimitWrite(&prev, in, now)
-	if !write || out.FiveHour.UsedPercentage != 21 {
-		t.Errorf("write=%v five_hour=%v, want the drop written as 21", write, out.FiveHour.UsedPercentage)
+	out, write := mergeRateLimitWrite(&prev, in)
+	if !write || out.SevenDay.UsedPercentage != 41 {
+		t.Errorf("write=%v seven_day=%v, want 41 written", write, out.SevenDay.UsedPercentage)
 	}
 }
 
@@ -174,7 +188,7 @@ func TestStatuslineMergeNewWindowAlwaysLands(t *testing.T) {
 	in.UpdatedAt = now.Unix()
 	in.FiveHour.UsedPercentage, in.FiveHour.ResetsAt = 1, 1788595200
 
-	out, write := mergeRateLimitWrite(&prev, in, now)
+	out, write := mergeRateLimitWrite(&prev, in)
 	if !write || out.FiveHour.UsedPercentage != 1 {
 		t.Errorf("write=%v five_hour=%v, want the new window's 1 written", write, out.FiveHour.UsedPercentage)
 	}
