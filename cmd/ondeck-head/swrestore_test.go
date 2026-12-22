@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -371,5 +372,20 @@ func TestRestoreArgsEvent(t *testing.T) {
 	}
 	if j := strings.Join(got, " "); !strings.Contains(j, "@claudemux_defer_event_since 1700000000000") || strings.Contains(j, "@claudemux_defer_on ") && !strings.Contains(j, "-u @claudemux_defer_on ") {
 		t.Errorf("argv %q must keep the original since and unset the link", j)
+	}
+}
+
+// The voice conductor is never restored: a relaunch would come back in the
+// launcher's auto mode without its conductor mark. voice start makes it again.
+func TestRestoreArgsRefusesVoiceConductor(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/st")
+	exists := func(string) bool { return true }
+	for _, dir := range []string{"/st/ondeck/voice", "/st/ondeck/voice/"} {
+		if _, err := restoreArgs(lostRec("voice", "abc", dir, "", 1, false), ClaudeConfig{}, exists); !errors.Is(err, errVoiceConductorRestore) {
+			t.Errorf("%s: err = %v, want errVoiceConductorRestore", dir, err)
+		}
+	}
+	if _, err := restoreArgs(lostRec("voice", "abc", "/st/ondeck/voice-x", "", 1, false), ClaudeConfig{}, exists); err != nil {
+		t.Errorf("a neighbouring dir is refused: %v", err)
 	}
 }

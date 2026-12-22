@@ -182,6 +182,9 @@ func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) (
 	if r.LaunchDir == "" || !dirExists(r.LaunchDir) {
 		return nil, errLaunchDirGone
 	}
+	if vdir, err := voiceStateDir(); err == nil && filepath.Clean(r.LaunchDir) == vdir {
+		return nil, errVoiceConductorRestore
+	}
 	args := []string{"-d", "-W", "-N", r.SessionName, "-r", r.SessionID}
 	if r.ClaudeCwd != "" && r.ClaudeCwd != r.LaunchDir && dirExists(r.ClaudeCwd) {
 		args = append(args, "-C", r.ClaudeCwd)
@@ -199,6 +202,11 @@ func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) (
 	}
 	return append(args, "--", r.LaunchDir), nil
 }
+
+// errVoiceConductorRestore is restoreArgs' refusal for the voice conductor:
+// relaunched here it would run in the launcher's auto mode and without its
+// conductor mark, so `ondeck-head voice start` makes it again instead.
+var errVoiceConductorRestore = errors.New("the voice conductor is not restored; run ondeck-head voice start")
 
 // errLaunchDirGone is restoreArgs' refusal for a record whose launch dir no
 // longer exists: such a session can never relaunch.

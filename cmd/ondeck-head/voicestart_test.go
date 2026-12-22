@@ -36,7 +36,8 @@ func TestVoiceStartWritesSettings(t *testing.T) {
 		return nil
 	}
 	wantAllow := []string{"Bash(ondeck-head voice:*)", "Skill(ondeck-voice)"}
-	base := []string{"Bash(curl:*)", "Bash(wget:*)", "Bash(env)", "Bash(printenv:*)"}
+	base := []string{"Bash(curl:*)", "Bash(wget:*)", "Bash(env:*)", "Bash(printenv:*)",
+		"Bash(tmux:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(node:*)", "Bash(nc:*)", "Bash(cat:*)"}
 
 	dir := t.TempDir()
 	if err := voiceStartWith(dir, "/keys/summary.key", &bytes.Buffer{}, fresh, noOut); err != nil {
@@ -61,6 +62,16 @@ func TestVoiceStartWritesSettings(t *testing.T) {
 	if _, deny := readVoiceSettings(t, dir2); !reflect.DeepEqual(deny, base) {
 		t.Errorf("deny without key file = %v", deny)
 	}
+
+	// A relative key file is denied by its absolute path.
+	dir3 := t.TempDir()
+	if err := voiceStartWith(dir3, "keys/summary.key", &bytes.Buffer{}, fresh, noOut); err != nil {
+		t.Fatal(err)
+	}
+	abs, _ := filepath.Abs("keys/summary.key")
+	if _, deny := readVoiceSettings(t, dir3); deny[len(deny)-1] != "Read(/"+abs+")" {
+		t.Errorf("relative key file deny = %v, want Read(/%s)", deny, abs)
+	}
 }
 
 func TestVoiceStartRuns(t *testing.T) {
@@ -80,8 +91,10 @@ func TestVoiceStartRuns(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("calls = %v", calls)
 	}
-	if got := calls[1][1:]; !reflect.DeepEqual(got, []string{"-n", "-d", "-W", "-N", "voice", dir}) {
-		t.Errorf("launcher args = %v", got)
+	// The conductor runs in default mode, not the launcher's auto: anything
+	// off its allow-list stops on screen.
+	if want := []string{"env", "ONDECK_PERMISSION_MODE=default", launcherCommand(), "-n", "-d", "-W", "-N", "voice", dir}; !reflect.DeepEqual(calls[1], want) {
+		t.Errorf("launcher call = %v, want %v", calls[1], want)
 	}
 	if want := []string{"tmux", "set-option", "-t", "=voice:", "@claudemux_voice", "1"}; !reflect.DeepEqual(calls[2], want) {
 		t.Errorf("set-option = %v", calls[2])

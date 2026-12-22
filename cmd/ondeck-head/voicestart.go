@@ -29,12 +29,22 @@ func voiceStateDir() (string, error) {
 	return filepath.Join(root, "ondeck", "voice"), nil
 }
 
-// voiceSettings is the conductor's locked-down permission set: it may run
-// only the voice client and use the voice skill, and may not reach the
-// network, dump the environment, or read the summary API key.
+// voiceSettings is the conductor's permission set. The guarantee is the
+// allow-list under default mode (the launcher runs the conductor with
+// ONDECK_PERMISSION_MODE=default): it may run only the voice client and use
+// the voice skill without asking, and anything else stops on screen. The deny
+// list is defence in depth: no network, no environment dump, no tmux or
+// scripting runtime to reach a pane another way, no reading the summary API
+// key. A relative key file is denied by its absolute path, since a Read rule
+// is matched against one.
 func voiceSettings(keyFile string) map[string]any {
-	deny := []string{"Bash(curl:*)", "Bash(wget:*)", "Bash(env)", "Bash(printenv:*)"}
+	deny := []string{"Bash(curl:*)", "Bash(wget:*)", "Bash(env:*)", "Bash(printenv:*)",
+		"Bash(tmux:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(node:*)", "Bash(nc:*)", "Bash(cat:*)"}
 	if keyFile != "" {
+		if abs, err := filepath.Abs(keyFile); err == nil {
+			keyFile = abs
+		}
+		// "//" anchors a Read rule at the filesystem root.
 		deny = append(deny, "Read(/"+keyFile+")")
 	}
 	return map[string]any{"permissions": map[string]any{
@@ -79,7 +89,9 @@ func voiceStartWith(dir, keyFile string, stdout io.Writer, run func(name string,
 		fmt.Fprintf(stdout, "Conductor already running in session %q. Switch to it with: tmux switch-client -t %s\n", voiceSessionName, voiceSessionName)
 		return nil
 	}
-	if err := run(launcherCommand(), "-n", "-d", "-W", "-N", voiceSessionName, dir); err != nil {
+	// default, not the launcher's auto: the mode is recorded in the claude
+	// command on the pane, so the head's restart keeps it too.
+	if err := run("env", "ONDECK_PERMISSION_MODE=default", launcherCommand(), "-n", "-d", "-W", "-N", voiceSessionName, dir); err != nil {
 		return fmt.Errorf("launching the conductor session: %w", err)
 	}
 	if err := run("tmux", "set-option", "-t", "="+voiceSessionName+":", voiceConductorOption, "1"); err != nil {
