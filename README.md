@@ -591,6 +591,9 @@ starts a new session (`N` picks its account first), `u` reopens a recently close
 a new binary), `Ctrl+R` restarts every session's status pane and then the lobby, `?`
 lists every key, `q` quits.
 
+`t` **transfers** the selected Claude session to another account, or to Codex: a target picker
+opens, and `Enter` runs `ondeck transfer` for it. See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
+
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;
 otherwise the prompt stays open and says why). `S` does the same with the blocker
@@ -1668,10 +1671,28 @@ session rooted in the other directory (`ondeck -n -d -w <dir>`), find it with
 when the peer goes idle.
 
 It is installed the same way as the hooks: `hook ensure` writes it to
-`~/.claude/skills/ondeck-handoff/` on every channel, and rewrites it when an upgrade
-changes it. The skill is embedded in `ondeck-head` (source:
+`~/.claude/skills/ondeck-handoff/` on every channel (as it does `ondeck-transfer`), and
+rewrites it when an upgrade changes it. The skill is embedded in `ondeck-head` (source:
 `cmd/ondeck-head/skills/`), so it always matches the launcher flags it documents.
 ondeck owns that directory, and a local edit to it is replaced on the next launch.
+
+## Moving a session to another account or to Codex
+
+When a session's account runs out of usage, carry the conversation to another one:
+
+```bash
+ondeck transfer <session>               # the other Claude account with the most headroom
+ondeck transfer <session> -a <account>  # a specific Claude account
+ondeck transfer <session> --codex       # continue in Codex
+```
+
+The source session is closed and a new one opens on the target with the same conversation.
+It prints `transferred <name> → <newName> (<account|codex>)` on success. If the new session
+doesn't come up within 30 seconds, the source is restored and the command exits 1 with
+`transfer failed, source restored: …`. It refuses to run inside the session being moved, for
+Codex sources, when no other account has headroom (pass `-a` to override), and when the two
+accounts don't share a projects folder. The lobby's `t` key does the same with a picker, and
+the bundled `ondeck-transfer` skill lets a Claude session run it for you.
 
 ## The statusline command and the account meters
 
