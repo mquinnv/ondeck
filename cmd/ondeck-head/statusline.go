@@ -84,7 +84,7 @@ func writeRateLimitsCache(path string, out rawRateLimitsFile) {
 			prev = &p
 		}
 	}
-	merged, write := mergeRateLimitWrite(prev, out)
+	merged, write := mergeRateLimitWrite(prev, out, time.Now())
 	if !write {
 		return
 	}
@@ -140,40 +140,64 @@ func rateLimitsPathFor(account string, multi bool) string {
 }
 
 // mergeRateLimitWrite decides what the cache should hold given what it holds
-// now (prev, nil when absent) and what this render reports (in). The second
-// return is false when the result is prev exactly, so a write that changes
-// nothing does not touch the file.
+// now (prev, nil when absent), what this render reports (in) and the time.
+// The second return is false when the result is prev exactly, so a write that
+// changes nothing does not touch the file. Each window is merged on its own.
 //
-// Usage cannot fall inside a window, so for each window whose reset time is
-// unchanged a lower percentage is never written over a higher one, however
-// old the higher one is. Every running Claude Code renders its statusline
-// with the utilization it last saw from the API, and an idle session
-// re-renders that figure for as long as it is open: a session idle since
-// Tuesday reports Tuesday's 53% on Friday, when the account is maxed. This
-// used to hold a lower figure off only within a minute of a higher write,
-// which covered processes a few seconds behind one another but not a session
-// days behind; with the busy sessions on another account, the idle ones'
-// figures landed and stayed (the 2026-12-21 "bespoke reset" that wasn't).
+// Usage only falls inside a window when the limit itself changes, which only
+// the usage probe can see, so for each window whose reset time is unchanged a
+// lower percentage is never written over a higher one, however old the higher
+// one is. Every running Claude Code renders its statusline with the
+// utilization it last saw from the API, and an idle session re-renders that
+// figure for as long as it is open: a session idle since Tuesday reports
+// Tuesday's 53% on Friday, when the account is maxed. This used to hold a
+// lower figure off only within a minute of a higher write, which covered
+// processes a few seconds behind one another but not a session days behind;
+// with the busy sessions on another account, the idle ones' figures landed
+// and stayed (the 2026-12-21 "bespoke reset" that wasn't).
 //
-// A new reset time is a new window and lands whatever its figure. A genuine
-// drop inside a window (a limit raised mid-week) cannot come through here:
-// the usage probe, which asks the server, corrects the cache in either
-// direction (backfillRateLimits).
-func mergeRateLimitWrite(prev *rawRateLimitsFile, in rawRateLimitsFile) (rawRateLimitsFile, bool) {
+// The same idle session can also report an older window: one whose reset time
+// is earlier than the cached one (already expired), or none at all (resets_at
+// 0, which runStatusline writes for a window the payload left out). While the
+// cached window is still open, neither replaces it. A window that genuinely
+// reset always arrives with a later reset time, so it lands at once whatever
+// its figure, and once the cached window has passed its reset anything does.
+//
+// Holding on an equal reset time relies on the probe and the statusline
+// reporting the same whole-second reset, which they do (the probe's RFC3339
+// time parses to the statusline's integer exactly).
+//
+// A genuine drop inside a window (a limit raised mid-week) cannot come through
+// here: the usage probe, which asks the server, corrects the cache in either
+// direction (backfillRateLimits). That correction lasts until the next probe:
+// a session that saw the pre-raise, higher figure can push it back up in
+// between.
+func mergeRateLimitWrite(prev *rawRateLimitsFile, in rawRateLimitsFile, now time.Time) (rawRateLimitsFile, bool) {
 	if prev == nil {
 		return in, true
 	}
+	nowUnix := now.Unix()
 	out := in
-	if in.FiveHour.ResetsAt == prev.FiveHour.ResetsAt && in.FiveHour.UsedPercentage < prev.FiveHour.UsedPercentage {
+	if holdRateLimitWindow(prev.FiveHour.UsedPercentage, prev.FiveHour.ResetsAt, in.FiveHour.UsedPercentage, in.FiveHour.ResetsAt, nowUnix) {
 		out.FiveHour = prev.FiveHour
 	}
-	if in.SevenDay.ResetsAt == prev.SevenDay.ResetsAt && in.SevenDay.UsedPercentage < prev.SevenDay.UsedPercentage {
+	if holdRateLimitWindow(prev.SevenDay.UsedPercentage, prev.SevenDay.ResetsAt, in.SevenDay.UsedPercentage, in.SevenDay.ResetsAt, nowUnix) {
 		out.SevenDay = prev.SevenDay
 	}
 	if out.FiveHour == prev.FiveHour && out.SevenDay == prev.SevenDay {
 		return *prev, false
 	}
 	return out, true
+}
+
+// holdRateLimitWindow reports whether the cached window (prevUsed, prevReset)
+// should be kept over the incoming one (inUsed, inReset): the same window at a
+// lower figure, or an older or absent window while the cached one is open.
+func holdRateLimitWindow(prevUsed float64, prevReset int64, inUsed float64, inReset int64, now int64) bool {
+	if inReset == prevReset && inUsed < prevUsed {
+		return true
+	}
+	return prevReset > now && (inReset == 0 || inReset < prevReset)
 }
 
 // writeJSONAtomic marshals v and installs it at path via a temp file and

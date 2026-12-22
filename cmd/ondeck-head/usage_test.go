@@ -755,10 +755,23 @@ func TestBackfillRateLimits(t *testing.T) {
 		t.Errorf("fresh cache = %+v, want the probe's 100", got.SevenDay)
 	}
 
-	stale := filepath.Join(t.TempDir(), "stale.json")
-	seed(stale, 20*time.Minute)
-	if !backfillRateLimits(stale, u, now) {
-		t.Error("stale cache not written")
+	// The probe lowers a higher figure for the same reset too: a limit raised
+	// mid-week leaves the server reporting less than the cache holds.
+	high := filepath.Join(t.TempDir(), "high.json")
+	var raw rawRateLimitsFile
+	raw.Source = "claudemux"
+	raw.UpdatedAt = now.Add(-time.Minute).Unix()
+	raw.SevenDay.UsedPercentage = 100
+	raw.SevenDay.ResetsAt = resets.Unix()
+	if err := writeJSONAtomic(high, raw); err != nil {
+		t.Fatal(err)
+	}
+	lower := PlanUsage{SevenDay: &Window{UsedPercent: 40, Used: 40, ResetsAt: resets}}
+	if !backfillRateLimits(high, lower, now) {
+		t.Error("higher cache not lowered")
+	}
+	if got, _ := readRateLimits(high); got.SevenDay.UsedPercent != 40 || !got.SevenDay.ResetsAt.Equal(resets) {
+		t.Errorf("higher cache = %+v, want the probe's 40", got.SevenDay)
 	}
 
 	none := filepath.Join(t.TempDir(), "none.json")
@@ -850,7 +863,7 @@ func TestBackfillMirrorsLegacyForDefaultAccount(t *testing.T) {
 	home, _ := multiAccountHome(t) // default=ameriglide, other=bespoke
 	t.Setenv("CLAUDEMUX_RATE_LIMITS_PATH", "")
 	now := time.Now()
-	u := PlanUsage{SevenDay: &Window{Used: 40, ResetsAt: now.Add(time.Hour)}}
+	u := PlanUsage{SevenDay: &Window{Used: 40, ResetsAt: now.Add(time.Hour).Truncate(time.Second)}}
 	legacy := defaultStatuslineCachePath()
 
 	if !backfillRateLimits(rateLimitsPathFor("bespoke", true), u, now) {
@@ -861,9 +874,11 @@ func TestBackfillMirrorsLegacyForDefaultAccount(t *testing.T) {
 	}
 
 	// The legacy file follows the default account, even one a statusline
-	// wrote a minute ago: the probe's figure is the server's.
+	// wrote a minute ago with a higher figure for the same reset: the probe's
+	// figure is the server's, so the mirror lowers it.
 	fresh := rawRateLimitsFile{Source: "claudemux", UpdatedAt: now.Add(-time.Minute).Unix()}
-	fresh.SevenDay.UsedPercentage = 7
+	fresh.SevenDay.UsedPercentage = 90
+	fresh.SevenDay.ResetsAt = u.SevenDay.ResetsAt.Unix()
 	if err := writeJSONAtomic(legacy, fresh); err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +886,7 @@ func TestBackfillMirrorsLegacyForDefaultAccount(t *testing.T) {
 		t.Fatal("ameriglide not written")
 	}
 	if got, _ := readRateLimits(legacy); got.SevenDay.Used != 40 {
-		t.Errorf("legacy = %+v, want mirrored 40", got.SevenDay)
+		t.Errorf("legacy = %+v, want 90 lowered to the mirrored 40", got.SevenDay)
 	}
 	_ = home
 }
@@ -930,14 +945,17 @@ func TestUsageQuietOnlyWhenNothingToShow(t *testing.T) {
 	}
 }
 
-// The probe and the statusline together: a stale idle session cannot pull a
-// maxed account's meter down, and a limit raised mid-week (the server's figure
-// falls within the same window) still lands through the probe and then holds
-// against sessions that saw the old, higher figure.
+// The probe and the statusline together: a stale idle session's lower render
+// cannot pull a maxed account's meter down, and a limit raised mid-week (the
+// server's figure falls within the same window) still lands through the probe.
+// After that, lower renders are held off and higher ones land, so a session
+// still showing the pre-raise figure pushes the meter back up until the next
+// probe.
 func TestProbeAndStatuslineAgreeOnWindowFigure(t *testing.T) {
 	cache := filepath.Join(t.TempDir(), "rl.json")
 	t.Setenv("CLAUDEMUX_RATE_LIMITS_PATH", cache)
-	resets := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	// A future reset, so the window stays open whenever the test runs.
+	resets := time.Now().Add(72 * time.Hour).Truncate(time.Second)
 	render := func(pct int) {
 		t.Helper()
 		payload := fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":%d,"resets_at":%d}}}`, pct, resets.Unix())
@@ -975,5 +993,53 @@ func TestProbeAndStatuslineAgreeOnWindowFigure(t *testing.T) {
 	render(51) // a session ahead of it
 	if got := weekly(); got != 51 {
 		t.Errorf("after fresh render: %d, want 51", got)
+	}
+}
+
+// The probe lowers an open five-hour window the same way: a statusline wrote
+// 80% for reset R, the server says 30% for R, and the meter shows 30; a later
+// render of 20% for R (a session behind the probe) is held at 30.
+func TestProbeLowersOpenFiveHourWindow(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "rl.json")
+	t.Setenv("CLAUDEMUX_RATE_LIMITS_PATH", cache)
+	now := time.Now()
+	fiveReset := now.Add(2 * time.Hour).Truncate(time.Second)
+	weekReset := now.Add(72 * time.Hour).Truncate(time.Second)
+	render := func(pct int) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"rate_limits":{"five_hour":{"used_percentage":%d,"resets_at":%d},"seven_day":{"used_percentage":10,"resets_at":%d}}}`, pct, fiveReset.Unix(), weekReset.Unix())
+		if code := runStatusline(strings.NewReader(payload)); code != 0 {
+			t.Fatalf("statusline exit %d", code)
+		}
+	}
+	fiveHour := func() int {
+		t.Helper()
+		rl, err := readRateLimits(cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rl.FiveHour.UsedPercent
+	}
+
+	render(80)
+	if got := fiveHour(); got != 80 {
+		t.Fatalf("after render: %d, want 80", got)
+	}
+
+	// Backfill needs a weekly window, so the probe carries one alongside.
+	u := PlanUsage{
+		FiveHour: &Window{UsedPercent: 30, Used: 30, ResetsAt: fiveReset},
+		SevenDay: &Window{UsedPercent: 10, Used: 10, ResetsAt: weekReset},
+	}
+	if !backfillRateLimits(cache, u, now) {
+		t.Fatal("probe did not write")
+	}
+	if got := fiveHour(); got != 30 {
+		t.Fatalf("after probe: %d, want the server's 30", got)
+	}
+
+	render(20) // a session behind the probe
+	if got := fiveHour(); got != 30 {
+		t.Errorf("after lagging render: %d, want 30 held", got)
 	}
 }

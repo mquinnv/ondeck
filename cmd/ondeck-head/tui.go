@@ -1414,8 +1414,8 @@ func (m model) usageMaySpawn(now time.Time) bool {
 // The per-model rows are its product. As a side effect a successful spawn
 // backfills rateLimitsPath with the server's figures (see
 // backfillRateLimits), so an account with no live session still gets 5h/wk
-// meters and stale statusline figures are corrected. Every failure mode degrades to no model rows and leaves the
-// 5h/wk gauges as they were.
+// meters and stale statusline figures are corrected. Every failure mode
+// degrades to no model rows and leaves the 5h/wk gauges as they were.
 func usageCmd(cachePath, rateLimitsPath, configDir string, allowSpawn bool) tea.Cmd {
 	return func() tea.Msg {
 		if cachePath == "" {
