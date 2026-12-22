@@ -150,7 +150,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | skip NAME | defer NAME | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -159,6 +159,20 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	verb, rest := args[0], args[1:]
+	if verb == "start" {
+		if len(rest) != 0 {
+			fmt.Fprintln(stderr, voiceUsage)
+			return 2
+		}
+		dir, err := voiceStateDir()
+		if err == nil {
+			err = voiceStart(dir, execRun)
+		}
+		if err != nil {
+			return voiceFail(stderr, err)
+		}
+		return 0
+	}
 	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)

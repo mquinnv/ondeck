@@ -1,0 +1,108 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func readVoiceSettings(t *testing.T, dir string) (allow, deny []string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Permissions struct{ Allow, Deny []string } `json:"permissions"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s.Permissions.Allow, s.Permissions.Deny
+}
+
+func TestVoiceStartWritesSettings(t *testing.T) {
+	fresh := func(name string, args ...string) error {
+		if args[0] == "has-session" {
+			return errors.New("no session")
+		}
+		return nil
+	}
+	wantAllow := []string{"Bash(ondeck-head voice:*)", "Skill(ondeck-voice)"}
+	base := []string{"Bash(curl:*)", "Bash(wget:*)", "Bash(env)", "Bash(printenv:*)"}
+
+	dir := t.TempDir()
+	if err := voiceStartWith(dir, "/keys/summary.key", &bytes.Buffer{}, fresh); err != nil {
+		t.Fatal(err)
+	}
+	allow, deny := readVoiceSettings(t, dir)
+	if !reflect.DeepEqual(allow, wantAllow) {
+		t.Errorf("allow = %v", allow)
+	}
+	if want := append(append([]string{}, base...), "Read(/keys/summary.key)"); !reflect.DeepEqual(deny, want) {
+		t.Errorf("deny = %v, want %v", deny, want)
+	}
+	md, _ := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
+	if !strings.Contains(string(md), "ondeck-voice skill") {
+		t.Errorf("CLAUDE.md = %q", md)
+	}
+
+	dir2 := t.TempDir()
+	if err := voiceStartWith(dir2, "", &bytes.Buffer{}, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if _, deny := readVoiceSettings(t, dir2); !reflect.DeepEqual(deny, base) {
+		t.Errorf("deny without key file = %v", deny)
+	}
+}
+
+func TestVoiceStartRuns(t *testing.T) {
+	var calls [][]string
+	run := func(name string, args ...string) error {
+		calls = append(calls, append([]string{name}, args...))
+		if name == "tmux" && args[0] == "has-session" {
+			return errors.New("no session")
+		}
+		return nil
+	}
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := voiceStartWith(dir, "", &out, run); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("calls = %v", calls)
+	}
+	if got := calls[1][1:]; !reflect.DeepEqual(got, []string{"-n", "-d", "-W", "-N", "voice", dir}) {
+		t.Errorf("launcher args = %v", got)
+	}
+	if want := []string{"tmux", "set-option", "-t", "voice:", "@claudemux_voice", "1"}; !reflect.DeepEqual(calls[2], want) {
+		t.Errorf("set-option = %v", calls[2])
+	}
+	if want := "Conductor ready in session \"voice\". Switch to it and type /voice call.\n"; out.String() != want {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestVoiceStartExisting(t *testing.T) {
+	var calls [][]string
+	run := func(name string, args ...string) error {
+		calls = append(calls, append([]string{name}, args...))
+		return nil
+	}
+	var out bytes.Buffer
+	if err := voiceStartWith(t.TempDir(), "", &out, run); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0][1] != "has-session" {
+		t.Errorf("calls = %v, want only has-session", calls)
+	}
+	if !strings.Contains(out.String(), "already running") {
+		t.Errorf("out = %q", out.String())
+	}
+}
