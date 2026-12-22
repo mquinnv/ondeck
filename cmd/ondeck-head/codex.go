@@ -75,6 +75,31 @@ func parseCodexTitle(title string) codexView {
 	return v
 }
 
+// Codex can leave the terminal title at Working throughout a command
+// approval. Only the active numbered menu counts, never an old prompt in
+// the transcript. Fall back to the title if capture fails.
+func codexPaneView(run tmuxRunner, pane, title string) codexView {
+	v := parseCodexTitle(title)
+	if v.state.Kind != StateThinking {
+		return v
+	}
+	screen, err := run("capture-pane", "-p", "-J", "-t", pane)
+	if err != nil {
+		return v
+	}
+	body, ok := strings.CutSuffix(strings.TrimSpace(screen), "Press enter to confirm or esc to cancel")
+	if !ok {
+		return v
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if choice, ok := strings.CutPrefix(strings.TrimSpace(line), "›"); ok && codexMenuItemRe.MatchString(choice) {
+			v.state = State{Kind: StateBlocked, ToolName: "approval"}
+			break
+		}
+	}
+	return v
+}
+
 type codexRepo struct {
 	dir, project, color, fg, branch, pr, tree, gitDir string
 	source                                            codexSource
@@ -293,7 +318,7 @@ func (h *codexHead) poll() tea.Cmd {
 	}
 	dir := f[2]
 	swApplyTheme(f[5])
-	h.v = parseCodexTitle(f[len(f)-1])
+	h.v = codexPaneView(execTmux, h.pane, f[len(f)-1])
 	created, _ := strconv.ParseInt(f[4], 10, 64)
 	ctx := -1
 	if h.v.context != "" {
