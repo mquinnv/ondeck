@@ -177,7 +177,8 @@ func swDialogHeight(d swDialog, inner int) int {
 
 // swDialogBox draws d as a box no wider than maxW and no taller than maxH (0
 // for no limit). Short of height the blank line above the key hints goes
-// first, then rows, then the note; the input and the key hints stay.
+// first, then rows, then the note, which then ends in "…"; the input and the
+// key hints stay.
 func swDialogBox(d swDialog, maxW, maxH int) []string {
 	inner := swDialogInner(maxW)
 	note, rows := swDialogNote(d, inner), d.rows
@@ -188,7 +189,11 @@ func swDialogBox(d swDialog, maxW, maxH int) []string {
 	if over > 0 {
 		cut := min(over, len(rows))
 		rows = rows[:len(rows)-cut]
-		note = note[:len(note)-min(over-cut, len(note))]
+		if keep := max(len(note)-(over-cut), 0); keep < len(note) {
+			if note = note[:keep]; keep > 0 {
+				note[keep-1] = ansi.Truncate(strings.TrimRight(note[keep-1], " ")+"…", inner, "…")
+			}
+		}
 	}
 	var body []string
 	if d.hasInput {

@@ -155,23 +155,6 @@ func TestSwModelReopenStatusWording(t *testing.T) {
 	}
 }
 
-func TestReopenPickerDigitLaunches(t *testing.T) {
-	r := recentClosed("a", "11111111-2222-3333-4444-555555555555", time.Minute)
-	r.LaunchDir = t.TempDir()
-	m := reopenModel(t, r)
-	orig := swReopenLaunch
-	t.Cleanup(func() { swReopenLaunch = orig })
-	swReopenLaunch = func(context.Context, []string) (string, error) { return "a2", nil }
-	m.openReopenPicker(time.Now()) // no morph: the digits are the picker's
-	if m2, cmd := swPickPress(t, m, swRunes("2")); m2.reopen == nil || cmd != nil {
-		t.Fatal("2 past the end must leave the picker open")
-	}
-	m, cmd := swPickPress(t, m, swRunes("1"))
-	if m.reopen != nil || !m.reopenBusy || cmd == nil {
-		t.Fatalf("reopen=%v busy=%v cmd=%v", m.reopen, m.reopenBusy, cmd)
-	}
-}
-
 func TestReopenBoxFitsAndCenters(t *testing.T) {
 	m := reopenModel(t, recentClosed("api", "i1", time.Minute))
 	m.width, m.height = 120, 30

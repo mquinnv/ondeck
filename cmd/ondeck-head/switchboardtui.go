@@ -485,9 +485,10 @@ type swModel struct {
 	// session is still deferred. Shown on the status line until the next key
 	// that is not a dialog's.
 	undeferNote string
-	// runErr is why the last palette run failed (palErrMsg). It arrives late,
-	// when an unrelated dialog may be open, so it is the status line's and
-	// never a dialog's, and is kept as undeferNote is.
+	// runErr is why the last palette run failed (palErrMsg), or a transfer
+	// whose dialog is gone. It arrives late, when an unrelated dialog may be
+	// open, so it is the status line's and never a dialog's, and is kept as
+	// undeferNote is.
 	runErr string
 	// events reads the named-event log for the blocker prompt's completion
 	// and new-event note; nil when the log's path is unknown.
@@ -588,6 +589,10 @@ type swModel struct {
 	// last ⌫, for the quiet gap a ⌫ on an empty query needs to leave.
 	clock   func() time.Time
 	palBSAt time.Time
+	// enterAt is the last Enter, and enterQuiet whether the one being
+	// handled came swEnterGap or more after the one before it.
+	enterAt    time.Time
+	enterQuiet bool
 	// underlay marks the lobby drawn below a dialog (underDialog).
 	underlay bool
 }
@@ -1552,6 +1557,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(swNextTick(), pv, pub, restoreScan, creditCmd, wakes)
 	case swRestoreScanMsg:
 		m.restore = msg.offer
+		if m.pal.active() {
+			m.palReselect() // its choices are rows
+		}
 		return m, nil
 	case swRestoreStepMsg:
 		o := m.restore
@@ -1579,6 +1587,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		restored := o.restored
 		if len(o.failed) == 0 {
 			m.restore = nil
+		}
+		if m.pal.active() {
+			m.palReselect()
 		}
 		if len(restored) > 0 {
 			return m, swRelinkCmd(restored)
@@ -1718,6 +1729,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// that arrived behind it, and is kept until the dialog closes.
 		if _, open := m.dialogOps(); !open {
 			m.undeferNote, m.runErr = "", ""
+		}
+		if msg.Type == tea.KeyEnter {
+			m.stampEnter()
 		}
 		// Here, as the morph keeps some keys from the picker.
 		if msg.Type != tea.KeyEnter || msg.Alt {
@@ -2846,9 +2860,9 @@ func (m *swModel) closeDeferPrompt() {
 
 // undeferEnter is enter in the undefer prompt. A blank line clears the defer
 // and says nothing. With text, the session is looked up by name — the row may
-// have moved or gone while the user typed — and told why; if it cannot take
-// typed text right now the prompt stays open with its input, since typing into
-// a permission prompt would answer it.
+// have moved while the user typed — and told why; if it is gone, or cannot
+// take typed text right now, the prompt stays open with its input, since
+// typing into a permission prompt would answer it.
 func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 	target := m.deferTarget
 	if strings.TrimSpace(m.deferInput) == "" {
@@ -2857,7 +2871,7 @@ func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 	}
 	sess, ok := m.snap.session(m.deferName)
 	if !ok {
-		m.closeDeferPrompt()
+		m.pal.err = m.deferName + " is gone"
 		return m, nil
 	}
 	if undeferBlocked(sess.State, sess.ClaudePane) != "" {
@@ -2879,7 +2893,6 @@ func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 // intended behaviour.
 const undeferHold = 3 * time.Second
 
-// undeferHeld reports whether an undefer's hold is still live at now.
 // openDeferPrompt is `d` on sess, and the switcher's Defer…/Undefer…. Both
 // directions ask first: deferring for the blocker, clearing for what
 // unblocked it (so the session can be told).
@@ -2964,6 +2977,7 @@ func (m *swModel) applyNextRequest(now time.Time) (swAction, bool) {
 	return m.cond.next(m.snap, client, now)
 }
 
+// undeferHeld reports whether an undefer's hold is still live at now.
 func (m swModel) undeferHeld(now time.Time) bool {
 	return now.Before(m.undeferHoldUntil)
 }

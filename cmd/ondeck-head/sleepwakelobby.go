@@ -53,9 +53,9 @@ func lobbySleepCmd(sess swSession, reason string, typed deferLink, ev deferEvent
 	}
 }
 
-// forgetRefusal is why a sleeper cannot be forgotten, "" when it can: its
-// wake is in flight and owns its record, or it is awake.
-func (m swModel) forgetRefusal(name string) string {
+// sleeperRefusal is why a sleeper cannot be woken, edited or forgotten, ""
+// when it can: its wake is in flight and owns its record, or it is awake.
+func (m swModel) sleeperRefusal(name string) string {
 	if m.waking[name] {
 		return name + " is waking"
 	}
@@ -65,14 +65,15 @@ func (m swModel) forgetRefusal(name string) string {
 	return ""
 }
 
-// forgetKey is a key in Forget's dialog: Enter forgets. The sleeper may have
-// woken, or begun to, while it was open; the dialog then says so and stays.
+// forgetKey is a key in Forget's dialog: Enter forgets, but not a held or
+// bounced one (enterQuiet). The sleeper may have woken, or begun to, while
+// it was open; the dialog then says so and stays.
 func (m swModel) forgetKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	if msg.Type != tea.KeyEnter {
+	if msg.Type != tea.KeyEnter || !m.enterQuiet {
 		return m, nil
 	}
 	name := m.pal.morph.act.arg
-	if m.pal.err = m.forgetRefusal(name); m.pal.err != "" {
+	if m.pal.err = m.sleeperRefusal(name); m.pal.err != "" {
 		return m, nil
 	}
 	m.palClear()
@@ -320,12 +321,17 @@ func (m *swModel) openSleepPrompt(sess swSession, capital bool) {
 }
 
 // sleepPromptEnter is enter in the lobby's sleep prompt. The gate is checked
-// against the session as the latest poll has it; a refusal, a sleep already in
-// flight included, keeps the prompt open with its text and says why.
+// against the session as the latest poll has it; a refusal, a session gone or
+// a sleep already in flight included, keeps the prompt open with its text and
+// says why.
 func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 	sess, ok := m.snap.session(m.deferName)
-	if !ok || sess.Sleeping {
-		m.closeDeferPrompt()
+	switch {
+	case !ok:
+		m.pal.err = m.deferName + " is gone"
+		return m, nil
+	case sess.Sleeping:
+		m.pal.err = m.deferName + " is already asleep"
 		return m, nil
 	}
 	if m.sleepRefused = sleepRefusal(sess.State); m.sleepRefused != "" {
@@ -347,10 +353,14 @@ func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
 }
 
 // wakePromptEnter is enter in the unblocked prompt on a sleeper: wake it,
-// then type the note (or, on a blank line, just clear the defer). A live
-// session that has taken the name keeps the prompt open with its text.
+// then type the note (or, on a blank line, just clear the defer). One that
+// is waking or awake, or whose name a live session has taken, keeps the
+// prompt open with its text.
 func (m swModel) wakePromptEnter() (tea.Model, tea.Cmd) {
 	if m.pal.err = m.wakeCollision(m.deferName); m.pal.err != "" {
+		return m, nil
+	}
+	if m.pal.err = m.sleeperRefusal(m.deferName); m.pal.err != "" {
 		return m, nil
 	}
 	name, was, input := m.deferName, m.deferWas, m.deferInput
@@ -366,19 +376,20 @@ func (m swModel) wakePromptEnter() (tea.Model, tea.Cmd) {
 // sleeperEditEnter is enter in `S` on a sleeper: rewrite the record's
 // blocker without waking it. Like deferSubmitCmd's edit, it relinks only
 // when the text names a session, so a reworded linked blocker stays linked.
+// A record gone or waking meanwhile, or not written, keeps the prompt open
+// with its text.
 func (m swModel) sleeperEditEnter() (tea.Model, tea.Cmd) {
 	name, input := m.deferName, m.deferInput
-	// A record gone or waking meanwhile is left alone silently; only a
-	// failed write is worth saying, in the prompt still open with its text.
-	var le *remoteLobbyError
-	err := m.rewriteSleeper(name, input)
-	if errors.As(err, &le) && le.code == "write" {
-		m.pal.err = le.msg
+	if m.pal.err = m.sleeperRefusal(name); m.pal.err != "" {
+		return m, nil
+	}
+	if err := m.rewriteSleeper(name, input); err != nil {
+		m.pal.err = err.Error()
 		return m, nil
 	}
 	m.closeDeferPrompt()
-	if err == nil {
-		m.undeferNote, _ = newEventNote(m.events, input, name, fleetFromSnapshot(m.snap.Sessions))
+	if note, _ := newEventNote(m.events, input, name, fleetFromSnapshot(m.snap.Sessions)); note != "" {
+		m.undeferNote = note
 	}
 	return m, nil
 }

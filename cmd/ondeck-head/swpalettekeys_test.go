@@ -461,7 +461,7 @@ func TestPaletteForgetConfirms(t *testing.T) {
 			t.Errorf("boom kept after a key:\n%s", closed.View())
 		}
 	}
-	m, _ = palPress(m, palEnter)
+	m, _ = palPress(palPause(m), palEnter)
 	if len(readSleepRecords(sleepDirFn())) != 0 {
 		t.Fatal("the second Enter must forget")
 	}
@@ -743,8 +743,8 @@ func TestCmdSInLobbyMovesDown(t *testing.T) {
 	if e.pal.morph == nil {
 		t.Fatalf("emit did not morph")
 	}
-	if n, _ := palPress(e, down); n.pal.morph == nil || n.pal.morph.sel != 1 {
-		t.Errorf("emit morph: down left sel at %v", n.pal.morph)
+	if n, _ := palPress(e, down); n.pal.morph == nil || palLineOf(dialogLines(n), "▸ Emit @deploy") < 0 {
+		t.Errorf("emit morph: down did not reach the second event: %q", dialogLines(n))
 	}
 }
 

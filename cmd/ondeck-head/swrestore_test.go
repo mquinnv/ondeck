@@ -375,3 +375,30 @@ func TestRestoreArgsEvent(t *testing.T) {
 		t.Errorf("argv %q must keep the original since and unset the link", j)
 	}
 }
+
+// The offer's rows come and go above the other actions; the highlight stays
+// on its row.
+func TestSwRestoreKeepsHighlight(t *testing.T) {
+	lost := []lostSession{lostRec("a", "1", "/p", "", 1, false)}
+	for _, c := range []struct {
+		name, query string
+		had         *swRestoreOffer
+		msg         tea.Msg
+	}{
+		{"offer arrives", "s", nil, swRestoreScanMsg{offer: &swRestoreOffer{lost: lost}}},
+		{"restore fails", "x", &swRestoreOffer{busy: true, total: 1, lost: lost}, swRestoreStepMsg{name: "a", err: errString("boom")}},
+	} {
+		m := palTestModel("api", "web")
+		m.restore = c.had
+		m, _ = palPress(palType(m, c.query), tea.KeyMsg{Type: tea.KeyDown})
+		was, sel := palSelected(m), m.pal.sel
+		next, _ := m.Update(c.msg)
+		m = next.(swModel)
+		if got := palSelected(m); got != was {
+			t.Errorf("%s: highlight %q, want %q", c.name, got, was)
+		}
+		if m.pal.sel == sel {
+			t.Errorf("%s: no row moved, so nothing was tested: %v", c.name, palTitles(m))
+		}
+	}
+}

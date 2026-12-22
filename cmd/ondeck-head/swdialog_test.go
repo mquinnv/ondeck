@@ -160,18 +160,17 @@ func TestDialogUnderIsDimmed(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.ANSI256)
 	defer lipgloss.SetColorProfile(orig)
 	m := dialogTestModel(t)
-	m.snap.Sessions[0].Color = "#ff0000"
 	line := func(m swModel) string {
 		for _, l := range strings.Split(m.View(), "\n") {
-			if strings.Contains(ansi.Strip(l), " work ") {
+			if strings.Contains(ansi.Strip(l), " parked ") {
 				return l
 			}
 		}
-		t.Fatalf("no work row:\n%s", ansi.Strip(m.View()))
+		t.Fatalf("no parked row:\n%s", ansi.Strip(m.View()))
 		return ""
 	}
-	if l := line(m); !strings.Contains(l, "38;5;") {
-		t.Fatalf("the lobby's row has no colour to lose: %q", l)
+	if l := line(m); !strings.Contains(l, "38;5;214") {
+		t.Fatalf("the lobby's row lacks its state colour: %q", l)
 	}
 	m.openDeferPrompt(m.snap.Sessions[0])
 	if l := line(m); strings.Contains(l, "38;") || !strings.Contains(l, "\x1b[2m") {
@@ -477,6 +476,7 @@ func TestDialogRefusedWakeShown(t *testing.T) {
 
 	// The name free again, the same prompt wakes it.
 	m.sleepCollisions = nil
+	m = dialogPoll(m, m.snap.Sessions[0], m.snap.Sessions[1], sleeperSession(testSleepRecord("nap", "sid-1")))
 	m.sleepers = map[string]sleepRecord{"nap": testSleepRecord("nap", "sid-1")}
 	if m, _ = palPress(m, palEnter); len(*calls) != 1 || m.deferring {
 		t.Errorf("wakes %+v, prompt open %v", *calls, m.deferring)
@@ -616,6 +616,172 @@ func TestOverlayCutsWideCharacters(t *testing.T) {
 			if got := ansi.StringWidth(swOverlayCenter(base, []string{box}, w, 1)); got > 20 {
 				t.Errorf("box %q in %d: %d wide", box, w, got)
 			}
+		}
+	}
+}
+
+// palPause is m a second after its last key: a deliberate next Enter.
+func palPause(m swModel) swModel {
+	at := m.palNow().Add(time.Second)
+	m.clock = func() time.Time { return at }
+	return m
+}
+
+// dialogPoll is m after a poll that lists sessions.
+func dialogPoll(m swModel, sessions ...swSession) swModel {
+	snap := m.snap
+	snap.Sessions = sessions
+	next, _ := m.Update(swSnapshotMsg{snap: snap, at: time.Now(), defers: m.palDefers})
+	return next.(swModel)
+}
+
+// An Enter that cannot act keeps the dialog, and what was typed in it.
+func TestDialogEnterKeepsTextWhenItCannotAct(t *testing.T) {
+	awake := swSession{Name: "nap", HeadPane: "%3", State: "Idle", Context: -1}
+	wakeBegins := func(m swModel) swModel { m.waking = map[string]bool{"nap": true}; return m }
+	wakes := func(m swModel) swModel { return dialogPoll(m, m.snap.Sessions[0], m.snap.Sessions[1], awake) }
+	drop := func(i int) func(swModel) swModel {
+		return func(m swModel) swModel {
+			return dialogPoll(m, append(append([]swSession{}, m.snap.Sessions[:i]...), m.snap.Sessions[i+1:]...)...)
+		}
+	}
+	for _, c := range []struct {
+		name, row, key, title, input string
+		meanwhile                    func(swModel) swModel
+		why                          string
+	}{
+		{"wake, waking", "nap", "s", "Wake nap", "done", wakeBegins, "nap is waking"},
+		{"wake, awake", "nap", "s", "Wake nap", "done", wakes, "nap is no longer asleep"},
+		{"edit sleeper, waking", "nap", "S", "Edit nap's sleep blocker", "Ana's review, CI", wakeBegins, "nap is waking"},
+		{"edit sleeper, awake", "nap", "S", "Edit nap's sleep blocker", "Ana's review, CI", wakes, "nap is no longer asleep"},
+		{"edit sleeper, record gone", "nap", "S", "Edit nap's sleep blocker", "Ana's review, CI", func(m swModel) swModel {
+			removeSleepRecord(sleepDirFn(), "nap")
+			return m
+		}, "nap is no longer asleep"},
+		{"sleep, gone", "work", "s", "Sleep work", "ci", drop(0), "work is gone"},
+		{"sleep, asleep", "work", "s", "Sleep work", "ci", func(m swModel) swModel {
+			return dialogPoll(m, swSession{Name: "work", Sleeping: true, Context: -1})
+		}, "work is already asleep"},
+		{"undefer, gone", "parked", "d", "Undefer parked", "Ana said yes", drop(1), "parked is gone"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			calls := recordWakes(t)
+			m := dialogTestModel(t)
+			palSelectRow(&m, c.row)
+			m, _ = palPress(palType(m, c.key), palEnter)
+			m = palType(m, strings.TrimPrefix(c.input, m.pal.morph.arg))
+			m, cmd := palPress(c.meanwhile(m), palEnter)
+			if cmd != nil || len(*calls) != 0 {
+				t.Errorf("it ran: cmd %v, wakes %+v", cmd != nil, *calls)
+			}
+			dialogRefused(t, m, c.title, c.input, c.why)
+		})
+	}
+}
+
+// Enter in the sleeper edit leaves a note that arrived behind it alone.
+func TestDialogSleeperEditKeepsArrivedNote(t *testing.T) {
+	m := dialogTestModel(t)
+	palSelectRow(&m, "nap")
+	m, _ = palPress(palType(m, "S"), palEnter)
+	next, _ := m.Update(undeferDoneMsg{name: "parked"})
+	m, _ = palPress(palType(next.(swModel), "!"), palEnter)
+	if want := "parked " + undeferNotSent; m.deferring || swStatusText(m) != want {
+		t.Errorf("open %v, status %q, want %q", m.deferring, swStatusText(m), want)
+	}
+}
+
+// Ctrl+C puts the lobby's cursor back as Esc all the way does.
+func TestDialogCtrlCRestoresCursor(t *testing.T) {
+	m, _ := palPress(palType(dialogTestModel(t), "wak nap"), palEnter)
+	if m.sel != 2 {
+		t.Fatalf("cursor on row %d, want nap's while its dialog is open", m.sel)
+	}
+	if m, _ = palPress(m, palCtrlC); m.sel != 0 {
+		t.Errorf("cursor on row %d, want work's", m.sel)
+	}
+	m, _ = palPress(palType(dialogTestModel(t), "wake"), palEnter, palEnter)
+	if m.pal.morph == nil || m.pal.morph.prev == nil || m.sel != 2 {
+		t.Fatalf("morph %+v cursor %d, want nap's dialog over the list", m.pal.morph, m.sel)
+	}
+	if m, _ = palPress(m, palCtrlC); m.sel != 0 {
+		t.Errorf("from the list: cursor on row %d, want work's", m.sel)
+	}
+}
+
+// A note the pane has no room for ends in a mark.
+func TestDialogCutNoteIsMarked(t *testing.T) {
+	d := swDialog{title: "T", note: strings.Repeat("a long reason ", 12) + "END", rows: []string{"r1"}, footer: "enter go"}
+	last := func(h int) string {
+		box := swDialogBox(d, 40, h)
+		if len(box) > h {
+			t.Errorf("height %d: %d lines", h, len(box))
+		}
+		return strings.TrimRight(ansi.Strip(box[len(box)-3]), " │")
+	}
+	for h := 5; h <= 7; h++ {
+		if l := last(h); !strings.HasSuffix(l, "…") || strings.Contains(l, "END") {
+			t.Errorf("height %d: last note line %q, want it marked cut", h, l)
+		}
+	}
+	if s := ansi.Strip(strings.Join(swDialogBox(d, 40, 20), "\n")); strings.Contains(s, "…") || !strings.Contains(s, "END") {
+		t.Errorf("a note that fits is marked:\n%s", s)
+	}
+}
+
+// One launch at a time: New and Reopen say so rather than doing nothing.
+func TestDialogLaunchInFlightRefused(t *testing.T) {
+	for _, query := range []string{"n", "N", "u"} {
+		m := dialogTestModel(t)
+		m.createBusy = true
+		m, _ = palPress(palType(m, query), palEnter)
+		if dialogLines(m) != nil || swStatusText(m) != "a launch is in flight" {
+			t.Errorf("%s: dialog %q status %q", query, dialogLines(m), swStatusText(m))
+		}
+	}
+}
+
+// A held Enter, whose first repeat can take 450 ms, neither forgets nor
+// transfers; nor does a bounce. One after a pause does.
+func TestDialogHeldEnterDoesNotConfirm(t *testing.T) {
+	calls := swStubTransfer(t, "", nil)
+	kept := func() bool { return len(readSleepRecords(sleepDirFn())) == 1 }
+	for _, c := range []struct {
+		query, title string
+		opening      int // the Enters that open it
+		done         func() bool
+	}{
+		{"X", "Forget nap", 1, func() bool { return !kept() }},
+		{"forget", "Forget nap", 2, func() bool { return !kept() }},
+		{"t", "Transfer work", 1, func() bool { return len(*calls) > 0 }},
+	} {
+		m := dialogTestModel(t)
+		now := time.Unix(1_000_000, 0)
+		m.clock = func() time.Time { return now }
+		m = palType(m, c.query)
+		for range c.opening {
+			m, _ = palPress(m, palEnter)
+		}
+		press := func(after time.Duration) {
+			t.Helper()
+			now = now.Add(after)
+			var cmd tea.Cmd
+			if m, cmd = palPress(m, palEnter); cmd != nil {
+				cmd()
+			}
+		}
+		held := []time.Duration{50 * time.Millisecond, 450 * time.Millisecond}
+		for range 60 {
+			held = append(held, 30*time.Millisecond)
+		}
+		for i, after := range append(held, 590*time.Millisecond) {
+			press(after)
+			if l := dialogLines(m); c.done() || len(l) == 0 || l[0] != c.title {
+				t.Fatalf("%s: enter %d acted: dialog %q", c.query, i+1, l)
+			}
+		}
+		if press(600 * time.Millisecond); !c.done() {
+			t.Errorf("%s: an enter after the pause did nothing:\n%s", c.query, ansi.Strip(m.View()))
 		}
 	}
 }

@@ -26,7 +26,7 @@ func forgetModel(t *testing.T) swModel {
 func TestLobbyForgetLeavesAWakingSleeper(t *testing.T) {
 	m := forgetModel(t)
 	next, _ := swLetter(m, "X")
-	m = next.(swModel)
+	m = palPause(next.(swModel))
 	m.waking = map[string]bool{"nap": true}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(swModel)

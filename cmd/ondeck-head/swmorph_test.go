@@ -409,7 +409,7 @@ func TestMorphForgetConfirms(t *testing.T) {
 	if !strings.Contains(m.View(), "┌ Forget nap ─") {
 		t.Fatalf("no confirmation:\n%s", m.View())
 	}
-	m, _ = palPress(m, palEnter)
+	m, _ = palPress(palPause(m), palEnter)
 	if len(readSleepRecords(sleepDirFn())) != 0 {
 		t.Fatal("the confirming Enter must forget")
 	}
@@ -530,5 +530,119 @@ func TestMorphBackInPanel(t *testing.T) {
 	m, _ = palPress(m, palLeft)
 	if m.pal.panel != "" || m.pal.query != "remix" {
 		t.Errorf("after ←: panel=%q query=%q", m.pal.panel, m.pal.query)
+	}
+}
+
+// emitMorphModel is Emit's dialog over the events the polls list, with the
+// names emitted.
+func emitMorphModel(t *testing.T, events ...string) (swModel, *[]string) {
+	t.Helper()
+	var got []string
+	m := deferMorphModel(t)
+	m.emitFn = func(name string) error { got = append(got, name); return nil }
+	m.palDefers = emitWaits(events...)
+	return palType(m, "emit "), &got
+}
+
+func emitWaits(events ...string) []liveDefer {
+	var out []liveDefer
+	for _, e := range events {
+		out = append(out, liveDefer{name: "w-" + e, mark: "1", event: e})
+	}
+	return out
+}
+
+// pressEmit is Enter, running what it returns.
+func pressEmit(m swModel) swModel {
+	m, cmd := palPress(m, palEnter)
+	if cmd != nil {
+		cmd()
+	}
+	return m
+}
+
+// The highlight stays on its event while others come and go; when the event
+// itself goes, Enter runs nothing until the new highlight has been seen.
+func TestMorphEmitHighlightFollowsEvent(t *testing.T) {
+	m, got := emitMorphModel(t, "deploy", "zeta")
+	m.palDefers = emitWaits("beta", "deploy", "zeta")
+	m = dialogPoll(m, m.snap.Sessions...)
+	if l := dialogLines(m); palLineOf(l, "▸ Emit @deploy") < 0 {
+		t.Errorf("highlight moved:\n%s", strings.Join(l, "\n"))
+	}
+	if pressEmit(m); !reflect.DeepEqual(*got, []string{"deploy"}) {
+		t.Errorf("emitted %v, want deploy", *got)
+	}
+
+	*got = nil
+	m.palDefers = emitWaits("beta", "zeta")
+	m = dialogPoll(m, m.snap.Sessions...)
+	if l := dialogLines(m); palLineOf(l, "▸ Emit @beta") < 0 {
+		t.Errorf("no fallback:\n%s", strings.Join(l, "\n"))
+	}
+	m = pressEmit(m)
+	if l := dialogLines(m); len(*got) != 0 || palLineOf(l, "▸ Emit @beta") < 0 || palLineOf(l, "@deploy is gone") < 0 {
+		t.Fatalf("emitted %v; want the dialog to say deploy went:\n%s", *got, strings.Join(l, "\n"))
+	}
+	if pressEmit(m); !reflect.DeepEqual(*got, []string{"beta"}) {
+		t.Errorf("emitted %v, want beta on the next enter", *got)
+	}
+}
+
+// The event log is read live, so it can move the list between polls.
+func TestMorphEmitHighlightFollowsLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	log := func(name string) {
+		if err := appendEvent(path, name, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log("deploy")
+	var got []string
+	m := deferMorphModel(t)
+	m.events = newEventLogReader(path)
+	m.emitFn = func(name string) error { got = append(got, name); return nil }
+	m = palType(m, "emit ")
+	log("beta")
+	if l := dialogLines(m); palLineOf(l, "▸ Emit @deploy") < 0 || palLineOf(l, "  Emit @beta") < 0 {
+		t.Errorf("highlight moved:\n%s", strings.Join(l, "\n"))
+	}
+	if pressEmit(m); !reflect.DeepEqual(got, []string{"deploy"}) {
+		t.Errorf("emitted %v, want deploy", got)
+	}
+
+	// A new name that becomes known is still the one highlighted.
+	got = nil
+	m = palType(m, "gamma")
+	log("gamma")
+	if pressEmit(m); !reflect.DeepEqual(got, []string{"gamma"}) {
+		t.Errorf("emitted %v, want gamma", got)
+	}
+}
+
+// So with the Wake and Forget lists and their sleepers.
+func TestMorphSleeperHighlightFollows(t *testing.T) {
+	nap := func(name string) swSession { return swSession{Name: name, Sleeping: true, Context: -1} }
+	for _, verb := range []string{"wake", "forget"} {
+		m := deferMorphModel(t)
+		m.snap.Sessions = []swSession{nap("bravo"), nap("delta")}
+		m = palType(m, verb+" ")
+		grown := dialogPoll(m, nap("alpha"), nap("bravo"), nap("delta"))
+		if l := dialogLines(grown); palLineOf(l, "▸ bravo") < 0 {
+			t.Errorf("%s: highlight moved:\n%s", verb, strings.Join(l, "\n"))
+		}
+		if grown, _ = palPress(grown, palEnter); grown.pal.morph.act.arg != "bravo" {
+			t.Errorf("%s: opened %q, want bravo", verb, grown.pal.morph.act.arg)
+		}
+
+		gone := dialogPoll(m, nap("alpha"), nap("delta"))
+		gone, _ = palPress(gone, palEnter)
+		if l := dialogLines(gone); gone.pal.morph.act.arg != "" || palLineOf(l, "▸ alpha") < 0 || palLineOf(l, "bravo is no longer asleep") < 0 {
+			t.Errorf("%s: want the list, saying bravo went:\n%s", verb, strings.Join(l, "\n"))
+			continue
+		}
+		if gone, _ = palPress(gone, palEnter); gone.pal.morph.act.arg != "alpha" {
+			t.Errorf("%s: opened %q, want alpha on the next enter", verb, gone.pal.morph.act.arg)
+		}
 	}
 }

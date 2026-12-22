@@ -729,7 +729,7 @@ func TestSwModelNKeyOpensCreatePrompt(t *testing.T) {
 		t.Errorf("view must show the create prompt:\n%s", view)
 	}
 	if !strings.Contains(view, "enter create · esc back") {
-		t.Errorf("the dialog must show to the input-mode keys:\n%s", view)
+		t.Errorf("the dialog must show the input-mode keys:\n%s", view)
 	}
 }
 
@@ -1529,8 +1529,8 @@ func TestUndeferSessionGone(t *testing.T) {
 	m := swKeyRunes(swOpenUndefer(t, "Idle"), "ok")
 	m.snap.Sessions = []swSession{m.snap.Sessions[0], m.snap.Sessions[2]}
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if got := next.(swModel); got.deferring || got.deferClearing || cmd != nil {
-		t.Errorf("deferring=%v clearing=%v cmd=%v, want a closed prompt and no command", got.deferring, got.deferClearing, cmd != nil)
+	if got := next.(swModel); !got.deferring || got.deferInput != "ok" || got.pal.err == "" || cmd != nil {
+		t.Errorf("deferring=%v input=%q err=%q cmd=%v, want the prompt kept with its text, saying why", got.deferring, got.deferInput, got.pal.err, cmd != nil)
 	}
 }
 

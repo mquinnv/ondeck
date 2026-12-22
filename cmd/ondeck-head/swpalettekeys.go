@@ -211,6 +211,19 @@ func (m *swModel) palBackspaceQuiet() bool {
 	return quiet
 }
 
+// swEnterGap is how long Enter must have been quiet before one confirms what
+// can't be taken back: Forget, Transfer and a launch on a maxed account. A
+// held Enter's first repeat can come 500 ms after the press.
+const swEnterGap = 600 * time.Millisecond
+
+// stampEnter notes an Enter, whatever comes of it, and whether it came after
+// a quiet gap (enterQuiet).
+func (m *swModel) stampEnter() {
+	now := m.palNow()
+	m.enterQuiet = m.enterAt.IsZero() || now.Sub(m.enterAt) >= swEnterGap
+	m.enterAt = now
+}
+
 // palNow is the lobby's clock for the palette (the clock seam, else
 // time.Now).
 func (m swModel) palNow() time.Time {

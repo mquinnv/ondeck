@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -16,13 +17,17 @@ import (
 // go back one step, to the search or the dialog it was opened from, as it
 // was; ctrl+c closes everything.
 
+// swLaunchInFlight refuses New, Reopen and Transfer: one launch at a time.
+const swLaunchInFlight = "a launch is in flight"
+
 // swMorph is an action whose dialog is open. Nil while none is.
 type swMorph struct {
 	act switcherAction // the action
 	arg string         // what is typed in its dialog
-	// sel is the highlighted row of a morph that keeps its own list: Wake,
-	// Forget and Emit. The pickers and prompts keep theirs.
-	sel int
+	// selName is the highlighted row, by its sleeper or event, of a morph
+	// that keeps its own list: Wake, Forget and Emit. Its row's index moves
+	// as the list does (morphSel). The pickers and prompts keep theirs.
+	selName string
 	// prev is the morph this one was opened from (the Wake and Forget lists
 	// open a sleeper's own), nil when it was the search or a → dialog.
 	prev *swMorph
@@ -63,6 +68,7 @@ func init() {
 		swActReopen: {
 			open: func(m *swModel, _ *swMorph) bool {
 				if m.createBusy {
+					m.pal.err = swLaunchInFlight
 					return false
 				}
 				m.openReopenPicker(time.Now())
@@ -82,7 +88,7 @@ func init() {
 		swActTransfer: {
 			open: func(m *swModel, mo *swMorph) bool {
 				if m.createBusy {
-					m.pal.err = "a launch is in flight"
+					m.pal.err = swLaunchInFlight
 					return false
 				}
 				if _, ok := m.palSession(mo.act.arg); !ok {
@@ -93,7 +99,7 @@ func init() {
 				m.openTransferPicker()
 				return m.transfer != nil
 			},
-			close:  func(m *swModel) { m.transfer = nil },
+			close:  (*swModel).closeTransfer,
 			isOpen: func(m swModel) bool { return m.transfer != nil },
 			argOf:  func(swModel) string { return "" }, // nothing is typed in it
 			key:    swModel.transferKey,
@@ -116,7 +122,7 @@ func init() {
 			open:   func(*swModel, *swMorph) bool { return true },
 			close:  func(*swModel) {},
 			isOpen: func(m swModel) bool { return m.pal.morph != nil },
-			setArg: func(m *swModel, _ string) { m.pal.morph.sel = 0 },
+			setArg: func(m *swModel, _ string) { m.morphHome() },
 			key:    swModel.morphEmitKey,
 			dialog: swDialogOps{
 				title:  func(swModel) string { return "Emit an event" },
@@ -148,6 +154,7 @@ func swNewMorph() swMorphOps {
 	return swMorphOps{
 		open: func(m *swModel, mo *swMorph) bool {
 			if m.createBusy {
+				m.pal.err = swLaunchInFlight
 				return false
 			}
 			m.openNewPicker(mo.act.kind == swActNewAccounts, time.Now())
@@ -208,7 +215,7 @@ func swSleeperMorph(title, verb string) swMorphOps {
 		open:   func(*swModel, *swMorph) bool { return true },
 		close:  func(*swModel) {},
 		isOpen: func(m swModel) bool { return m.pal.morph != nil },
-		setArg: func(m *swModel, _ string) { m.pal.morph.sel = 0 },
+		setArg: func(m *swModel, _ string) { m.morphHome() },
 		key:    swModel.morphSleeperKey,
 		dialog: swDialogOps{
 			title:  func(swModel) string { return title },
@@ -225,7 +232,7 @@ func swSleeperMorph(title, verb string) swMorphOps {
 func swForgetMorph() swMorphOps {
 	return swMorphOps{
 		open: func(m *swModel, mo *swMorph) bool {
-			m.pal.err = m.forgetRefusal(mo.act.arg)
+			m.pal.err = m.sleeperRefusal(mo.act.arg)
 			return m.pal.err == ""
 		},
 		close:  func(*swModel) {},
@@ -303,6 +310,7 @@ func (m *swModel) palComplete(a switcherAction) {
 	if ops.argOf != nil {
 		mo.arg = ops.argOf(*m)
 	}
+	m.morphReselect()
 }
 
 // palUncomplete goes back one step: the morph's dialog closes, and what it
@@ -317,8 +325,14 @@ func (m *swModel) palUncomplete() {
 	if m.pal.morph != nil {
 		m.morphReselect() // its rows may have changed meanwhile
 	}
-	if m.sel >= 0 && m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Name == mo.act.arg {
-		m.palSelect(mo.cursor)
+	m.morphCursorBack(mo.act.arg, mo.cursor)
+}
+
+// morphCursorBack returns the lobby's cursor to was, when it is still on the
+// session a closing morph's prompt moved it to.
+func (m *swModel) morphCursorBack(session, was string) {
+	if m.sel >= 0 && m.sel < len(m.snap.Sessions) && m.snap.Sessions[m.sel].Name == session {
+		m.palSelect(was)
 	}
 }
 
@@ -352,6 +366,11 @@ func (m swModel) morphKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	switch msg.Type {
 	case tea.KeyCtrlC:
 		ops.close(&m)
+		first := &mo
+		for first.prev != nil {
+			first = first.prev
+		}
+		m.morphCursorBack(mo.act.arg, first.cursor)
 		m.pal = swPalette{}
 		return m, nil
 	case tea.KeyEsc:
@@ -512,20 +531,57 @@ func (m swModel) morphSleepers(arg string) []swSession {
 
 // morphSleeperKey is a key other than text in Wake's or Forget's morph.
 func (m swModel) morphSleeperKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	list := m.morphSleepers(m.pal.morph.arg)
 	if msg.Type != tea.KeyEnter {
-		m.morphMove(msg, len(list))
+		m.morphMove(msg)
 		return m, nil
 	}
-	if m.pal.morph.sel >= len(list) {
+	was := m.pal.morph.selName
+	i, ok := m.morphSel()
+	if !ok {
+		if m.morphHome(); was != "" {
+			m.pal.err = was + " is no longer asleep"
+		}
 		return m, nil
 	}
-	m.palComplete(switcherAction{kind: m.pal.morph.act.kind, arg: list[m.pal.morph.sel].Name})
+	m.palComplete(switcherAction{kind: m.pal.morph.act.kind, arg: m.morphNames()[i]})
 	return m, nil
 }
 
-// morphMove is ↑↓ (tab, ctrl+p/n) over a morph's own list of n rows.
-func (m *swModel) morphMove(msg tea.KeyMsg, n int) {
+// morphNames is the rows of a morph's own list, by sleeper or event; nil for
+// a morph that keeps none.
+func (m swModel) morphNames() []string {
+	var out []string
+	switch mo := m.pal.morph; {
+	case mo.act.kind == swActEmit:
+		for _, it := range m.morphEvents() {
+			out = append(out, it.act.arg)
+		}
+	case (mo.act.kind == swActWake || mo.act.kind == swActForget) && mo.act.arg == "":
+		for _, s := range m.morphSleepers(mo.arg) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+// morphSel is the highlighted row of a morph's own list as the list is now.
+// When that row is gone it is the best match, and ok is false: Enter must
+// not run a row the user has not chosen.
+func (m swModel) morphSel() (i int, ok bool) {
+	i = slices.Index(m.morphNames(), m.pal.morph.selName)
+	return max(i, 0), i >= 0
+}
+
+// morphHome puts the highlight of a morph's own list on its best match.
+func (m *swModel) morphHome() {
+	m.pal.morph.selName = ""
+	if names := m.morphNames(); len(names) > 0 {
+		m.pal.morph.selName = names[0]
+	}
+}
+
+// morphMove is ↑↓ (tab, ctrl+p/n) over a morph's own list.
+func (m *swModel) morphMove(msg tea.KeyMsg) {
 	d := 0
 	switch msg.Type {
 	case tea.KeyUp, tea.KeyShiftTab, tea.KeyCtrlP:
@@ -533,26 +589,23 @@ func (m *swModel) morphMove(msg tea.KeyMsg, n int) {
 	case tea.KeyDown, tea.KeyTab, tea.KeyCtrlN:
 		d = 1
 	}
-	if d != 0 && n > 0 {
-		m.pal.morph.sel = ((m.pal.morph.sel+d)%n + n) % n
+	names := m.morphNames()
+	if n := len(names); d != 0 && n > 0 {
+		i, _ := m.morphSel()
+		m.pal.morph.selName = names[(i+d+n)%n]
 	}
 }
 
-// morphReselect puts the highlight of a morph's own list back on its best
-// match when a poll has left fewer rows than that.
+// morphReselect highlights the best match of a morph's own list when it had
+// no row to highlight before. A row that has gone keeps its name: the best
+// match is drawn highlighted in its place, and Enter says it went (morphSel).
 func (m *swModel) morphReselect() {
+	if m.pal.morph.selName != "" {
+		return
+	}
 	mo := *m.pal.morph
-	n := 0
-	switch {
-	case mo.act.kind == swActEmit:
-		n = len(m.morphEvents())
-	case (mo.act.kind == swActWake || mo.act.kind == swActForget) && mo.act.arg == "":
-		n = len(m.morphSleepers(mo.arg))
-	}
-	if mo.sel >= n {
-		mo.sel = 0
-	}
 	m.pal.morph = &mo
+	m.morphHome()
 }
 
 // morphSleeperRows is the sleepers the argument matches, each with what it
@@ -565,7 +618,7 @@ func (m swModel) morphSleeperRows(w, h int) []string {
 		}
 		return []string{swStatusStyle.Render("no match")}
 	}
-	sel := m.pal.morph.sel
+	sel, _ := m.morphSel()
 	first, last := swMorphWindow(len(list), sel, h)
 	var out []string
 	for i := first; i < last; i++ {
@@ -587,15 +640,21 @@ func (m swModel) morphEvents() []switcherItem {
 // morphEmitKey is a key other than text in Emit's morph: Enter emits the
 // highlighted event.
 func (m swModel) morphEmitKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	items := m.morphEvents()
 	if msg.Type != tea.KeyEnter {
-		m.morphMove(msg, len(items))
+		m.morphMove(msg)
 		return m, nil
 	}
-	if m.pal.morph.sel >= len(items) {
-		return m, nil
+	// Found by name in one listing: the event log is read live.
+	name := m.pal.morph.selName
+	for _, it := range m.morphEvents() {
+		if it.act.arg == name {
+			return m.palRun(it)
+		}
 	}
-	return m.palRun(items[m.pal.morph.sel])
+	if m.morphHome(); name != "" {
+		m.pal.err = "@" + name + " is gone"
+	}
+	return m, nil
 }
 
 // morphEmitRows is Emit's list.
@@ -604,5 +663,6 @@ func (m swModel) morphEmitRows(w, h int) []string {
 	if len(items) == 0 {
 		return []string{swStatusStyle.Render("type an event name")}
 	}
-	return swActionRows(items, m.pal.morph.sel, w, h)
+	sel, _ := m.morphSel()
+	return swActionRows(items, sel, w, h)
 }

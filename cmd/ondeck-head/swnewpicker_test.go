@@ -578,11 +578,11 @@ func swPickAsks(t *testing.T, m swModel, warning string) swModel {
 	return m
 }
 
-// swPickConfirm is a deliberate second Enter on the maxed warning, 400 ms
+// swPickConfirm is a deliberate second Enter on the maxed warning, 700 ms
 // after the last.
 func swPickConfirm(t *testing.T, m swModel) (swModel, tea.Cmd) {
 	t.Helper()
-	at := m.palNow().Add(400 * time.Millisecond)
+	at := m.palNow().Add(700 * time.Millisecond)
 	m.clock = func() time.Time { return at }
 	return swPickPress(t, m, palEnter)
 }
@@ -951,7 +951,8 @@ func TestNewPickMeterSummary(t *testing.T) {
 	}
 }
 
-// Neither a double tap nor a held Enter launches on a warning nobody read.
+// Neither a double tap nor a held Enter, whose first repeat can come 450 ms
+// after the press, launches on a warning nobody read.
 func TestNewPickConfirmNeedsQuietGap(t *testing.T) {
 	at := time.Now()
 	open := func() swModel {
@@ -963,16 +964,18 @@ func TestNewPickConfirmNeedsQuietGap(t *testing.T) {
 	m := open()
 	at = at.Add(50 * time.Millisecond)
 	m = swPickAsks(t, m, swBespokeMaxed)
-	at = at.Add(400 * time.Millisecond)
+	at = at.Add(600 * time.Millisecond)
 	_, cmd := swPickPress(t, m, palEnter)
 	swCaptureLaunch(t, cmd)
 
 	m = open()
-	for held := time.Duration(0); held < 2*time.Second; held += 30 * time.Millisecond {
+	at = at.Add(450 * time.Millisecond)
+	m = swPickAsks(t, m, swBespokeMaxed)
+	for range 60 {
 		at = at.Add(30 * time.Millisecond)
 		m = swPickAsks(t, m, swBespokeMaxed)
 	}
-	at = at.Add(400 * time.Millisecond)
+	at = at.Add(600 * time.Millisecond)
 	_, cmd = swPickPress(t, m, palEnter)
 	if _, a := swCaptureLaunch(t, cmd); a != "bespoke" {
 		t.Errorf("launched on %q, want bespoke", a)

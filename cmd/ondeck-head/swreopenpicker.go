@@ -76,21 +76,18 @@ func (m *swModel) openReopenPicker(now time.Time) {
 func (m swModel) reopenKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	p := m.reopen
 	switch msg.String() {
-	case "ctrl+c", "esc", "u", "q":
+	case "ctrl+c", "esc":
 		m.reopen = nil
-	case "j", "down":
+	case "down":
 		if p.cursor < len(p.shown())-1 {
 			p.cursor++
 		}
-	case "k", "up":
+	case "up":
 		if p.cursor > 0 {
 			p.cursor--
 		}
 	case "enter":
 		return m.reopenAt(p.cursor)
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
-		// The switcher's digit shortcut: the n-th row, without moving there.
-		return m.reopenAt(int(msg.String()[0] - '1'))
 	}
 	return m, nil
 }
@@ -115,7 +112,8 @@ func (m swModel) reopenAt(i int) (swModel, tea.Cmd) {
 	return m, swReopenCmd(rec, m.claude, live)
 }
 
-// swReopenRecText is a closed record's text: the session, its project dir, its topic and how long ago it closed.
+// swReopenRecText is a closed record's text: the session, its project dir,
+// its topic and how long ago it closed.
 func swReopenRecText(r loadedRecord, now time.Time) string {
 	l := r.Rec.SessionName + "  " + filepath.Base(r.Rec.LaunchDir)
 	if r.Rec.Topic != "" {

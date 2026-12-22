@@ -49,14 +49,15 @@ func TestSwTransferChoicesExcludeSource(t *testing.T) {
 	}
 }
 
-// swTransferOpen is swTransferModel with api's Transfer dialog open.
+// swTransferOpen is swTransferModel with api's Transfer dialog open, and long
+// enough for Enter to count.
 func swTransferOpen(t *testing.T) swModel {
 	t.Helper()
 	m, _ := palPress(palType(swTransferModel(t), "t"), palEnter)
 	if m.transfer == nil {
 		t.Fatalf("no transfer dialog:\n%s", ansi.Strip(m.View()))
 	}
-	return m
+	return palPause(m)
 }
 
 // swDeliver runs cmd and hands its message to m, as Bubble Tea would.
@@ -218,6 +219,11 @@ func TestSwTransferFailureInDialog(t *testing.T) {
 			t.Errorf("%s: 40x10:\n%s", c.name, ansi.Strip(small.View()))
 		}
 
+		// An Enter meant for the running dialog does not close the failure.
+		if early, _ := palPress(m, palEnter); early.transfer == nil {
+			t.Errorf("%s: a held enter closed the failure", c.name)
+		}
+		m = palPause(m)
 		entered, cmd := palPress(m, palEnter)
 		if cmd != nil || entered.transfer != nil || entered.pal.active() || dialogLines(entered) != nil {
 			t.Errorf("%s: enter: picker %+v pal %+v", c.name, entered.transfer, entered.pal)
@@ -225,6 +231,17 @@ func TestSwTransferFailureInDialog(t *testing.T) {
 		back, _ := palPress(m, palEsc)
 		if back.transfer != nil || dialogLines(back) != nil || back.pal.query != "t" {
 			t.Errorf("%s: esc: picker %+v pal %+v", c.name, back.transfer, back.pal)
+		}
+		// Whatever key closes it, perhaps one pressed as it failed, the
+		// status line keeps the failure until the next.
+		for _, k := range []tea.KeyMsg{palEnter, palEsc, palBS, palCtrlC} {
+			closed, _ := palPress(m, k)
+			if got := strings.TrimSuffix(swStatusText(closed), "…"); dialogLines(closed) != nil || !strings.HasPrefix(c.want, got) || len(got) < 20 {
+				t.Errorf("%s: after %q: status %q, want %q", c.name, k, got, c.want)
+			}
+			if closed = palType(closed, "a"); strings.Contains(closed.View(), c.want[:20]) {
+				t.Errorf("%s: after %q: the failure outlived the next key", c.name, k)
+			}
 		}
 	}
 }
@@ -399,5 +416,21 @@ func TestSwTransferResult(t *testing.T) {
 		if line != c.line || gotErr != c.err {
 			t.Errorf("%s: got %q, %q; want %q, %q", c.name, line, gotErr, c.line, c.err)
 		}
+	}
+}
+
+// A hidden transfer's failure gives way to the next key, and to later notes.
+func TestSwTransferHiddenFailureClears(t *testing.T) {
+	swStubTransfer(t, "", errors.New("boom"))
+	m, cmd := palPress(swTransferOpen(t), palEnter)
+	m, _ = palPress(m, palEsc)
+	m = swDeliver(m, cmd)
+	if got := swStatusText(m); got != "boom" {
+		t.Fatalf("status %q, want boom", got)
+	}
+	m, _ = palPress(m, palEsc)
+	next, _ := m.Update(undeferDoneMsg{name: "cx"})
+	if got, want := swStatusText(next.(swModel)), "cx "+undeferNotSent; got != want {
+		t.Errorf("status %q, want %q", got, want)
 	}
 }

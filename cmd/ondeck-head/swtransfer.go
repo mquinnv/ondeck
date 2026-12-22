@@ -144,13 +144,27 @@ func (m *swModel) openTransferPicker() {
 	m.transfer = &swTransferPicker{name: s.Name, choices: swTransferChoices(m.claude, m.claude.SessionAccount(s.Account))}
 }
 
+// closeTransfer closes the dialog. A failure it was showing goes to the
+// status line until the next key: the one that closed it may have been
+// pressed as the failure came.
+func (m *swModel) closeTransfer() {
+	if m.transfer != nil && m.transfer.result != "" {
+		m.runErr = m.transfer.result
+	}
+	m.transfer = nil
+}
+
 // transferKey is a key in the dialog. Once Enter has started the transfer
 // there is nothing to choose, and only esc or ctrl+c does anything: they hide
-// the dialog, and the transfer goes on. A failure is read until Enter or esc.
+// the dialog, and the transfer goes on. A failure is read until Enter, esc or
+// ⌫. An Enter held or bounced from the last one (enterQuiet) does nothing.
 func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	key := msg.String()
-	if key == "ctrl+c" || key == "esc" {
-		m.transfer = nil
+	switch {
+	case key == "ctrl+c" || key == "esc":
+		m.closeTransfer()
+		return m, nil
+	case key == "enter" && !m.enterQuiet:
 		return m, nil
 	}
 	// A copy, so the edits below never reach a model already handed back.
@@ -160,7 +174,7 @@ func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	}
 	if p.result != "" {
 		if key == "enter" {
-			m.transfer = nil
+			m.closeTransfer()
 		}
 		return m, nil
 	}
@@ -256,8 +270,7 @@ func (m swModel) transferDone(msg swTransferMsg) swModel {
 			m.transfer = &p
 			return m
 		}
-		// createErrReopen only means "createErr is a complete line, show it as is".
-		m.createErr, m.createErrReopen = text, true
+		m.runErr = text
 		return m
 	}
 	if shown {
