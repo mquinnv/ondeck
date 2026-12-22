@@ -1097,6 +1097,10 @@ func swCreateCmd(query, account string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
 		defer cancel()
+		if account == codexChoice {
+			name, err := runLauncher(ctx, codexLaunchArgs(query))
+			return swCreateMsg{name: name, err: err}
+		}
 		name, err := swLaunch(ctx, query, account)
 		return swCreateMsg{name: name, err: err}
 	}

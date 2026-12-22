@@ -276,7 +276,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		// First pane of each kind wins, so the previewed pane is stable
 		// across polls even when a session has several candidates.
 		switch f[2] {
-		case swClaudeCommand:
+		case swClaudeCommand, "codex":
 			if _, ok := claudePanes[f[0]]; !ok {
 				claudePanes[f[0]] = f[1]
 			}

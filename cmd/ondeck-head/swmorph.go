@@ -124,11 +124,8 @@ var swNewMorph = swMorphOps{
 		if m.newPick.accountsFocus {
 			return m.newPickFooter()
 		}
-		s := "type to filter · ↑↓ select · enter create"
-		if m.claude.Multi() {
-			s += " · tab account"
-		}
-		return s + " · ⌫ back · esc cancel"
+		// Tab cycles the Claude accounts and ChatGPT even with one account.
+		return "tab account · type to filter · ↑↓ select · enter create · ⌫ back · esc cancel"
 	},
 }
 

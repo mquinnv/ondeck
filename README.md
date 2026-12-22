@@ -5,7 +5,7 @@ ondeck takes you there. When a session needs you, your terminal moves to it. Ans
 and it moves to the next.
 
 Each session runs in its own tmux workspace: Claude, a shell, and a status bar above
-them. One lobby watches them all and keeps the queue. It needs tmux and Claude Code,
+them. One lobby watches them all and keeps the queue. It needs tmux and your chosen CLI,
 on macOS, Linux or Windows through WSL2. [Install](#install) also covers the shell
 installer and building from source.
 
@@ -60,9 +60,40 @@ then the longest waiting. Move yourself and it stops until you return to the lob
   secrets load into the session when it starts, with no `.env` file on disk.
   [More](#1password).
 
-For a few sessions and no setup, Claude Code's own agent view may be enough. For agents
-besides Claude, native Windows, or a phone app with push notifications, other tools
-fit better.
+For a few sessions and no setup, Claude Code's own agent view may be enough. For native Windows or a phone app with push notifications, other tools fit better.
+
+### Codex CLI (preview)
+
+In the lobby, run **New session** (type `n` and `Space`) and **Tab** through
+the Claude accounts to **ChatGPT**. Pick a project and press **Enter**.
+**Shift+Tab** cycles backwards. Codex
+uses its own sign-in, model and permission settings. Sign in with ChatGPT
+in Codex if prompted. Use a recent CLI with terminal title status support.
+
+```bash
+ondeck --codex ~/src/my-project       # open or reattach to my-project-codex
+ondeck --codex -n ~/src/my-project    # another independent session
+ondeck --codex -r THREAD_ID ~/src/my-project
+ondeck --codex --resume ~/src         # browse saved Codex chats across projects
+```
+
+The Codex head reads the status from the pane title once a second. Ready
+puts the session in the waiting queue. Working takes it out. Unknown titles
+stay in Starting. The launcher sets the terminal title for this invocation.
+It can contain the initial prompt until Codex generates a task title. The
+head shows that title locally, model and effort, context used and whichever
+usage limits Codex reports. Handle approvals in the Codex pane.
+
+The head reads the project and Git branch from the pane directory. On
+GitHub feature branches it uses `gh pr view` to check the branch's PR at
+most every two minutes per unchanged branch. Focus the head and press
+**d** to toggle a simple defer, or **Enter** to return to Codex. Use the
+lobby to manage a linked wait.
+
+Use a closed thread ID for resume. Codex does not check for a
+second copy of the same thread. Open an existing worktree directly if you
+need isolation. Claude account meters, automatic worktrees, transcript
+summaries, handoffs and sleep/restore are Claude-only.
 
 ### See every session at a glance
 
@@ -561,12 +592,13 @@ the command line. A leading `~` expands here even though no shell is
 involved. The new session joins the list and you're switched straight to it;
 `Esc` cancels.
 
-With more than one Claude account configured, the picker also shows an
-**account line**: "project default" (no `-a`, so the project's
+The picker also shows an **account line**. With one Claude account it reads
+"Claude"; with more it reads "project default" (no `-a`, so the project's
 `claude_account` or `claude.default_account` applies) or a chosen account,
-with its colour badge and current 5h/weekly usage. `Tab` cycles forward
-through project default and each account, `Shift+Tab` backwards, and the
-launch passes `-a <account>`. When the default account is maxed out (its 5h or
+with its colour badge and current 5h/weekly usage. The last choice is
+**ChatGPT**, which launches Codex instead (see *Codex CLI* above). `Tab`
+cycles forward through these choices, `Shift+Tab` backwards, and a Claude
+account launch passes `-a <account>`. When the default account is maxed out (its 5h or
 weekly window at 100% and not yet reset), the picker starts on the first other
 account that isn't, and says "(default maxed)". `N` (**New session — choose account**) opens the same picker on
 the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
