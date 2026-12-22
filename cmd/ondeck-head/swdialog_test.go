@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -663,6 +664,9 @@ func TestDialogEnterKeepsTextWhenItCannotAct(t *testing.T) {
 			return dialogPoll(m, swSession{Name: "work", Sleeping: true, Context: -1})
 		}, "work is already asleep"},
 		{"undefer, gone", "parked", "d", "Undefer parked", "Ana said yes", drop(1), "parked is gone"},
+		{"defer, gone", "work", "d", "Defer work", "ci", drop(0), "work is gone"},
+		{"defer on nothing, gone", "work", "d", "Defer work", "", drop(0), "work is gone"},
+		{"edit blocker, gone", "parked", "D", "Edit parked's blocker", "waiting on Ana, CI", drop(1), "parked is gone"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			calls := recordWakes(t)
@@ -783,5 +787,28 @@ func TestDialogHeldEnterDoesNotConfirm(t *testing.T) {
 		if press(600 * time.Millisecond); !c.done() {
 			t.Errorf("%s: an enter after the pause did nothing:\n%s", c.query, ansi.Strip(m.View()))
 		}
+	}
+}
+
+// Another key between two Enters shows the second was meant, however soon it
+// comes: Transfer, down to another target, Enter. That one, held, repeats
+// into nothing.
+func TestDialogKeyBetweenEntersConfirms(t *testing.T) {
+	calls := swStubTransfer(t, "", errors.New("boom"))
+	m := dialogTestModel(t)
+	now := time.Unix(1_000_000, 0)
+	m.clock = func() time.Time { return now }
+	m, _ = palPress(palType(m, "t"), palEnter)
+	now = now.Add(100 * time.Millisecond)
+	m, _ = palPress(m, palDown)
+	now = now.Add(100 * time.Millisecond)
+	m, cmd := palPress(m, palEnter)
+	if cmd == nil || m.transfer == nil || !m.transfer.running {
+		t.Fatalf("enter after ↓ did nothing: picker %+v", m.transfer)
+	}
+	m = swDeliver(m, cmd)
+	now = now.Add(500 * time.Millisecond)
+	if m, cmd = palPress(m, palEnter); cmd != nil || len(*calls) != 1 || m.transfer == nil || m.transfer.result != "boom" {
+		t.Errorf("held enter acted: calls %v picker %+v", *calls, m.transfer)
 	}
 }

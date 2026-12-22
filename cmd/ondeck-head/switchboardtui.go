@@ -596,8 +596,9 @@ type swModel struct {
 	// last ⌫, for the quiet gap a ⌫ on an empty query needs to leave.
 	clock   func() time.Time
 	palBSAt time.Time
-	// enterAt is the last Enter, and enterQuiet whether the one being
-	// handled came swEnterGap or more after the one before it.
+	// enterAt is the last Enter, zero once another key has followed it, and
+	// enterQuiet whether the one being handled came swEnterGap or more after
+	// it.
 	enterAt    time.Time
 	enterQuiet bool
 	// underlay marks the lobby drawn below a dialog (underDialog).
@@ -1764,6 +1765,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.Type == tea.KeyEnter {
 			m.stampEnter()
+		} else {
+			// The next Enter is not this one held or bounced.
+			m.enterAt = time.Time{}
 		}
 		// Here, as the morph keeps some keys from the picker.
 		if msg.Type != tea.KeyEnter || msg.Alt {
@@ -1844,6 +1848,12 @@ func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.sleepPromptEnter()
 		case m.deferSleeperEdit:
 			return m.sleeperEditEnter()
+		}
+		// Gone while the prompt was open: say so and keep the text, rather
+		// than write to a pane that is not there.
+		if _, ok := m.snap.session(m.deferName); !ok {
+			m.pal.err = m.deferName + " is gone"
+			return m, nil
 		}
 		// An empty blocker still defers: the reason is a note, not a
 		// gate. Clearing an edited blocker back to empty is therefore
