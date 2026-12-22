@@ -48,8 +48,9 @@ func privilegedCommand(prompt string) (reason string, ok bool) {
 }
 
 // voiceDetail narrows d to what a voice answer may press: broad options go,
-// and a permit for a privileged command becomes a desk-only detail.
-func voiceDetail(d remoteDetail, dlg paneDialog) remoteDetail {
+// and a permit for a privileged command becomes a desk-only detail. since is
+// the session start of the waiting episode, as for the glasses path.
+func voiceDetail(d remoteDetail, dlg paneDialog, since time.Time) remoteDetail {
 	opts := make([]remoteOption, 0, len(d.Options))
 	for _, o := range d.Options {
 		if !o.Broad {
@@ -66,8 +67,6 @@ func voiceDetail(d remoteDetail, dlg paneDialog) remoteDetail {
 	}
 	d.Kind, d.Note = "desk", noteVoiceDesk+reason
 	d.Options = []remoteOption{}
-	// The episode start is not known here; the zero time still makes the
-	// episode change with kind and body.
-	d.Episode = remoteEpisode(time.Time{}, d.Kind, d.Body, nil)
+	d.Episode = remoteEpisode(since, d.Kind, d.Body, nil)
 	return d
 }

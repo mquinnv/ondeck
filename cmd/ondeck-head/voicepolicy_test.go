@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestPrivilegedCommand(t *testing.T) {
 	match := map[string]string{
@@ -56,7 +59,7 @@ func TestVoiceDetail(t *testing.T) {
 	}
 	for _, kind := range []string{"ask", "permit", "plan"} {
 		d := remoteDetail{Kind: kind, Body: "b", Options: opts, Episode: "x"}
-		got := voiceDetail(d, paneDialog{Kind: dialogAsk, Prompt: "git push origin main"})
+		got := voiceDetail(d, paneDialog{Kind: dialogAsk, Prompt: "git push origin main"}, detailSince)
 		if got.Kind != kind {
 			t.Errorf("%s: kind became %q", kind, got.Kind)
 		}
@@ -69,7 +72,7 @@ func TestVoiceDetail(t *testing.T) {
 	}
 
 	d := remoteDetail{Kind: "permit", Body: "b", Options: opts, Episode: "x"}
-	got := voiceDetail(d, paneDialog{Kind: dialogPermit, Prompt: "gh pr merge 1306 --squash"})
+	got := voiceDetail(d, paneDialog{Kind: dialogPermit, Prompt: "gh pr merge 1306 --squash"}, detailSince)
 	if got.Kind != "desk" || got.Note != noteVoiceDesk+"a merge" || len(got.Options) != 0 || got.Options == nil {
 		t.Errorf("privileged permit: %+v", got)
 	}
@@ -77,8 +80,21 @@ func TestVoiceDetail(t *testing.T) {
 		t.Errorf("episode not recomputed: %q", got.Episode)
 	}
 
-	safe := voiceDetail(d, paneDialog{Kind: dialogPermit, Prompt: "go test ./..."})
+	safe := voiceDetail(d, paneDialog{Kind: dialogPermit, Prompt: "go test ./..."}, detailSince)
 	if safe.Kind != "permit" || len(safe.Options) != 2 {
 		t.Errorf("safe permit: %+v", safe)
+	}
+}
+
+func TestVoiceDetailDeskEpisodeUsesSince(t *testing.T) {
+	d := remoteDetail{Kind: "permit", Body: "b", Options: []remoteOption{{ID: "key:1", Label: "Yes"}}}
+	dlg := paneDialog{Kind: dialogPermit, Prompt: "gh pr merge 1306 --squash"}
+	a := voiceDetail(d, dlg, detailSince)
+	b := voiceDetail(d, dlg, detailSince.Add(time.Second))
+	if a.Episode == b.Episode {
+		t.Error("different since gave the same desk episode")
+	}
+	if want := remoteEpisode(detailSince, "desk", "b", nil); a.Episode != want {
+		t.Errorf("episode = %q, want %q", a.Episode, want)
 	}
 }
