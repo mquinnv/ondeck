@@ -39,8 +39,8 @@ const (
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
 // model. mu guards cursor, voice, busy, pending, answered and deferFn. suggest and
-// texts carry their own locks. gather, rio and suggestFn are set once at
-// construction (tests replace them before serving).
+// texts carry their own locks. gather, rio, suggestFn and priorityFn are set
+// once at construction (tests replace them before serving).
 type remoteHub struct {
 	fleet *webFleet
 	cfg   RemoteConfig
@@ -62,6 +62,9 @@ type remoteHub struct {
 	gather    func(swSession) (remoteInputs, error)                            // reads transcript and marker, captures the pane last
 	rio       func(pane string, rebuild func() (remoteDetail, error)) remoteIO // the sender's tmux calls, bound to pane
 	suggestFn func(lastText string) ([]string, error)                          // nil: no suggestions
+	// priorityFn sets or clears a session's priority mark (the lobby's p),
+	// which voice uses to put a desk-only session first in the desk's queue.
+	priorityFn func(swSession, bool) error
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
@@ -82,6 +85,9 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		voice:    voiceCursor{desk: map[string]time.Time{}},
 		texts:    remoteTextCache{read: lastAssistantText},
 		rio:      liveRemoteIO,
+		priorityFn: func(s swSession, on bool) error {
+			return switcherSetPriority(swDeferTarget(s), on)
+		},
 	}
 	h.gather = func(s swSession) (remoteInputs, error) { return gatherRemote(s, h.texts.get) }
 	if sum != nil {
@@ -177,6 +183,11 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/answer", h.serveAnswer)
 	mux.HandleFunc("POST /remote/skip", h.serveSkip)
 	mux.HandleFunc("POST /remote/defer", h.serveDefer)
+	mux.HandleFunc("GET /remote/voice/next", h.serveVoiceNext)
+	mux.HandleFunc("GET /remote/voice/show", h.serveVoiceShow)
+	mux.HandleFunc("POST /remote/voice/answer", h.serveVoiceAnswer)
+	mux.HandleFunc("POST /remote/voice/skip", h.serveVoiceSkip)
+	mux.HandleFunc("POST /remote/voice/defer", h.serveVoiceDefer)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
 		hd.Set("Access-Control-Allow-Origin", "*")
@@ -345,12 +356,7 @@ func (h *remoteHub) serveNext(w http.ResponseWriter, r *http.Request) {
 	sent := ok && h.answeredLocked(sess)
 	h.mu.Unlock()
 
-	v := remoteNextView{TakenAt: webTime(taken), Queue: remoteQueue{Pos: pos, Total: total}}
-	for _, s := range sessions {
-		if !isWaiting(s.State) {
-			v.Working++
-		}
-	}
+	v := remoteNextView{TakenAt: webTime(taken), Queue: remoteQueue{Pos: pos, Total: total}, Working: remoteWorking(sessions)}
 	if ok {
 		d, in, err := h.detail(sess)
 		switch {
@@ -359,16 +365,22 @@ func (h *remoteHub) serveNext(w http.ResponseWriter, r *http.Request) {
 			teardownLogf("remote: reading %s: %v", sess.Name, err)
 			d = remoteDeskDetail(sess, noteCannotRead)
 		case sent:
-			// Answered moments ago; the snapshot has not caught up. Offering
-			// the same options again would let a second tap repeat the answer.
-			d.Note, d.Options = noteSent, []remoteOption{}
-			d.Episode = remoteEpisode(sess.Since, d.Kind, noteSent+"\x00"+d.Body, nil)
+			d = remoteSentDetail(d, sess.Since)
 		default:
 			h.fillSuggestions(d, in)
 		}
 		v.Detail = &d
 	}
 	writeRemoteJSON(w, http.StatusOK, v)
+}
+
+// remoteSentDetail is d for a session answered moments ago, whose snapshot
+// has not caught up. Offering the same options again would let a second tap
+// repeat the answer.
+func remoteSentDetail(d remoteDetail, since time.Time) remoteDetail {
+	d.Note, d.Options = noteSent, []remoteOption{}
+	d.Episode = remoteEpisode(since, d.Kind, noteSent+"\x00"+d.Body, nil)
+	return d
 }
 
 // remoteDeskDetail is a detail that offers nothing, with note saying why.
@@ -433,6 +445,8 @@ func remoteAnswerStatus(err error) (int, string) {
 		return http.StatusConflict, "stuck"
 	case errors.Is(err, errRemoteDraft):
 		return http.StatusConflict, "draft"
+	case errors.Is(err, errRemoteNotIdle):
+		return http.StatusConflict, "not_idle"
 	case errors.Is(err, errRemoteChanged), errors.Is(err, errRemoteNoOpt):
 		// An option the rebuilt detail does not offer: the glasses' view is
 		// stale. Nothing was sent.
@@ -459,25 +473,11 @@ func (h *remoteHub) serveAnswer(w http.ResponseWriter, r *http.Request) {
 		writeRemoteJSON(w, http.StatusNotFound, remoteResult{"gone"})
 		return
 	}
-	h.mu.Lock()
-	if h.answeredLocked(sess) {
-		// Already answered in this episode; what the glasses saw is stale.
-		h.mu.Unlock()
-		writeRemoteJSON(w, http.StatusConflict, remoteResult{"changed"})
+	if refused := h.claimAnswer(sess); refused != "" {
+		writeRemoteJSON(w, http.StatusConflict, remoteResult{refused})
 		return
 	}
-	if h.busy[sess.Name] {
-		h.mu.Unlock()
-		writeRemoteJSON(w, http.StatusConflict, remoteResult{"busy"})
-		return
-	}
-	h.busy[sess.Name] = true
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.busy, sess.Name)
-		h.mu.Unlock()
-	}()
+	defer h.releaseAnswer(sess)
 
 	// sess is fixed for the whole answer, so Rebuild reads the same pane
 	// SendKey and Nudge act on, and both rebuilds hash the same Since.
@@ -491,16 +491,44 @@ func (h *remoteHub) serveAnswer(w http.ResponseWriter, r *http.Request) {
 	if code == http.StatusInternalServerError {
 		teardownLogf("remote: answering %s: %v", sess.Name, err)
 	}
+	h.noteAnswer(sess, result, &h.cursor)
+	writeRemoteJSON(w, code, remoteResult{result})
+}
+
+// claimAnswer marks an answer to sess in flight. It returns "" once claimed,
+// or the refusal: "changed" when sess was already answered in this episode
+// (what the device saw is stale), "busy" when another answer is in flight.
+// A claim is given back with releaseAnswer.
+func (h *remoteHub) claimAnswer(sess swSession) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.answeredLocked(sess) {
+		return "changed"
+	}
+	if h.busy[sess.Name] {
+		return "busy"
+	}
+	h.busy[sess.Name] = true
+	return ""
+}
+
+func (h *remoteHub) releaseAnswer(sess swSession) {
+	h.mu.Lock()
+	delete(h.busy, sess.Name)
+	h.mu.Unlock()
+}
+
+// noteAnswer records an answer's result. When something reached the pane it
+// remembers the episode as answered, and lets cur's opened session go so the
+// device moves on to the queue.
+func (h *remoteHub) noteAnswer(sess swSession, result string, cur *remoteCursor) {
 	switch result {
 	case "sent", "unverified", "typed":
-		// Something reached the pane: remember the episode as answered, and
-		// let an opened session go so the glasses move on to the queue.
 		h.mu.Lock()
 		h.answered[sess.Name] = sess.Since
-		h.cursor.release(sess.Name)
+		cur.release(sess.Name)
 		h.mu.Unlock()
 	}
-	writeRemoteJSON(w, code, remoteResult{result})
 }
 
 type remoteSessionReq struct {
@@ -508,6 +536,11 @@ type remoteSessionReq struct {
 }
 
 func (h *remoteHub) serveSkip(w http.ResponseWriter, r *http.Request) {
+	h.skip(w, r, &h.cursor)
+}
+
+// skip walks cur (which mu guards) away from the named session's episode.
+func (h *remoteHub) skip(w http.ResponseWriter, r *http.Request, cur *remoteCursor) {
 	var req remoteSessionReq
 	if !decodeRemoteBody(w, r, &req) {
 		return
@@ -522,12 +555,18 @@ func (h *remoteHub) serveSkip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
-	h.cursor.skip(sess.Name, sess.Since, time.Now())
+	cur.skip(sess.Name, sess.Since, time.Now())
 	h.mu.Unlock()
 	writeRemoteJSON(w, http.StatusOK, remoteResult{"skipped"})
 }
 
 func (h *remoteHub) serveDefer(w http.ResponseWriter, r *http.Request) {
+	h.deferSession(w, r, &h.cursor, remoteDeferReason)
+}
+
+// deferSession defers the named session with reason as its blocker, then
+// lets cur (which mu guards) go of it if it was opened.
+func (h *remoteHub) deferSession(w http.ResponseWriter, r *http.Request, cur *remoteCursor, reason string) {
 	var req remoteSessionReq
 	if !decodeRemoteBody(w, r, &req) {
 		return
@@ -554,13 +593,13 @@ func (h *remoteHub) serveDefer(w http.ResponseWriter, r *http.Request) {
 		writeRemoteJSON(w, http.StatusServiceUnavailable, remoteResult{"error"})
 		return
 	}
-	if err := fn(sess, remoteDeferReason); err != nil {
+	if err := fn(sess, reason); err != nil {
 		teardownLogf("remote: deferring %s: %v", sess.Name, err)
 		writeRemoteJSON(w, http.StatusInternalServerError, remoteResult{"error"})
 		return
 	}
 	h.mu.Lock()
-	h.cursor.release(sess.Name)
+	cur.release(sess.Name)
 	h.mu.Unlock()
 	writeRemoteJSON(w, http.StatusOK, remoteResult{"deferred"})
 }

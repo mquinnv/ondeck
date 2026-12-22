@@ -16,6 +16,7 @@ var (
 	errRemoteUnsafe     = errors.New("unsafe")         // label not safe to type; nothing sent
 	errRemoteTyped      = errors.New("typed")          // text sits unsubmitted in the prompt
 	errRemoteUnverified = errors.New("unverified")     // key sent, outcome unknown
+	errRemoteNotIdle    = errors.New("not idle")       // free text, but the pane is not an idle prompt; nothing typed
 )
 
 // remoteKeySettle is how long a pressed digit gets to take effect before the
@@ -111,4 +112,44 @@ func sendRemoteAnswer(pane, episode, optionID string, rio remoteIO) error {
 		}
 	}
 	return errRemoteNoOpt
+}
+
+// sendRemoteText types text into pane's prompt and submits it, but only if
+// the pane still shows the episode the caller was looking at and that episode
+// is an idle session with an empty prompt. Like a reply option it goes through
+// Nudge, which refuses unless the prompt is provably empty, and it is held to
+// the suggested-reply rule: no slash or bang command.
+//
+// errRemoteChanged, errRemoteNotIdle, errRemoteDraft, errRemoteUnsafe and a
+// Rebuild failure mean nothing was typed; errRemoteTyped means the text is in
+// the prompt but not submitted.
+func sendRemoteText(pane, episode, text string, rio remoteIO) error {
+	d, err := rio.Rebuild()
+	if err != nil {
+		return fmt.Errorf("rebuild: %w", err)
+	}
+	if d.Episode != episode {
+		return errRemoteChanged
+	}
+	if d.Kind != "idle" {
+		return errRemoteNotIdle
+	}
+	switch d.Note {
+	case "":
+	case noteDraft:
+		return errRemoteDraft
+	default: // working
+		return errRemoteNotIdle
+	}
+	if unsafeNudgeLabel(text, true) {
+		return errRemoteUnsafe
+	}
+	switch rio.Nudge(pane, text) {
+	case nudgeSent:
+		return nil
+	case nudgeTyped:
+		return errRemoteTyped
+	default:
+		return errRemoteDraft
+	}
 }

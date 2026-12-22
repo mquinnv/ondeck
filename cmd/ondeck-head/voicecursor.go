@@ -18,7 +18,13 @@ type voiceCursor struct {
 
 // pick is remoteCursor.pick over the sessions voice may offer.
 func (c *voiceCursor) pick(sessions []swSession, now time.Time) (swSession, int, int, bool) {
-	offered := make([]swSession, 0, len(sessions))
+	return c.remoteCursor.pick(c.offered(sessions), now)
+}
+
+// offered is sessions less the conductor itself and those found desk-only in
+// their current waiting episode.
+func (c *voiceCursor) offered(sessions []swSession) []swSession {
+	out := make([]swSession, 0, len(sessions))
 	for _, s := range sessions {
 		if s.VoiceConductor {
 			continue
@@ -26,9 +32,9 @@ func (c *voiceCursor) pick(sessions []swSession, now time.Time) (swSession, int,
 		if since, ok := c.desk[s.Name]; ok && since.Equal(s.Since) {
 			continue
 		}
-		offered = append(offered, s)
+		out = append(out, s)
 	}
-	return c.remoteCursor.pick(offered, now)
+	return out
 }
 
 // markDesk hides name until its waiting episode moves off since.
