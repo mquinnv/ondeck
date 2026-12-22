@@ -188,7 +188,7 @@ func (r *transferRun) begin(d transferDeps, rec sessionRecord, target string) er
 		return err
 	}
 	r.record, r.follow.onPark = h, h.setClients
-	// Nobody else can start one now, so what this reads stays true.
+	// Nobody else can transfer it now, so this catches one that already ran.
 	now, ok := sourceRecord(rec.SessionName)
 	if !ok || now.SessionID != rec.SessionID || now.Account != rec.Account {
 		return fmt.Errorf("%s changed while its transfer was starting; check it and try again", rec.SessionName)

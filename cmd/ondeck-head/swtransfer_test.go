@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -572,5 +573,22 @@ func TestMergeInFlight(t *testing.T) {
 	}
 	if len(before[0].Clients) != 2 {
 		t.Errorf("merge changed its input: %+v", before[0])
+	}
+}
+
+// The child gets a terminal session of its own, so the lobby's pane closing
+// does not hang it up, and the timeout can still kill it. Built, never run.
+func TestSwTransferChildOutlivesTheLobby(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cmd := swTransferChild(ctx, "/x/ondeck-head", []string{"transfer", "api", "--codex"})
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setsid {
+		t.Errorf("SysProcAttr = %+v, want Setsid", cmd.SysProcAttr)
+	}
+	if cmd.Cancel == nil {
+		t.Error("the timeout does not reach the child")
+	}
+	if want := []string{"/x/ondeck-head", "transfer", "api", "--codex"}; !slices.Equal(cmd.Args, want) {
+		t.Errorf("args %v, want %v", cmd.Args, want)
 	}
 }

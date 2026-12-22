@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -138,5 +139,36 @@ func TestInFlightWaitsForTheLock(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("still waiting after the lock was released")
+	}
+}
+
+// A crashed transfer never removes its record; the next one, of any session,
+// does. A live one is left alone.
+func TestInFlightBeginSweepsDeadRecords(t *testing.T) {
+	stubPidAlive(t, func(pid int) bool { return pid != 2 })
+	dir := t.TempDir()
+	fresh, stale := inFlightNow.Unix(), inFlightNow.Add(-inFlightMaxAge).Unix()
+	for id, rec := range map[string]string{
+		"live":    fmt.Sprintf(`{"source":"live","pid":1,"started_at":%d}`, fresh),
+		"dead":    fmt.Sprintf(`{"source":"dead","pid":2,"started_at":%d}`, fresh),
+		"expired": fmt.Sprintf(`{"source":"expired","pid":1,"started_at":%d}`, stale),
+		"cut-off": "",
+	} {
+		if err := os.WriteFile(sessionRecordFile(dir, id), []byte(rec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := beginTestInFlight(t, dir, inFlightNow)
+	got, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{sessionRecordFile(dir, "live"), h.path}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("files %v, want %v", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".lock")); err != nil {
+		t.Errorf("the lock went too: %v", err)
 	}
 }

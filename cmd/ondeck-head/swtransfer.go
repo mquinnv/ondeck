@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -71,6 +72,15 @@ func swTransferArgs(name, account string, codex bool, client string) []string {
 	return args
 }
 
+// swTransferChild is the transfer's process, in a terminal session of its
+// own: in the lobby's it would be hung up when the lobby's pane closes, and
+// once the source is closed that leaves no agent at all. ctx still kills it.
+func swTransferChild(ctx context.Context, exe string, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
+}
+
 // swTransferRun runs the transfer and returns its success line, with the
 // error when it failed (see swTransferResult); a var so tests stub it. The
 // child is this binary, so the lobby needs no launcher on its PATH and the
@@ -83,7 +93,7 @@ var swTransferRun = func(name, account string, codex bool, client string) (strin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), swTransferTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, swTransferArgs(name, account, codex, client)...)
+	cmd := swTransferChild(ctx, exe, swTransferArgs(name, account, codex, client))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = swLaunchWaitDelay

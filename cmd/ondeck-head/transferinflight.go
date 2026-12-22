@@ -82,6 +82,7 @@ func beginInFlight(dir, sessionID string, t inFlightTransfer, now time.Time) (*i
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("recording the transfer: %w", err)
 	}
+	sweepInFlight(dir, now)
 	t.PID, t.StartedAt = os.Getpid(), now.Unix()
 	data, err := json.Marshal(t)
 	if err != nil {
@@ -100,6 +101,21 @@ func beginInFlight(dir, sessionID string, t inFlightTransfer, now time.Time) (*i
 		return nil, fmt.Errorf("recording the transfer: %w", werr)
 	}
 	return &inFlightHandle{path: path, rec: t}, nil
+}
+
+// sweepInFlight removes the records that count for nothing, which a crashed
+// transfer leaves behind. The caller holds the lock, so an unreadable one is
+// not one being created. Best effort: they are ignored wherever they are read.
+func sweepInFlight(dir string, now time.Time) {
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, path := range paths {
+		if t, ok := loadInFlight(path); ok && t.live(now) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			warnLogf("removing the record of a crashed transfer: %v", err)
+		}
+	}
 }
 
 // ours is whether the file is still this transfer's: once it has expired,
