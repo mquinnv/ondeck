@@ -316,12 +316,12 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 		cwd = rec.LaunchDir
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
-	newName, err := d.launch(ctx, codexLaunchArgs(cwd))
+	newName, err := d.launch(ctx, codexTransferArgs(d, name, cwd))
 	cancel()
 	if err != nil {
 		return "", fmt.Errorf("transfer failed, source untouched: launching Codex: %w", err)
 	}
-	if err := waitTransferLive(d.tmux, newName, transferLiveTimeout, d.now, d.sleep); err != nil {
+	if err := waitTransferState(d.tmux, newName, transferLiveTimeout, d.now, d.sleep, codexReady(d.tmux, newName)); err != nil {
 		if kerr := killTransferSession(d.tmux, newName, transferWaitPids, d.sleep); kerr != nil {
 			return "", fmt.Errorf("transfer failed, source untouched: %w (and killing %s failed: %v)", err, newName, kerr)
 		}
@@ -344,7 +344,7 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 	prompt := transferPrompt(jsonl)
 	pane, err := codexPane(d.tmux, newName)
 	if err == nil {
-		err = waitTransferState(d.tmux, newName, transferLiveTimeout, d.now, d.sleep, func(s string) bool { return s == "Idle" })
+		err = waitTransferState(d.tmux, newName, transferLiveTimeout, d.now, d.sleep, codexReady(d.tmux, newName))
 	}
 	if err == nil {
 		err = d.sendPrompt(pane, prompt)
@@ -356,6 +356,37 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 		errs = append(errs, fmt.Errorf("relinking dependents: %w", err))
 	}
 	return newName, errors.Join(errs...)
+}
+
+// codexTransferArgs launches Codex in cwd as <name>-codex, or, when that
+// name is taken, under a name the launcher picks (-n).
+func codexTransferArgs(d transferDeps, name, cwd string) []string {
+	want := name + "-codex"
+	if transferAlive(d, want) {
+		return codexLaunchArgs(cwd)
+	}
+	return []string{"--codex", "-d", "-N", want, "--", cwd}
+}
+
+// codexReady accepts a Codex target that can take a prompt: Idle, or
+// Starting with its model loaded. A fresh Codex publishes Starting until its
+// first task, so its pane title (`Starting | <model> | ...`) is what tells
+// booted from booting. Error and Blocked are never ready.
+func codexReady(tmux tmuxRunner, name string) func(string) bool {
+	return func(state string) bool {
+		switch state {
+		case "Idle":
+			return true
+		case "Starting":
+			pane, err := codexPane(tmux, name)
+			if err != nil {
+				return false
+			}
+			title, err := tmux("display-message", "-p", "-t", pane, "#{pane_title}")
+			return err == nil && parseCodexTitle(title).model != ""
+		}
+		return false
+	}
 }
 
 // codexPaneRe finds the agent pane in the Codex head's start command: the

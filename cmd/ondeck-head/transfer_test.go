@@ -34,7 +34,8 @@ type xferWorld struct {
 	events []string
 	alive  map[string]bool
 	state  map[string]string // published @claudemux_state per session
-	panes  map[string]string // "#{pane_id} #{pane_current_command}" per session
+	panes  map[string]string // "#{pane_id}\t#{pane_start_command}\t#{pane_current_command}" per session
+	titles map[string]string // #{pane_title} per pane id
 
 	launchName  string                     // name the fake launcher prints
 	launchState string                     // state the launched session publishes
@@ -60,6 +61,7 @@ func newXferWorld(t *testing.T) *xferWorld {
 		alive:  map[string]bool{"src": true, "other": true},
 		state:  map[string]string{"src": "Idle"},
 		panes:  map[string]string{},
+		titles: map[string]string{},
 		clock:  time.Unix(1_700_000_000, 0),
 	}
 	if err := os.MkdirAll(w.work, 0o700); err != nil {
@@ -155,6 +157,9 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	case "display-message":
+		if args[len(args)-1] == "#{pane_title}" {
+			return w.titles[sess], nil
+		}
 		return "1700000000", nil
 	}
 	return "", nil
@@ -299,9 +304,11 @@ func TestTransferRollsBackOnNotLive(t *testing.T) {
 
 func TestTransferClaudeToCodex(t *testing.T) {
 	w := newXferWorld(t)
-	w.launchName, w.launchState = "src-codex", "Idle"
+	// A fresh, ready Codex: Starting until its first task, model in the title.
+	w.launchName, w.launchState = "src-codex", "Starting"
 	// The head pane names the agent pane; the agent shows as node (npm).
 	w.panes["src-codex"] = "%7\tcd '/w' && exec /bin/ondeck-head --codex-pane %8\tondeck-head\n%8\tcodex --yolo\tnode\n"
+	w.titles["%8"] = "Starting | GPT-6.3-Astra medium | Context 0% used | weekly 95% left"
 	newName, err := transfer(w.cfg, w.deps(), "src", "", true)
 	if err != nil || newName != "src-codex" {
 		t.Fatalf("transfer = %q, %v", newName, err)
@@ -314,7 +321,8 @@ func TestTransferClaudeToCodex(t *testing.T) {
 	if live < 0 || live > kill {
 		t.Fatalf("want the target seen live before the close; events %q", w.events)
 	}
-	if len(w.launches) != 1 || containsSeq(w.launches[0], "-r") || !containsSeq(w.launches[0], "--codex") {
+	if len(w.launches) != 1 || containsSeq(w.launches[0], "-r") || containsSeq(w.launches[0], "-n") ||
+		!containsSeq(w.launches[0], "--codex") || !containsSeq(w.launches[0], "-N", "src-codex", "--", w.work) {
 		t.Fatalf("launch args = %q", w.launches)
 	}
 	if len(w.prompts) != 1 || w.promptPanes[0] != "%8" {
@@ -334,7 +342,10 @@ func TestTransferClaudeToCodex(t *testing.T) {
 
 func TestTransferCodexTargetFailsLeavesSource(t *testing.T) {
 	w := newXferWorld(t)
+	// Still booting: Starting with no model in the title is not ready.
 	w.launchName, w.launchState = "src-codex", "Starting"
+	w.panes["src-codex"] = "%7\tondeck-head --codex-pane %8\tondeck-head\n%8\tcodex\tcodex\n"
+	w.titles["%8"] = "Starting"
 	_, err := transfer(w.cfg, w.deps(), "src", "", true)
 	if err == nil {
 		t.Fatal("want an error")
@@ -494,5 +505,50 @@ func TestTransferCodexPaneFallsBackToCurrentCommand(t *testing.T) {
 	none := func(args ...string) (string, error) { return "%3\tzsh\tzsh\n", nil }
 	if _, err := codexPane(none, "x"); err == nil {
 		t.Fatal("want an error with no codex pane")
+	}
+}
+
+func TestTransferCodexNameTaken(t *testing.T) {
+	w := newXferWorld(t)
+	w.alive["src-codex"] = true
+	w.state["src-codex"] = "Idle"
+	w.launchName, w.launchState = "src-codex-2", "Idle"
+	w.panes["src-codex-2"] = "%8\tcodex\tcodex\n"
+	newName, err := transfer(w.cfg, w.deps(), "src", "", true)
+	if err != nil || newName != "src-codex-2" {
+		t.Fatalf("transfer = %q, %v", newName, err)
+	}
+	if len(w.launches) != 1 || containsSeq(w.launches[0], "-N") || !containsSeq(w.launches[0], "-n") {
+		t.Fatalf("want -n when src-codex is taken; launch args = %q", w.launches)
+	}
+}
+
+func TestTransferCodexReady(t *testing.T) {
+	titles := map[string]string{}
+	tm := func(args ...string) (string, error) {
+		if args[0] == "list-panes" {
+			return "%8\tcodex\tcodex\n", nil
+		}
+		return titles["%8"], nil
+	}
+	ready := codexReady(tm, "x")
+	model := "Starting | GPT-6.3-Astra medium | Context 0% used | weekly 95% left"
+	cases := []struct {
+		state, title string
+		want         bool
+	}{
+		{"Idle", "", true},
+		{"Starting", model, true},
+		{"Starting", "Starting", false},
+		{"Starting", "", false},
+		{"Error", model, false},
+		{"Blocked:approval", model, false},
+		{"Thinking", model, false},
+	}
+	for _, c := range cases {
+		titles["%8"] = c.title
+		if got := ready(c.state); got != c.want {
+			t.Errorf("ready(%q, title %q) = %v, want %v", c.state, c.title, got, c.want)
+		}
 	}
 }
