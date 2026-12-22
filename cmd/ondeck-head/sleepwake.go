@@ -258,6 +258,19 @@ func wakeListing(name string) (rows []fleetRow, links map[string]deferLink, newC
 	return rows, links, "", err
 }
 
+func wakeArgs(r sleepRecord, cfg ClaudeConfig) ([]string, error) {
+	if !r.Codex {
+		return restoreArgs(lostSession{loadedRecord: loadedRecord{Rec: r.sessionRecord}}, cfg, wakeDirExists)
+	}
+	if !wakeDirExists(r.LaunchDir) {
+		return nil, errLaunchDirGone
+	}
+	if !resumeIDOK(r.SessionID) || r.SessionID == "" {
+		return nil, errors.New("bad Codex thread id")
+	}
+	return []string{"--codex", "-d", "-N", r.SessionName, "-r", r.SessionID, "--", r.LaunchDir}, nil
+}
+
 // wakeCmd relaunches a sleeper and puts its defer back. A launch failure
 // leaves the record alone. After the launch the session is live: the mark
 // and the relinks are each attempted whatever else failed, and any failure
@@ -266,7 +279,7 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 	return func() tea.Msg {
 		name := r.SessionName
 		woke := swWokeMsg{name: name, then: then, note: note}
-		args, err := restoreArgs(lostSession{loadedRecord: loadedRecord{Rec: r.sessionRecord}}, cfg, wakeDirExists)
+		args, err := wakeArgs(r, cfg)
 		if err == nil {
 			err = wakeLaunch(args)
 		}
