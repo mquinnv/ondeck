@@ -175,6 +175,18 @@ type into anything.
   <img src="docs/screenshots/web-status.png" alt="The read-only status page a teammate sees">
 </picture>
 
+### Voice conductor
+
+Run the whole fleet from one Claude Code voice call, at the desk or away from it.
+`ondeck-head voice start` opens a session set aside for it; type `/voice call`
+there and it walks the same waiting queue for you. It tells you which session
+needs you and what it's asking, reads your answer back, and relays it once you
+say yes. Then it moves to the next one. Questions, plain Yes or No on a
+permission prompt, and replies to idle sessions go by voice. Migrations,
+deploys, merges and pushes to main wait for the screen, and so does anything
+that grants standing permission. Those sessions move to the front of the
+desk's queue. See [Answering by voice](#answering-by-voice).
+
 ### Several Claude accounts, one fleet
 
 <picture>
@@ -1087,6 +1099,84 @@ key and no Enter; a reply is typed only into a provably empty prompt. Suggested
 replies are filtered in code before they are offered: nothing with control
 characters, nothing ending in a question mark, nothing starting with `!` or `/`,
 nothing granting standing permission.
+
+### Answering by voice
+
+The voice conductor is a Claude Code session whose only job is the fleet. On a
+voice call it brings up the next session that is waiting on you, tells you in a
+sentence or two what it needs, takes your spoken answer and relays it. Then it
+moves on. It drives the lobby through `/remote/voice/` routes on the glasses'
+server, so it needs the same three things: `web.listen`, `remote.enabled` and
+`ONDECK_REMOTE_TOKEN` (see [Glasses remote](#glasses-remote)), and a running lobby.
+Voice keeps its own place in the queue: skipping a session by voice does not
+move the glasses, and the glasses do not move voice.
+
+Open the conductor with:
+
+```sh
+ondeck-head voice start
+```
+
+It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
+`$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers it
+to itself; the lobby, phone and glasses still show it, so a prompt in the
+conductor itself is visible at the desk. Its settings allow only
+`ondeck-head voice` and the `ondeck-voice` skill. They deny `curl`, `wget`,
+`env`, `printenv` and reading your `summary.api_key_file`, so the conductor cannot
+reach the phone API some other way. Anything else it tries stops on screen. If
+the conductor is already running, the command says so. Switch to the session
+and type `/voice call`. Claude Code has no way to start a call for you.
+
+On the call, the conductor leads with the session's name and what it needs, then
+the options as "option one", "option two". Numbers come out the way they are
+said back: PR 1306 is "thirteen oh six". When the queue is empty it says so and
+how many sessions are working. A `watch` running in the background wakes it when
+a new session starts waiting.
+
+What voice may answer:
+
+- **A question** (`AskUserQuestion`, one question, single choice): its options.
+- **A permission prompt** titled `Bash command`, `Edit file` or `Create file`:
+  plain `Yes` or `No`. The "always allow" and "switch to auto mode" rows are not
+  offered by voice at all.
+- **A plan approval**: the rows that do not switch mode.
+- **An idle session**: a spoken reply, up to 1000 characters, typed only into an
+  empty prompt. No slash or bang commands.
+
+What waits for the desk:
+
+- Multi-select and multi-question dialogs, and any other kind of dialog.
+- A permission prompt whose command is a migration (`prisma migrate deploy`,
+  `alembic upgrade`, `rails db:migrate`), a deploy or infrastructure apply (`helm
+  upgrade`, `kubectl apply`, `rollout`, `delete`, `scale` and the other mutating
+  verbs, `fly deploy`, `gh workflow run`, `terraform apply`, `tofu apply`), a
+  merge (`gh pr merge`), or a push to `main` or `master`.
+- A command the screen shows cut off with `…`: what cannot be read is not
+  approved.
+
+Database clients are not on that list. Reads, and writes to dev or production
+databases, go by voice like any other command.
+
+The lobby checks all of this, not the conductor. The voice routes offer only the
+rows above, and refuse anything else with `desk`, whatever the caller sends. A
+session that needs the desk gets its priority mark, so it is first in the queue
+when you are back at the screen. The conductor tells you it needs you at the
+desk and moves on. Voice passes over it until its question changes.
+
+Before every answer the conductor reads back which session it is going to and
+exactly what it will send, and waits for you to say yes. That one is a rule in
+the `ondeck-voice` skill, not in code: the command cannot tell a confirmation
+from none. The limits above are what the lobby enforces. When an idle session
+asks in prose ("want me to merge thirteen oh six?"), a spoken reply goes like
+any other, and the read-back is the only check.
+
+Each answer carries the session and the question it was meant for. As with the
+glasses, the lobby re-reads the pane first, and if the session has moved on,
+nothing is sent and the conductor re-reads it. It says something was sent only
+once the command says `SENT`.
+
+`scripts/voice-e2e.sh` runs the routes and `ondeck-head voice` against a real
+lobby and four throwaway sessions on a private tmux server, never your own.
 
 ### Answering from your phone
 
