@@ -1204,7 +1204,11 @@ ondeck-head voice start
 It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
 `$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers it
 to itself; the lobby, phone and glasses still show it, so a prompt in the
-conductor itself is visible at the desk. It runs in Claude Code's `default`
+conductor itself is visible at the desk. They never conduct to it, and never
+move you off it because a turn of the call started. The lobby, the status page
+and the browser remote's switchboard view show it with a `VOICE` badge.
+
+It runs in Claude Code's `default`
 permission mode, not the `auto` mode other sessions launch in (the launcher
 takes `ONDECK_PERMISSION_MODE`), and its settings allow only `ondeck-head voice`
 and the `ondeck-voice` skill. So anything else it tries stops on screen for
