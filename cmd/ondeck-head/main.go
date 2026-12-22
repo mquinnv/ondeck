@@ -18,7 +18,7 @@ var version = "dev"
 // must be kept in step with the dispatch chain at the top of main — a
 // subcommand added there but not here becomes a usage error, which
 // TestKnownSubcommandsAreAccepted is what catches.
-var knownSubcommands = []string{"version", "config", "boot", "hook", "switchboard", "onboard", "banner", "switcher", "project", "statusline", "defer", "emit", "events"}
+var knownSubcommands = []string{"version", "config", "boot", "hook", "switchboard", "onboard", "banner", "switcher", "project", "statusline", "defer", "emit", "events", "transfer"}
 
 // unknownSubcommand reports a first argument that reads as a subcommand — a
 // bare word, not a flag — that this binary does not implement. Anything
@@ -80,6 +80,12 @@ func main() {
 	// `config` is — the launcher calls it as a bare first argument.
 	if len(os.Args) > 1 && os.Args[1] == "account" {
 		os.Exit(runAccount(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
+	// `transfer` moves a live session to another account or to Codex
+	// (transfer.go); bin/ondeck passes `ondeck transfer` through.
+	if len(os.Args) > 1 && os.Args[1] == "transfer" {
+		os.Exit(runTransfer(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "project" {

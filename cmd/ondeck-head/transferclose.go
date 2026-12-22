@@ -46,21 +46,8 @@ func closeForTransfer(tmux tmuxRunner, hbDir, closedDir, name, sessionID string,
 		}
 	}
 
-	var pids []int
-	if out, err := tmux("list-panes", "-s", "-t", target, "-F", "#{pane_pid}"); err == nil {
-		for _, f := range strings.Fields(out) {
-			if pid, err := strconv.Atoi(f); err == nil && pid > 0 {
-				pids = append(pids, pid)
-			}
-		}
-	}
-
-	if _, err := tmux("kill-session", "-t", "="+name); err != nil {
-		return fmt.Errorf("kill-session %s: %w", name, err)
-	}
-
-	for waited := time.Duration(0); waited < waitPids && anyPidAlive(pids); waited += transferPidPoll {
-		sleep(transferPidPoll)
+	if err := killTransferSession(tmux, name, waitPids, sleep); err != nil {
+		return err
 	}
 
 	if err := closeSessionRecord(hbDir, closedDir, name, time.Now()); err != nil {
@@ -72,6 +59,33 @@ func closeForTransfer(tmux tmuxRunner, hbDir, closedDir, name, sessionID string,
 		}
 	}
 	return nil
+}
+
+// killTransferSession kills a tmux session and waits (up to wait) for its
+// pane processes to exit, so a dying head cannot rewrite its heartbeat after
+// the caller has dealt with it.
+func killTransferSession(tmux tmuxRunner, name string, wait time.Duration, sleep func(time.Duration)) error {
+	pids := sessionPanePids(tmux, name)
+	if _, err := tmux("kill-session", "-t", "="+name); err != nil {
+		return fmt.Errorf("kill-session %s: %w", name, err)
+	}
+	for waited := time.Duration(0); waited < wait && anyPidAlive(pids); waited += transferPidPoll {
+		sleep(transferPidPoll)
+	}
+	return nil
+}
+
+// sessionPanePids is the pid of every pane in session name.
+func sessionPanePids(tmux tmuxRunner, name string) []int {
+	var pids []int
+	if out, err := tmux("list-panes", "-s", "-t", "="+name+":", "-F", "#{pane_pid}"); err == nil {
+		for _, f := range strings.Fields(out) {
+			if pid, err := strconv.Atoi(f); err == nil && pid > 0 {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	return pids
 }
 
 func anyPidAlive(pids []int) bool {

@@ -1,0 +1,387 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	xferID      = "11111111-2222-3333-4444-555555555555"
+	xferSrcAcct = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	xferSrcOrg  = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	xferDstAcct = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	xferDstOrg  = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+)
+
+// xferWorld is a fake tmux server plus launcher sharing one ordered event
+// log, and the temp dirs the transfer reads and writes.
+type xferWorld struct {
+	t        *testing.T
+	cfg      Config
+	root     string
+	work     string
+	hb       string
+	closed   string
+	jsonl    string
+	original []byte
+
+	events []string
+	alive  map[string]bool
+	state  map[string]string // published @claudemux_state per session
+	panes  map[string]string // "#{pane_id} #{pane_current_command}" per session
+
+	launchName  string                     // name the fake launcher prints
+	launchState string                     // state the launched session publishes
+	launchErr   error                      // launcher failure
+	onLaunch    func(args []string) string // optional; overrides launchName
+	launches    [][]string
+	prompts     []string
+	promptPanes []string
+	promptErr   error
+	caller      string
+	clock       time.Time
+}
+
+func newXferWorld(t *testing.T) *xferWorld {
+	t.Helper()
+	root := t.TempDir()
+	w := &xferWorld{
+		t: t, root: root,
+		work:   filepath.Join(root, "work"),
+		hb:     filepath.Join(root, "hb"),
+		closed: filepath.Join(root, "closed"),
+		alive:  map[string]bool{"src": true, "other": true},
+		state:  map[string]string{"src": "Idle"},
+		panes:  map[string]string{},
+		clock:  time.Unix(1_700_000_000, 0),
+	}
+	if err := os.MkdirAll(w.work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.cfg.Claude = ClaudeConfig{DefaultAccount: "a", Accounts: map[string]ClaudeAccount{
+		"a": {ConfigDir: filepath.Join(root, "a")},
+		"b": {ConfigDir: filepath.Join(root, "b")},
+	}}
+	if err := os.MkdirAll(filepath.Join(root, "b"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ident := `{"oauthAccount":{"accountUuid":"` + xferDstAcct + `","organizationUuid":"` + xferDstOrg + `"}}`
+	if err := os.WriteFile(filepath.Join(root, "b", ".claude.json"), []byte(ident), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jsonl, err := transcriptPath(w.cfg.Claude, "a", w.work, xferID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.jsonl = jsonl
+	w.original = []byte(`{"type":"user","accountUuid":"` + xferSrcAcct + `","organizationUuid":"` + xferSrcOrg + `"}` + "\n")
+	if err := os.MkdirAll(filepath.Dir(jsonl), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jsonl, w.original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := sessionRecord{SessionName: "src", SessionID: xferID, LaunchDir: w.work, ClaudeCwd: w.work, Account: "a", State: "Idle", LastSeen: 1}
+	if err := writeSessionRecord(w.hb, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	prevHB, prevClosed, prevBackup := heartbeatDirFn, closedDirFn, transferBackupDirFn
+	heartbeatDirFn = func() string { return w.hb }
+	closedDirFn = func() string { return w.closed }
+	transferBackupDirFn = func(id string) string { return filepath.Join(root, "backup", id) }
+	t.Cleanup(func() { heartbeatDirFn, closedDirFn, transferBackupDirFn = prevHB, prevClosed, prevBackup })
+	stubPidAlive(t, func(int) bool { return false })
+	return w
+}
+
+func xferTarget(args []string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-t" {
+			return strings.TrimSuffix(strings.TrimPrefix(args[i+1], "="), ":")
+		}
+	}
+	return ""
+}
+
+func (w *xferWorld) tmux(args ...string) (string, error) {
+	w.events = append(w.events, "tmux "+strings.Join(args, " "))
+	sess := xferTarget(args)
+	switch args[0] {
+	case "list-clients", "capture-pane", "set-option":
+		return "", nil
+	case "list-panes":
+		format := args[len(args)-1]
+		switch {
+		case strings.Contains(format, "pane_pid"):
+			return "", nil
+		case strings.Contains(format, "pane_current_command"):
+			return w.panes[sess], nil
+		}
+		return "%9", nil
+	case "show-options":
+		return w.state[sess], nil
+	case "kill-session":
+		delete(w.alive, sess)
+		delete(w.state, sess)
+		return "", nil
+	case "has-session":
+		if w.alive[sess] {
+			return "", nil
+		}
+		return "", errors.New("can't find session")
+	case "list-sessions":
+		var lines []string
+		for n := range w.alive {
+			lines = append(lines, n+"\t\t")
+		}
+		return strings.Join(lines, "\n"), nil
+	case "display-message":
+		return "1700000000", nil
+	}
+	return "", nil
+}
+
+func (w *xferWorld) launch(_ context.Context, args []string) (string, error) {
+	w.events = append(w.events, "launch "+strings.Join(args, " "))
+	w.launches = append(w.launches, args)
+	if w.launchErr != nil {
+		return "", w.launchErr
+	}
+	name := w.launchName
+	if w.onLaunch != nil {
+		name = w.onLaunch(args)
+	}
+	w.alive[name] = true
+	if _, ok := w.state[name]; !ok {
+		w.state[name] = w.launchState
+	}
+	return name, nil
+}
+
+func (w *xferWorld) load() (Config, error) { return w.cfg, nil }
+
+func (w *xferWorld) depsFor(Config) transferDeps { return w.deps() }
+
+func (w *xferWorld) deps() transferDeps {
+	return transferDeps{
+		tmux:   w.tmux,
+		launch: w.launch,
+		sendPrompt: func(pane, text string) error {
+			w.events = append(w.events, "prompt "+pane)
+			w.promptPanes = append(w.promptPanes, pane)
+			w.prompts = append(w.prompts, text)
+			return w.promptErr
+		},
+		callerSession: func() string { return w.caller },
+		meter: func(n string) acctMeter {
+			return acctMeter{State: acctFree, Pressure: 10}
+		},
+		now:   func() time.Time { return w.clock },
+		sleep: func(d time.Duration) { w.clock = w.clock.Add(d) },
+	}
+}
+
+func (w *xferWorld) index(prefix string) int {
+	for i, e := range w.events {
+		if strings.HasPrefix(e, prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+func containsSeq(args []string, seq ...string) bool {
+	return strings.Contains(" "+strings.Join(args, " ")+" ", " "+strings.Join(seq, " ")+" ")
+}
+
+func TestTransferClaudeToClaude(t *testing.T) {
+	w := newXferWorld(t)
+	w.launchName, w.launchState = "src", "Idle"
+	newName, err := transfer(w.cfg, w.deps(), "src", "", false)
+	if err != nil || newName != "src" {
+		t.Fatalf("transfer = %q, %v", newName, err)
+	}
+	kill, launch := w.index("tmux kill-session -t =src"), w.index("launch ")
+	if kill < 0 || launch < 0 || kill > launch {
+		t.Fatalf("want kill-session of the source before the launch; events %q", w.events)
+	}
+	if len(w.launches) != 1 || !containsSeq(w.launches[0], "-N", "src", "-r", xferID) || !containsSeq(w.launches[0], "-a", "b") {
+		t.Fatalf("launch args = %q", w.launches)
+	}
+	data, err := os.ReadFile(w.jsonl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(xferDstAcct)) || !bytes.Contains(data, []byte(xferDstOrg)) || bytes.Contains(data, []byte(xferSrcAcct)) {
+		t.Fatalf("transcript not rewritten: %s", data)
+	}
+	if _, err := os.Stat(transferBackupDir(xferID)); !os.IsNotExist(err) {
+		t.Fatalf("backup dir still there (err %v)", err)
+	}
+
+	// Through the CLI: the success line.
+	w2 := newXferWorld(t)
+	w2.launchName, w2.launchState = "src", "Idle"
+	var out, errb bytes.Buffer
+	if code := runTransferWith([]string{"src", "-a", "b"}, &out, &errb, w2.load, w2.depsFor); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	if got := strings.TrimSpace(out.String()); got != "transferred src → src (b)" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestTransferRollsBackOnNotLive(t *testing.T) {
+	w := newXferWorld(t)
+	w.launchName, w.launchState = "src", "Starting"
+	w.onLaunch = func(args []string) string {
+		if containsSeq(args, "-a", "b") {
+			// The target head heartbeats the same id on the target account.
+			_ = writeSessionRecord(w.hb, sessionRecord{SessionName: "src", SessionID: xferID, LaunchDir: w.work, Account: "b", LastSeen: 2})
+		}
+		return "src"
+	}
+	var out, errb bytes.Buffer
+	code := runTransferWith([]string{"src"}, &out, &errb, w.load, w.depsFor)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1; stderr %q", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "transfer failed, source restored: ") {
+		t.Fatalf("stderr = %q", errb.String())
+	}
+	kills := 0
+	for _, e := range w.events {
+		if e == "tmux kill-session -t =src" {
+			kills++
+		}
+	}
+	if kills != 2 {
+		t.Fatalf("want the source and then the target killed; events %q", w.events)
+	}
+	data, err := os.ReadFile(w.jsonl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, w.original) {
+		t.Fatalf("transcript not restored: %s", data)
+	}
+	if len(w.launches) != 2 || !containsSeq(w.launches[1], "-r", xferID) || !containsSeq(w.launches[1], "-a", "a") {
+		t.Fatalf("want a reopen on the source account; launches %q", w.launches)
+	}
+	for _, l := range readSessionRecords(w.hb) {
+		if l.Rec.Account == "b" {
+			t.Fatalf("the target's heartbeat survived the rollback: %+v", l.Rec)
+		}
+	}
+	if len(readSessionRecords(w.closed)) != 0 {
+		t.Fatal("closed record not consumed by the reopen")
+	}
+}
+
+func TestTransferClaudeToCodex(t *testing.T) {
+	w := newXferWorld(t)
+	w.launchName, w.launchState = "src-codex", "Idle"
+	w.panes["src-codex"] = "%7 zsh\n%8 codex\n"
+	newName, err := transfer(w.cfg, w.deps(), "src", "", true)
+	if err != nil || newName != "src-codex" {
+		t.Fatalf("transfer = %q, %v", newName, err)
+	}
+	launch, kill := w.index("launch "), w.index("tmux kill-session -t =src")
+	if launch < 0 || kill < 0 || launch > kill {
+		t.Fatalf("want the launch before the source is killed; events %q", w.events)
+	}
+	live := w.index("tmux show-options -t =src-codex:")
+	if live < 0 || live > kill {
+		t.Fatalf("want the target seen live before the close; events %q", w.events)
+	}
+	if len(w.launches) != 1 || containsSeq(w.launches[0], "-r") || !containsSeq(w.launches[0], "--codex") {
+		t.Fatalf("launch args = %q", w.launches)
+	}
+	if len(w.prompts) != 1 || w.promptPanes[0] != "%8" {
+		t.Fatalf("prompts = %q to %q", w.prompts, w.promptPanes)
+	}
+	if !filepath.IsAbs(w.jsonl) || !strings.Contains(w.prompts[0], w.jsonl) || !strings.Contains(w.prompts[0], "(Claude Code JSONL)") {
+		t.Fatalf("prompt = %q, want the absolute transcript path %s", w.prompts[0], w.jsonl)
+	}
+	if w.index("prompt ") < kill {
+		t.Fatal("prompt sent before the source was closed")
+	}
+	data, _ := os.ReadFile(w.jsonl)
+	if !bytes.Equal(data, w.original) {
+		t.Fatal("Codex transfer must not rewrite the transcript")
+	}
+}
+
+func TestTransferCodexTargetFailsLeavesSource(t *testing.T) {
+	w := newXferWorld(t)
+	w.launchName, w.launchState = "src-codex", "Starting"
+	_, err := transfer(w.cfg, w.deps(), "src", "", true)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, e := range w.events {
+		if strings.HasPrefix(e, "tmux kill-session -t =src") && e != "tmux kill-session -t =src-codex" {
+			t.Fatalf("source touched: %q", w.events)
+		}
+	}
+	if w.index("tmux kill-session -t =src-codex") < 0 {
+		t.Fatalf("target not killed: %q", w.events)
+	}
+	if len(readSessionRecords(w.hb)) != 1 || len(w.prompts) != 0 {
+		t.Fatal("source heartbeat must stay and no prompt be sent")
+	}
+}
+
+func TestTransferRefusesOwnSession(t *testing.T) {
+	w := newXferWorld(t)
+	w.caller = "src"
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	if err == nil || !strings.Contains(err.Error(), "inside") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(w.events) != 0 || len(w.launches) != 0 {
+		t.Fatalf("nothing may run: %q", w.events)
+	}
+}
+
+func TestTransferRefusesMissingRecord(t *testing.T) {
+	w := newXferWorld(t)
+	_, err := transfer(w.cfg, w.deps(), "ghost", "", false)
+	want := "no ondeck session record for ghost (Codex sessions can't be transferred yet)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if len(w.events) != 0 {
+		t.Fatalf("nothing may run: %q", w.events)
+	}
+}
+
+func TestTransferUsage(t *testing.T) {
+	w := newXferWorld(t)
+	for _, args := range [][]string{{"src", "-a", "b", "--codex"}, {}, {"src", "-a"}, {"src", "extra"}, {"--bogus", "src"}} {
+		var out, errb bytes.Buffer
+		if code := runTransferWith(args, &out, &errb, w.load, w.depsFor); code != 2 {
+			t.Errorf("%q: exit %d, want 2", args, code)
+		}
+		if !strings.Contains(errb.String(), "usage: ondeck transfer <session> [-a account | --codex]") {
+			t.Errorf("%q: stderr %q", args, errb.String())
+		}
+	}
+	if len(w.events) != 0 {
+		t.Fatalf("nothing may run: %q", w.events)
+	}
+}
+
+func TestTransferPromptText(t *testing.T) {
+	want := "You are taking over an agent session that was moved to you. Its transcript is at /x/y.jsonl (Claude Code JSONL). Read it from the end backwards until you understand the task, what was done, and what was in progress. Check git status, the worktree and any open PR. Then continue the work. Tell the user in one line what you're picking up."
+	if got := transferPrompt("/x/y.jsonl"); got != want {
+		t.Fatalf("prompt = %q", got)
+	}
+}

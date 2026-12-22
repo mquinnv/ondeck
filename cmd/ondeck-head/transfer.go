@@ -1,0 +1,355 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+)
+
+// `ondeck transfer`: move a live ondeck Claude session to another Claude
+// account (resume, same name and id) or to Codex (a fresh agent told to read
+// the transcript). See docs/superpowers/specs/2026-12-21-session-transfer-design.md.
+
+// transferPromptFmt is what a Codex target is told; %s is the absolute
+// transcript path.
+const transferPromptFmt = "You are taking over an agent session that was moved to you. Its transcript is at %s (Claude Code JSONL). Read it from the end backwards until you understand the task, what was done, and what was in progress. Check git status, the worktree and any open PR. Then continue the work. Tell the user in one line what you're picking up."
+
+const (
+	// transferLiveTimeout bounds the wait for the target to come up, and
+	// for a Codex target to reach Idle before it is prompted.
+	transferLiveTimeout = 30 * time.Second
+	// transferWaitPids bounds the wait for a killed session's processes.
+	transferWaitPids = 5 * time.Second
+)
+
+const transferUsage = "usage: ondeck transfer <session> [-a account | --codex]"
+
+func transferPrompt(path string) string { return fmt.Sprintf(transferPromptFmt, path) }
+
+// transferDeps is everything transfer does to the outside world; tests fake
+// all of it.
+type transferDeps struct {
+	tmux          tmuxRunner
+	launch        func(ctx context.Context, args []string) (string, error)
+	sendPrompt    func(pane, text string) error
+	callerSession func() string
+	meter         func(string) acctMeter
+	now           func() time.Time
+	sleep         func(time.Duration)
+}
+
+func productionTransferDeps(cfg Config) transferDeps {
+	return transferDeps{
+		tmux:       transferTmux,
+		launch:     runLauncher,
+		sendPrompt: func(pane, text string) error { return sendPromptKeys(pane, text, nil) },
+		callerSession: func() string {
+			pane := os.Getenv("TMUX_PANE")
+			if pane == "" {
+				return ""
+			}
+			out, err := transferTmux("display-message", "-p", "-t", pane, "#{session_name}")
+			if err != nil {
+				return ""
+			}
+			return out
+		},
+		meter: func(n string) acctMeter {
+			rl, err := readRateLimits(rateLimitsPathFor(n, cfg.Claude.Multi()))
+			return acctMeterOf(rl, err == nil, time.Now())
+		},
+		now:   time.Now,
+		sleep: time.Sleep,
+	}
+}
+
+// runTransfer is `ondeck-head transfer`. Exit 0 on success, 1 when refused
+// or failed (rolled back), 2 on a usage error.
+func runTransfer(args []string, stdout, stderr io.Writer) int {
+	return runTransferWith(args, stdout, stderr, loadConfig, productionTransferDeps)
+}
+
+// runTransferWith parses args, loads the config and runs the transfer with
+// the deps built for that config.
+func runTransferWith(args []string, stdout, stderr io.Writer, load func() (Config, error), deps func(Config) transferDeps) int {
+	name, account, codex, ok := parseTransferArgs(args)
+	if !ok {
+		fmt.Fprintln(stderr, transferUsage)
+		return 2
+	}
+	cfg, err := load()
+	if err != nil {
+		fmt.Fprintf(stderr, "ondeck transfer: %v\n", err)
+		return 1
+	}
+	newName, target, err := transferTo(cfg, deps(cfg), name, account, codex)
+	if newName != "" {
+		fmt.Fprintf(stdout, "transferred %s → %s (%s)\n", name, newName, target)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "ondeck transfer: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// parseTransferArgs accepts one session name plus either -a <account> or
+// --codex, in any order.
+func parseTransferArgs(args []string) (name, account string, codex, ok bool) {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-a" || a == "--account":
+			if i+1 >= len(args) || args[i+1] == "" || account != "" {
+				return "", "", false, false
+			}
+			account = args[i+1]
+			i++
+		case a == "--codex":
+			codex = true
+		case strings.HasPrefix(a, "-") || a == "" || name != "":
+			return "", "", false, false
+		default:
+			name = a
+		}
+	}
+	if name == "" || (codex && account != "") {
+		return "", "", false, false
+	}
+	return name, account, codex, true
+}
+
+// transfer moves session name to account (or, with codex, to a fresh Codex
+// session) and closes the source. It returns the target's session name. A
+// non-empty name with an error means the target is live but something after
+// the move (prompt, relink) failed.
+func transfer(cfg Config, d transferDeps, name, account string, codex bool) (newName string, err error) {
+	newName, _, err = transferTo(cfg, d, name, account, codex)
+	return newName, err
+}
+
+// transferTo is transfer, also returning what the session moved to: the
+// target account's name, or "codex".
+func transferTo(cfg Config, d transferDeps, name, account string, codex bool) (string, string, error) {
+	if codex && account != "" {
+		return "", "", errors.New("-a and --codex are mutually exclusive")
+	}
+	var rec sessionRecord
+	found := false
+	for _, l := range readSessionRecords(heartbeatDirFn()) {
+		if l.Rec.SessionName == name {
+			rec, found = l.Rec, true
+			break
+		}
+	}
+	if !found {
+		return "", "", fmt.Errorf("no ondeck session record for %s (Codex sessions can't be transferred yet)", name)
+	}
+	if d.callerSession() == name {
+		return "", "", fmt.Errorf("refusing to transfer %s from inside it: closing it would end this command; run it from another session", name)
+	}
+	cwd := rec.ClaudeCwd
+	if cwd == "" {
+		cwd = rec.LaunchDir
+	}
+	jsonl, err := transcriptPath(cfg.Claude, rec.Account, cwd, rec.SessionID)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := os.Stat(jsonl); err != nil {
+		return "", "", fmt.Errorf("transcript for %s: %w", name, err)
+	}
+	if codex {
+		newName, err := transferToCodex(d, rec, jsonl)
+		return newName, "codex", err
+	}
+	return transferToClaude(cfg, d, rec, account, jsonl)
+}
+
+func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, jsonl string) (string, string, error) {
+	name := rec.SessionName
+	source := rec.Account
+	if source == "" && cfg.Claude.Multi() {
+		source, _ = cfg.Claude.HomeAccount()
+	}
+	target, err := pickTransferTarget(cfg.Claude, source, account, d.meter)
+	if err != nil {
+		return "", "", err
+	}
+	ident, err := readAccountIdentity(cfg.Claude, target)
+	if err != nil {
+		return "", "", err
+	}
+	moved := rec
+	moved.Account = target
+	// The argv is built before the close so a vanished launch dir refuses
+	// while the source is still running.
+	args, err := restoreArgs(lostSession{loadedRecord: loadedRecord{Rec: moved}}, cfg.Claude, dirExists)
+	if err != nil {
+		return "", "", err
+	}
+
+	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep); err != nil {
+		if transferAlive(d, name) {
+			return "", "", fmt.Errorf("transfer failed, source untouched: %w", err)
+		}
+		return "", "", rollbackTransfer(cfg, d, rec, "", nil, err)
+	}
+
+	backup := transferBackupDir(rec.SessionID)
+	restore, err := rewriteTranscriptAccount(jsonl, ident, backup)
+	if err != nil {
+		return "", "", rollbackTransfer(cfg, d, rec, "", nil, fmt.Errorf("rewriting the transcript: %w", err))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
+	newName, err := d.launch(ctx, args)
+	cancel()
+	if err != nil {
+		// -N: a session by the source's name can only be the target now.
+		return "", "", rollbackTransfer(cfg, d, rec, name, restore, fmt.Errorf("launching on %s: %w", target, err))
+	}
+	if err := waitTransferLive(d.tmux, newName, transferLiveTimeout, d.now, d.sleep); err != nil {
+		return "", "", rollbackTransfer(cfg, d, rec, newName, restore, err)
+	}
+
+	moved.SessionName = newName
+	reopenRestamp(moved, transferLiveNames(d))
+	if err := os.RemoveAll(backup); err != nil {
+		warnLogf("transfer: removing backup %s failed: %v", backup, err)
+	}
+	if err := relinkDependents(d.tmux, name, newName); err != nil {
+		return newName, target, fmt.Errorf("transferred, but relinking dependents failed: %w", err)
+	}
+	return newName, target, nil
+}
+
+// rollbackTransfer brings the source back after a Claude → Claude transfer
+// failed past the close: it kills the target (targetName, if running) and
+// drops its heartbeat, whose account would otherwise make the -r guard
+// refuse the source's own account; puts the transcript back; and reopens the
+// source from its closed record, on its original account.
+func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName string, restore func() error, cause error) error {
+	var problems []string
+	if targetName != "" && transferAlive(d, targetName) {
+		if err := killTransferSession(d.tmux, targetName, transferWaitPids, d.sleep); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
+	hb := heartbeatDirFn()
+	for _, l := range readSessionRecords(hb) {
+		if l.Rec.SessionID == rec.SessionID {
+			if err := os.Remove(l.Path); err != nil && !os.IsNotExist(err) {
+				problems = append(problems, fmt.Sprintf("removing the target's heartbeat: %v", err))
+			}
+		}
+	}
+	if restore != nil {
+		if err := restore(); err != nil {
+			problems = append(problems, fmt.Sprintf("restoring the transcript (backup kept in %s): %v", transferBackupDir(rec.SessionID), err))
+		} else if err := os.RemoveAll(transferBackupDir(rec.SessionID)); err != nil {
+			warnLogf("transfer: removing backup failed: %v", err)
+		}
+	}
+	var closed *loadedRecord
+	for _, l := range readSessionRecords(closedDirFn()) {
+		if l.Rec.SessionID == rec.SessionID {
+			closed = &l
+			break
+		}
+	}
+	if closed == nil {
+		problems = append(problems, "reopening the source: no closed record for session "+rec.SessionID)
+	} else if _, err := reopenClosed(*closed, cfg.Claude, transferLiveNames(d), d.launch); err != nil {
+		problems = append(problems, fmt.Sprintf("reopening the source: %v", err))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("transfer failed and the source could not be fully restored: %w; %s", cause, strings.Join(problems, "; "))
+	}
+	return fmt.Errorf("transfer failed, source restored: %w", cause)
+}
+
+func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, error) {
+	name := rec.SessionName
+	cwd := rec.ClaudeCwd
+	if cwd == "" {
+		cwd = rec.LaunchDir
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
+	newName, err := d.launch(ctx, codexLaunchArgs(cwd))
+	cancel()
+	if err != nil {
+		return "", fmt.Errorf("transfer failed, source untouched: launching Codex: %w", err)
+	}
+	if err := waitTransferLive(d.tmux, newName, transferLiveTimeout, d.now, d.sleep); err != nil {
+		if kerr := killTransferSession(d.tmux, newName, transferWaitPids, d.sleep); kerr != nil {
+			return "", fmt.Errorf("transfer failed, source untouched: %w (and killing %s failed: %v)", err, newName, kerr)
+		}
+		return "", fmt.Errorf("transfer failed, source untouched: %w", err)
+	}
+
+	var errs []error
+	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep); err != nil {
+		if transferAlive(d, name) {
+			// Never closed: leave the work where it was.
+			if kerr := killTransferSession(d.tmux, newName, transferWaitPids, d.sleep); kerr != nil {
+				return "", fmt.Errorf("transfer failed, source untouched: %w (and killing %s failed: %v)", err, newName, kerr)
+			}
+			return "", fmt.Errorf("transfer failed, source untouched: %w", err)
+		}
+		// The source is gone and the target live: carry on, but say so.
+		errs = append(errs, fmt.Errorf("closing the source: %w", err))
+	}
+
+	prompt := transferPrompt(jsonl)
+	pane, err := codexPane(d.tmux, newName)
+	if err == nil {
+		err = waitTransferState(d.tmux, newName, transferLiveTimeout, d.now, d.sleep, func(s string) bool { return s == "Idle" })
+	}
+	if err == nil {
+		err = d.sendPrompt(pane, prompt)
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("the takeover prompt was not sent (%v); paste it into %s yourself:\n\n%s\n", err, newName, prompt))
+	}
+	if err := relinkDependents(d.tmux, name, newName); err != nil {
+		errs = append(errs, fmt.Errorf("relinking dependents: %w", err))
+	}
+	return newName, errors.Join(errs...)
+}
+
+// codexPane is the pane of session name running codex.
+func codexPane(tmux tmuxRunner, name string) (string, error) {
+	out, err := tmux("list-panes", "-s", "-t", "="+name+":", "-F", "#{pane_id} #{pane_current_command}")
+	if err != nil {
+		return "", fmt.Errorf("list panes of %s: %w", name, err)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[1] == "codex" {
+			return f[0], nil
+		}
+	}
+	return "", fmt.Errorf("no pane of %s is running codex", name)
+}
+
+func transferAlive(d transferDeps, name string) bool {
+	_, err := d.tmux("has-session", "-t", "="+name)
+	return err == nil
+}
+
+func transferLiveNames(d transferDeps) map[string]bool {
+	live := map[string]bool{}
+	out, err := d.tmux("list-sessions", "-F", "#{session_name}")
+	if err != nil {
+		return live
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if n := strings.SplitN(line, "\t", 2)[0]; n != "" {
+			live[n] = true
+		}
+	}
+	return live
+}
