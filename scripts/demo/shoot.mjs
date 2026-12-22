@@ -246,7 +246,7 @@ const shots = {
   },
   // The lobby's list filtered by a typed query. The per-session
   // actions act on the row the cursor was on when the first key went in, so
-  // the shot starts from the first row.
+  // the shot starts from the first row, acme-api, which the query keeps.
   async palette(browser) {
     await waitForPane('=switchboard:', 'deferred');
     tmux('send-keys', '-t', '=switchboard:', 'Down');
@@ -254,8 +254,8 @@ const shots = {
     tmux('send-keys', '-t', '=switchboard:', 'Up');
     await waitForPane('=switchboard:', 'Do you want to proceed?');
     try {
-      tmux('send-keys', '-t', '=switchboard:', '-l', 'def');
-      await waitForPane('=switchboard:', 'Defer');
+      tmux('send-keys', '-t', '=switchboard:', '-l', 'acme');
+      await waitForPane('=switchboard:', 'Defer acme-api');
       await sleep(400);
       await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby-search.png');
     } finally {

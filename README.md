@@ -118,7 +118,7 @@ after it, and what it is working on.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lobby-search-light.png">
-  <img src="docs/screenshots/lobby-search.png" alt="The switchboard with def typed into its search line: its list down to what matches, with the defer actions below">
+  <img src="docs/screenshots/lobby-search.png" alt="The switchboard with acme typed into its search line: its list down to acme-api and acme-api-2, with acme-api's actions below">
 </picture>
 
 **Cmd+S** goes to the switchboard, from whatever you're doing. Type and its list
@@ -529,8 +529,8 @@ blocker…** (`s`, `S`), **Transfer to another account…** (`t`; a Claude sessi
 status pane's `x`, decided by that session's head), and for a session with a pull request **Open PR
 in browser** and **Copy PR link** (macOS).
 
-`Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Shift+Tab`/`Tab`) move, and
-`Alt+1`–`Alt+9` jump straight to a session row, counting only the ones shown.
+`Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Shift+Tab`/`Tab`) move, except that
+`Tab` on an action marked `›` above opens its dialog, and `Alt+1`–`Alt+9` jump straight to a session row, counting only the ones shown.
 
 **Getting out.** `Esc` clears the search; on an empty one it returns you to the session you came from
 (**Back to** *origin* is the same action). Going back this way is not a walk-away: the session the
@@ -606,7 +606,7 @@ account launch passes `-a <account>`. When the default account is maxed out (its
 weekly window at 100% and not yet reset), the picker starts on the first other
 account that isn't, and says "(default maxed)". `Tab` skips maxed accounts, and the
 project default when that is one. You can still pick one with `N`, but launching on a
-maxed account, the project's own included, takes a second `Enter`: the first shows
+maxed account, the project's own included, takes a second `Enter` after a brief pause: the first shows
 `⚠ <account> is maxed. Enter again to launch`, and any other key
 withdraws it. Each launch from the picker adds a line to
 `~/.claude/claudemux/launches.log` with the account, how it was chosen, and every
