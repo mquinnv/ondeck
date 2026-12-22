@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -458,5 +460,54 @@ func TestSwTransferPollReadsRecordsFirst(t *testing.T) {
 	next, _ := swTestModel().Update(msg)
 	if got := next.(swModel).transfers; len(got) != 1 {
 		t.Errorf("model dropped them on the listing error: %+v", got)
+	}
+}
+
+// The other direction: a transfer adds the clients it is about to move after
+// the poll first read its record, and moves them before the listing. The tmux
+// here rewrites the record.
+func TestSwTransferPollSeesClientAddedMidPoll(t *testing.T) {
+	dir := transferInFlightDirFn()
+	h, err := beginInFlight(dir, "poll-added", swMoving("api", "work", "/dev/early"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.end)
+	later := h.rec
+	later.Clients = []string{swTransferClient}
+	data, err := json.Marshal(later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	next := filepath.Join(bin, "next")
+	if err := os.WriteFile(next, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n/bin/cp '" + next + "' '" + h.path + "'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	msg := swPollCmd("%9", nil, "conducting")().(swSnapshotMsg)
+	if msg.err == nil || len(msg.transfers) != 1 {
+		t.Fatalf("err %v transfers %+v, want the one record", msg.err, msg.transfers)
+	}
+	if got, want := msg.transfers[0].Clients, []string{"/dev/early", swTransferClient}; !slices.Equal(got, want) {
+		t.Errorf("clients %v, want both reads' %v", got, want)
+	}
+}
+
+func TestMergeInFlight(t *testing.T) {
+	before := []inFlightTransfer{swMoving("a", "work", "c1", "c2"), swMoving("gone", "work", "c3")}
+	after := []inFlightTransfer{swMoving("a", "work", "c2", "c4"), swMoving("new", "codex", "c5")}
+	got := mergeInFlight(before, after)
+	want := []inFlightTransfer{swMoving("a", "work", "c1", "c2", "c4"), swMoving("gone", "work", "c3"), swMoving("new", "codex", "c5")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if len(before[0].Clients) != 2 {
+		t.Errorf("merge changed its input: %+v", before[0])
 	}
 }

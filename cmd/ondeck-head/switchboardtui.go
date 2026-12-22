@@ -1038,6 +1038,10 @@ func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd 
 		// already shows them where they landed.
 		transfers := readInFlight(transferInFlightDirFn(), at)
 		out, err := swTmux(ctx, lobbyPollArgs(selfPane, conductPublishValue(mode, at))...)
+		// And again after: a transfer names its clients in the record and then
+		// moves them, so one the listing already shows in the lobby may have
+		// been added since the first read.
+		transfers = mergeInFlight(transfers, readInFlight(transferInFlightDirFn(), at))
 		p := parseLobbyPoll(out)
 		// The globals are read ahead of the listings, so a head's toggle
 		// still lands on a poll whose fleet listing fails — see

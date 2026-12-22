@@ -165,3 +165,26 @@ func readInFlight(dir string, now time.Time) []inFlightTransfer {
 	}
 	return live
 }
+
+// mergeInFlight combines two reads of the records, by source. A transfer's
+// clients are everyone either read names: one read may predate a client being
+// added, the other may follow its removal.
+func mergeInFlight(before, after []inFlightTransfer) []inFlightTransfer {
+	merged := slices.Clone(before)
+	for _, t := range after {
+		i := slices.IndexFunc(merged, func(m inFlightTransfer) bool { return m.Source == t.Source })
+		if i < 0 {
+			merged = append(merged, t)
+			continue
+		}
+		clients := slices.Clone(merged[i].Clients)
+		for _, c := range t.Clients {
+			if !slices.Contains(clients, c) {
+				clients = append(clients, c)
+			}
+		}
+		t.Clients = clients
+		merged[i] = t
+	}
+	return merged
+}
