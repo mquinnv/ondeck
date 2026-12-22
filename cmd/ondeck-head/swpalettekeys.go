@@ -320,7 +320,7 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		return m, cmd
 	case swActNext:
 		// Carried out where the conductor steps, on the fresh snapshot
-		// (applyNextRequest), as the popup's request is.
+		// (applyNextRequest), not here on the previous one.
 		if m.cond.client == "" {
 			m.pal.err = "no client to move on"
 			return m, nil

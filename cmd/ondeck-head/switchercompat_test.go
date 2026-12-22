@@ -57,3 +57,20 @@ func TestSwitcherIsStillAKnownSubcommand(t *testing.T) {
 	}
 	t.Error("switcher left knownSubcommands")
 }
+
+// A switch-client that fails is reported with exit 1, not swallowed.
+func TestSwitcherCompatReportsSwitchFailure(t *testing.T) {
+	tmux := func(_ context.Context, args ...string) (string, error) {
+		if args[0] == "switch-client" {
+			return "", errors.New("exit status 1")
+		}
+		return "", nil
+	}
+	var stderr bytes.Buffer
+	if code := runSwitcherCompat([]string{"--client", "c1"}, &stderr, tmux, "/x/ondeck-head"); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "exit status 1") {
+		t.Errorf("stderr %q does not report the failure", stderr.String())
+	}
+}

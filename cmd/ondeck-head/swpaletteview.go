@@ -15,9 +15,6 @@ import (
 // popup drew them, with what the highlighted session is blocked on under
 // them. The title, meters, preview box, status line and footer stay; the
 // status line carries the query.
-//
-// The row helpers here are shared with the popup (switchertui.go) until it
-// goes.
 
 // switcherCols is the layout one render's rows share. prW is the PR column's
 // width, 0 when it is not drawn; nameW is the width names pad to so the

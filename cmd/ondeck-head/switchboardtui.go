@@ -1427,8 +1427,8 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// ...except when a client has just come back to the lobby: then the
 		// cursor jumps to the session it left (swArrivedFrom).
-		// A prompt the switcher asked for (openRequestedPrompt) keeps the
-		// cursor on the session it is for, which need not be the one left.
+		// A defer prompt open for a session (m.deferring) keeps the cursor on
+		// the session it is for, which need not be the one left.
 		if from := swArrivedFrom(m.snap, msg.snap, m.cond.client); from != "" {
 			// Back goes where the conductor's client came from, so only its
 			// own arrival is recorded: another client's would send it astray.
@@ -1443,10 +1443,10 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if c := m.cond.client; c != "" && msg.snap.Clients[c] != msg.snap.Lobby {
 			m.arrivedFrom = ""
 		}
-		// An origin that ended while the client sat in the lobby has nothing
-		// to go back to: drop it, so the Back row goes and Esc/⌫ fall back.
+		// An origin that ended, or went to sleep (mergeSleepers keeps it as a
+		// row), while the client sat in the lobby has nothing to go back to: drop it, so the Back row goes and Esc/⌫ fall back.
 		if m.arrivedFrom != "" {
-			if _, live := msg.snap.session(m.arrivedFrom); !live {
+			if s, live := msg.snap.session(m.arrivedFrom); !live || s.Sleeping {
 				m.arrivedFrom = ""
 			}
 		}
@@ -2960,7 +2960,7 @@ func (m *swModel) openDeferEdit(sess swSession) {
 	m.deferName = sess.Name
 }
 
-// restartFleet is ctrl+r, and the switcher's "Restart all heads": restart
+// restartFleet is ctrl+r, and the palette's "Restart all heads": restart
 // every session head, then self. A second press while a sweep is already in
 // flight is a no-op (nil): dispatching another would race two goroutines'
 // send-keys against each other and double the sends.
