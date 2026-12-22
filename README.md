@@ -188,7 +188,7 @@ type into anything.
 </picture>
 
 Pin each session to an account (say work and personal), or have each new session take the account with the most headroom (see `select` under [Multiple Claude accounts](#multiple-claude-accounts)); see 5-hour and weekly meters
-for every account in the lobby, and start new sessions from the lobby with `n` or from the remote's New picker, whose
+for every account in the lobby, and start new sessions from the lobby by typing `n` (then `Space`) or from the remote's New picker, whose
 Account row offers the same choice. When the default account is at its limit, either
 picker starts on one that is not.
 
@@ -450,7 +450,7 @@ highlighted. The per-session actions act on the row the cursor was on when you s
 | Wrap up *session* | `x`, `done`, `wrap`, `finish` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
 | End *session* | `x`, `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
 | Wake a sleeper… › | `wake`, `sleeping` | morphs into the list of sleeping sessions |
-| Wake *sleeper*… | `wake`, the name | wakes that sleeper |
+| Wake *sleeper*… | `s` (on a sleeper), `wake`, the name | opens the wake prompt for that sleeper: what unblocked it; `Enter` wakes it |
 | Forget a sleeper… › | `forget` | morphs into the list of sleeping sessions to forget |
 | Forget *sleeper*… | `X`, `forget`, the name | asks `forget <name>? enter` on the status line; `Enter` again forgets it |
 | Hide / Show preview | `v`, `preview` | the preview toggle |
@@ -479,8 +479,8 @@ else `Space` is a plain space in your search. `⌫` on an empty argument takes t
 creates the session, reopens the closed one, defers on the blocker you typed.
 
 **Named sleepers.** A sleeping session has no tmux session to switch to, so `Enter` on its row wakes
-it and then takes you there. With one under the cursor, `s`, `Enter` wakes it in a single Enter,
-and `X`, `Enter`, `Enter` forgets it (the second `Enter` answers the confirmation on the status
+it and then takes you there. With one under the cursor, `s`, `Enter` opens its wake prompt (a second `Enter` on an empty
+line wakes it), and `X`, `Enter`, `Enter` forgets it (the second `Enter` answers the confirmation on the status
 line). The bare **Wake a sleeper…** and **Forget a sleeper…** open a filtered list of the sleepers instead.
 
 `→` on a session row (the highlighted one shows a faint `→`) opens that session's own actions in
@@ -548,8 +548,8 @@ every session matters more than seeing one. `v` reopens it, and it stays open
 until the fleet fits again. After that, the next time the fleet outgrows the
 box, it closes again.
 
-Press `n` to start a **new session** without leaving the lobby: a project
-picker opens in a box centered over the lobby, listing the same projects the
+Type `n` and `Space` (or `new` and `Enter`) to start a **new session** without leaving the lobby: the
+search line becomes `New session › ` and the project picker takes the list area, listing the same projects the
 phone remote's New picker does (everything under `launch.project_dirs`,
 grouped by folder). Typing filters it (case-insensitive, with the best match's
 folder first and name-prefix matches first in each folder), `↑`/`↓` or
@@ -568,7 +568,7 @@ with its colour badge and current 5h/weekly usage. `Tab` cycles forward
 through project default and each account, `Shift+Tab` backwards, and the
 launch passes `-a <account>`. When the default account is maxed out (its 5h or
 weekly window at 100% and not yet reset), the picker starts on the first other
-account that isn't, and says "(default maxed)". `N` opens the same picker on
+account that isn't, and says "(default maxed)". `N` (**New session — choose account**) opens the same picker on
 the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
 project. While the prompt is open (or
 the launch is in flight) the conductor holds off dispatching you, so being
@@ -594,10 +594,11 @@ restarts every session's status pane and then the lobby, and `Ctrl+C` quits, wit
 defers the session, then shuts its tmux session down (only while Claude is idle;
 otherwise the prompt stays open and says why). `S` does the same with the blocker
 pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
-(relaunched on the same conversation, still deferred) and then jumps to it; `s`
-asks what unblocked it, wakes it, and once its prompt is ready sends the note and
-clears the defer (an empty line wakes it and clears the defer silently); `S` edits
-its blocker without waking it; `X` twice (within five seconds) forgets it, deleting
+(relaunched on the same conversation, still deferred) and then jumps to it; `s`, `Enter`
+opens the wake prompt: it asks what unblocked it, wakes it, and once its prompt is ready sends the note and
+clears the defer (an empty line, a second `Enter`, wakes it and clears the defer silently); `S` edits
+its blocker without waking it; `X`, `Enter`, then `Enter` again on the status line's
+`forget <name>? enter` confirmation forgets it, deleting
 its sleep record, for a sleeper that can no longer wake (its launch directory is
 gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
 wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that
@@ -611,13 +612,10 @@ deferred, or one you just walked away from is still skipped. It lives on the tmu
 session as `@claudemux_priority`, so it survives lobby and head restarts, and the
 phone remote's queue follows it too.
 
-`/` opens a find prompt on the status line. As you type, the selection jumps to
-the session whose name matches best (a prefix first, then the start of a later
-word, then any substring, then the letters in order, so `wbp` finds `webapp`),
-or whose PR number matches (`412` or `#412` exactly, `#41` as a prefix; a bare
-`#` matches every session with a PR), and rows that don't match dim. `↑`/`↓` (or `Tab`) step through the matches,
-`Enter` jumps to the selected one, and `Esc` puts the cursor back where it was.
-The conductor holds off while the prompt is open.
+Finding a session needs no prompt: the search line is always open. Type part of a name (a prefix
+first, then the start of a later word, then any substring, then the letters in order, so `wbp` finds
+`webapp`) or a PR number (`412` or `#412` exactly, `#41` as a prefix), and the matching sessions
+are listed; `↑`/`↓` step through them and `Enter` jumps to the highlighted one.
 
 A session that owns a pull request shows its number (`#123`) right after its
 name. The head collects the PRs named by the `pr-link` records Claude Code
@@ -664,8 +662,8 @@ On macOS, Option+Shift+S works the same way when the terminal treats Option as M
 
 **Deferring a session** is different from a snooze: it says this session is waiting on
 something — a review, a build, another person, or another session — and the conductor
-should never carry you into it. Press `d` on the selected row in the
-lobby, or `d` from inside the session's own status pane, to defer or un-defer it. Deferring
+should never carry you into it. Type `d` and `Enter` on the selected row in the
+lobby (the **Defer…** action), or press `d` from inside the session's own status pane, to defer or un-defer it. Deferring
 first asks what the session is blocked on: type the blocker and press `Enter` (an
 empty one still defers), or `Esc` to back out without deferring. `Tab` in that prompt
 completes the name of another session (repeated `Tab` cycles the matches, `Shift+Tab`
@@ -681,7 +679,7 @@ only ever typed into an empty prompt. While the session is on a permission promp
 question, or still starting, `Enter` does nothing and the prompt says why; and if Claude's
 input turns out to hold a draft, nothing is sent, the session stays deferred, and a note
 says so. To change the blocker
-without clearing the defer, press `D` instead — the same prompt, pre-filled with
+without clearing the defer, use `D` (**Edit blocker…**) instead — the same prompt, pre-filled with
 what's recorded now, on the selected row or on your own session; `Enter` saves the
 edit and `Esc` leaves it as it was. A deferred session is out of the queue
 entirely — if it's the only thing waiting, you stay on the lobby rather than
@@ -703,7 +701,7 @@ a `─ deferred ─` rule, so the sessions you can still be carried into stay to
 the top. The session's own status pane shows a
 `◆ defer: <blocker>` chip on its top line. A free-text defer never clears itself — the
 blocker is yours to resolve, not ondeck's to guess at — so it stays set until you
-press `d` again.
+undefer it (`d` in the status pane, or **Undefer…** in the lobby).
 
 A **linked** defer clears itself once its blocker is out of the way: the blocking session
 has closed, or it has been seen working since you linked it and now sits waiting on a
@@ -733,7 +731,7 @@ it as above.
 An agent can also defer its session on something that is not a session:
 `ondeck-head defer --reason "the vendor's reply"` sets the same `wait` mark with no
 link. Like a free-text defer it never clears itself, not even when the session starts a
-turn: the agent runs `ondeck-head defer --clear` when the wait is over, or you press `d`.
+turn: the agent runs `ondeck-head defer --clear` when the wait is over, or you undefer it (`d` in the status pane, **Undefer…** in the lobby).
 It replaces an earlier `--wait-on`, and like every form of the command it leaves a defer
 you set yourself alone. Deferring does not stop Claude, so a timer the agent holds still
 fires. Putting the session to sleep (`s`) does stop Claude, and no timer fires while it is
@@ -1236,7 +1234,7 @@ For each waiting session it shows:
   since it has no pane: its view shows the summary, the blocker and the last
   prompt, with **Wake** (brings it back, still deferred, without moving the
   desk), **Undefer** (asks what unblocked it, wakes it, types your note once
-  its prompt is empty, and clears the defer: the lobby's `s` on a sleeper)
+  its prompt is empty, and clears the defer: the lobby's wake prompt for a sleeper)
   and **Edit blocker** (rewrites the recorded blocker without waking it: the
   lobby's `S`). On a wide screen `s` is Undefer and `S` Edit blocker there.
   Sending, keys and Defer's clear are refused with "asleep" until it wakes.
@@ -1270,7 +1268,7 @@ Closing the keyboard puts it all back.
 and preview, and a session view with the conversation in a column about 80
 characters wide (the terminal view gets the full width). The browser runs its own conductor
 by the lobby's rules, and the arrival card (`conductor.banner`) announces each move.
-The keys are the lobby's (`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/`, `n`/`N`). In a session view,
+The web switchboard keeps the one-key shortcuts the terminal lobby used to have (`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/` to find, `n`/`N`, `X` twice to forget a sleeper, `T`, `R`); the terminal lobby's search line replaced them there, not here. In a session view,
 `v` switches between the conversation and the terminal, `1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc` dismisses an
 open dialog or else skips, `j`/`k` step through the sessions, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice closes
