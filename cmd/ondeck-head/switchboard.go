@@ -75,6 +75,9 @@ type swSession struct {
 	// (the lobby's p), so whenever it waits the conductor takes the client
 	// here before any other waiter. See prioritypub.go.
 	Priority bool
+	// VoiceConductor mirrors @claudemux_voice: this is the voice conductor's
+	// own session, which the voice cursor never offers (see voicecursor.go).
+	VoiceConductor bool
 	// Closing mirrors @claudemux_closing: the head's teardown phase (see
 	// closingpub.go), "" when the session is not on its way out. It moves the
 	// row to the closing group and nothing else — the conductor still drives
@@ -248,7 +251,7 @@ func forgetBadSwRow(name string) {
 // built from whatever parsed keeps the lobby rendering through transient
 // oddities. Formats (tab-separated):
 //
-//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{session_path} #{@claudemux_priority} #{@claudemux_end_result}
+//	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{session_path} #{@claudemux_priority} #{@claudemux_end_result} #{@claudemux_voice}
 //	paneOut:   #{session_name} #{pane_id} #{pane_current_command} #{window_name}
 //	clientOut: #{client_name} #{client_session} #{client_last_session}
 func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
@@ -292,18 +295,18 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 
 	for _, line := range strings.Split(sessOut, "\n") {
 		f := strings.Split(line, "\t")
-		// 22 fields in production: the stay mark is field 12, the project
+		// 23 fields in production: the stay mark is field 12, the project
 		// description 13, the closing mark 14, then session_created and the
 		// handoff-link pair, the active PR, the account, the session's start
-		// directory, the priority mark, then the remote end result. The
+		// directory, the priority mark, then the remote end result, then the voice mark. The
 		// 13th/14th are optional so 12- and 13-field listings (older
 		// fixtures) still parse; the family triple is all-or-nothing, so 15
 		// and 16 fields are malformed; the PR is optional after it, then the
-		// account, the path, the priority, and the end result last.
+		// account, the path, the priority, the end result, and the voice mark last.
 		if f[0] == "" || f[0] == snap.Lobby {
 			continue
 		}
-		if len(f) < 12 || len(f) > 22 || len(f) == 15 || len(f) == 16 {
+		if len(f) < 12 || len(f) > 23 || len(f) == 15 || len(f) == 16 {
 			// Unreadable, but a session with panes (a head pane included)
 			// still exists: list it as headless rather than drop it, or the
 			// page would read a pending end on it as the session having
@@ -351,8 +354,11 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		if len(f) >= 21 {
 			sess.Priority = f[20] == "1"
 		}
-		if len(f) == 22 {
+		if len(f) >= 22 {
 			sess.EndResult = f[21]
+		}
+		if len(f) == 23 {
+			sess.VoiceConductor = f[22] == "1"
 		}
 		if len(f) >= 17 {
 			if c, err := strconv.ParseInt(f[14], 10, 64); err == nil {

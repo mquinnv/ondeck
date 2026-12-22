@@ -1847,7 +1847,7 @@ func TestCommitRemoteExitRecordsStamp(t *testing.T) {
 
 // The lobby's listing carries the end result as its 22nd field, after the
 // account, the session path and the priority mark; a 21-field listing (an
-// older poll) leaves it empty, and a 23-field one is malformed.
+// older poll) leaves it empty, and a 24-field one is malformed.
 func TestBuildSwSnapshotReadsEndResult(t *testing.T) {
 	row := func(extra ...string) string {
 		f := []string{"api", "Idle", "1754700000", "37", "sum", "prompt", "m", "c", "", "", "", "", "desc", "ready",
@@ -1865,8 +1865,8 @@ func TestBuildSwSnapshotReadsEndResult(t *testing.T) {
 	if len(s.Sessions) != 1 || s.Sessions[0].EndResult != "" || s.Sessions[0].Account != "work" || !s.Sessions[0].Priority {
 		t.Fatalf("21 fields: %+v", s.Sessions)
 	}
-	if s = buildSwSnapshot(row("x", "y"), panes, "", "%9"); len(s.Sessions) != 0 {
-		t.Fatalf("23 fields parsed: %+v", s.Sessions)
+	if s = buildSwSnapshot(row("x", "1", "y"), panes, "", "%9"); len(s.Sessions) != 0 {
+		t.Fatalf("24 fields parsed: %+v", s.Sessions)
 	}
 }
 

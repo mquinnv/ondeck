@@ -964,7 +964,7 @@ func (m *swModel) previewCmd() tea.Cmd {
 // tab-separated fields, in the order buildSwSnapshot reads them (the account
 // 19th, the session path 20th, the priority mark 21st, the end result last). TestSwSessionListFormatMatchesParser ties the
 // two together.
-const swSessionListFormat = "#{session_name}	#{" + statePublishOption + "}	#{" + statePublishSinceOption + "}	#{" + infoContextOption + "}	#{" + infoSummaryOption + "}	#{" + infoPromptOption + "}	#{" + infoModelOption + "}	#{" + infoColorOption + "}	#{" + deferOption + "}	#{" + deferReasonOption + "}	#{" + infoEmojiOption + "}	#{" + stayMarkerOption + "}	#{" + infoDescriptionOption + "}	#{" + closingOption + "}	#{session_created}	#{" + parentOption + "}	#{" + parentCreatedOption + "}	#{" + infoPROption + "}	#{" + accountOption + "}	#{session_path}	#{" + priorityOption + "}	#{" + endResultOption + "}"
+const swSessionListFormat = "#{session_name}	#{" + statePublishOption + "}	#{" + statePublishSinceOption + "}	#{" + infoContextOption + "}	#{" + infoSummaryOption + "}	#{" + infoPromptOption + "}	#{" + infoModelOption + "}	#{" + infoColorOption + "}	#{" + deferOption + "}	#{" + deferReasonOption + "}	#{" + infoEmojiOption + "}	#{" + stayMarkerOption + "}	#{" + infoDescriptionOption + "}	#{" + closingOption + "}	#{session_created}	#{" + parentOption + "}	#{" + parentCreatedOption + "}	#{" + infoPROption + "}	#{" + accountOption + "}	#{session_path}	#{" + priorityOption + "}	#{" + endResultOption + "}	#{" + voiceConductorOption + "}"
 
 // swPollCmd reads the fleet off the update loop, in one tmux call that also
 // writes the conduct heartbeat for mode (see lobbypoll.go). A listing that

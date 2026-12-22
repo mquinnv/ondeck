@@ -38,7 +38,7 @@ const (
 )
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
-// model. mu guards cursor, busy, pending, answered and deferFn. suggest and
+// model. mu guards cursor, voice, busy, pending, answered and deferFn. suggest and
 // texts carry their own locks. gather, rio and suggestFn are set once at
 // construction (tests replace them before serving).
 type remoteHub struct {
@@ -51,6 +51,7 @@ type remoteHub struct {
 
 	mu       sync.Mutex
 	cursor   remoteCursor
+	voice    voiceCursor          // the voice routes' own place in the queue
 	busy     map[string]bool      // one answer in flight per session
 	pending  map[string]bool      // suggestion generations in flight, by remoteSuggestKey
 	answered map[string]time.Time // session name -> the Since it was last answered in
@@ -78,6 +79,7 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		busy:     map[string]bool{},
 		pending:  map[string]bool{},
 		answered: map[string]time.Time{},
+		voice:    voiceCursor{desk: map[string]time.Time{}},
 		texts:    remoteTextCache{read: lastAssistantText},
 		rio:      liveRemoteIO,
 	}

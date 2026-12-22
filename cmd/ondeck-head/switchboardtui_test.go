@@ -2380,19 +2380,22 @@ func TestUndeferPromptIgnoresTab(t *testing.T) {
 	}
 }
 
-// The lobby's list-sessions format and buildSwSnapshot's 22-field parser
-// must agree: 21 tabs, the account 19th, the session path 20th, the priority
-// 21st and the end result last. A row laid out field-for-field on the format
+// The lobby's list-sessions format and buildSwSnapshot's 23-field parser
+// must agree: 22 tabs, the account 19th, the session path 20th, the priority
+// 21st, the end result 22nd and the voice mark last. A row laid out field-for-field on the format
 // parses into those fields.
 func TestSwSessionListFormatMatchesParser(t *testing.T) {
-	if n := strings.Count(swSessionListFormat, "\t"); n != 21 {
-		t.Fatalf("format has %d tabs, want 21 (22 fields)", n)
+	if n := strings.Count(swSessionListFormat, "\t"); n != 22 {
+		t.Fatalf("format has %d tabs, want 22 (23 fields)", n)
 	}
 	fields := strings.Split(swSessionListFormat, "\t")
 	if fields[0] != "#{session_name}" || fields[18] != "#{"+accountOption+"}" || fields[19] != "#{session_path}" ||
 		fields[20] != "#{"+priorityOption+"}" || fields[21] != "#{"+endResultOption+"}" {
 		t.Fatalf("format fields 1/19/20/21/22 = %q %q %q %q %q, want session name, account, path, priority, end result",
 			fields[0], fields[18], fields[19], fields[20], fields[21])
+	}
+	if fields[22] != "#{"+voiceConductorOption+"}" {
+		t.Fatalf("format field 23 = %q, want the voice conductor mark", fields[22])
 	}
 	row := make([]string, len(fields))
 	row[0], row[1], row[18], row[19], row[20], row[21] = "api", "Idle", "work", "/tmp/api", "1", "1754700000123456789 refused claude is busy"
