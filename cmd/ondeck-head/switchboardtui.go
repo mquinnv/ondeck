@@ -58,6 +58,10 @@ const (
 	// instead. Below this a topic is more ellipsis than word.
 	swTopicColMinW = 14
 
+	// swInlineReasonMinW is the least room worth cutting a defer reason to in
+	// the compact list. Below this it is a stray ellipsis, not a reason.
+	swInlineReasonMinW = 8
+
 	// swRowChromeW is line 1's width with the topic column removed: the
 	// leading space, the marker and badge cells (each plus a space), and every
 	// fixed column after the topic, separators included. swTopicW subtracts it
@@ -2300,8 +2304,9 @@ func (m swModel) rowIdentW() int { return m.rowPRW() + m.rowAcctW() }
 // WAIT badge, or "" when it goes on line 2 instead: no blocker, a row that
 // wears no defer badge (closing wins the badge), an unknown width, or a pane
 // too narrow for the whole blocker past the badge. All or nothing — a blocker
-// cut short on line 1 would hide words line 2 had room for.
-func swInlineReason(sess swSession, width, topicW int) string {
+// cut short on line 1 would hide words line 2 had room for. The compact list
+// has no line 2, so there it is cut to the room past the badge instead.
+func swInlineReason(sess swSession, width, topicW int, compact bool) string {
 	if width <= 0 || swGroupOf(sess) != swGroupDeferred {
 		return ""
 	}
@@ -2311,10 +2316,14 @@ func swInlineReason(sess swSession, width, topicW int) string {
 	}
 	// Line 1 is exactly swRowChromeW, the topic column, and the badge.
 	used := swRowChromeW + topicW + lipgloss.Width(swDeferBadgeText(sess))
-	if used+1+lipgloss.Width(reason) > width {
-		return ""
+	room := width - used - 1
+	if lipgloss.Width(reason) <= room {
+		return reason
 	}
-	return reason
+	if compact && room >= swInlineReasonMinW {
+		return clipLine(reason, room)
+	}
+	return ""
 }
 
 // swRowCols is the width of each column that depends on the fleet. It is
@@ -2384,8 +2393,8 @@ func (m swModel) sessionLines(sessions []swSession, i, sel int, cols swRowCols, 
 		badge = swPriorityBadgeText() + badge
 	}
 	// The blocker rides after the badge when the whole of it fits there,
-	// and moves to line 2 when it does not.
-	inline := swInlineReason(sess, m.width-cols.prW-cols.acctW, cols.topicW)
+	// and moves to line 2 when it does not (compact: is cut to fit).
+	inline := swInlineReason(sess, m.width-cols.prW-cols.acctW, cols.topicW, m.compact)
 	if inline != "" {
 		badge += " " + swDeferStyle.Render(inline)
 	}
@@ -2805,7 +2814,7 @@ func (m swModel) sessionRows(sessions []swSession) (rows []int, want int) {
 	for i, sess := range sessions {
 		rows[i] = 1
 		if !m.compact {
-			rows[i] = swSessionRows(sess, swInlineReason(sess, m.width-m.rowIdentW(), topicW) != "")
+			rows[i] = swSessionRows(sess, swInlineReason(sess, m.width-m.rowIdentW(), topicW, m.compact) != "")
 		}
 		// A divider rides on the row it sits above, so it is budgeted
 		// wherever that row is: View draws it whenever that row is drawn, and

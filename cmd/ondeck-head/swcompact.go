@@ -9,7 +9,8 @@ import (
 )
 
 // The lobby's compact list (c): one line a session, its detail line left
-// out. The choice is kept in a small file in the state directory so it
+// out, though a defer reason stays on line 1, cut to fit (swInlineReason).
+// The choice is kept in a small file in the state directory so it
 // outlives restarts, reboots and upgrades; there is no config key for it.
 const lobbyCompactName = "lobby-compact"
 
