@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -8,14 +9,15 @@ import (
 )
 
 // transferFollow takes whoever is watching a session through its transfer:
-// park moves them somewhere safe before the source is killed, and land sends
-// them on. Every tmux call is best effort, since one client that has since
-// detached must not strand the rest.
+// park moves them somewhere safe before the source is killed (parkOff does
+// the same for a target that is about to be), and land sends them on. Every
+// tmux call is best effort, since one client that has since detached must not
+// strand the rest.
 type transferFollow struct {
 	tmux   tmuxRunner
 	source string
 	extra  []string // follow without being on the source (the lobby's)
-	moved  []string // clients park moved
+	moved  []string // clients park and parkOff moved
 	// waiting is the session each follower was left in. One found anywhere
 	// else has chosen to go there, and is not pulled back.
 	waiting map[string]string
@@ -72,32 +74,49 @@ func (f *transferFollow) withExtras(clients []string) []string {
 	return all
 }
 
-func (f *transferFollow) park() {
+func (f *transferFollow) park() { f.parkOff(f.source) }
+
+// parkOff moves every client off session, which is about to be killed: the
+// source, or the target of a failed transfer, which anyone may have opened
+// while it booted. They all count as moved from then on.
+func (f *transferFollow) parkOff(session string) {
 	listing, _ := f.clients()
-	watching := clientsOnSession(listing, f.source)
+	watching := clientsOnSession(listing, session)
 	if f.onPark != nil {
-		f.onPark(f.withExtras(watching))
+		all := slices.Clone(f.moved)
+		for _, c := range watching {
+			if !slices.Contains(all, c) {
+				all = append(all, c)
+			}
+		}
+		f.onPark(f.withExtras(all))
 	}
 	if len(watching) == 0 {
 		return
 	}
 	wait := f.waitingSession()
+	var parked []string
 	for _, c := range watching {
+		err := errors.New("nowhere to wait")
 		if wait != "" {
-			if _, err := f.tmux("switch-client", "-c", c, "-t", "="+wait); err == nil {
-				f.moved = append(f.moved, c)
-				continue
-			}
+			_, err = f.tmux("switch-client", "-c", c, "-t", "="+wait)
 		}
-		if _, err := f.tmux("switch-client", "-c", c, "-l"); err != nil {
-			warnLogf("transfer %s: could not move %s off it: %v", f.source, c, err)
+		if err != nil {
+			_, err = f.tmux("switch-client", "-c", c, "-l")
+		}
+		if err != nil {
+			warnLogf("transfer %s: could not move %s off %s: %v", f.source, c, session, err)
 			continue
 		}
-		f.moved = append(f.moved, c)
+		parked = append(parked, c)
+		if !slices.Contains(f.moved, c) {
+			f.moved = append(f.moved, c)
+		}
 	}
-	// Read back rather than assumed: -l does not say where it went.
+	// Read back rather than assumed: -l does not say where it went. Only for
+	// these: one moved earlier may be in a session it chose since.
 	_, at := f.clients()
-	f.record(f.moved, at)
+	f.record(parked, at)
 }
 
 // waitingSession is the lobby, or with none running a temporary session, so
@@ -107,6 +126,9 @@ func (f *transferFollow) park() {
 func (f *transferFollow) waitingSession() string {
 	if _, err := f.tmux("has-session", "-t", "="+swLobbySession); err == nil {
 		return swLobbySession
+	}
+	if f.temp != "" {
+		return f.temp
 	}
 	name := fmt.Sprintf("ondeck-moving-%d", os.Getpid())
 	if _, err := f.tmux("new-session", "-d", "-s", name,
@@ -120,7 +142,7 @@ func (f *transferFollow) waitingSession() string {
 
 // land sends the followers on to dest ("" to leave them put) and shows them
 // err, if any. With failed set, dest is the source again: only the clients
-// park moved go back to it, and the lobby's own stay where they are.
+// that were moved go to it, and the lobby's own stay where they are.
 func (f *transferFollow) land(dest string, err error) {
 	followers := f.withExtras(f.moved)
 	listing, at := f.clients()
@@ -150,7 +172,11 @@ func (f *transferFollow) land(dest string, err error) {
 	// "--" keeps one that starts with "-" from being read as a flag.
 	if err != nil {
 		warnLogf("transfer %s: %v", f.source, err)
-		first, _, _ := strings.Cut(err.Error(), "\n")
+		first, rest, _ := strings.Cut(err.Error(), "\n")
+		if strings.TrimSpace(rest) != "" {
+			log, _ := warnLogPath()
+			first += " (full text in " + tildePath(log) + ")"
+		}
 		for _, c := range tell {
 			if _, serr := f.tmux("display-message", "-c", c, "-d", "10000", "--", tmuxMessageLiteral(first)); serr != nil {
 				warnLogf("transfer %s: could not show %s the error: %v", f.source, c, serr)

@@ -178,8 +178,8 @@ type transferRun struct {
 }
 
 // begin records the transfer as running, or refuses because another one of
-// the session is. It comes after every other refusal: from here on the
-// conductor leaves the followers alone.
+// the session is, or because one ran since rec was read. It comes after every
+// other refusal: from here on the conductor leaves the followers alone.
 func (r *transferRun) begin(d transferDeps, rec sessionRecord, target string) error {
 	// The extras already wait, though a Codex target boots before park.
 	t := inFlightTransfer{Source: rec.SessionName, Target: target, Clients: r.follow.extra}
@@ -188,7 +188,29 @@ func (r *transferRun) begin(d transferDeps, rec sessionRecord, target string) er
 		return err
 	}
 	r.record, r.follow.onPark = h, h.setClients
+	// Nobody else can start one now, so what this reads stays true.
+	now, ok := sourceRecord(rec.SessionName)
+	if !ok || now.SessionID != rec.SessionID || now.Account != rec.Account {
+		return fmt.Errorf("%s changed while its transfer was starting; check it and try again", rec.SessionName)
+	}
 	return nil
+}
+
+// closeTarget kills the target of a failed transfer, first moving off it
+// whoever opened it while it booted: the kill would close their terminal.
+func (r *transferRun) closeTarget(d transferDeps, name string) error {
+	r.follow.parkOff(name)
+	return killTransferSession(d.tmux, name, transferWaitPids, d.sleep)
+}
+
+// sourceRecord is the heartbeat of the session called name.
+func sourceRecord(name string) (sessionRecord, bool) {
+	for _, l := range readSessionRecords(heartbeatDirFn()) {
+		if l.Rec.SessionName == name {
+			return l.Rec, true
+		}
+	}
+	return sessionRecord{}, false
 }
 
 // transferTo is transfer, also returning what the session moved to (the
@@ -220,20 +242,13 @@ func transferSession(cfg Config, d transferDeps, run *transferRun, name, account
 	}
 	// First, by name: a running transfer leaves the source without a record,
 	// or with a backup, and the refusals over those would tell the user to
-	// remove what it still needs. begin settles it for good.
+	// remove what it still needs. begin finds one that starts after this.
 	for _, t := range readInFlight(transferInFlightDirFn(), d.now()) {
 		if t.Source == name {
 			return "", "", errTransferRunning(name)
 		}
 	}
-	var rec sessionRecord
-	found := false
-	for _, l := range readSessionRecords(heartbeatDirFn()) {
-		if l.Rec.SessionName == name {
-			rec, found = l.Rec, true
-			break
-		}
-	}
+	rec, found := sourceRecord(name)
 	if !found {
 		return "", "", fmt.Errorf("no ondeck session record for %s (Codex sessions can't be transferred yet)", name)
 	}
@@ -302,7 +317,7 @@ func transferToClaude(cfg Config, d transferDeps, run *transferRun, rec sessionR
 		return "", "", err
 	}
 	rollback := func(targetName string, restore func() error, cause error) error {
-		reopened, err := rollbackTransfer(cfg, d, rec, targetName, restore, cause)
+		reopened, err := rollbackTransfer(cfg, d, run, rec, targetName, restore, cause)
 		run.reopened = reopened
 		return err
 	}
@@ -375,10 +390,10 @@ func sharedProjects(cc ClaudeConfig, src, dst string) error {
 // source's dependents at the reopened session. Only heartbeats of the
 // session id under the target's or the source's name are dropped. It returns
 // the reopened session's name, "" when the source could not be reopened.
-func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName string, restore func() error, cause error) (string, error) {
+func rollbackTransfer(cfg Config, d transferDeps, run *transferRun, rec sessionRecord, targetName string, restore func() error, cause error) (string, error) {
 	var problems []string
 	if targetName != "" && transferAlive(d, targetName) {
-		if err := killTransferSession(d.tmux, targetName, transferWaitPids, d.sleep); err != nil {
+		if err := run.closeTarget(d, targetName); err != nil {
 			problems = append(problems, err.Error())
 		}
 	}
@@ -438,25 +453,26 @@ func transferToCodex(d transferDeps, run *transferRun, rec sessionRecord, jsonl 
 		return "", fmt.Errorf("transfer failed, source untouched: launching Codex: %w", err)
 	}
 	if err := waitTransferState(d.tmux, newName, transferLiveTimeout, d.now, d.sleep, codexReady(d.tmux, newName)); err != nil {
-		if kerr := killTransferSession(d.tmux, newName, transferWaitPids, d.sleep); kerr != nil {
+		if kerr := run.closeTarget(d, newName); kerr != nil {
 			return "", fmt.Errorf("transfer failed, source untouched: %w (and killing %s failed: %v)", err, newName, kerr)
 		}
 		return "", fmt.Errorf("transfer failed, source untouched: %w", err)
 	}
 
-	var errs []error
+	var closeErr error
 	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep, run.follow.park); err != nil {
 		if transferAlive(d, name) {
 			// Never closed: leave the work where it was.
-			if kerr := killTransferSession(d.tmux, newName, transferWaitPids, d.sleep); kerr != nil {
+			if kerr := run.closeTarget(d, newName); kerr != nil {
 				return "", fmt.Errorf("transfer failed, source untouched: %w (and killing %s failed: %v)", err, newName, kerr)
 			}
 			return "", fmt.Errorf("transfer failed, source untouched: %w", err)
 		}
 		// The source is gone and the target live: carry on, but say so.
-		errs = append(errs, fmt.Errorf("closing the source: %w", err))
+		closeErr = fmt.Errorf("closing the source: %w", err)
 	}
 
+	var errs []error
 	prompt := transferPrompt(jsonl)
 	pane, err := codexPane(d.tmux, newName)
 	if err == nil {
@@ -471,6 +487,11 @@ func transferToCodex(d transferDeps, run *transferRun, rec sessionRecord, jsonl 
 		errs = append(errs, fmt.Errorf("the takeover prompt was not sent (%v): it is typed in %s's input box and needs Enter, or paste it yourself:\n\n%s\n", err, newName, prompt))
 	} else if err != nil {
 		errs = append(errs, fmt.Errorf("the takeover prompt may not have been sent (%v): check %s, and if it is not there, paste it yourself:\n\n%s\n", err, newName, prompt))
+	}
+	// After the prompt's: a client's screen and the lobby show only the first
+	// line, and the prompt is what the user has to act on.
+	if closeErr != nil {
+		errs = append(errs, closeErr)
 	}
 	if err := restampDependents(d.tmux, sleepDirFn(), name, newName); err != nil {
 		errs = append(errs, fmt.Errorf("relinking dependents: %w", err))

@@ -132,8 +132,13 @@ func TestFollowFailureLeavesExtra(t *testing.T) {
 	fl.land("src", errors.New("no #room at 5%\nsecond line"))
 	f.wantAt(t, "c1", "src")
 	f.wantAt(t, "c2", "switchboard")
-	if got := f.shown["c1"]; got != "no ##room at 5%%" {
-		t.Errorf("c1 shown %q", got)
+	// The second line does not fit the message, so it says where that went.
+	log, _ := warnLogPath()
+	if got, want := f.shown["c1"], "no ##room at 5%% (full text in "+tmuxMessageLiteral(log)+")"; got != want {
+		t.Errorf("c1 shown %q, want %q", got, want)
+	}
+	if data, err := os.ReadFile(log); err != nil || !strings.Contains(string(data), "no #room at 5% | second line") {
+		t.Errorf("full text not in %s (%v)", log, err)
 	}
 	if _, ok := f.shown["c2"]; ok {
 		t.Errorf("extra was shown the error: %q", f.shown)
@@ -263,4 +268,24 @@ func TestTmuxMessageLiteral(t *testing.T) {
 			t.Errorf("tmuxMessageLiteral(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// Clearing the target must not take a client out of the session it went to
+// while waiting, though it too was moved earlier.
+func TestFollowParkOffTargetLeavesClientThatMovedOn(t *testing.T) {
+	f := newFakeFollowTmux(map[string]string{"c1": "src", "c2": "src"}, "src", "switchboard", "dst", "other")
+	fl := newTransferFollow(f.run, "src", nil)
+	var held []string
+	fl.onPark = func(clients []string) { held = clients }
+	fl.park()
+	f.clients["c1"], f.clients["c2"] = "other", "dst"
+	fl.parkOff("dst")
+	f.wantAt(t, "c2", "switchboard")
+	if !slices.Equal(held, []string{"c1", "c2"}) {
+		t.Errorf("onPark got %q", held)
+	}
+	fl.failed = true
+	fl.land("src", errors.New("boom"))
+	f.wantAt(t, "c1", "other")
+	f.wantAt(t, "c2", "src")
 }

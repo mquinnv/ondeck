@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -98,4 +99,44 @@ func TestInFlightNeverBegunIsSafe(t *testing.T) {
 	var h *inFlightHandle
 	h.setClients([]string{"c1"})
 	h.end()
+}
+
+// A start that finds another holding the lock waits, then sees its record.
+func TestInFlightWaitsForTheLock(t *testing.T) {
+	stubPidAlive(t, func(int) bool { return true })
+	dir := t.TempDir()
+	lock, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := beginInFlight(dir, "sid", inFlightTransfer{Source: "src"}, inFlightNow)
+		done <- err
+	}()
+	// Held, it can never answer, so this cannot fail by being slow.
+	select {
+	case err := <-done:
+		t.Fatalf("began (err %v) while another held the lock", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	rec := `{"source":"src","target":"b","pid":1,"started_at":1700000000}`
+	if err := os.WriteFile(sessionRecordFile(dir, "sid"), []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != "a transfer of src is already running" {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting after the lock was released")
+	}
 }
