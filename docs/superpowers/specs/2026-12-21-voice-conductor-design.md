@@ -132,7 +132,13 @@ Michael picked (1) on 2026-12-21.
 
 `next` skips sessions the voice cursor has skipped or found desk-only, until
 their episode changes; a desk-only session is also marked with `priority` so it
-leads the queue at the desk, without trapping the voice queue on it.
+leads the queue at the desk, without trapping the voice queue on it. Voice
+records that it set the mark (`@claudemux_voice_desk`, the episode's start) and
+takes it back once that episode is over; a mark the user set is never touched.
+Every `next` and `show` lists all sessions still waiting at the desk
+(`desk_waiting`), so a background `watch` cannot swallow the report. A pane
+that cannot be read right now is shown, not sent to the desk, and a session
+already answered in this episode is passed over.
 
 Every write takes the handle from the brief it answered, so a session that
 moved on since is refused by the existing episode check, and the conductor
@@ -146,10 +152,13 @@ says so and re-reads.
 - **Desk only:** any row granting standing permission ("always allow", mode
   switches); multi-select or multi-question dialogs; any other dialog kind; and
   any permission whose command or file matches the privileged list:
-  migrations (`migrate`, `prisma migrate`, `alembic`, raw DDL), deploys and
+  migrations (`prisma migrate`, `alembic`, `rails db:migrate`), deploys and
   infra (`helm`, `kubectl` mutating verbs, `terraform`/`tofu apply`,
   `fly deploy`, `gh workflow run`), merges and pushes to the default branch
-  (`gh pr merge`, `git push` to main/master). Database clients are **not**
+  (`gh pr merge`, `git push` to main/master, and a push with no refspec or only
+  `HEAD`, which fails closed); flags between the tool and its verb do not hide
+  a match. A permit where only `No` is left to voice (its `Yes` is broad
+  because the command is too long to show) is desk only too. Database clients are **not**
   on it (Michael, 2026-12-22): reads, dev and prod writes are all fine by voice. The
   list lives in code with tests and is meant to grow.
 - Desk-only answers return a fixed refusal; the conductor says it's waiting for
@@ -157,10 +166,15 @@ says so and re-reads.
   and moves on.
 - **Keeping the conductor on its routes.** The policy holds only if the
   conductor cannot reach the phone API (`/api/remote/key` presses any row)
-  another way. The conductor session is launched with deny rules for `curl`,
-  `wget` and reading the env file that holds the token; the skill pre-allows
-  only `ondeck-head voice`. Anything else it tries stops on screen, which is
-  the safe failure.
+  another way. `voice start` launches the conductor in Claude Code's `default`
+  permission mode (the launcher's `ONDECK_PERMISSION_MODE`; every other session
+  runs in `auto`), with an allow-list of only `ondeck-head voice` and the
+  `ondeck-voice` skill. That is the guarantee: because the mode is `default`,
+  anything else it tries stops on screen, which is the safe failure. The mode
+  is in the session's recorded claude command, so the head's restart keeps it;
+  reboot restore does not relaunch the conductor. Deny rules for `curl`,
+  `wget`, `env`, `printenv`, `tmux`, `python`/`python3`, `node`, `nc`, `cat`
+  and reading the summary API key file are defence in depth.
 - **Read-back:** before any `answer` or `say`, the skill has the conductor
   read back the target and exactly what will be sent, and wait for a spoken
   confirmation. This one is skill-level only (the model calls the command, so

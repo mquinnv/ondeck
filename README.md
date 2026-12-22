@@ -1120,12 +1120,17 @@ ondeck-head voice start
 It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
 `$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers it
 to itself; the lobby, phone and glasses still show it, so a prompt in the
-conductor itself is visible at the desk. Its settings allow only
-`ondeck-head voice` and the `ondeck-voice` skill. They deny `curl`, `wget`,
-`env`, `printenv` and reading your `summary.api_key_file`, so the conductor cannot
-reach the phone API some other way. Anything else it tries stops on screen. If
-the conductor is already running, the command says so. Switch to the session
-and type `/voice call`. Claude Code has no way to start a call for you.
+conductor itself is visible at the desk. It runs in Claude Code's `default`
+permission mode, not the `auto` mode other sessions launch in (the launcher
+takes `ONDECK_PERMISSION_MODE`), and its settings allow only `ondeck-head voice`
+and the `ondeck-voice` skill. So anything else it tries stops on screen for
+you to approve. The settings also deny `curl`, `wget`, `env`, `printenv`,
+`tmux`, `python`, `node`, `nc`, `cat` and reading your `summary.api_key_file`,
+as a second line. The mode is part of the session's recorded claude command,
+so the head's restart keeps it; a reboot restore does not bring the conductor
+back, so run `voice start` again. If the conductor is already running, the
+command says so. Switch to the session and type `/voice call`. Claude Code has
+no way to start a call for you.
 
 On the call, the conductor leads with the session's name and what it needs, then
 the options as "option one", "option two". Numbers come out the way they are
@@ -1141,7 +1146,7 @@ What voice may answer:
   offered by voice at all.
 - **A plan approval**: the rows that do not switch mode.
 - **An idle session**: a spoken reply, up to 1000 characters, typed only into an
-  empty prompt. No slash or bang commands.
+  empty prompt. No slash, bang or `#` commands, even after leading spaces.
 
 What waits for the desk:
 
@@ -1150,9 +1155,13 @@ What waits for the desk:
   `alembic upgrade`, `rails db:migrate`), a deploy or infrastructure apply (`helm
   upgrade`, `kubectl apply`, `rollout`, `delete`, `scale` and the other mutating
   verbs, `fly deploy`, `gh workflow run`, `terraform apply`, `tofu apply`), a
-  merge (`gh pr merge`), or a push to `main` or `master`.
-- A command the screen shows cut off with `…`: what cannot be read is not
-  approved.
+  merge (`gh pr merge`), or a push to `main` or `master`. Flags before the verb
+  (`kubectl -n prod delete`, `terraform -chdir=infra apply`, `git -C dir push`)
+  don't hide it. A `git push` with no branch named, or only `HEAD`, may land on
+  `main`, so it waits too.
+- A command the screen shows cut off with `…`, or one too long to show whole
+  (its plain `Yes` is not offered, which leaves voice only `No`): what cannot
+  be read is not approved.
 
 Database clients are not on that list. Reads, and writes to dev or production
 databases, go by voice like any other command.
@@ -1161,7 +1170,11 @@ The lobby checks all of this, not the conductor. The voice routes offer only the
 rows above, and refuse anything else with `desk`, whatever the caller sends. A
 session that needs the desk gets its priority mark, so it is first in the queue
 when you are back at the screen. The conductor tells you it needs you at the
-desk and moves on. Voice passes over it until its question changes.
+desk and moves on. Voice passes over it until its question changes, and lists
+every session waiting at the desk each time it looks. Once that question is
+answered or changes, voice takes the priority mark back off; a mark you set
+yourself with `p` stays. A pane voice can't read right now is not sent to the
+desk: the conductor says so and skips it.
 
 Before every answer the conductor reads back which session it is going to and
 exactly what it will send, and waits for you to say yes. That one is a rule in
@@ -1173,7 +1186,8 @@ any other, and the read-back is the only check.
 Each answer carries the session and the question it was meant for. As with the
 glasses, the lobby re-reads the pane first, and if the session has moved on,
 nothing is sent and the conductor re-reads it. It says something was sent only
-once the command says `SENT`.
+once the command says `SENT`. When a key went in but the lobby couldn't confirm
+it took, it says so and asks you to check at the desk.
 
 `scripts/voice-e2e.sh` runs the routes and `ondeck-head voice` against a real
 lobby and four throwaway sessions on a private tmux server, never your own.
