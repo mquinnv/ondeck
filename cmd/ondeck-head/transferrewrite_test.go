@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,5 +163,69 @@ func TestRewriteTranscriptRefusesExistingBackup(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(backup, "manifest")); string(got) != "/earlier\n" {
 		t.Errorf("earlier backup overwritten: %q", got)
+	}
+}
+
+// limitLifted is limitRecord as a transfer leaves it.
+func limitLifted() string { return string(markLimitsLifted([]byte(limitRecord))) }
+
+func TestMarkLimitsLiftedOnce(t *testing.T) {
+	in := []byte(limitRecord + "\n" + `{"type":"user"}` + "\n" + limitRecord + "\n")
+	once := markLimitsLifted(in)
+	want := strings.ReplaceAll(string(in), `"apiError":"usage_limit_reached"`,
+		`"apiError":"usage_limit_reached","ondeckTransferred":true`)
+	if string(once) != want {
+		t.Errorf("marked = %s, want %s", once, want)
+	}
+	if twice := markLimitsLifted(once); string(twice) != string(once) {
+		t.Errorf("a second transfer changed it: %s", twice)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(string(once), "\n"), "\n") {
+		if !json.Valid([]byte(line)) {
+			t.Errorf("not JSON: %s", line)
+		}
+	}
+}
+
+func TestMarkLimitsLiftedSkipsQuotedText(t *testing.T) {
+	in := `{"type":"user","message":{"content":"grep '\"apiError\":\"usage_limit_reached\"'"}}` + "\n"
+	// A real notice beside it shows the pass ran.
+	out := string(markLimitsLifted([]byte(in + limitRecord)))
+	if !strings.HasPrefix(out, in) || strings.Count(out, `"ondeckTransferred":true`) != 1 {
+		t.Errorf("want only the record marked: %s", out)
+	}
+}
+
+func TestRewriteMarksLimitsAndRestores(t *testing.T) {
+	jsonl, files := writeTranscriptTree(t)
+	sub := filepath.Join(filepath.Dir(jsonl), sessID, "subagents", "agent-1.jsonl")
+	// No trailing newline on the subagent's: restoring must not add one.
+	for p, c := range map[string]string{jsonl: files[jsonl] + limitRecord + "\n", sub: limitRecord} {
+		files[p] = c
+		if err := os.WriteFile(p, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore, err := rewriteTranscriptAccount(jsonl, newIdent, filepath.Join(t.TempDir(), "bk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{jsonl, sub} {
+		got, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, _ := rewriteAccountIDs([]byte(files[p]), newIdent)
+		if want := string(markLimitsLifted(ids)); string(got) != want || !strings.Contains(want, `"ondeckTransferred":true`) {
+			t.Errorf("%s = %s, want it marked", p, got)
+		}
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	for p, orig := range files {
+		if got, _ := os.ReadFile(p); string(got) != orig {
+			t.Errorf("%s not restored: %q", p, got)
+		}
 	}
 }

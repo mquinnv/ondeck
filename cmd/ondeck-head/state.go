@@ -58,6 +58,8 @@ const (
 	// conductor never escorts anyone into it. Since stays the notice's
 	// timestamp; the verdict lapses back to Idle on the first poll past the
 	// reset (see limitedUntil), and the conductor collects the session then.
+	// A notice a transfer carried to another account does not count (see
+	// markLimitsLifted).
 	StateLimited
 )
 

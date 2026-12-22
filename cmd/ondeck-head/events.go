@@ -179,7 +179,8 @@ type Event struct {
 	// place of a reply when the account is out of usage ("You've hit your
 	// 5-hour limit · resets 2pm"): `apiError: "usage_limit_reached"`.
 	// LimitResets is its apiErrorParams.rate_limit_info.resetsAt, zero when
-	// the record carries none. See StateLimited.
+	// the record carries none. Not set for one a transfer carried along (see
+	// markLimitsLifted). See StateLimited.
 	UsageLimited bool
 	LimitResets  time.Time
 }
@@ -534,7 +535,10 @@ func parseEvent(line string) (Event, bool) {
 				ResetsAt int64 `json:"resetsAt"`
 			} `json:"rate_limit_info"`
 		} `json:"apiErrorParams"`
-		Origin struct {
+		// Transferred is ondeck's own mark (markLimitsLifted) on a notice
+		// about an account the session has since left.
+		Transferred bool `json:"ondeckTransferred"`
+		Origin      struct {
 			Kind     string `json:"kind"`
 			FromMode string `json:"fromMode"`
 			Handback bool   `json:"handback"`
@@ -552,7 +556,7 @@ func parseEvent(line string) (Event, bool) {
 		ev.AccountChanged = true
 	}
 
-	if raw.Type == "assistant" && raw.APIError == usageLimitAPIError {
+	if raw.Type == "assistant" && raw.APIError == usageLimitAPIError && !raw.Transferred {
 		ev.UsageLimited = true
 		if at := raw.APIErrorParams.RateLimitInfo.ResetsAt; at > 0 {
 			ev.LimitResets = time.Unix(at, 0)
