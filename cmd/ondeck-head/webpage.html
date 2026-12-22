@@ -282,7 +282,7 @@
     n.appendChild(document.createTextNode(s.name));
     if (s.color) n.style.color = s.color;
     var c = td('', n, s.name + (s.description ? '\n' + s.description : ''));
-    if (s.voice && !s.closing && !s.deferred) c.appendChild(voicePill());
+    if (voicePillShown(s)) c.appendChild(voicePill());
     // The active PR rides after the name, linked when its repo is known.
     if (s.pr) {
       var pr = el(s.pr_url ? 'a' : 'span', 'pr', s.pr);
@@ -375,6 +375,8 @@
   function sleepPill() { return el('span', 'pill sleep', 'SLEEP'); }
   // voicePill marks the voice conductor's own session.
   function voicePill() { return el('span', 'pill voice', 'VOICE'); }
+  // As the lobby row: a closing, deferred or usage-limited row wears that badge.
+  function voicePillShown(s) { return !!s.voice && !s.closing && !s.deferred && !String(s.state_raw).startsWith('Limited:'); }
   function asleepText(s, now) {
     var age = ago(s.slept_at, now);
     return age ? 'asleep ' + age : 'asleep';

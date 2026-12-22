@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -79,7 +81,53 @@ func TestVoiceStatusPageFleet(t *testing.T) {
 			t.Errorf("%s: voice %v waiting %v count %d, want true %v %d", c.state, s.Voice, s.Waiting, v.Counts.Waiting, c.waiting, c.count)
 		}
 	}
-	if !strings.Contains(string(webPageHTML), "el('span', 'pill voice', 'VOICE')") {
-		t.Error("webpage.html has no VOICE pill")
+}
+
+// A voice row with a deferred or closing badge wears no VOICE badge.
+func TestVoiceLobbyRowOtherBadgeWins(t *testing.T) {
+	deferred, closing := voiceSession("Idle"), voiceSession("Idle")
+	deferred.Deferred, closing.Closing = true, "running"
+	for _, sess := range []swSession{deferred, closing} {
+		m := swTestModel()
+		m.width = 160
+		m.snap.Sessions = []swSession{sess}
+		if view := ansi.Strip(m.View()); strings.Contains(view, "VOICE") {
+			t.Errorf("closing %q deferred %v wears VOICE:\n%s", sess.Closing, sess.Deferred, view)
+		}
+	}
+}
+
+// The status page's pill follows the lobby's badge: off a closing, deferred or
+// usage-limited row.
+func TestVoiceStatusPagePill(t *testing.T) {
+	page := string(webPageHTML)
+	fn := regexp.MustCompile(`(?m)^  function voicePillShown\(s\) \{.*\}$`).FindString(page)
+	if fn == "" {
+		t.Fatal("webpage.html has no voicePillShown")
+	}
+	got := runPageHarness(t, fn+`
+const s = { voice: true, state_raw: 'Idle' };
+console.log(JSON.stringify({ shown: [s, { ...s, voice: false }, { ...s, closing: 'running' }, { ...s, deferred: true },
+  { ...s, state_raw: 'Limited:1796140000', state: 'Limited' }].map(voicePillShown) }));
+`)
+	wantHarness(t, got, map[string]any{"shown": []any{true, false, false, false, false}})
+	if !strings.Contains(page, "if (voicePillShown(s)) c.appendChild(voicePill());") {
+		t.Error("nameCell does not draw the VOICE pill")
+	}
+}
+
+// The glasses' and voice's fleet list does not call an idle voice session
+// waiting; a question in it is.
+func TestVoiceRemoteFleetWaiting(t *testing.T) {
+	for state, waiting := range map[string]bool{"Idle": false, "Awaiting": true} {
+		_, h := remoteTestHub(t, []swSession{voiceSession(state)}, newFakeRemote())
+		var v remoteFleetView
+		rec := serve(h, remoteReq("GET", "/remote/fleet", "", remoteTestToken))
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		if len(v.Sessions) != 1 || v.Sessions[0].Waiting != waiting {
+			t.Errorf("%s: %+v, want waiting %v", state, v.Sessions, waiting)
+		}
 	}
 }

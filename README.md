@@ -1202,23 +1202,21 @@ ondeck-head voice start
 ```
 
 It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
-`$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers it
-to itself; the lobby, phone and glasses still show it, so a prompt in the
+`$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers
+it to itself; the lobby, phone and glasses still show it, so a prompt in the
 conductor itself is visible at the desk. They never conduct to it, and never
 move you off it because a turn of the call started. The lobby, the status page
-and the browser remote's switchboard view show it with a `VOICE` badge.
-
-It runs in Claude Code's `default`
-permission mode, not the `auto` mode other sessions launch in (the launcher
-takes `ONDECK_PERMISSION_MODE`), and its settings allow only `ondeck-head voice`
-and the `ondeck-voice` skill. So anything else it tries stops on screen for
-you to approve. The settings also deny `curl`, `wget`, `env`, `printenv`,
-`tmux`, `python`, `node`, `nc`, `cat` and reading your `summary.api_key_file`,
-as a second line. The mode is part of the session's recorded claude command,
-so the head's restart keeps it; a reboot restore does not bring the conductor
-back, so run `voice start` again. If the conductor is already running, the
-command says so. Switch to the session and type `/voice call`. Claude Code has
-no way to start a call for you.
+and the browser remote's switchboard view show it with a `VOICE` badge. The
+session runs in Claude Code's `default` permission mode, not the `auto` mode
+other sessions launch in (the launcher takes `ONDECK_PERMISSION_MODE`), and its
+settings allow only `ondeck-head voice` and the `ondeck-voice` skill. So
+anything else it tries stops on screen for you to approve. The settings also
+deny `curl`, `wget`, `env`, `printenv`, `tmux`, `python`, `node`, `nc`, `cat`
+and reading your `summary.api_key_file`, as a second line. The mode is part of
+the session's recorded claude command, so the head's restart keeps it; a reboot
+restore does not bring the conductor back, so run `voice start` again. If the
+conductor is already running, the command says so. Switch to the session and
+type `/voice call`. Claude Code has no way to start a call for you.
 
 On the call, the conductor leads with the session's name and what it needs, then
 the options as "option one", "option two". Numbers come out the way they are
@@ -2578,7 +2576,8 @@ within a couple of seconds. With no lobby running there is nothing to conduct,
 so the chip is absent and `Space` does nothing. While a `#stay`-marked prompt
 (see **Staying for one prompt** above) is running, the chip reads `⏸ #stay`
 instead — this turn will not carry you away — which is also how you can tell the
-marker was recognized.
+marker was recognized. In the voice conductor's own session (see **Answering by
+voice**) every running turn holds you the same way, and the chip reads `⏸ stay`.
 
 **Deferring from the status pane.** Press `d` to defer this session, or on a deferred
 one to ask why it is unblocked — the same mark the lobby's `d` sets on the

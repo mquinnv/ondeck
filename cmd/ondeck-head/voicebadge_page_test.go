@@ -18,6 +18,9 @@ const byName = n => S.sessions.find(s => s.name === n) || null, answeredHeld = (
 const openSession = () => {}, toast = () => {};
 const out = {};
 `
+	// renderEmpty's count of who is working.
+	busyRule := jsLine(t, page, "IS_BUSY")
+	src += busyRule + "\n"
 	for _, f := range []string{"voiceIdle", "stateClass", "swRowState", "statusGroups", "nextWaiting", "nextBar"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
@@ -26,11 +29,13 @@ out.look = [idle, asking, blocked, other].map(s => [stateClass(s), swRowState(s,
 out.groups = statusGroups().filter(g => g[1].length).map(g => [g[0], g[1].map(s => s.name)]);
 const bar = cur => { const m = el('div'); nextBar(m, cur); return m.childNodes.length; };
 out.bar = [idle, asking, blocked].map(bar);
+out.busy = [idle, asking, { ...idle, deferred: true }, other, { ...other, waiting: false }].map(s => !!IS_BUSY(s));
 console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{
 		"look":   []any{[]any{"busy", "unknown"}, []any{"wait", "wait"}, []any{"wait", "wait"}, []any{"wait", "wait"}},
 		"groups": []any{[]any{"Waiting", []any{"a"}}, []any{"Working", []any{"voice"}}},
 		"bar":    []any{1.0, 0.0, 0.0},
+		"busy":   []any{true, true, false, false, true},
 	})
 }

@@ -1893,7 +1893,10 @@ function afterAnswer(name, episode) {
 // ---------- rendering ----------
 // voiceIdle is the voice conductor's session with nothing open in it: never
 // conducted to, so it is not drawn or listed as your turn. A dialog is.
+// It only means something together with waiting: a busy one passes it too.
 function voiceIdle(s) { return !!(s.voice && !s.dialog && !s.blocked); }
+// IS_BUSY is who the empty screen counts as working.
+const IS_BUSY = s => !s.waiting || (s.voice && !s.deferred);
 function stateClass(s) {
   if (s.sleeping) return 'sleep';
   if (s.deferred) return 'defer';
@@ -2153,7 +2156,7 @@ function renderEmpty() {
   const box = el('div', 'empty');
   box.append(el('div', 'empty-big', S.online ? '✨' : '⚡'));
   box.append(el('div', 'empty-title', S.online ? 'Nothing is waiting on you' : 'Lobby not reachable'));
-  const busy = S.sessions.filter(s => !s.waiting || s.voice);
+  const busy = S.sessions.filter(IS_BUSY);
   box.append(el('div', 'empty-sub', S.online
     ? (S.sessions.length ? busy.length + ' session' + (busy.length === 1 ? '' : 's') + ' working. This screen moves to the next one that needs you.' : 'No sessions are running.')
     : 'Retrying…'));
