@@ -795,3 +795,92 @@ func TestTransferRollbackRelinksDependents(t *testing.T) {
 	}
 	w.checkDependents("src")
 }
+
+func TestTransferRefusesDeadSource(t *testing.T) {
+	for _, codex := range []bool{false, true} {
+		w := newXferWorld(t)
+		// A stale heartbeat for a session tmux no longer has.
+		delete(w.alive, "src")
+		w.launchName, w.launchState = "src", "Idle"
+		_, err := transfer(w.cfg, w.deps(), "src", "", codex)
+		if err == nil || err.Error() != "src is not running" {
+			t.Fatalf("codex %v: err = %v, want %q", codex, err, "src is not running")
+		}
+		if len(w.launches) != 0 || w.index("tmux kill-session") >= 0 {
+			t.Fatalf("codex %v: nothing may be launched or killed: %q", codex, w.events)
+		}
+		if len(readSessionRecords(w.hb)) != 1 {
+			t.Fatalf("codex %v: heartbeat must stay", codex)
+		}
+	}
+}
+
+func TestTransferLaunchErrorRollsBack(t *testing.T) {
+	for _, leaves := range []string{"", "src"} {
+		w := newXferWorld(t)
+		w.launchName, w.launchState = "src", "Idle"
+		w.launchErr = errors.New("boom")
+		w.launchLeaves = leaves
+		_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+		if err == nil || !strings.HasPrefix(err.Error(), "transfer failed, source restored: launching on b: boom") {
+			t.Fatalf("leaves %q: err = %v", leaves, err)
+		}
+		data, _ := os.ReadFile(w.jsonl)
+		if !bytes.Equal(data, w.original) {
+			t.Fatalf("leaves %q: transcript not restored: %s", leaves, data)
+		}
+		if len(w.launches) != 2 || !containsSeq(w.launches[1], "-r", xferID) || !containsSeq(w.launches[1], "-a", "a") {
+			t.Fatalf("leaves %q: want a reopen on a; launches %q", leaves, w.launches)
+		}
+		kills := 0
+		for _, e := range w.events {
+			if e == "tmux kill-session -t =src" {
+				kills++
+			}
+		}
+		if want := map[string]int{"": 1, "src": 2}[leaves]; kills != want {
+			t.Fatalf("leaves %q: %d kills of src, want %d; events %q", leaves, kills, want, w.events)
+		}
+		if !w.alive["src"] {
+			t.Fatalf("leaves %q: source not live again", leaves)
+		}
+	}
+}
+
+func TestTransferCloseFailsSourceAlive(t *testing.T) {
+	w := newXferWorld(t)
+	w.killErr["src"] = errors.New("tmux busy")
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "transfer failed, source untouched: ") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(w.launches) != 0 {
+		t.Fatalf("nothing may be launched: %q", w.launches)
+	}
+	data, _ := os.ReadFile(w.jsonl)
+	if !bytes.Equal(data, w.original) || len(readSessionRecords(w.hb)) != 1 {
+		t.Fatal("transcript and heartbeat must be untouched")
+	}
+}
+
+func TestTransferRollbackKeepsOtherHeartbeats(t *testing.T) {
+	w := newXferWorld(t)
+	// Another session carrying the same id (a fork, say): the close refuses
+	// over it, and the rollback must not delete it.
+	other := sessionRecord{SessionName: "elsewhere", SessionID: xferID, LaunchDir: w.work, Account: "a", LastSeen: 1}
+	if err := writeSessionRecord(w.hb, other); err != nil {
+		t.Fatal(err)
+	}
+	w.launchName, w.launchState = "src", "Idle"
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	if err == nil || !strings.Contains(err.Error(), errLingeringHeartbeat.Error()) {
+		t.Fatalf("err = %v", err)
+	}
+	kept := false
+	for _, l := range readSessionRecords(w.hb) {
+		kept = kept || l.Rec.SessionName == "elsewhere"
+	}
+	if !kept {
+		t.Fatal("rollback deleted another session's heartbeat")
+	}
+}

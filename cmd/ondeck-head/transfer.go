@@ -216,6 +216,11 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 		return "", "", err
 	}
 
+	// A stale heartbeat of a session tmux no longer has: closing it would
+	// fail and the rollback reopen it, "transferring" it back to life.
+	if !transferAlive(d, name) {
+		return "", "", fmt.Errorf("%s is not running", name)
+	}
 	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep); err != nil {
 		if transferAlive(d, name) {
 			return "", "", fmt.Errorf("transfer failed, source untouched: %w", err)
@@ -280,8 +285,10 @@ func sharedProjects(cc ClaudeConfig, src, dst string) error {
 // rollbackTransfer brings the source back after a Claude → Claude transfer
 // failed past the close: it kills the target (targetName, if running) and
 // drops its heartbeat, whose account would otherwise make the -r guard
-// refuse the source's own account; puts the transcript back; and reopens the
-// source from its closed record, on its original account.
+// refuse the source's own account; puts the transcript back; reopens the
+// source from its closed record, on its original account; and repoints the
+// source's dependents at the reopened session. Only heartbeats of the
+// session id under the target's or the source's name are dropped.
 func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName string, restore func() error, cause error) error {
 	var problems []string
 	if targetName != "" && transferAlive(d, targetName) {
@@ -291,7 +298,7 @@ func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName 
 	}
 	hb := heartbeatDirFn()
 	for _, l := range readSessionRecords(hb) {
-		if l.Rec.SessionID == rec.SessionID {
+		if l.Rec.SessionID == rec.SessionID && (l.Rec.SessionName == targetName || l.Rec.SessionName == rec.SessionName) {
 			if err := os.Remove(l.Path); err != nil && !os.IsNotExist(err) {
 				problems = append(problems, fmt.Sprintf("removing the target's heartbeat: %v", err))
 			}
@@ -331,6 +338,9 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 	cwd := rec.ClaudeCwd
 	if cwd == "" {
 		cwd = rec.LaunchDir
+	}
+	if !transferAlive(d, name) {
+		return "", fmt.Errorf("%s is not running", name)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
 	newName, err := d.launch(ctx, codexTransferArgs(d, name, cwd))
