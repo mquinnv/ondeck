@@ -46,6 +46,8 @@ type xferWorld struct {
 	promptPanes []string
 	promptErr   error
 	caller      string
+	submitAfter int // Enters to the agent pane before the prompt leaves the box
+	enters      int
 	callerErr   error
 	clock       time.Time
 }
@@ -55,14 +57,15 @@ func newXferWorld(t *testing.T) *xferWorld {
 	root := t.TempDir()
 	w := &xferWorld{
 		t: t, root: root,
-		work:   filepath.Join(root, "work"),
-		hb:     filepath.Join(root, "hb"),
-		closed: filepath.Join(root, "closed"),
-		alive:  map[string]bool{"src": true, "other": true},
-		state:  map[string]string{"src": "Idle"},
-		panes:  map[string]string{},
-		titles: map[string]string{},
-		clock:  time.Unix(1_700_000_000, 0),
+		work:        filepath.Join(root, "work"),
+		hb:          filepath.Join(root, "hb"),
+		closed:      filepath.Join(root, "closed"),
+		alive:       map[string]bool{"src": true, "other": true},
+		state:       map[string]string{"src": "Idle"},
+		panes:       map[string]string{},
+		titles:      map[string]string{},
+		clock:       time.Unix(1_700_000_000, 0),
+		submitAfter: 1,
 	}
 	if err := os.MkdirAll(w.work, 0o700); err != nil {
 		t.Fatal(err)
@@ -124,8 +127,19 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 	w.events = append(w.events, "tmux "+strings.Join(args, " "))
 	sess := xferTarget(args)
 	switch args[0] {
-	case "list-clients", "capture-pane", "set-option":
+	case "list-clients", "set-option":
 		return "", nil
+	case "send-keys":
+		if args[len(args)-1] == "Enter" {
+			w.enters++
+		}
+		return "", nil
+	case "capture-pane":
+		// The composer holds the typed prompt until enough Enters land.
+		if len(w.prompts) > 0 && w.enters < w.submitAfter {
+			return "Codex\n› earlier message\n\n› " + w.prompts[len(w.prompts)-1] + "\n  tab to queue message", nil
+		}
+		return "› earlier message\n\n› \n", nil
 	case "list-panes":
 		format := args[len(args)-1]
 		switch {
@@ -550,5 +564,74 @@ func TestTransferCodexReady(t *testing.T) {
 		if got := ready(c.state); got != c.want {
 			t.Errorf("ready(%q, title %q) = %v, want %v", c.state, c.title, got, c.want)
 		}
+	}
+}
+
+func codexWorld(t *testing.T, submitAfter int) *xferWorld {
+	w := newXferWorld(t)
+	w.launchName, w.launchState = "src-codex", "Idle"
+	w.panes["src-codex"] = "%7\tondeck-head --codex-pane %8\tondeck-head\n%8\tcodex\tnode\n"
+	w.submitAfter = submitAfter
+	return w
+}
+
+func (w *xferWorld) agentEnters() int {
+	n := 0
+	for _, e := range w.events {
+		if e == "tmux send-keys -t %8 Enter" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTransferCodexSubmitsOnFirstEnter(t *testing.T) {
+	w := codexWorld(t, 1)
+	if _, err := transfer(w.cfg, w.deps(), "src", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.agentEnters(); n != 1 {
+		t.Fatalf("Enters = %d, want exactly 1; events %q", n, w.events)
+	}
+	if p := w.index("prompt "); p < 0 || w.index("tmux send-keys -t %8 Enter") < p {
+		t.Fatal("Enter must follow the typed prompt")
+	}
+}
+
+func TestTransferCodexRetriesPendingPrompt(t *testing.T) {
+	w := codexWorld(t, 2)
+	if _, err := transfer(w.cfg, w.deps(), "src", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.agentEnters(); n != 2 {
+		t.Fatalf("Enters = %d, want 2", n)
+	}
+}
+
+func TestTransferCodexPromptNeverSubmitted(t *testing.T) {
+	w := codexWorld(t, 99)
+	newName, err := transfer(w.cfg, w.deps(), "src", "", true)
+	if newName != "src-codex" || err == nil {
+		t.Fatalf("transfer = %q, %v; want the live target and an error", newName, err)
+	}
+	if n := w.agentEnters(); n != 4 {
+		t.Fatalf("Enters = %d, want 4", n)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "typed in src-codex's input box and needs Enter") || !strings.Contains(msg, transferPrompt(w.jsonl)) {
+		t.Fatalf("err = %q", msg)
+	}
+}
+
+func TestTransferCodexPromptPending(t *testing.T) {
+	p := transferPrompt("/x.jsonl")
+	if !codexPromptPending("hdr\n  › "+p[:40]+"\n", p) {
+		t.Error("typed prompt not seen as pending")
+	}
+	if codexPromptPending("› "+p+"\n\n› \n", p) {
+		t.Error("echoed message above an empty composer read as pending")
+	}
+	if codexPromptPending("no composer here", p) {
+		t.Error("no composer line read as pending")
 	}
 }

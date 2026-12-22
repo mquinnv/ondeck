@@ -35,8 +35,10 @@ func transferPrompt(path string) string { return fmt.Sprintf(transferPromptFmt, 
 // transferDeps is everything transfer does to the outside world; tests fake
 // all of it.
 type transferDeps struct {
-	tmux       tmuxRunner
-	launch     func(ctx context.Context, args []string) (string, error)
+	tmux   tmuxRunner
+	launch func(ctx context.Context, args []string) (string, error)
+	// sendPrompt types text into pane's input (cleared first) without
+	// submitting it; submitCodexPrompt presses Enter and checks.
 	sendPrompt func(pane, text string) error
 	// callerSession is the tmux session this command runs in ("" outside
 	// tmux); an error means it could not be told.
@@ -48,9 +50,20 @@ type transferDeps struct {
 
 func productionTransferDeps(cfg Config) transferDeps {
 	return transferDeps{
-		tmux:       transferTmux,
-		launch:     runLauncher,
-		sendPrompt: func(pane, text string) error { return sendPromptKeys(pane, text, nil) },
+		tmux:   transferTmux,
+		launch: runLauncher,
+		sendPrompt: func(pane, text string) error {
+			pre, _, ok := promptKeysArgs(pane, text)
+			if !ok {
+				return errors.New("no pane or text to send")
+			}
+			for _, args := range pre {
+				if _, err := transferTmux(args...); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
 		callerSession: func() (string, error) {
 			pane := os.Getenv("TMUX_PANE")
 			if pane == "" {
@@ -351,11 +364,72 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 	}
 	if err != nil {
 		errs = append(errs, fmt.Errorf("the takeover prompt was not sent (%v); paste it into %s yourself:\n\n%s\n", err, newName, prompt))
+	} else if err := submitCodexPrompt(d, pane, prompt); err != nil {
+		errs = append(errs, fmt.Errorf("the takeover prompt was not sent (%v): it is typed in %s's input box and needs Enter, or paste it yourself:\n\n%s\n", err, newName, prompt))
 	}
 	if err := relinkDependents(d.tmux, name, newName); err != nil {
 		errs = append(errs, fmt.Errorf("relinking dependents: %w", err))
 	}
 	return newName, errors.Join(errs...)
+}
+
+const (
+	// codexSubmitDelay separates the typed prompt from its Enter, and each
+	// retry from the last: Codex reads a burst of input closely followed by
+	// Enter as a paste and takes the Enter as a newline.
+	codexSubmitDelay = time.Second
+	// codexSubmitRetries is how many more Enters a still-pending prompt gets.
+	codexSubmitRetries = 3
+	// codexPendingPrefix is how much of the prompt identifies it in the box.
+	codexPendingPrefix = 30
+)
+
+// submitCodexPrompt presses Enter on the prompt already typed into pane and
+// checks it went: while the composer still holds it, Enter again (up to
+// codexSubmitRetries more times), re-checking before every press so a
+// submitted prompt never gets a stray Enter.
+func submitCodexPrompt(d transferDeps, pane, prompt string) error {
+	enter := func() error {
+		_, err := d.tmux("send-keys", "-t", pane, "Enter")
+		return err
+	}
+	d.sleep(codexSubmitDelay)
+	if err := enter(); err != nil {
+		return fmt.Errorf("pressing Enter: %w", err)
+	}
+	for i := 0; ; i++ {
+		d.sleep(codexSubmitDelay)
+		capture, err := d.tmux("capture-pane", "-p", "-t", pane)
+		if err != nil {
+			return fmt.Errorf("could not check it was submitted: %w", err)
+		}
+		if !codexPromptPending(capture, prompt) {
+			return nil
+		}
+		if i == codexSubmitRetries {
+			return fmt.Errorf("still in the input box after %d Enters", codexSubmitRetries+1)
+		}
+		if err := enter(); err != nil {
+			return fmt.Errorf("pressing Enter: %w", err)
+		}
+	}
+}
+
+// codexPromptPending reports whether Codex's composer (the last line that
+// starts with "› ") still begins with the prompt. The last one, because a
+// submitted message may be echoed above with the same marker.
+func codexPromptPending(capture, prompt string) bool {
+	head := prompt
+	if r := []rune(prompt); len(r) > codexPendingPrefix {
+		head = string(r[:codexPendingPrefix])
+	}
+	composer, found := "", false
+	for _, line := range strings.Split(capture, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimLeft(line, " "), "› "); ok {
+			composer, found = rest, true
+		}
+	}
+	return found && strings.HasPrefix(composer, head)
 }
 
 // codexTransferArgs launches Codex in cwd as <name>-codex, or, when that
