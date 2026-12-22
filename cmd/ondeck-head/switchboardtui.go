@@ -1708,6 +1708,10 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, open := m.dialogOps(); !open {
 			m.undeferNote, m.runErr = "", ""
 		}
+		// Here, as the morph keeps some keys from the picker.
+		if msg.Type != tea.KeyEnter || msg.Alt {
+			m.newPick.maxedAsk, m.newPick.askAccount = false, ""
+		}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
 		}

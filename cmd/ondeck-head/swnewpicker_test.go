@@ -531,3 +531,405 @@ func TestSwNewPickerScrolledHeading(t *testing.T) {
 		t.Errorf("want 16 hidden above:\n%s", got)
 	}
 }
+
+// swMeters is an account's meters: 5h and weekly used percent, neither
+// window reset yet.
+func swMeters(fiveHour, week int) RateLimits {
+	now := time.Now()
+	return RateLimits{
+		FiveHour: Window{UsedPercent: fiveHour, ResetsAt: now.Add(time.Hour)},
+		SevenDay: Window{UsedPercent: week, ResetsAt: now.Add(48 * time.Hour)},
+	}
+}
+
+func swSetMeters(m *swModel, account string, rl RateLimits) {
+	a := m.meters(account)
+	a.rateOK, a.rateLimits = true, rl
+}
+
+// swMaxPickModel is a lobby with ameriglide (the default) nearly unused and
+// bespoke at its weekly limit, in the given claude.select mode.
+func swMaxPickModel(t *testing.T, mode string) swModel {
+	t.Helper()
+	cc := swDeployAccounts(t)
+	cc.Select = mode
+	m := swPickModel(t, cc)
+	swSetMeters(&m, "ameriglide", swMeters(5, 5))
+	swSetMeters(&m, "bespoke", swMeters(12, 100))
+	return m
+}
+
+const (
+	swBespokeMaxed    = "⚠ bespoke is maxed. Enter again to launch"
+	swAmeriglideMaxed = "⚠ ameriglide is maxed. Enter again to launch"
+)
+
+var palShiftTab = tea.KeyMsg{Type: tea.KeyShiftTab}
+
+// swPickAsks presses Enter and checks that it asked rather than launched.
+func swPickAsks(t *testing.T, m swModel, warning string) swModel {
+	t.Helper()
+	m, cmd := swPickPress(t, m, palEnter)
+	raw := m.View()
+	if cmd != nil || !m.creating || m.createBusy || !strings.Contains(ansi.Strip(raw), warning) {
+		t.Fatalf("enter must ask %q: cmd=%v creating=%v busy=%v\n%s", warning, cmd != nil, m.creating, m.createBusy, ansi.Strip(raw))
+	}
+	swAssertFits(t, m, raw)
+	return m
+}
+
+// swPickBespoke opens the picker through N and picks bespoke there.
+func swPickBespoke(t *testing.T, m swModel) swModel {
+	t.Helper()
+	m, _ = swPickPress(t, m, swRunes("N"), palEnter)
+	for i := 0; swNewPickChoices(m.claude)[m.newPick.acctCursor] != "bespoke"; i++ {
+		if i > 5 {
+			t.Fatal("bespoke is not in the account list")
+		}
+		m, _ = swPickPress(t, m, palDown)
+	}
+	m, _ = swPickPress(t, m, palEnter)
+	if m.newPick.account != "bespoke" || m.newPick.accountsFocus {
+		t.Fatalf("N must pick a maxed account: %+v", m.newPick)
+	}
+	return m
+}
+
+func TestNewPickTabSkipsMaxed(t *testing.T) {
+	for _, key := range []tea.KeyMsg{palTab, palShiftTab} {
+		m, _ := swPickPress(t, swMaxPickModel(t, selectLeastUsed), swRunes("n"), palEnter)
+		if m.newPick.account != "ameriglide" {
+			t.Fatalf("preselected %q, want ameriglide", m.newPick.account)
+		}
+		seen := map[string]bool{}
+		for range len(swNewPickChoices(m.claude)) {
+			m, _ = swPickPress(t, m, key)
+			seen[m.newPick.account] = true
+		}
+		if seen["bespoke"] || !seen[""] || !seen[codexChoice] || !seen["ameriglide"] {
+			t.Errorf("%s reached %v, want all but bespoke", key, seen)
+		}
+
+		m = swMaxPickModel(t, selectLeastUsed)
+		m.meters("bespoke").rateOK = false
+		m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+		reached := false
+		for range len(swNewPickChoices(m.claude)) {
+			m, _ = swPickPress(t, m, key)
+			reached = reached || m.newPick.account == "bespoke"
+		}
+		if !reached {
+			t.Errorf("%s must reach an account whose meters are unknown", key)
+		}
+	}
+}
+
+// A window that has reset leaves its account free.
+func TestNewPickResetWindowIsNotMaxed(t *testing.T) {
+	m := swMaxPickModel(t, selectLeastUsed)
+	rl := swMeters(12, 100)
+	rl.SevenDay.ResetsAt = time.Now().Add(-time.Minute)
+	swSetMeters(&m, "bespoke", rl)
+	_, cmd := swPickPress(t, swPickBespoke(t, m), palEnter)
+	if _, a := swCaptureLaunch(t, cmd); a != "bespoke" {
+		t.Errorf("launched on %q, want bespoke at the first enter", a)
+	}
+}
+
+func TestNewPickTabSkipsMaxedDefault(t *testing.T) {
+	for _, key := range []tea.KeyMsg{palTab, palShiftTab} {
+		m := swMaxPickModel(t, selectProject)
+		swSetMeters(&m, "ameriglide", swMeters(100, 5))
+		swSetMeters(&m, "bespoke", swMeters(5, 5))
+		m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+		for range 6 {
+			m, _ = swPickPress(t, m, key)
+			if a := m.newPick.account; a == "" || a == "ameriglide" {
+				t.Fatalf("%s landed on %q, which is maxed", key, a)
+			}
+		}
+	}
+}
+
+func TestNewPickTabAllMaxed(t *testing.T) {
+	for _, mode := range []string{selectProject, selectLeastUsed} {
+		for _, key := range []tea.KeyMsg{palTab, palShiftTab} {
+			m := swMaxPickModel(t, mode)
+			swSetMeters(&m, "ameriglide", swMeters(100, 5))
+			m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+			for range 3 {
+				if m, _ = swPickPress(t, m, key); m.newPick.account != codexChoice {
+					t.Errorf("%s, %s: account %q, want ChatGPT", mode, key, m.newPick.account)
+				}
+			}
+			// Without Tab, two Enters still launch.
+			m = swMaxPickModel(t, mode)
+			swSetMeters(&m, "ameriglide", swMeters(100, 5))
+			m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+			m = swPickAsks(t, m, swAmeriglideMaxed)
+			_, cmd := swPickPress(t, m, palEnter)
+			swCaptureLaunch(t, cmd)
+		}
+	}
+
+	m := swPickModel(t, ClaudeConfig{})
+	swSetMeters(&m, implicitAccount, swMeters(5, 100))
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+	for _, want := range []string{codexChoice, "", codexChoice, ""} {
+		if m, _ = swPickPress(t, m, palTab); m.newPick.account != want {
+			t.Errorf("single account: tab to %q, want %q", m.newPick.account, want)
+		}
+	}
+	swPickAsks(t, m, "⚠ default is maxed. Enter again to launch")
+}
+
+func TestNewPickMaxedNeedsSecondEnter(t *testing.T) {
+	m := swPickAsks(t, swPickBespoke(t, swMaxPickModel(t, selectLeastUsed)), swBespokeMaxed)
+	asked, cmd := swPickPress(t, m, palEnter)
+	if asked.creating {
+		t.Error("the second enter must close the picker")
+	}
+	if _, a := swCaptureLaunch(t, cmd); a != "bespoke" {
+		t.Errorf("launched on %q, want bespoke", a)
+	}
+
+	// Whatever takes the key, the morph (letters, ⌫, alt chords it drops)
+	// or the picker, it withdraws the warning.
+	for _, key := range []tea.KeyMsg{
+		palDown, swRunes("a"), palTab, palShiftTab, palBS, {Type: tea.KeySpace, Runes: []rune(" ")},
+		{Type: tea.KeyRunes, Runes: []rune("x"), Alt: true}, {Type: tea.KeyEnter, Alt: true}, {Type: tea.KeyF5},
+	} {
+		m := swPickAsks(t, swPickBespoke(t, swMaxPickModel(t, selectLeastUsed)), swBespokeMaxed)
+		m.palBSAt = time.Now() // a held ⌫, which does not leave the dialog
+		m.clock = func() time.Time { return m.palBSAt }
+		m, cmd := swPickPress(t, m, key)
+		if cmd != nil || !m.creating || strings.Contains(ansi.Strip(m.View()), "is maxed") {
+			t.Fatalf("%q must withdraw the warning:\n%s", key, ansi.Strip(m.View()))
+		}
+		if key.Type != tea.KeyTab && key.Type != tea.KeyShiftTab {
+			swPickAsks(t, m, swBespokeMaxed)
+		}
+	}
+
+	// So does closing the dialog.
+	m = swPickAsks(t, swPickBespoke(t, swMaxPickModel(t, selectLeastUsed)), swBespokeMaxed)
+	m, _ = swPickPress(t, m, palEsc)
+	if strings.Contains(ansi.Strip(m.View()), "Enter again") {
+		t.Error("esc must take the warning with it")
+	}
+}
+
+// The warning names the account by its label, and shows in a small pane.
+func TestNewPickMaxedWarningSmallPane(t *testing.T) {
+	m := swMaxPickModel(t, selectProject)
+	b := m.claude.Accounts["bespoke"]
+	b.Label = "B"
+	m.claude.Accounts["bespoke"] = b
+	m.width, m.height = 40, 10
+	m, _ = swPickPress(t, swPickBespoke(t, m), palEnter)
+	raw := m.View()
+	if v := ansi.Strip(raw); !strings.Contains(v, "⚠ B is maxed.") || !strings.Contains(v, "›") || !strings.Contains(v, "enter create") {
+		t.Errorf("the warning, input and key hints must show:\n%s", v)
+	}
+	swAssertFits(t, m, raw)
+}
+
+func TestNewPickMaxesOutWhileOpen(t *testing.T) {
+	m, _ := swPickPress(t, swMaxPickModel(t, selectLeastUsed), swRunes("n"), palEnter)
+	swSetMeters(&m, "ameriglide", swMeters(100, 5))
+	swPickAsks(t, m, swAmeriglideMaxed)
+
+	m = swPickBespoke(t, swMaxPickModel(t, selectLeastUsed))
+	swSetMeters(&m, "bespoke", swMeters(5, 5))
+	_, cmd := swPickPress(t, m, palEnter)
+	if _, a := swCaptureLaunch(t, cmd); a != "bespoke" {
+		t.Errorf("launched on %q, want bespoke", a)
+	}
+}
+
+// The second Enter confirms only the account the first one named: here the
+// automatic choice has moved to another maxed one in between.
+func TestNewPickAsksAgainForAnotherAccount(t *testing.T) {
+	m := swMaxPickModel(t, selectLeastUsed)
+	swSetMeters(&m, "ameriglide", swMeters(100, 5))
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+	m.newPick.account = ""
+	m = swPickAsks(t, m, swAmeriglideMaxed)
+	a := swMeters(100, 5)
+	a.FiveHour.UsedPercent = 101
+	swSetMeters(&m, "ameriglide", a)
+	m = swPickAsks(t, m, swBespokeMaxed)
+	_, cmd := swPickPress(t, m, palEnter)
+	swCaptureLaunch(t, cmd)
+}
+
+func TestNewPickPinnedAccountMaxed(t *testing.T) {
+	pin := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, projectConfigName), []byte("claude_account: bespoke\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := swMaxPickModel(t, selectProject)
+	pin(t, filepath.Join(m.projectDirs[0], "alpha"))
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+	if m.newPick.account != "" {
+		t.Fatalf("started on %q, want the project default", m.newPick.account)
+	}
+	asked := swPickAsks(t, m, swBespokeMaxed)
+	_, cmd := swPickPress(t, asked, palEnter)
+	if _, a := swCaptureLaunch(t, cmd); a != "" {
+		t.Errorf("launched with -a %q, want the project's own account", a)
+	}
+	// The project below pins nothing.
+	_, cmd = swPickPress(t, m, palDown, palEnter)
+	swCaptureLaunch(t, cmd)
+
+	// A typed directory is a project too; any other text is not looked up.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, "else where")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pin(t, dir)
+	m, _ = swPickPress(t, swMaxPickModelIn(t, m.claude), swRunes("n"), palEnter, swRunes("~/else where"))
+	swPickAsks(t, m, swBespokeMaxed)
+	m, _ = swPickPress(t, swMaxPickModelIn(t, m.claude), swRunes("n"), palEnter, swRunes("~/else what"))
+	_, cmd = swPickPress(t, m, palEnter)
+	swCaptureLaunch(t, cmd)
+
+	// least_used ignores the pin, as the launcher does.
+	cc := m.claude
+	cc.Select = selectLeastUsed
+	m, _ = swPickPress(t, swMaxPickModelIn(t, cc), swRunes("n"), palEnter, swRunes("~/else where"))
+	m.newPick.account = ""
+	_, cmd = swPickPress(t, m, palEnter)
+	swCaptureLaunch(t, cmd)
+}
+
+// swMaxPickModelIn is swMaxPickModel on accounts already made.
+func swMaxPickModelIn(t *testing.T, cc ClaudeConfig) swModel {
+	t.Helper()
+	m := swPickModel(t, cc)
+	swSetMeters(&m, "ameriglide", swMeters(5, 5))
+	swSetMeters(&m, "bespoke", swMeters(12, 100))
+	return m
+}
+
+func TestNewPickPreselectSkipsMaxed(t *testing.T) {
+	m := swMaxPickModel(t, selectLeastUsed)
+	swSetMeters(&m, "ameriglide", swMeters(5, 100))
+	swSetMeters(&m, "bespoke", swMeters(90, 90))
+	if m, _ = swPickPress(t, m, swRunes("n"), palEnter); m.newPick.account != "bespoke" {
+		t.Errorf("preselected %q, want bespoke", m.newPick.account)
+	}
+}
+
+func TestNewPickNoteOnlyOnPreselected(t *testing.T) {
+	for _, tc := range []struct{ mode, note string }{
+		{selectLeastUsed, "(least used)"},
+		{selectProject, "(default maxed)"},
+	} {
+		m := swMaxPickModel(t, tc.mode)
+		swSetMeters(&m, "ameriglide", swMeters(5, 100))
+		swSetMeters(&m, "bespoke", swMeters(5, 5))
+		m, _ = swPickPress(t, m, swRunes("n"), palEnter)
+		// Two spaces: "auto (least used)" is the name of a choice.
+		noted := func() bool { return strings.Contains(ansi.Strip(m.View()), "  "+tc.note) }
+		if !noted() {
+			t.Fatalf("no %s beside the preselection:\n%s", tc.note, ansi.Strip(m.View()))
+		}
+		for i := 0; ; i++ {
+			m, _ = swPickPress(t, m, palTab)
+			if m.newPick.account == "bespoke" {
+				break
+			}
+			if i > 5 {
+				t.Fatal("tab never came back to bespoke")
+			}
+			if noted() {
+				t.Errorf("%s beside %q:\n%s", tc.note, m.newPick.account, ansi.Strip(m.View()))
+			}
+		}
+		if !noted() {
+			t.Errorf("%s must return with the preselection", tc.note)
+		}
+	}
+}
+
+func TestNewPickLogsLaunch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, launchLogName)
+	last := func() string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		return lines[len(lines)-1]
+	}
+	model := func() swModel {
+		m := swMaxPickModel(t, selectLeastUsed)
+		t.Setenv(warnLogDirEnv, dir)
+		return m
+	}
+	const meters = "ameriglide:free 5h=5 wk=5, bespoke:maxed 5h=12 wk=100"
+	check := func(line string, want ...string) {
+		t.Helper()
+		for _, w := range append(want, "open=["+meters+"]") {
+			if !strings.Contains(line, " "+w) {
+				t.Errorf("log line lacks %q:\n%s", w, line)
+			}
+		}
+	}
+
+	m, _ := swPickPress(t, model(), swRunes("n"), palEnter)
+	swPickPress(t, m, palEsc)
+	swPickAsks(t, swPickBespoke(t, model()), swBespokeMaxed)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("esc and a warning must log nothing: %v", err)
+	}
+
+	// Written at the Enter: the launch command below is never run.
+	alpha := `target="` + filepath.Join(m.projectDirs[0], "alpha") + `"`
+	swPickPress(t, m, palEnter)
+	check(last(), "account=ameriglide", "resolved=ameriglide", "source=preselect", "confirmed=false", alpha, "launch=["+meters+"]")
+
+	m, _ = swPickPress(t, model(), swRunes("n"), palEnter, palShiftTab, palEnter)
+	check(last(), "account=(auto)", "resolved=ameriglide", "source=tab", "preselected=ameriglide")
+
+	m = swPickBespoke(t, model())
+	swSetMeters(&m, "ameriglide", swMeters(7, 5))
+	swPickPress(t, m, palEnter, palEnter)
+	check(last(), "account=bespoke", "resolved=bespoke", "source=list", "confirmed=true",
+		"launch=[ameriglide:free 5h=7 wk=5, bespoke:maxed 5h=12 wk=100]")
+
+	// Taking the list's suggestion is still a choice from the list.
+	swPickPress(t, model(), swRunes("N"), palEnter, palEnter, palEnter)
+	check(last(), "account=ameriglide", "source=list")
+
+	m, _ = swPickPress(t, model(), swRunes("n"), palEnter)
+	m.newPick.account = codexChoice
+	m, _ = swPickPress(t, m, swRunes("no \"such\nthing"), palEnter)
+	check(last(), "account=:codex", "resolved=:codex", `target="no \"such\nthing"`)
+
+	data, _ := os.ReadFile(path)
+	if got := strings.Count(string(data), "\n"); got != 5 {
+		t.Errorf("%d lines, want one per launch:\n%s", got, data)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("log mode: %v, %v, want 0600", info, err)
+	}
+}
+
+func TestNewPickMeterSummary(t *testing.T) {
+	m := swMaxPickModel(t, selectProject)
+	m.meters("ameriglide").rateOK = false
+	if got, want := m.meterSummary(time.Now()), "ameriglide:unknown, bespoke:maxed 5h=12 wk=100"; got != want {
+		t.Errorf("summary = %q, want %q", got, want)
+	}
+}

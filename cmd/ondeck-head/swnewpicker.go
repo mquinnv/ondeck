@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -17,6 +19,9 @@ import (
 // Claude account is configured, lets you choose which account the session
 // runs on — the reason it exists: with the default account at its usage
 // limit, the only way to start a session on another one used to be a shell.
+// It does not start one on a maxed account by accident: Tab skips those,
+// launching on one takes a second Enter, and every launch is logged
+// (launchLogf) with what the picker knew.
 //
 // m.creating still means "the picker is open" and m.createInput is still the
 // typed text (now the filter), so every gate that holds the conductor, the
@@ -39,8 +44,20 @@ type swNewPicker struct {
 	// claude.default_account exactly as on the command line.
 	account string
 	// why records, at open, why account was preselected (the default was
-	// maxed, or it is the least used). It drives the note after the account.
-	why preselectWhy
+	// maxed, or it is the least used). It drives the note after the account,
+	// shown while the choice is still preselected, the one made at open.
+	why         preselectWhy
+	preselected string
+	// source is how account was chosen, for the launch log: "preselect",
+	// "tab" or "list" (`N`).
+	source string
+	// maxedAsk is set by an Enter that would launch on a maxed account,
+	// askAccount: the dialog says so, and the next Enter launches. Any other
+	// key withdraws it (Update).
+	maxedAsk   bool
+	askAccount string
+	// openMeters is meterSummary when the picker opened, for the launch log.
+	openMeters string
 	// accountsFocus is `N`'s first step: the account list has the keys
 	// until enter picks one. acctCursor indexes swNewPickChoices.
 	accountsFocus bool
@@ -192,13 +209,60 @@ func preselectAccount(cc ClaudeConfig, meter func(name string) acctMeter) (accou
 
 // swPreselectAccount is preselectAccount over the lobby's own meters.
 func (m *swModel) swPreselectAccount(now time.Time) (account string, why preselectWhy) {
-	return preselectAccount(m.claude, func(n string) acctMeter {
+	return preselectAccount(m.claude, m.acctMeters(now))
+}
+
+// acctMeters is the lobby's own meters as account ranking reads them.
+func (m *swModel) acctMeters(now time.Time) func(name string) acctMeter {
+	return func(n string) acctMeter {
 		a := m.meters(n)
 		if a == nil {
 			return acctMeter{}
 		}
 		return acctMeterOf(a.rateLimits, a.rateOK, now)
-	})
+	}
+}
+
+// resolvePick is the account a launch of choice in dir would run on, by the
+// launcher's rules (resolveAccount), and whether it is maxed. With dir ""
+// (not known, or not worth reading its project file for) the project default
+// is the configured one.
+func (m swModel) resolvePick(choice, dir string, now time.Time) (account string, maxed bool) {
+	if choice == codexChoice {
+		return choice, false
+	}
+	meter := m.acctMeters(now)
+	account = choice
+	if account == "" && m.claude.LeastUsed() {
+		account = leastUsedAccount(m.claude, meter)
+	}
+	if account == "" && dir != "" {
+		account = projectAccountFor(m.claude, dir, io.Discard)
+	}
+	if account == "" {
+		account = m.claude.Default()
+	}
+	return account, meter(account).State == acctMaxed
+}
+
+// meterSummary is every account's state and its 5h and weekly used percent,
+// as account ranking counts them, for the launch log.
+func (m swModel) meterSummary(now time.Time) string {
+	var out []string
+	for _, n := range m.claude.Names() {
+		state := "free"
+		switch m.acctMeters(now)(n).State {
+		case acctUnknown:
+			out = append(out, n+":unknown")
+			continue
+		case acctMaxed:
+			state = "maxed"
+		}
+		rl := m.meters(n).rateLimits
+		out = append(out, fmt.Sprintf("%s:%s 5h=%d wk=%d", n, state,
+			acctWindowPct(rl.FiveHour, now), acctWindowPct(rl.SevenDay, now)))
+	}
+	return strings.Join(out, ", ")
 }
 
 // openNewPicker opens the picker: `n` with accountsFirst false, `N` with it
@@ -211,6 +275,8 @@ func (m *swModel) openNewPicker(accountsFirst bool, now time.Time) {
 	m.createErrReopen = false
 	p := swNewPicker{projects: listRemoteProjects(m.projectDirs)}
 	p.account, p.why = m.swPreselectAccount(now)
+	p.preselected, p.source = p.account, "preselect"
+	p.openMeters = m.meterSummary(now)
 	if accountsFirst && m.claude.Multi() {
 		p.accountsFocus = true
 		// Start on the preselection, so enter alone takes the suggestion.
@@ -240,8 +306,12 @@ func (m *swModel) refilter() {
 }
 
 // cycleAccount moves the account choice by step through swNewPickChoices,
-// wrapping between Claude and ChatGPT even with one Claude account.
+// wrapping between Claude and ChatGPT even with one Claude account. With
+// more it skips the maxed ones, and "" when that comes to one (a project's
+// own claude_account is not read here, only at Enter). ChatGPT never is, so
+// with every account maxed it ends there.
 func (m *swModel) cycleAccount(step int) {
+	now := time.Now()
 	choices := swNewPickChoices(m.claude)
 	i := 0
 	for j, c := range choices {
@@ -249,8 +319,13 @@ func (m *swModel) cycleAccount(step int) {
 			i = j
 		}
 	}
-	i = (i + step + len(choices)) % len(choices)
-	m.newPick.account = choices[i]
+	for range choices {
+		i = (i + step + len(choices)) % len(choices)
+		if _, maxed := m.resolvePick(choices[i], "", now); !maxed || !m.claude.Multi() {
+			m.newPick.account, m.newPick.source = choices[i], "tab"
+			return
+		}
+	}
 }
 
 // newPickKey is a key while the picker is open.
@@ -270,26 +345,42 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			p.acctCursor = (p.acctCursor + 1) % n
 		case "enter":
 			p.account = swNewPickChoices(m.claude)[p.acctCursor]
+			p.source = "list"
 			p.accountsFocus = false
 		}
 		return m, nil
 	}
 	switch key {
 	case "enter":
-		target := ""
+		target, dir := "", ""
 		if len(p.matches) > 0 {
 			target = p.projects[p.matches[p.cursor]].Path
+			dir = target
 		} else {
 			// Nothing listed matches: the old prompt's behaviour, the typed
 			// text resolved by the launcher (a path, a zoxide query, a
 			// project outside the roots).
 			target = strings.TrimSpace(m.createInput)
+			d := expandTilde(target)
+			if st, err := os.Stat(d); err == nil && st.IsDir() {
+				dir = d
+			}
 		}
-		account := p.account
-		m.closeNewPicker()
 		if target == "" {
+			m.closeNewPicker()
 			return m, nil
 		}
+		now := time.Now()
+		account := p.account
+		resolved, maxed := m.resolvePick(account, dir, now)
+		// A yes is to the account it was asked about: the automatic choice
+		// can move to another maxed one in between.
+		if maxed && (!p.maxedAsk || p.askAccount != resolved) {
+			p.maxedAsk, p.askAccount = true, resolved
+			return m, nil
+		}
+		m.logLaunch(target, resolved, maxed, now)
+		m.closeNewPicker()
 		m.createBusy = true
 		m.createErr = ""
 		m.createErrReopen = false
@@ -326,6 +417,24 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// logLaunch writes the launch log's line for the launch the open picker is
+// about to make on target. confirmed is whether a maxed warning was answered.
+func (m swModel) logLaunch(target, resolved string, confirmed bool, now time.Time) {
+	p := m.newPick
+	// Parentheses are outside accountNameRE, so "" cannot read as a name.
+	chosen := func(account string) string {
+		switch {
+		case account != "":
+			return account
+		case m.claude.LeastUsed():
+			return "(auto)"
+		}
+		return "(default)"
+	}
+	launchLogf("account=%s resolved=%s source=%s preselected=%s confirmed=%t target=%q open=[%s] launch=[%s]",
+		chosen(p.account), resolved, p.source, chosen(p.preselected), confirmed, target, p.openMeters, m.meterSummary(now))
 }
 
 // swWindowPct is a window's used percent as the picker shows it: 0 once the
@@ -375,10 +484,11 @@ func (m swModel) accountChoiceText(name string, now time.Time) string {
 	return "Claude " + accountBadge(m.claude.Label(name), accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))
 }
 
-// newPickAccountLine shows the selected provider and any Claude usage.
+// newPickAccountLine shows the selected provider and any Claude usage, and
+// beside the preselected account why it was.
 func (m swModel) newPickAccountLine(now time.Time) string {
 	line := "account: " + m.accountChoiceText(m.newPick.account, now)
-	if m.newPick.account == codexChoice {
+	if m.newPick.account != m.newPick.preselected {
 		return line
 	}
 	switch m.newPick.why {

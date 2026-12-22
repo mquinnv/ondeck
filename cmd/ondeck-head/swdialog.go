@@ -102,9 +102,11 @@ func (m swModel) dialog(inner, maxRows int) (swDialog, bool) {
 }
 
 // dialogNote is what stands in the open dialog's way: why its Enter was
-// refused, or will be.
+// refused, or will be, or what a second Enter confirms.
 func (m swModel) dialogNote() string {
 	switch {
+	case m.creating && m.newPick.maxedAsk:
+		return "⚠ " + m.claude.Label(m.newPick.askAccount) + " is maxed. Enter again to launch"
 	case m.sleepRefused != "":
 		return "can't sleep: " + m.sleepRefused
 	case m.pal.err != "":

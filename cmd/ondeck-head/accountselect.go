@@ -15,19 +15,18 @@ type acctMeter struct {
 
 // acctMeterOf folds rate-limit facts into an acctMeter.
 func acctMeterOf(rl RateLimits, ok bool, now time.Time) acctMeter {
-	// A window with no reset time decodes as time.Unix(0, 0); that is
-	// missing data, not a reset, so its percentage stands.
-	pct := func(w Window) int {
-		if w.ResetsAt.Unix() <= 0 {
-			return w.UsedPercent
-		}
-		return swWindowPct(w, now)
-	}
-	p := pct(rl.FiveHour)
-	if w := pct(rl.SevenDay); w > p {
-		p = w
-	}
+	p := max(acctWindowPct(rl.FiveHour, now), acctWindowPct(rl.SevenDay, now))
 	return acctMeter{State: acctStateOf(rl, ok, now), Pressure: p}
+}
+
+// acctWindowPct is a window's used percent as account ranking counts it:
+// swWindowPct, but a window with no reset time decodes as time.Unix(0, 0);
+// that is missing data, not a reset, so its percentage stands.
+func acctWindowPct(w Window, now time.Time) int {
+	if w.ResetsAt.Unix() <= 0 {
+		return w.UsedPercent
+	}
+	return swWindowPct(w, now)
 }
 
 // leastUsedAccount is the account with the most usage headroom: known and

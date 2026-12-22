@@ -600,7 +600,12 @@ with its colour badge and current 5h/weekly usage. The last choice is
 cycles forward through these choices, `Shift+Tab` backwards, and a Claude
 account launch passes `-a <account>`. When the default account is maxed out (its 5h or
 weekly window at 100% and not yet reset), the picker starts on the first other
-account that isn't, and says "(default maxed)". `N` (**New session — choose account**) opens the same picker on
+account that isn't, and says "(default maxed)". `Tab` skips accounts that are maxed
+out. You can still pick one with `N`, but launching on one takes a second `Enter`:
+the first shows `⚠ <account> is maxed. Enter again to launch`, and any other key
+withdraws it. Each launch from the picker adds a line to
+`~/.claude/claudemux/launches.log` with the account, how it was chosen, and every
+account's usage at the time. `N` (**New session — choose account**) opens the same picker on
 the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
 project. While the prompt is open (or
 the launch is in flight) the conductor holds off dispatching you, so being
