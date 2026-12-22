@@ -2392,13 +2392,14 @@ func TestUndeferPromptIgnoresTab(t *testing.T) {
 	}
 }
 
-// The lobby's list-sessions format and buildSwSnapshot's 22-field parser
-// must agree: 21 tabs, the account 19th, the session path 20th, the priority
-// 21st and the end result last. A row laid out field-for-field on the format
-// parses into those fields.
+// The lobby's list-sessions format and buildSwSnapshot's 24-field parser
+// must agree: 23 tabs, the account 19th, the session path 20th, the priority
+// 21st, the end result 22nd, the voice conductor mark 23rd and the voice desk
+// mark last. A row laid out field-for-field on the format parses into those
+// fields.
 func TestSwSessionListFormatMatchesParser(t *testing.T) {
-	if n := strings.Count(swSessionListFormat, "\t"); n != 21 {
-		t.Fatalf("format has %d tabs, want 21 (22 fields)", n)
+	if n := strings.Count(swSessionListFormat, "\t"); n != 23 {
+		t.Fatalf("format has %d tabs, want 23 (24 fields)", n)
 	}
 	fields := strings.Split(swSessionListFormat, "\t")
 	if fields[0] != "#{session_name}" || fields[18] != "#{"+accountOption+"}" || fields[19] != "#{session_path}" ||
@@ -2406,11 +2407,16 @@ func TestSwSessionListFormatMatchesParser(t *testing.T) {
 		t.Fatalf("format fields 1/19/20/21/22 = %q %q %q %q %q, want session name, account, path, priority, end result",
 			fields[0], fields[18], fields[19], fields[20], fields[21])
 	}
+	if fields[22] != "#{"+voiceConductorOption+"}" || fields[23] != "#{"+voiceDeskOption+"}" {
+		t.Fatalf("format fields 23/24 = %q %q, want the voice conductor mark and the voice desk mark", fields[22], fields[23])
+	}
 	row := make([]string, len(fields))
 	row[0], row[1], row[18], row[19], row[20], row[21] = "api", "Idle", "work", "/tmp/api", "1", "1754700000123456789 refused claude is busy"
+	row[22], row[23] = "1", "2026-12-22T10:00:00.123456789Z"
 	s := buildSwSnapshot(strings.Join(row, "\t")+"\n", "api\t%1\tondeck-head\tt\n", "", "%9")
-	if len(s.Sessions) != 1 || s.Sessions[0].Account != "work" || !s.Sessions[0].Priority || s.Sessions[0].EndResult != row[21] {
-		t.Fatalf("parsed %+v, want account %q, priority and end result %q", s.Sessions, row[18], row[21])
+	if len(s.Sessions) != 1 || s.Sessions[0].Account != "work" || !s.Sessions[0].Priority || s.Sessions[0].EndResult != row[21] ||
+		!s.Sessions[0].VoiceConductor || s.Sessions[0].VoiceDesk != row[23] {
+		t.Fatalf("parsed %+v, want account %q, priority, end result %q, voice mark and voice desk %q", s.Sessions, row[18], row[21], row[23])
 	}
 }
 

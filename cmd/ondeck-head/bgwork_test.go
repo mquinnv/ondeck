@@ -1498,3 +1498,38 @@ func TestBgStillRunningWithoutAgentTranscriptIsNotCounted(t *testing.T) {
 		t.Errorf("outstanding = %d, want 0: no transcript, nothing proven running", n)
 	}
 }
+
+// The homelife-salesforce-3 sequence (2026-12-22): an agent finishes mid-turn,
+// the main thread resumes it in that same turn, and only then does the harness
+// log the old notification leaving its queue. That "remove" repeats a
+// completion already counted at its enqueue, so it must not retire the
+// resumed run.
+func TestBgQueueRemoveDoesNotRetireAResumedAgent(t *testing.T) {
+	const id = "aa9439094fc497052"
+	launch := time.Date(2026, 12, 22, 14, 25, 8, 0, time.UTC)
+	b := newBgTracker()
+	b.subagentsDir = t.TempDir()
+	b.observe(bgAgentLaunch(t, id, "2026-12-22T14:25:08Z"), launch)
+
+	done := bgDoneEvent(id)
+	done.QueueOp, done.Timestamp = "enqueue", "2026-12-22T14:31:01Z"
+	b.observe([]Event{done}, launch.Add(6*time.Minute))
+	if n, _ := b.outstanding(launch.Add(6 * time.Minute)); n != 0 {
+		t.Fatalf("outstanding = %d, want 0: the enqueue is the completion", n)
+	}
+
+	resumed := time.Date(2026, 12, 22, 14, 31, 24, 0, time.UTC)
+	bgTouchAgentFile(t, b.subagentsDir, id, resumed)
+	b.observe(bgSendMessageLaunch(t, id, "2026-12-22T14:31:24Z", bgResumeResult(id)), resumed)
+	removed := done
+	removed.QueueOp, removed.Timestamp = "remove", "2026-12-22T14:31:24.665Z"
+	b.observe([]Event{removed}, resumed.Add(time.Second))
+	if n, _ := b.outstanding(resumed.Add(time.Second)); n != 1 {
+		t.Fatalf("outstanding = %d, want 1: the resumed agent is still running", n)
+	}
+
+	b.observe([]Event{done}, resumed.Add(5*time.Minute))
+	if n, _ := b.outstanding(resumed.Add(5 * time.Minute)); n != 0 {
+		t.Errorf("outstanding = %d, want 0: the resumed run's own notification retires it", n)
+	}
+}

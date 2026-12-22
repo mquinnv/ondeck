@@ -124,3 +124,29 @@ func TestHookEnsureSkillFailureKeepsHooks(t *testing.T) {
 		t.Error("hooks were not registered when the skill install failed")
 	}
 }
+
+func TestVoiceSkillShippedAndInstalled(t *testing.T) {
+	want, err := fs.ReadFile(shippedSkills, "skills/ondeck-voice/SKILL.md")
+	if err != nil {
+		t.Fatalf("voice skill not embedded: %v", err)
+	}
+	s := string(want)
+	for _, need := range []string{"name: ondeck-voice", "ondeck-head voice watch", "ondeck-head voice next",
+		"TALK FROM A VOICE CALL", "VoiceCallRecord", "NOTHING WAITING", "DESK"} {
+		if !strings.Contains(s, need) {
+			t.Errorf("voice skill lacks %q", need)
+		}
+	}
+	writeSettings(t, "")
+	var out, errb bytes.Buffer
+	if rc := runHookEnsure(nil, &out, &errb); rc != 0 {
+		t.Fatalf("rc=%d stderr=%s", rc, errb.String())
+	}
+	got, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".claude", "skills", "ondeck-voice", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("voice skill not installed: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("installed voice skill differs from the embedded copy")
+	}
+}
