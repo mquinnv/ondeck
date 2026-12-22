@@ -202,7 +202,38 @@ func TestHeadHelpListsTransferAndShell(t *testing.T)
 - [ ] **Step 5: Update the README** for both keys, noting that the shell moved from `t` to `!`.
 - [ ] **Step 6: Commit** `feat(head): t transfers the session, ! opens a shell`
 
-### Task 5: Live check (session owner, not a subagent)
+### Task 5: A transferred session does not inherit LIMIT
+
+Cause: a head reads LIMIT from the transcript's last turn, Claude Code's `usage_limit_reached` record. A Claude transfer carries that record along, and nothing in it says which account it was about, so the target reads as limited until the *source's* reset. That also keeps the conductor out of it.
+
+**Files:**
+- Modify: `transferrewrite.go`, `events.go` (`parseEvent`), `state.go` (comment on `StateLimited`)
+- Test: `transferrewrite_test.go`, `limited_test.go`
+
+**Interfaces:**
+- Produces: `func markLimitsLifted(data []byte) []byte`, applied with `rewriteAccountIDs` in `rewriteTranscriptAccount`
+
+Behavior:
+- `markLimitsLifted` turns every `"apiError":"usage_limit_reached"` into `"apiError":"usage_limit_reached","ondeckTransferred":true`, once only: a second transfer adds nothing. Text quoted inside a message has escaped quotes and does not match.
+- `parseEvent` leaves `UsageLimited` false when `ondeckTransferred` is true. The notice's text stays, so the state is Idle.
+- A limit hit later on the new account is a new, unmarked record and reads as LIMIT. A rollback restores the original bytes from the backup.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestTransferredLimitIsIdle(t *testing.T)          // limitRecord through markLimitsLifted, before its reset → StateIdle
+func TestTransferredThenLimitedAgain(t *testing.T)     // marked record, then a fresh limitRecord → StateLimited
+func TestMarkLimitsLiftedOnce(t *testing.T)            // applying twice equals applying once; every line is still valid JSON
+func TestMarkLimitsLiftedSkipsQuotedText(t *testing.T) // `\"apiError\":\"usage_limit_reached\"` in a string is unchanged
+func TestRewriteMarksLimitsAndRestores(t *testing.T)   // rewritten file is marked; restore() gives the original bytes
+```
+
+- [ ] **Step 2: Run** `go test -run 'Transferred|MarkLimits|RewriteMarks' .` Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the same command, then `go vet ./... && go test ./...`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(transfer): don't carry the old account's usage limit to the new session`
+
+### Task 6: Live check (session owner, not a subagent)
 
 - [x] A `run-shell -b` job outlives `kill-session` of the session that started it (checked on a separate server, tmux 3.8a, 2026-12-22).
-- [ ] After install, Michael transfers one throwaway session from its head, once with the lobby conducting and once to Codex.
+- [ ] After install, Michael transfers one throwaway session from its head, once with the lobby conducting and once to Codex. If the source is out of usage, also check that the new session shows no LIMIT badge.

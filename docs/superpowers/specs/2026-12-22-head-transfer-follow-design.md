@@ -29,6 +29,9 @@ the lobby and left there.
   `ondeck transfer`. The lobby client that pressed `t` is taken along. A
   session that runs `ondeck transfer` on another session stays where it is.
 
+- A session moved off an account that is out of usage does not show LIMIT on
+  the new account (added 2026-12-22, reported by Michael).
+
 ## Non-goals
 
 - Transferring Codex sessions. `t` in a Codex head shows the existing "Codex
@@ -67,6 +70,12 @@ the lobby and left there.
   same session from starting.
 - **Errors.** Shown with tmux `display-message` to the affected clients, and
   written to the warnings log, since a detached process has no terminal.
+
+- **LIMIT.** The badge comes from the usage-limit notice at the end of the
+  transcript, which does not say whose limit it was. The transfer already
+  rewrites the transcript for the new account, so it also marks those notices
+  as belonging to the old one, and heads ignore marked notices. Checking the
+  new account's meter instead was rejected: it can be stale or missing.
 
 ## Left to the builder
 
