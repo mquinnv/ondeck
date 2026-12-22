@@ -54,7 +54,7 @@ type webFleet struct {
 func newWebFleet() *webFleet { return &webFleet{title: defaultWebTitle} }
 
 // webAccountFacts is one account for the page (multi mode only): the
-// account, its badge colour as "#rrggbb", and its own budget facts. A
+// account, its badge colour as "#rrggbb" by usage ("" when unknown), and its own budget facts. A
 // BadgeOnly account only colours session badges and draws no meter row (its
 // RL and RLOK may still be set; the New picker reads them).
 type webAccountFacts struct {

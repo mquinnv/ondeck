@@ -169,10 +169,10 @@ func TestSwWebBadgesEveryAccount(t *testing.T) {
 		rlErr: map[string]error{"ameriglide": errors.New("no such file")}})
 	m = next.(swModel)
 	v := buildWebFleetView(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, time.Now(), webHeadline{}, m.webAccounts()...)
-	if v.Sessions[0].Account != "bespoke" || v.Sessions[0].AccountColor != accountColor(cfg, "bespoke") {
+	if v.Sessions[0].Account != "bespoke" || v.Sessions[0].AccountColor != m.usageColor("bespoke", time.Now()) {
 		t.Errorf("legacy session badge = %q %q, want bespoke", v.Sessions[0].Account, v.Sessions[0].AccountColor)
 	}
-	if v.Sessions[1].Account != "ameriglide" || v.Sessions[1].AccountColor != accountColor(cfg, "ameriglide") {
+	if v.Sessions[1].Account != "ameriglide" || v.Sessions[1].AccountColor != "" {
 		t.Errorf("ameriglide session badge = %q %q, want ameriglide despite its unreadable cache", v.Sessions[1].Account, v.Sessions[1].AccountColor)
 	}
 	var names []string
