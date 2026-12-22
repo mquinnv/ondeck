@@ -430,7 +430,55 @@ func TestSwTransferResult(t *testing.T) {
 	}
 }
 
-// A hidden transfer's failure gives way to the next key, and to later notes.
+// A failure no dialog showed may land mid-word: typing keeps it, esc or enter
+// clears it, and a later error goes in front of it.
+func TestSwTransferHiddenFailureOutlivesTyping(t *testing.T) {
+	swStubTransfer(t, "", errors.New("boom"))
+	m, cmd := palPress(swTransferOpen(t), palEnter)
+	m, _ = palPress(m, palEsc, palEsc) // hide it, clear the search
+	m = palType(swDeliver(m, cmd), "zz")
+	if got := swStatusText(m); got != "boom" {
+		t.Fatalf("status %q after typing, want boom", got)
+	}
+	for _, k := range []tea.KeyMsg{palEsc, palEnter} {
+		if read, _ := palPress(m, k); read.runErr != "" {
+			t.Errorf("%q kept %q", k, read.runErr)
+		}
+	}
+	next, _ := m.Update(palErrMsg{errors.New("later")})
+	if got := swStatusText(next.(swModel)); got != "later · boom" {
+		t.Errorf("status %q, want both errors", got)
+	}
+}
+
+// An unread failure and a note share the status line, the newer first.
+func TestSwTransferFailureAndNoteBothShown(t *testing.T) {
+	swStubTransfer(t, "", errors.New("boom"))
+	note := "cx " + undeferNotSent
+	for _, noteFirst := range []bool{false, true} {
+		m, cmd := palPress(swTransferOpen(t), palEnter)
+		m.width, m.height = 100, 30
+		m, _ = palPress(m, palEsc, palEsc)
+		want := note + " · boom"
+		if noteFirst {
+			want = "boom · " + note
+		} else {
+			m = swDeliver(m, cmd)
+		}
+		next, _ := m.Update(undeferDoneMsg{name: "cx"})
+		if m = next.(swModel); noteFirst {
+			m = swDeliver(m, cmd)
+		}
+		if got := swStatusText(m); got != want {
+			t.Errorf("note first %v: status %q, want %q", noteFirst, got, want)
+		}
+		if got := swStatusText(palType(m, "z")); got != "boom" {
+			t.Errorf("note first %v: after a key: status %q, want the unread failure alone", noteFirst, got)
+		}
+	}
+}
+
+// Esc clears a hidden transfer's failure, and a later note has the line.
 func TestSwTransferHiddenFailureClears(t *testing.T) {
 	swStubTransfer(t, "", errors.New("boom"))
 	m, cmd := palPress(swTransferOpen(t), palEnter)
@@ -976,6 +1024,24 @@ func TestSwTransferHiddenThenTakenAlongFreesConductor(t *testing.T) {
 				t.Errorf("handed back: phase %v escortee %q, want other", m.cond.phase, m.cond.escortee)
 			}
 		})
+	}
+}
+
+// A poll read before the result came still has the client on the lobby. That
+// is not the client staying: the next one, with it gone, clears up.
+func TestSwTransferStalePollStillFreesConductor(t *testing.T) {
+	swStubTransfer(t, "transferred api → api (work)", nil)
+	m, snap := swTransferWatched(t)
+	m, cmd := palPress(m, palEnter)
+	m, _ = palPress(m, palEsc)
+	m = swDeliver(m, cmd)
+	next, _ := m.Update(swSnapshotMsg{at: m.transferEnded.Add(-time.Second), snap: snap})
+	if m = next.(swModel); !m.pal.active() {
+		t.Fatal("the search went while the client was on the lobby")
+	}
+	m = swTransferPoll(t, m, snapAt("api", waiting("api", 200), waiting("other", 100)))
+	if m.pal.active() || !m.conductorFree(time.Now()) {
+		t.Errorf("client gone: pal %+v, conductor free %v", m.pal, m.conductorFree(time.Now()))
 	}
 }
 

@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -2367,6 +2369,41 @@ func TestUndeferNotSentNote(t *testing.T) {
 	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	if next.(swModel).undeferNote != "" {
 		t.Error("a key must acknowledge the note")
+	}
+}
+
+// What could not be sent is in that session's next Undefer dialog, once, and
+// goes with the defer it was typed for.
+func TestUndeferUnsentTextComesBack(t *testing.T) {
+	old := swUndeferCmd
+	swUndeferCmd = func(_, _, name, _ string) tea.Cmd {
+		return func() tea.Msg { return undeferDoneMsg{name: name} }
+	}
+	t.Cleanup(func() { swUndeferCmd = old })
+	m, cmd := palPress(swKeyRunes(swOpenUndefer(t, "Idle"), "ok"), palEnter)
+	if cmd == nil {
+		t.Fatal("enter sent nothing")
+	}
+	next, _ := m.Update(cmd())
+	m = next.(swModel)
+
+	snap := m.snap
+	snap.Sessions = slices.Clone(snap.Sessions)
+	snap.Sessions[1].Deferred = false
+	cleared := m
+	cleared.undeferUnsent = maps.Clone(m.undeferUnsent)
+	next, _ = cleared.Update(swSnapshotMsg{snap: snap, at: time.Now()})
+	if got := next.(swModel).undeferUnsent; len(got) != 0 {
+		t.Errorf("kept %v for a defer that is gone", got)
+	}
+
+	for i, want := range []string{"ok", ""} {
+		opened, _ := swLetter(m, "d")
+		m = opened.(swModel)
+		if !m.deferClearing || m.deferInput != want {
+			t.Errorf("undefer %d: clearing %v input %q, want %q", i+1, m.deferClearing, m.deferInput, want)
+		}
+		m, _ = palPress(m, palEsc, palEsc)
 	}
 }
 

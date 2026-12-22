@@ -12,11 +12,10 @@ import (
 )
 
 // The lobby's new-session picker (`n`, `N`), drawn as a dialog
-// (swNewMorph). It used to be a bare text
-// prompt: type a path or zoxide query, enter. Now it lists the same projects
-// the phone remote's New picker does (listRemoteProjects over
-// launch.project_dirs), filters them as you type, and, when more than one
-// Claude account is configured, lets you choose which account the session
+// (swNewMorph). It used to be a bare text prompt: type a path or zoxide
+// query, enter. Now it lists the same projects the phone remote's New picker
+// does (listRemoteProjects over launch.project_dirs), filters them as you
+// type, and, when more than one Claude account is configured, lets you choose which account the session
 // runs on — the reason it exists: with the default account at its usage
 // limit, the only way to start a session on another one used to be a shell.
 // It does not start one on a maxed account by accident: Tab skips those,
@@ -24,11 +23,11 @@ import (
 // (launchLogf) with what the picker knew.
 //
 // m.creating still means "the picker is open" and m.createInput is still the
-// typed text (now the filter), so every gate that holds the conductor, the
-// poll-driven restart and the preview off while the prompt is open keeps
-// working unchanged. When the filter matches no project, enter falls back to
-// the old behaviour and hands the typed text to the launcher as a query, so
-// a path, a project outside the roots or a zoxide query still works.
+// typed text (now the filter), so every gate that holds off the conductor and
+// the poll-driven restart while the prompt is open keeps working unchanged.
+// When the filter matches no project, enter falls back to the old behaviour
+// and hands the typed text to the launcher as a query, so a path,
+// a project outside the roots or a zoxide query still works.
 
 // swNewPicker is the picker's own state; the zero value is a closed picker.
 type swNewPicker struct {

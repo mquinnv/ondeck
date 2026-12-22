@@ -502,7 +502,7 @@ Those marked `›` here open a dialog.
 | Wake a sleeper… › | `wake`, `sleeping` | lists the sleeping sessions |
 | Wake *sleeper*… › | `s` (on a sleeper), `wake`, the name | asks what unblocked that sleeper; `Enter` wakes it |
 | Forget a sleeper… › | `forget` | lists the sleeping sessions to forget |
-| Forget *sleeper*… › | `X`, `forget`, the name | asks first; `Enter` forgets it |
+| Forget *sleeper*… › | `X`, `forget`, the name | asks first; `Enter` after a brief pause forgets it |
 | Hide / Show preview | `v`, `preview` | the preview toggle |
 | Compact list / Full list | `c`, `compact`, `list` | the one-line-a-session list |
 | Help | `?`, `help`, `keys` | the shortcut list |
@@ -530,7 +530,8 @@ dialog you came from; `Ctrl+C` closes everything.
 
 **Named sleepers.** A sleeping session has no tmux session to switch to, so `Enter` on its row wakes
 it and then takes you there. With one under the cursor, `s`, `Enter` opens its wake dialog (a second `Enter` on an empty
-line wakes it), and `X`, `Enter`, `Enter` forgets it (the second `Enter` answers the confirmation).
+line wakes it), and `X`, `Enter`, `Enter` forgets it (the second `Enter` answers the confirmation,
+and counts only after a brief pause).
 The bare **Wake a sleeper…** and **Forget a sleeper…** list the sleepers instead.
 
 `→` on a session row opens a dialog of that session's own actions, under its blocker if it is deferred
@@ -646,8 +647,8 @@ restarts every session's status pane and then the lobby, and `Ctrl+C` quits, wit
 
 **Transfer to another account…** (`t`, `Enter`, or `→` on the session and that row) moves the
 selected Claude session to another account, or to Codex: a dialog lists the
-targets, each account with its usage (`↑`/`↓` select), and `Enter` runs `ondeck transfer` for it and
-takes you to the new session when it is ready. The dialog stays open while it runs, closes when it is
+targets, each account with its usage (`↑`/`↓` select), and `Enter` after a brief pause runs
+`ondeck transfer` for it and takes you to the new session when it is ready. The dialog stays open while it runs, closes when it is
 done, and shows what went wrong if it fails. `Esc` while it runs only hides the dialog; the result then
 goes to the status line. While any transfer runs, the status line says what is moving, and the
 conductor leaves whoever is waiting for it alone. It isn't offered for a sleeper or a Codex session.
@@ -660,7 +661,7 @@ pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes i
 (relaunched on the same conversation, still deferred) and then jumps to it; `s`, `Enter`
 opens the wake dialog: it asks what unblocked it, wakes it, and once its prompt is ready sends the note and
 clears the defer (an empty line, a second `Enter`, wakes it and clears the defer silently); `S` edits
-its blocker without waking it; `X`, `Enter`, then `Enter` again to confirm forgets it, deleting
+its blocker without waking it; `X`, `Enter`, then `Enter` again after a brief pause to confirm forgets it, deleting
 its sleep record, for a sleeper that can no longer wake (its launch directory is
 gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
 wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that

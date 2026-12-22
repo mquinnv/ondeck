@@ -497,11 +497,18 @@ type swModel struct {
 	// session is still deferred. Shown on the status line until the next key
 	// that is not a dialog's.
 	undeferNote string
+	// undeferUnsent is, by session, what the user typed in an undefer that
+	// could not be sent: that session's next Undefer dialog starts with it.
+	undeferUnsent map[string]string
 	// runErr is why the last palette run failed (palErrMsg), or a transfer
 	// whose dialog is gone. It arrives late, when an unrelated dialog may be
 	// open, so it is the status line's and never a dialog's, and is kept as
-	// undeferNote is.
-	runErr string
+	// undeferNote is; one no dialog has shown (runErrUnread) stays until esc or
+	// enter, as it may land mid-word. runErrOver is the undeferNote it arrived
+	// over, so the status line can put the newer first. Set by setRunErr.
+	runErr       string
+	runErrUnread bool
+	runErrOver   string
 	// events reads the named-event log for the blocker prompt's completion
 	// and new-event note; nil when the log's path is unknown.
 	events *eventLogReader
@@ -1493,6 +1500,12 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.snap = msg.snap
 		m.transferLeft(msg.at)
+		// An unsent note is about the defer it was typed for.
+		for name := range m.undeferUnsent {
+			if s, ok := m.snap.session(name); !ok || !s.Deferred {
+				delete(m.undeferUnsent, name)
+			}
+		}
 		if m.web != nil {
 			m.web.setSamples(m.pctSamples)
 			m.web.publish(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, msg.at, m.webAccounts()...)
@@ -1734,6 +1747,12 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !msg.sent {
 			m.undeferNote = msg.name + " " + undeferNotSent
 			m.undeferHoldUntil = time.Time{}
+			if msg.text != "" {
+				if m.undeferUnsent == nil {
+					m.undeferUnsent = map[string]string{}
+				}
+				m.undeferUnsent[msg.name] = msg.text
+			}
 			return m, nil
 		}
 		// Sent: restart the hold from now. A slow tmux can take longer than
@@ -1759,14 +1778,19 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case palErrMsg:
-		m.runErr = msg.err.Error()
+		m.setRunErr(msg.err.Error(), false)
 		return m, nil
 
 	case tea.KeyMsg:
 		// Any key acknowledges what the status line said, but one in a dialog:
 		// that arrived behind it, and is kept until the dialog closes.
 		if _, open := m.dialogOps(); !open {
-			m.undeferNote, m.runErr = "", ""
+			m.undeferNote, m.runErrOver = "", ""
+			// The help covers the status line, so its keys read nothing there.
+			ack := !m.helpVisible && (msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter)
+			if !m.runErrUnread || ack {
+				m.runErr, m.runErrUnread = "", false
+			}
 		}
 		if msg.Type == tea.KeyEnter {
 			m.stampEnter()
@@ -1825,6 +1849,16 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return next, cmd
 	}
 	return m, nil
+}
+
+// setRunErr puts text on the status line. unread says no dialog has shown it.
+// One still unread is kept behind it.
+func (m *swModel) setRunErr(text string, unread bool) {
+	if m.runErrUnread {
+		text += " · " + m.runErr
+	}
+	m.runErr, m.runErrUnread = text, unread || m.runErrUnread
+	m.runErrOver = m.undeferNote
 }
 
 // previewFollow is cmd, with a capture when a key moved the preview onto
@@ -2576,6 +2610,15 @@ func (m swModel) View() string {
 		statusStyled = false
 	case m.runErr != "":
 		status = swWaitStyle.Render(m.runErr)
+		if m.undeferNote != "" {
+			// Both, the newer first: a narrow pane cuts the end off.
+			note, sep := swDeferStyle.Render(m.undeferNote), swStatusStyle.Render(" · ")
+			if m.undeferNote == m.runErrOver {
+				status += sep + note
+			} else {
+				status = note + sep + status
+			}
+		}
 		statusStyled = false
 	// The lobby's own transfer falls through to the line that names it, once
 	// a poll has read its record.
@@ -2914,28 +2957,39 @@ func (m *swModel) closeDeferPrompt() {
 }
 
 // undeferEnter is enter in the undefer prompt. A blank line clears the defer
-// and says nothing. With text, the session is looked up by name — the row may
-// have moved while the user typed — and told why; if it is gone, or cannot
-// take typed text right now, the prompt stays open with its input, since
-// typing into a permission prompt would answer it.
+// and says nothing; with text, the session is told why. Either way it is
+// looked up by name, as the row may have moved while the user typed: gone or
+// asleep, it has no pane to write to, and the prompt stays open and says so.
+// It also stays, with its input, when the session cannot take typed text right
+// now, since typing into a permission prompt would answer it.
 func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
-	target := m.deferTarget
-	if strings.TrimSpace(m.deferInput) == "" {
-		m.closeDeferPrompt()
-		return m, setDeferCmd(target, false, "")
-	}
+	target, input := m.deferTarget, m.deferInput
 	sess, ok := m.snap.session(m.deferName)
 	if !ok {
 		m.pal.err = m.deferName + " is gone"
 		return m, nil
+	} else if sess.Sleeping {
+		m.pal.err = m.deferName + " is already asleep"
+		return m, nil
+	}
+	if strings.TrimSpace(input) == "" {
+		m.closeDeferPrompt()
+		return m, setDeferCmd(target, false, "")
 	}
 	if undeferBlocked(sess.State, sess.ClaudePane) != "" {
 		return m, nil
 	}
-	msg := undeferMessage(m.deferWas, m.deferInput)
+	send := swUndeferCmd(target, sess.ClaudePane, sess.Name, undeferMessage(m.deferWas, input))
 	m.closeDeferPrompt()
 	m.undeferHoldUntil = time.Now().Add(undeferHold)
-	return m, undeferCmd(target, sess.ClaudePane, sess.Name, msg)
+	return m, func() tea.Msg {
+		msg := send()
+		if done, ok := msg.(undeferDoneMsg); ok && !done.sent {
+			done.text = input
+			return done
+		}
+		return msg
+	}
 }
 
 // undeferHold is how long the conductor sits out after an undefer that sends
@@ -2960,6 +3014,8 @@ func (m *swModel) openDeferPrompt(sess swSession) {
 	m.deferWas = ""
 	if sess.Deferred {
 		m.deferWas = sess.DeferReason
+		m.deferInput = m.undeferUnsent[sess.Name]
+		delete(m.undeferUnsent, sess.Name)
 	}
 	m.deferEditValue = ""
 	m.deferComplete.reset()

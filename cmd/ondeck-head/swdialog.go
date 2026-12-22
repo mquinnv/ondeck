@@ -114,7 +114,8 @@ func (m swModel) dialogNote() string {
 	case m.transfer != nil:
 		return m.transfer.result
 	case m.deferring && m.deferClearing && !m.deferWaking:
-		if sess, ok := m.snap.session(m.deferName); ok {
+		// Not for one asleep: an empty line cannot undefer it either.
+		if sess, ok := m.snap.session(m.deferName); ok && !sess.Sleeping {
 			if why := undeferBlocked(sess.State, sess.ClaudePane); why != "" {
 				return "can't send: " + why + " · enter on an empty line undefers silently"
 			}

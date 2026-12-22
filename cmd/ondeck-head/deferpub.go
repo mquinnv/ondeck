@@ -339,10 +339,13 @@ func undeferBlocked(state, claudePane string) string {
 // undeferDoneMsg reports how an undefer that carried a message ended. sent is
 // false when the message could not be typed — the session's prompt held a
 // draft or a dialog — in which case the defer was left in place so the note is
-// not lost silently. name is the session, for the lobby's status line.
+// not lost silently. name is the session, for the lobby's status line. text is
+// an unsent note as the user typed it, for the lobby's next Undefer dialog;
+// the lobby adds it (swModel.undeferEnter).
 type undeferDoneMsg struct {
 	name string
 	sent bool
+	text string
 }
 
 // undeferCmd clears target's defer mark, first telling the session in

@@ -76,16 +76,22 @@ func (m swModel) forgetKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	if m.pal.err = m.sleeperRefusal(name); m.pal.err != "" {
 		return m, nil
 	}
+	if err := m.forgetSleeper(name); err != nil {
+		m.pal.err = "could not forget " + name + ": " + err.Error()
+		return m, nil
+	}
 	m.palClear()
-	m.forgetSleeper(name)
 	return m, nil
 }
 
 // forgetSleeper deletes a sleeper's record and drops its row at once, so the
 // list does not wait for the next poll. Sessions deferred on it read their
-// blocker as gone from then on, as for any blocker that closed.
-func (m *swModel) forgetSleeper(name string) {
-	removeSleepRecord(sleepDirFn(), name)
+// blocker as gone from then on, as for any blocker that closed. A record that
+// cannot be deleted leaves all as it was: the next poll would list it again.
+func (m *swModel) forgetSleeper(name string) error {
+	if err := removeSleepRecord(sleepDirFn(), name); err != nil {
+		return err
+	}
 	delete(m.sleepers, name)
 	delete(m.sleepWatch, name)
 	delete(m.autoWakeFailed, name)
@@ -102,6 +108,7 @@ func (m *swModel) forgetSleeper(name string) {
 		m.sel = 0
 	}
 	m.undeferNote = "forgot " + name
+	return nil
 }
 
 // wakeFailText is a failed wake's error as the lobby's note and the phone
@@ -325,6 +332,8 @@ func (m *swModel) openSleepPrompt(sess swSession, capital bool) {
 // a sleep already in flight included, keeps the prompt open with its text and
 // says why.
 func (m swModel) sleepPromptEnter() (tea.Model, tea.Cmd) {
+	// The last Enter's refusal would hide this one's reason (dialogNote).
+	m.sleepRefused = ""
 	sess, ok := m.snap.session(m.deferName)
 	switch {
 	case !ok:

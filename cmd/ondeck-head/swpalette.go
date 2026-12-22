@@ -7,8 +7,8 @@ package main
 // them (swfilter.go).
 //
 // The per-session actions act on the row the cursor was on when the query
-// went from empty to typed (swPalette.target), not on the highlight: once
-// the user types, the highlight is on an action row.
+// went from empty to typed (swPalette.target), not on the highlight: typing
+// moves the highlight to the best match, which is often another session.
 
 // swPalette is the palette's state on the lobby model.
 type swPalette struct {

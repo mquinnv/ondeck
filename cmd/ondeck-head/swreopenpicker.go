@@ -12,7 +12,7 @@ import (
 // The lobby's "undo close session" picker (`u`): the recently closed
 // sessions of every project, newest first; enter reopens one through the
 // launcher (swReopenCmd). m.reopen != nil means the picker is open and holds
-// the conductor, the poll-driven restart and the preview off, like m.creating.
+// off the conductor and the poll-driven restart, like m.creating.
 
 // swReopenPicker is the picker's state; nil on the model means closed.
 type swReopenPicker struct {

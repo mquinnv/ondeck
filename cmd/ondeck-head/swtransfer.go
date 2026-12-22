@@ -103,6 +103,8 @@ var swTransferRun = func(name, account string, codex bool, client string) (strin
 	cmd.WaitDelay = swLaunchWaitDelay
 	err = cmd.Run()
 	if err != nil && ctx.Err() != nil {
+		// Killed, the child leaves no word of its own.
+		warnLogf("transfer %s: timed out after %s", name, swTransferTimeout)
 		return "", errors.New("transfer timed out; check the fleet before retrying")
 	}
 	return swTransferResult(stdout.String(), stderr.String(), err)
@@ -171,7 +173,7 @@ func (m *swModel) openTransferPicker() {
 // pressed as the failure came.
 func (m *swModel) closeTransfer() {
 	if m.transfer != nil && m.transfer.result != "" {
-		m.runErr = m.transfer.result
+		m.setRunErr(m.transfer.result, false)
 	}
 	m.transfer = nil
 }
@@ -195,9 +197,10 @@ func (p *swTransferPicker) key(k string) (choice string, closed bool) {
 }
 
 // transferKey is a key in the dialog. Once Enter has started the transfer
-// there is nothing to choose, and only esc or ctrl+c does anything: they hide
-// the dialog, and the transfer goes on. A failure is read until Enter, esc or
-// ⌫. An Enter held or bounced from the last one (enterQuiet) does nothing.
+// there is nothing to choose, and only esc, ctrl+c or ⌫ (morphKey's) does
+// anything: they hide the dialog, and the transfer goes on. The same keys or
+// Enter close a failure. An Enter held or bounced from the last one
+// (enterQuiet) does nothing.
 func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	key := msg.String()
 	switch {
@@ -364,9 +367,9 @@ func (m *swModel) transferLeft(at time.Time) {
 
 // transferDone reports a finished transfer: a failure in the dialog that ran
 // it, everything else, and a failure whose dialog was hidden, on the status
-// line. Any other dialog open by then is left alone. A success may come after
-// the client has been switched to the new session; the dialog goes all the
-// same.
+// line, that failure until esc or enter. Any other dialog open by then is
+// left alone. A success may come after the client has been switched to the new
+// session; the dialog goes all the same.
 func (m swModel) transferDone(msg swTransferMsg) swModel {
 	m.createBusy, m.transferBusy = false, false
 	m.transferEnded = time.Now()
@@ -388,7 +391,7 @@ func (m swModel) transferDone(msg swTransferMsg) swModel {
 			m.transfer = &p
 			return m
 		}
-		m.runErr = text
+		m.setRunErr(text, true)
 		return m
 	}
 	if shown {

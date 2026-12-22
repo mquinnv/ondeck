@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,11 +101,14 @@ func readSleepRecords(dir string) []sleepRecord {
 }
 
 // removeSleepRecord deletes a sleeper's record. Missing is fine.
-func removeSleepRecord(dir, name string) {
+func removeSleepRecord(dir, name string) error {
 	if dir == "" || name == "" {
-		return
+		return nil
 	}
-	_ = os.Remove(sessionRecordFile(dir, name))
+	if err := os.Remove(sessionRecordFile(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // readSleepRecord loads name's record from dir. ok is false when it is

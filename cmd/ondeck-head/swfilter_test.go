@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 // swAssertWidth fails on any line of raw wider than the pane.
@@ -30,6 +32,66 @@ func TestFilteredFleetKeepsLobbyOrder(t *testing.T) {
 	m = palType(m, "api")
 	if got := palSelected(m); got != "api" {
 		t.Errorf("selected %q, want api", got)
+	}
+}
+
+// The one row drawn on the highlight bar is the row Enter acts on, session
+// or action.
+func TestFilterHighlightBarOnActedRow(t *testing.T) {
+	orig := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(orig)
+	open, _, _ := strings.Cut(lipgloss.NewStyle().Background(swSelRowBG).Render("x"), "x")
+	if open == "" {
+		t.Fatal("the highlight renders no escape")
+	}
+	// barLine is the index and text of the only line on the bar.
+	barLine := func(m swModel) (int, string) {
+		t.Helper()
+		at, text := -1, ""
+		for i, l := range strings.Split(m.View(), "\n") {
+			if !strings.Contains(l, open) {
+				continue
+			}
+			if at >= 0 {
+				t.Fatalf("two lines on the bar, %d and %d:\n%s", at, i, ansi.Strip(m.View()))
+			}
+			at, text = i, ansi.Strip(l)
+		}
+		if at < 0 {
+			t.Fatalf("no line on the bar:\n%s", ansi.Strip(m.View()))
+		}
+		return at, text
+	}
+	m := palTestModel("zeta-api", "mid", "api")
+	m.width, m.height = 120, 40
+	m.previewHidden = true
+	m = palType(m, "api")
+	if it, ok := m.palHighlighted(); !ok || it.isAction || it.sess.Name != "api" {
+		t.Fatalf("highlighted %+v, want the session api", it)
+	}
+	if _, l := barLine(m); !strings.Contains(l, " api ") || strings.Contains(l, "zeta-api") {
+		t.Errorf("bar on %q, want the api row", l)
+	}
+	seen := 0
+	for range m.palItems() {
+		m, _ = palPress(m, palDown)
+		it, ok := m.palHighlighted()
+		if !ok || !it.isAction {
+			if seen > 0 {
+				break
+			}
+			continue
+		}
+		seen++
+		at, l := barLine(m)
+		divider := palLineOf(palViewLines(m), "── actions")
+		if divider < 0 || at < divider || !strings.Contains(l, "›") || !strings.Contains(l, it.act.label) {
+			t.Errorf("bar on line %d %q, divider at %d, want the action %q", at, l, divider, it.act.label)
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no action was highlighted")
 	}
 }
 
@@ -202,12 +264,25 @@ func TestFilterActionHighlightKeepsSessions(t *testing.T) {
 }
 
 // However small the pane, and whatever is highlighted, the filtered view
-// fits it with the highlight on screen.
+// fits it with the highlight on screen. A pinned preview takes its row limit
+// from the box's layout (listLimit).
 func TestFilterFitsAnyPane(t *testing.T) {
+	type pane struct {
+		h      int
+		pinned bool
+	}
+	var panes []pane
 	for _, h := range []int{6, 7, 8, 9, 10, 11, 12, 14, 18, 24, 60} {
+		panes = append(panes, pane{h, false})
+	}
+	for h := 17; h <= 24; h++ {
+		panes = append(panes, pane{h, true})
+	}
+	for _, p := range panes {
+		h := p.h
 		for _, compact := range []bool{false, true} {
 			m := swBigFleetModel(12)
-			m.previewPinned = false
+			m.previewPinned = p.pinned
 			for i := range m.snap.Sessions {
 				m.snap.Sessions[i].Summary = "working on it"
 				m.snap.Sessions[i].Deferred = i >= 6
@@ -230,8 +305,19 @@ func TestFilterFitsAnyPane(t *testing.T) {
 				swAssertWidth(t, m, raw)
 				it, _ := m.palHighlighted()
 				name := ansi.Truncate(it.title(), 20, "")
-				if palLineOf(palViewLines(m), name) < 0 {
-					t.Fatalf("height %d compact %v: highlighted %q off screen:\n%s", h, compact, name, ansi.Strip(raw))
+				// The box's title names the highlighted session too: only the
+				// rows above it count.
+				list := palViewLines(m)
+				box := palLineOf(list, "┌─")
+				if box >= 0 {
+					list = list[:box]
+				}
+				if palLineOf(list, name) < 0 {
+					t.Fatalf("height %d compact %v pinned %v: highlighted %q off screen:\n%s", h, compact, p.pinned, name, ansi.Strip(raw))
+				}
+				// The shortest of these have no room for it; the tallest has.
+				if p.pinned && h == 24 && box < 0 {
+					t.Fatalf("height %d compact %v: no pinned preview box:\n%s", h, compact, ansi.Strip(raw))
 				}
 			}
 		}
@@ -350,5 +436,52 @@ func TestFilterItemsMatchScreen(t *testing.T) {
 	live, rule, parked := palLineOf(lines, " kid-live "), palLineOf(lines, swDividerLabel), palLineOf(lines, " kid-parked ")
 	if live < 0 || live > rule || rule > parked {
 		t.Errorf("kid-live at %d, divider at %d, kid-parked at %d:\n%s", live, rule, parked, strings.Join(lines, "\n"))
+	}
+}
+
+// Alt+digit counts the session rows on screen, not the fleet's: past the last
+// one, and in the → dialog, it does nothing.
+func TestFilterAltDigitCountsVisibleRows(t *testing.T) {
+	calls := recordWakes(t)
+	rec := testSleepRecord("kid-nap", "sid-1")
+	m := swTestModel()
+	m.snap.Sessions = swArrangeFamilies([]swSession{
+		fam("other", 1, "", 0), fam("kid-live", 2, "", 0), sleeperSession(rec),
+	})
+	m.sleepers = map[string]sleepRecord{"kid-nap": rec}
+	m = palType(m, "kid")
+	var rows []string
+	for _, it := range m.palItems() {
+		if !it.isAction {
+			rows = append(rows, it.sess.Name)
+		}
+	}
+	if want := []string{"kid-live", "kid-nap"}; !slices.Equal(rows, want) {
+		t.Fatalf("rows %v, want %v", rows, want)
+	}
+	if got := m.snap.Sessions[1].Name; got != "kid-live" {
+		t.Fatalf("the fleet's second session is %q, want kid-live, unlike the second row", got)
+	}
+	alt := func(d rune) tea.KeyMsg {
+		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{d}, Alt: true}
+	}
+	past, cmd := palPress(m, alt('3'))
+	if cmd != nil || len(*calls) != 0 || past.pal.query != "kid" {
+		t.Errorf("alt+3: cmd %v, wakes %d, query %q, want nothing done", cmd != nil, len(*calls), past.pal.query)
+	}
+	panel, _ := palPress(m, tea.KeyMsg{Type: tea.KeyRight})
+	if panel.pal.panel == "" {
+		t.Fatal("→ opened no dialog")
+	}
+	for _, d := range []rune{'1', '2'} {
+		next, cmd := palPress(panel, alt(d))
+		if cmd != nil || len(*calls) != 0 || next.pal.panel != panel.pal.panel || next.pal.query != "" {
+			t.Errorf("alt+%c in the dialog: cmd %v, wakes %d, panel %q, query %q, want nothing done",
+				d, cmd != nil, len(*calls), next.pal.panel, next.pal.query)
+		}
+	}
+	palPress(m, alt('2'))
+	if len(*calls) != 1 || (*calls)[0].rec.SessionName != "kid-nap" || (*calls)[0].then != wakeSwitch {
+		t.Errorf("alt+2 woke %+v, want kid-nap, to switch to", *calls)
 	}
 }

@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +42,35 @@ func TestLobbyForgetLeavesAWakingSleeper(t *testing.T) {
 	m, _ = palPress(m, palEsc, palEnter)
 	if dialogLines(m) != nil || !strings.Contains(m.View(), "nap is waking") {
 		t.Errorf("want the reason on the status line:\n%s", m.View())
+	}
+}
+
+// A record that cannot be deleted would be listed again at the next poll, so
+// the dialog stays and says so rather than "forgot".
+func TestLobbyForgetKeepsASleeperItCannotDelete(t *testing.T) {
+	m := forgetModel(t)
+	path := sessionRecordFile(sleepDirFn(), "nap")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := swLetter(m, "X")
+	m = palPause(next.(swModel))
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(swModel)
+	if l := dialogLines(m); palLineOf(l, "could not forget nap") < 0 {
+		t.Errorf("the dialog does not say why:\n%s", strings.Join(l, "\n"))
+	}
+	if s, ok := m.snap.session("nap"); !ok || !s.Sleeping {
+		t.Error("the row must stay")
+	}
+	if _, ok := m.sleepers["nap"]; !ok {
+		t.Error("the record must stay")
+	}
+	if strings.Contains(m.undeferNote, "forgot") {
+		t.Errorf("note = %q", m.undeferNote)
 	}
 }
 

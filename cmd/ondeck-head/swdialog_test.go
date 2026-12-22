@@ -383,9 +383,14 @@ func TestDialogSessionGone(t *testing.T) {
 	}
 	for _, c := range dialogCases {
 		m := gone(c.open(dialogTestModel(t)))
-		if c.name == "actions" && (dialogLines(m) != nil || m.pal.query != "work") {
-			t.Errorf("the actions of a gone session are still open: %+v", m.pal)
+		if l := dialogLines(m); c.name == "actions" {
+			if l != nil || m.pal.query != "work" {
+				t.Errorf("the actions of a gone session are still open: %+v", m.pal)
+			}
+		} else if len(l) == 0 || l[0] != c.title {
+			t.Errorf("%s: dialog %q after the poll, want %q", c.name, l, c.title)
 		}
+		// From here on only that nothing panics.
 		m, _ = palPress(m, palDown, palEnter)
 		_ = m.View()
 	}
@@ -664,6 +669,13 @@ func TestDialogEnterKeepsTextWhenItCannotAct(t *testing.T) {
 			return dialogPoll(m, swSession{Name: "work", Sleeping: true, Context: -1})
 		}, "work is already asleep"},
 		{"undefer, gone", "parked", "d", "Undefer parked", "Ana said yes", drop(1), "parked is gone"},
+		{"undefer on nothing, gone", "parked", "d", "Undefer parked", "", drop(1), "parked is gone"},
+		{"undefer, asleep", "parked", "d", "Undefer parked", "Ana said yes", func(m swModel) swModel {
+			return dialogPoll(m, swSession{Name: "parked", Sleeping: true, Context: -1})
+		}, "parked is already asleep"},
+		{"undefer on nothing, asleep", "parked", "d", "Undefer parked", "", func(m swModel) swModel {
+			return dialogPoll(m, swSession{Name: "parked", Sleeping: true, Context: -1})
+		}, "parked is already asleep"},
 		{"defer, gone", "work", "d", "Defer work", "ci", drop(0), "work is gone"},
 		{"defer on nothing, gone", "work", "d", "Defer work", "", drop(0), "work is gone"},
 		{"edit blocker, gone", "parked", "D", "Edit parked's blocker", "waiting on Ana, CI", drop(1), "parked is gone"},
@@ -684,7 +696,10 @@ func TestDialogEnterKeepsTextWhenItCannotAct(t *testing.T) {
 			if cmd != nil || len(*calls) != 0 {
 				t.Errorf("it ran: cmd %v, wakes %+v", cmd != nil, *calls)
 			}
-			dialogRefused(t, m, c.title, c.input, c.why)
+			m = dialogRefused(t, m, c.title, c.input, c.why)
+			if v := ansi.Strip(m.View()); strings.Contains(v, "can't send") {
+				t.Errorf("offers a silent undefer it would refuse:\n%s", v)
+			}
 		})
 	}
 }
@@ -716,6 +731,23 @@ func TestDialogCtrlCRestoresCursor(t *testing.T) {
 	}
 	if m, _ = palPress(m, palCtrlC); m.sel != 0 {
 		t.Errorf("from the list: cursor on row %d, want work's", m.sel)
+	}
+}
+
+// Going back from a dialog that moved the lobby's cursor captures the pane the
+// preview is on again.
+func TestDialogEscCapturesPreview(t *testing.T) {
+	m := dialogTestModel(t)
+	m.previewPinned = true // whatever room the search below leaves
+	was := m.selectedPane()
+	m, _ = palPress(palType(m, "wake"), palEnter, palEnter)
+	if was == "" || m.selectedPane() == was {
+		t.Fatalf("preview on %q, then %q: want nap's dialog to move it", was, m.selectedPane())
+	}
+	m.previewInFlight = false
+	m, cmd := palPress(m, palEsc)
+	if got := m.selectedPane(); got != was || cmd == nil || !m.previewInFlight {
+		t.Errorf("after esc: pane %q cmd %v in flight %v, want a capture of %q", got, cmd != nil, m.previewInFlight, was)
 	}
 }
 

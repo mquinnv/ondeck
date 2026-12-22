@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,4 +89,40 @@ func TestLaunchLogUnwritableDirIsSilent(t *testing.T) {
 	}
 	t.Setenv(warnLogDirEnv, filepath.Join(file, "under"))
 	launchLogf("nowhere to go")
+}
+
+// With no state dir the log goes to the shared temp dir, under a name of the
+// user's own.
+func TestLaunchLogFallbackNameCarriesUID(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("HOME", "")
+	t.Setenv(warnLogDirEnv, "")
+	t.Setenv("CLAUDEMUX_WARN_LOG_DIR", "")
+	if _, err := os.UserHomeDir(); err == nil {
+		t.Skip("os.UserHomeDir resolves without HOME on this platform")
+	}
+
+	launchLogf("homeless launch")
+
+	data, err := os.ReadFile(filepath.Join(tmp, fmt.Sprintf("claudemux-launches-%d.log", os.Getuid())))
+	if err != nil || !strings.Contains(string(data), "homeless launch") {
+		t.Errorf("fallback log = %q, %v, want the launch", data, err)
+	}
+}
+
+// A launch the log cannot take is left in the warning log.
+func TestLaunchLogUnopenableIsWarned(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	if err := os.Mkdir(filepath.Join(dir, launchLogName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	launchLogf("lost launch")
+
+	data, err := os.ReadFile(filepath.Join(dir, warnLogName))
+	if err != nil || !strings.Contains(string(data), "could not be opened") || !strings.Contains(string(data), "lost launch") {
+		t.Errorf("warning log = %q, %v, want the failed launch-log write", data, err)
+	}
 }

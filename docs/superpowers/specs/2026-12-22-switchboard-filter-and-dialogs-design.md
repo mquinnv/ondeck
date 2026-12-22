@@ -55,6 +55,8 @@ at 5%. The cause is unproven; a stray Tab in the picker is the leading suspect.
 - **Forget:** one confirmation dialog, `Enter` forgets. The 5-second expiry goes:
   it guarded a question that was easy to miss, which a modal is not. *(my call)*
 - Refusals and errors raised by an open dialog show inside it.
+- In Forget, Transfer and the maxed-account warning, an `Enter` within 600 ms of
+  the last one confirms nothing, so a held or double-tapped `Enter` cannot.
 - The reboot restore checklist and Help keep their full screens.
 
 ## New session: maxed accounts

@@ -11,11 +11,11 @@ import (
 )
 
 // Actions on one session. → on a session row opens that session's own
-// action list in place of the main list (Raycast-style): ← or esc returns
-// with the query as it was. The list is filtered by typing like the main
-// one. The session the client is on also gets the common ones at the top
-// level ("Defer this session…", "Wrap up this session"), one query away
-// without the →.
+// action list in a dialog over the lobby (swPanelDialog): ← or esc returns
+// to the main list with the query as it was. The dialog's list is filtered
+// by typing like the main one. The session the client is on also gets the
+// common ones at the top level ("Defer this session…", "Wrap up this
+// session"), one query away without the →.
 //
 // Each action is a key the lobby or the head already has, and goes through
 // the code path that key uses, to whoever owns the state:
