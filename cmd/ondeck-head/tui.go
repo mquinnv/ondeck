@@ -3939,7 +3939,7 @@ func thresholdColor(pct float64) string {
 // shortModel renders a model id as "<family> <major>.<minor>" with an
 // optional " 1M" suffix for the [1m] context variant. Examples:
 //
-//	Codex GPT-6.3-Astra medium → "6.3 Astra"
+//	Codex GPT-6.3-Astra medium → "6.3 astra"
 //	claude-opus-4-7        → "opus 4.7"
 //	claude-opus-4-7[1m]    → "opus 4.7 1M"
 //	claude-haiku-4-5-20251 → "haiku 4.5"
@@ -3957,7 +3957,7 @@ func shortModel(m string) string {
 				name = name[:i]
 			}
 		}
-		return strings.ReplaceAll(name, "-", " ")
+		return strings.ToLower(strings.ReplaceAll(name, "-", " "))
 	}
 	suffix := ""
 	if strings.HasSuffix(m, "[1m]") {
