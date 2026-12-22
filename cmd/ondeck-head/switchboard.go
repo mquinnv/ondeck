@@ -47,6 +47,8 @@ type swSession struct {
 	// one left on its head pane would preview the rows the lobby row already
 	// summarizes.
 	ClaudePane string
+	// Codex marks a session whose agent pane runs Codex, not Claude.
+	Codex bool
 	// HeadPane is the session's ondeck-head pane. The fleet-restart key
 	// types `R` into it — and must never type into the claude pane, where
 	// a stray R would land in the user's prompt.
@@ -258,6 +260,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 	hasPane := map[string]bool{}
 	topics := map[string]string{}
 	claudePanes := map[string]string{}
+	codexSessions := map[string]bool{}
 	shimPanes := map[string]string{}
 	headPanes := map[string]string{}
 	for _, line := range strings.Split(paneOut, "\n") {
@@ -279,6 +282,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		case swClaudeCommand, "codex":
 			if _, ok := claudePanes[f[0]]; !ok {
 				claudePanes[f[0]] = f[1]
+				codexSessions[f[0]] = f[2] == "codex"
 			}
 		case swClaudeShimCommand:
 			if _, ok := shimPanes[f[0]]; !ok {
@@ -379,6 +383,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 			sess.Topic = strings.TrimPrefix(sess.Topic, sess.Emoji+" ")
 		}
 		sess.ClaudePane = claudePanes[sess.Name]
+		sess.Codex = codexSessions[sess.Name]
 		if sess.ClaudePane == "" {
 			sess.ClaudePane = shimPanes[sess.Name]
 		}

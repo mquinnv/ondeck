@@ -445,6 +445,10 @@ type swModel struct {
 	newPick         swNewPicker
 	// reopen is the closed-session picker (`u`, swreopenpicker.go); nil = closed.
 	reopen *swReopenPicker
+	// transfer is the transfer target picker (`t`, swtransfer.go); nil = closed.
+	// transferBusy marks the in-flight launch as a transfer (wording only).
+	transfer     *swTransferPicker
+	transferBusy bool
 	// projectDirs are launch.project_dirs, the roots the picker lists, as
 	// the phone remote's New picker gets them.
 	projectDirs []string
@@ -885,7 +889,7 @@ func (m swModel) webSnapshot() swSnapshot {
 // carries it too.
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
-	return !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
+	return !m.creating && m.reopen == nil && m.transfer == nil && !m.finding && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
 		m.launchBinOK && binChanged(m.launchBin, now)
 }
 
@@ -1580,6 +1584,8 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Tick(accountRecheckInterval, func(time.Time) tea.Msg { return swAccountRecheckMsg{} })
 	case swAccountRecheckMsg:
 		return m, accountCheckCmd(m.accountDirs)
+	case swTransferMsg:
+		return m.transferDone(msg), nil
 	case swReopenMsg:
 		m.createBusy = false
 		m.reopenBusy = false
@@ -1656,6 +1662,9 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.reopen != nil {
 			return m.reopenKey(msg)
+		}
+		if m.transfer != nil {
+			return m.transferKey(msg)
 		}
 		if m.finding {
 			return m.findKey(msg)
@@ -1775,6 +1784,10 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "u":
 			if !m.createBusy {
 				m.openReopenPicker(time.Now())
+			}
+		case "t":
+			if !m.createBusy {
+				m.openTransferPicker()
 			}
 		case " ":
 			m.toggleStandby()
@@ -2571,10 +2584,16 @@ func (m swModel) View() string {
 		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
 		status = swDeferStyle.Render(verb+m.deferName+" ") + m.deferUntil.or(withPresetHints(deferPromptText(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets))
 		statusStyled = false
+	case m.transfer != nil:
+		status = m.transferStatus()
+		statusStyle = swStatusStyle
 	case m.createBusy:
 		status = "creating session…"
 		if m.reopenBusy {
 			status = "reopening session…"
+		}
+		if m.transferBusy {
+			status = "transferring session…"
 		}
 		statusStyle = swStatusStyle
 	case m.createErr != "":
@@ -3003,7 +3022,7 @@ func (m *swModel) restartFleet() tea.Cmd {
 // because a request the popup made is the user's choice, not an
 // interruption of it.
 func (m swModel) conductorFree(now time.Time) bool {
-	return !m.standby && !m.creating && m.reopen == nil && !m.finding && !m.createBusy && !m.deferring &&
+	return !m.standby && !m.creating && m.reopen == nil && m.transfer == nil && !m.finding && !m.createBusy && !m.deferring &&
 		!m.undeferHeld(now) && !m.helpVisible && !(m.restore != nil && m.restore.picking) && len(m.wakeSwitching) == 0
 }
 
