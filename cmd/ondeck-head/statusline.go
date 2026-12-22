@@ -139,44 +139,72 @@ func rateLimitsPathFor(account string, multi bool) string {
 	return filepath.Join(home, ".claude", "claudemux", "rate-limits-"+account+".json")
 }
 
-// statuslineLagWindow is how long a higher percentage outranks a lower one
-// for the same reset. Every running Claude Code renders its statusline with
-// the utilization IT last saw, so the cache is written by N processes that
-// are each a few seconds to a minute behind the others, and the file
-// flip-flopped between adjacent points (21, 22, 21, 22...) as they took
-// turns. A genuine drop — a rescaled limit — persists past this window and
-// lands; a lag never lasts this long.
-const statuslineLagWindow = 60 * time.Second
-
 // mergeRateLimitWrite decides what the cache should hold given what it holds
-// now (prev, nil when absent) and what this render reports (in). Usage cannot
-// fall inside a window, so for each window whose reset time is unchanged, a
-// lower percentage arriving within statuslineLagWindow of prev's write is a
-// lagging process and prev's value is kept. The second return is false when
-// the result is prev exactly, so a lagging write does not touch the file —
-// in particular does not refresh updated_at, which would let a run of lagging
-// writes hold a real drop off indefinitely.
+// now (prev, nil when absent), what this render reports (in) and the time.
+// The second return is false when the result is prev exactly, so a write that
+// changes nothing does not touch the file. Each window is merged on its own.
+//
+// Usage only falls inside a window when the limit itself changes, which only
+// the usage probe can see, so for each window whose reset time is unchanged a
+// lower percentage is never written over a higher one, however old the higher
+// one is. Every running Claude Code renders its statusline with the
+// utilization it last saw from the API, and an idle session re-renders that
+// figure for as long as it is open: a session idle since Tuesday reports
+// Tuesday's 53% on Friday, when the account is maxed. This used to hold a
+// lower figure off only within a minute of a higher write, which covered
+// processes a few seconds behind one another but not a session days behind;
+// with the busy sessions on another account, the idle ones' figures landed
+// and stayed (the 2026-12-21 "bespoke reset" that wasn't).
+//
+// The same idle session can also report an older window: one whose reset time
+// is earlier than the cached one (already expired), or none at all (resets_at
+// 0, which runStatusline writes for a window the payload left out). While the
+// cached window is still open, neither replaces it. A window that genuinely
+// reset always arrives with a later reset time, so it lands at once whatever
+// its figure. Once the cached window has passed its reset, an older or absent
+// window lands too (a lower figure for the same reset is still held, which is
+// harmless: a real new window arrives with a later reset).
+//
+// Holding on an equal reset time relies on the probe and the statusline
+// reporting the same whole-second reset, which they do (the probe's RFC3339
+// time parses to the statusline's integer exactly).
+//
+// A genuine drop inside a window (a limit raised mid-week) cannot come through
+// here: the usage probe, which asks the server, corrects the cache in either
+// direction (backfillRateLimits), but the correction is brief. Idle sessions
+// re-render their old figures continually, so the first render from one that
+// saw the pre-raise, higher figure puts it straight back (a higher figure
+// always lands), usually within seconds, and the same-reset hold then keeps
+// busy sessions' correct lower figures out until the next probe. After a
+// mid-week limit raise the meter can therefore show the pre-raise figure most
+// of the time, corrected only briefly at each probe. That is accepted because
+// limit raises are rare.
 func mergeRateLimitWrite(prev *rawRateLimitsFile, in rawRateLimitsFile, now time.Time) (rawRateLimitsFile, bool) {
 	if prev == nil {
 		return in, true
 	}
+	nowUnix := now.Unix()
 	out := in
-	age := now.Sub(time.Unix(prev.UpdatedAt, 0))
-	if age < 0 {
-		age = -age
+	if holdRateLimitWindow(prev.FiveHour.UsedPercentage, prev.FiveHour.ResetsAt, in.FiveHour.UsedPercentage, in.FiveHour.ResetsAt, nowUnix) {
+		out.FiveHour = prev.FiveHour
 	}
-	if age < statuslineLagWindow {
-		if in.FiveHour.ResetsAt == prev.FiveHour.ResetsAt && in.FiveHour.UsedPercentage < prev.FiveHour.UsedPercentage {
-			out.FiveHour = prev.FiveHour
-		}
-		if in.SevenDay.ResetsAt == prev.SevenDay.ResetsAt && in.SevenDay.UsedPercentage < prev.SevenDay.UsedPercentage {
-			out.SevenDay = prev.SevenDay
-		}
+	if holdRateLimitWindow(prev.SevenDay.UsedPercentage, prev.SevenDay.ResetsAt, in.SevenDay.UsedPercentage, in.SevenDay.ResetsAt, nowUnix) {
+		out.SevenDay = prev.SevenDay
 	}
 	if out.FiveHour == prev.FiveHour && out.SevenDay == prev.SevenDay {
 		return *prev, false
 	}
 	return out, true
+}
+
+// holdRateLimitWindow reports whether the cached window (prevUsed, prevReset)
+// should be kept over the incoming one (inUsed, inReset): the same window at a
+// lower figure, or an older or absent window while the cached one is open.
+func holdRateLimitWindow(prevUsed float64, prevReset int64, inUsed float64, inReset int64, now int64) bool {
+	if inReset == prevReset && inUsed < prevUsed {
+		return true
+	}
+	return prevReset > now && (inReset == 0 || inReset < prevReset)
 }
 
 // writeJSONAtomic marshals v and installs it at path via a temp file and
