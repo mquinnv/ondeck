@@ -140,3 +140,27 @@ func TestTransferBackupDir(t *testing.T) {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
+
+func TestRewriteTranscriptRefusesExistingBackup(t *testing.T) {
+	jsonl, files := writeTranscriptTree(t)
+	backup := filepath.Join(t.TempDir(), "bk")
+	if err := os.MkdirAll(backup, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backup, "manifest"), []byte("/earlier\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := rewriteTranscriptAccount(jsonl, newIdent, backup)
+	want := "a previous transfer of " + sessID + " left a backup at " + backup + "; restore or remove it first"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	for p, orig := range files {
+		if got, _ := os.ReadFile(p); string(got) != orig {
+			t.Errorf("%s changed: %q", p, got)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(backup, "manifest")); string(got) != "/earlier\n" {
+		t.Errorf("earlier backup overwritten: %q", got)
+	}
+}

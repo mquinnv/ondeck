@@ -884,3 +884,23 @@ func TestTransferRollbackKeepsOtherHeartbeats(t *testing.T) {
 		t.Fatal("rollback deleted another session's heartbeat")
 	}
 }
+
+func TestTransferRefusesLeftoverBackup(t *testing.T) {
+	w := newXferWorld(t)
+	dir := transferBackupDir(xferID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest"), []byte(w.jsonl+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.launchName, w.launchState = "src", "Idle"
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	want := "a previous transfer of " + xferID + " left a backup at " + dir + "; restore or remove it first"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if w.index("tmux kill-session") >= 0 || len(w.launches) != 0 {
+		t.Fatalf("the source must be untouched: %q", w.events)
+	}
+}

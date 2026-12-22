@@ -216,6 +216,11 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 		return "", "", err
 	}
 
+	// Before the close: the rewrite would refuse it anyway, but only after
+	// the source was gone.
+	if err := refuseLeftoverBackup(transferBackupDir(rec.SessionID), rec.SessionID); err != nil {
+		return "", "", err
+	}
 	// A stale heartbeat of a session tmux no longer has: closing it would
 	// fail and the rollback reopen it, "transferring" it back to life.
 	if !transferAlive(d, name) {

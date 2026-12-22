@@ -61,13 +61,27 @@ var transferBackupDirFn = func(sessionID string) string {
 
 func transferBackupDir(sessionID string) string { return transferBackupDirFn(sessionID) }
 
+// refuseLeftoverBackup errors when backupDir already holds a backup (its
+// manifest): a previous transfer of sessionID stopped before restoring or
+// removing it, and it may be the only copy of the original transcript.
+func refuseLeftoverBackup(backupDir, sessionID string) error {
+	if _, err := os.Stat(filepath.Join(backupDir, "manifest")); err == nil {
+		return fmt.Errorf("a previous transfer of %s left a backup at %s; restore or remove it first", sessionID, backupDir)
+	}
+	return nil
+}
+
 // rewriteTranscriptAccount backs up the transcript files into backupDir
 // (mirroring paths relative to the transcript's directory, plus a manifest
 // of absolute paths) and rewrites each in place, atomically and 0600. If
 // any step fails, what was already rewritten is restored and the error
 // returned. restore copies the backups back; it is idempotent. The caller
-// deletes backupDir on success.
+// deletes backupDir on success. A backup already in backupDir is never
+// written over.
 func rewriteTranscriptAccount(jsonl string, to accountIdentity, backupDir string) (func() error, error) {
+	if err := refuseLeftoverBackup(backupDir, strings.TrimSuffix(filepath.Base(jsonl), ".jsonl")); err != nil {
+		return nil, err
+	}
 	base := filepath.Dir(jsonl)
 	files := transcriptFiles(jsonl)
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
