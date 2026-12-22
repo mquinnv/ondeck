@@ -432,8 +432,9 @@ func swMorphRow(text string, selected bool, w int) string {
 	return ansi.Truncate("  "+text, w, "…")
 }
 
-// morphNewRows is the New picker's account line (multi-account) and its
-// projects, or its account choices while `N` has the focus there.
+// morphNewRows is the New picker's account line, left out when there is room
+// for only one line, and its projects, or its account choices while `N` has
+// the focus there.
 func (m swModel) morphNewRows(w, h int) []string {
 	now := time.Now()
 	var out []string

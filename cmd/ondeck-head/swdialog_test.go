@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -699,6 +700,47 @@ func TestDialogEnterKeepsTextWhenItCannotAct(t *testing.T) {
 			m = dialogRefused(t, m, c.title, c.input, c.why)
 			if v := ansi.Strip(m.View()); strings.Contains(v, "can't send") {
 				t.Errorf("offers a silent undefer it would refuse:\n%s", v)
+			}
+		})
+	}
+}
+
+// A session slept and woken behind its dialog has a new pane, and Enter writes
+// to that one.
+func TestDialogWritesToTheNewPane(t *testing.T) {
+	old := swUndeferCmd
+	t.Cleanup(func() { swUndeferCmd = old })
+	for _, c := range []struct{ name, row, key, typed string }{
+		{"defer", "work", "d", "ci"},
+		{"edit blocker", "parked", "D", ""},
+		{"undefer", "parked", "d", "Ana said yes"},
+		{"undefer on nothing", "parked", "d", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			writes := captureDeferWrites(t)
+			swUndeferCmd = func(target, _, name, _ string) tea.Cmd {
+				return func() tea.Msg {
+					deferTmuxRun([]string{target})
+					return undeferDoneMsg{name: name, sent: true}
+				}
+			}
+			m := dialogTestModel(t)
+			palSelectRow(&m, c.row)
+			m, _ = palPress(palType(m, c.key), palEnter)
+			m = palType(m, c.typed)
+			sessions := slices.Clone(m.snap.Sessions)
+			for i := range sessions {
+				if sessions[i].Name == c.row {
+					sessions[i].HeadPane = "%99"
+				}
+			}
+			m, cmd := palPress(dialogPoll(m, sessions...), palEnter)
+			if m.deferring {
+				t.Fatalf("still open:\n%s", ansi.Strip(m.View()))
+			}
+			args := runDeferCmd(t, writes, cmd)
+			if !slices.Contains(args, "%99") || slices.Contains(args, "%1") || slices.Contains(args, "%2") {
+				t.Errorf("wrote %q, want only the new pane %%99", args)
 			}
 		})
 	}

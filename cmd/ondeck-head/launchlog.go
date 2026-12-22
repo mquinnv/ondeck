@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -28,24 +27,23 @@ func launchLogPath() string {
 }
 
 // launchLogf appends one dated line to the launch log, line breaks flattened
-// as in the warning log. The two share their cap, rotation and handling of
-// failures (appendCapped): it never writes to stdout or stderr, and a log
-// that cannot be written does not stop the launch. One that cannot be opened
-// is reported, with the lost line, to the warning log.
+// as in the warning log. The two share their cap and rotation (appendCapped).
+// It never writes to stdout or stderr, and a log that cannot be written does
+// not stop the launch: any failure is reported, with the line, to the warning
+// log, which unlike teardownLogf is always on.
 func launchLogf(format string, args ...any) {
 	msg := warnLogFlatten.Replace(fmt.Sprintf(format, args...))
 	path := launchLogPath()
-	if !appendLaunchLine(path, msg) {
+	if err := appendLaunchLine(path, msg); err != nil {
 		// Outside launchLogMu: warnLogf takes its own lock and does file I/O.
-		warnLogf("launch log %s could not be opened; not recorded there: %s", path, msg)
+		// It never calls back here, and ignores its own log's failures.
+		warnLogf("launch log %s could not be written (%v); may be missing there: %s", path, err, msg)
 	}
 }
 
-// appendLaunchLine appends msg to the log at path and reports whether the log
-// opened: appendCapped calls its note only once it has.
-func appendLaunchLine(path, msg string) (opened bool) {
+// appendLaunchLine is appendCapped on the log at path, under its mutex.
+func appendLaunchLine(path, msg string) error {
 	launchLogMu.Lock()
 	defer launchLogMu.Unlock()
-	appendCapped("launchLogf", path, msg, func(io.Writer, string) { opened = true })
-	return opened
+	return appendCapped("launchLogf", path, msg, nil)
 }

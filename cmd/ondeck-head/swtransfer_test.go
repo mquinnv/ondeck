@@ -494,6 +494,34 @@ func TestSwTransferHiddenFailureClears(t *testing.T) {
 	}
 }
 
+// Esc on what hides the status line reads nothing there: the failure is still
+// up once the cover is gone, and the next Esc clears it.
+func TestSwTransferHiddenFailureOutlivesCovers(t *testing.T) {
+	swStubTransfer(t, "", errors.New("boom"))
+	for name, cover := range map[string]func(*swModel){
+		"help": func(m *swModel) { m.helpVisible = true },
+		"checklist": func(m *swModel) {
+			m.restore = &swRestoreOffer{lost: []lostSession{lostRec("a", "1", "/p", "", 1, false)}, checked: []bool{true}, picking: true}
+		},
+		"refusal": func(m *swModel) { m.pal.err = "refused" },
+	} {
+		m, cmd := palPress(swTransferOpen(t), palEnter)
+		m, _ = palPress(m, palEsc, palEsc)
+		m = swDeliver(m, cmd)
+		cover(&m)
+		if v := ansi.Strip(m.View()); strings.Contains(v, "boom") {
+			t.Fatalf("%s: does not cover the failure:\n%s", name, v)
+		}
+		m, _ = palPress(m, palEsc)
+		if m.runErrCovered() || swStatusText(m) != "boom" {
+			t.Errorf("%s: after esc: covered %v status %q, want boom", name, m.runErrCovered(), swStatusText(m))
+		}
+		if m, _ = palPress(m, palEsc); m.runErr != "" || swStatusText(m) == "boom" {
+			t.Errorf("%s: a second esc kept %q", name, m.runErr)
+		}
+	}
+}
+
 const swTransferClient = "/dev/ttys001"
 
 // swMoving is a running transfer of src that clients wait for.
@@ -1102,6 +1130,15 @@ func TestSwTransferFailureAfterUserLeft(t *testing.T) {
 		m = swTransferPoll(t, m, snap)
 		if got, want := swStatusText(m), "transfer failed, source untouched: boom"; got != want {
 			t.Errorf("hidden %v: status %q, want %q", hidden, got, want)
+		}
+		m = palType(m, "zz")
+		if got, want := swStatusText(m), "transfer failed, source untouched: boom"; got != want {
+			t.Errorf("hidden %v: after typing: status %q, want %q", hidden, got, want)
+		}
+		for _, k := range []tea.KeyMsg{palEsc, palEnter} {
+			if read, _ := palPress(m, k); read.runErr != "" {
+				t.Errorf("hidden %v: %q kept %q", hidden, k, read.runErr)
+			}
 		}
 	}
 }

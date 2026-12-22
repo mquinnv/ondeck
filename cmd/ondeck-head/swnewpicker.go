@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
@@ -226,10 +225,11 @@ func (m *swModel) acctMeters(now time.Time) func(name string) acctMeter {
 // resolvePick is the account a launch of choice in dir would run on, by the
 // launcher's rules (resolveAccount), and whether it is maxed. With dir ""
 // (not known, or not worth reading its project file for) the project default
-// is the configured one.
-func (m swModel) resolvePick(choice, dir string, now time.Time) (account string, maxed bool) {
+// is the configured one. note is the launcher's complaint about a project
+// account it cannot use, "" when it has none.
+func (m swModel) resolvePick(choice, dir string, now time.Time) (account string, maxed bool, note string) {
 	if choice == codexChoice {
-		return choice, false
+		return choice, false, ""
 	}
 	meter := m.acctMeters(now)
 	account = choice
@@ -237,12 +237,14 @@ func (m swModel) resolvePick(choice, dir string, now time.Time) (account string,
 		account = leastUsedAccount(m.claude, meter)
 	}
 	if account == "" && dir != "" {
-		account = projectAccountFor(m.claude, dir, io.Discard)
+		var said strings.Builder
+		account = projectAccountFor(m.claude, dir, &said)
+		note = strings.TrimSpace(strings.TrimPrefix(said.String(), "ondeck: "))
 	}
 	if account == "" {
 		account = m.claude.Default()
 	}
-	return account, meter(account).State == acctMaxed
+	return account, meter(account).State == acctMaxed, note
 }
 
 // meterSummary is every account's state and its 5h and weekly used percent,
@@ -321,7 +323,7 @@ func (m *swModel) cycleAccount(step int) {
 	}
 	for range choices {
 		i = (i + step + len(choices)) % len(choices)
-		if _, maxed := m.resolvePick(choices[i], "", now); !maxed || !m.claude.Multi() {
+		if _, maxed, _ := m.resolvePick(choices[i], "", now); !maxed || !m.claude.Multi() {
 			m.newPick.account, m.newPick.source = choices[i], "tab"
 			return
 		}
@@ -377,7 +379,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 		now := time.Now()
 		account := p.account
-		resolved, maxed := m.resolvePick(account, dir, now)
+		resolved, maxed, note := m.resolvePick(account, dir, now)
 		// A yes is to the account it was asked about: the automatic choice
 		// can move to another maxed one in between.
 		if maxed && (!p.maxedAsk || p.askAccount != resolved) {
@@ -395,7 +397,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			// The launcher finds the project, and the account it names.
 			logged = "(launcher)"
 		}
-		m.logLaunch(target, logged, maxed, now)
+		m.logLaunch(target, logged, note, maxed, now)
 		m.closeNewPicker()
 		m.createBusy = true
 		m.createErr = ""
@@ -437,9 +439,10 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 
 // logLaunch writes the launch log's line for the launch the open picker is
 // about to make on target. resolved is the account it runs on, "(launcher)"
-// when only the launcher can tell; confirmed is whether a maxed warning was
+// when only the launcher can tell; note is resolvePick's, why resolved is not
+// the account the project names; confirmed is whether a maxed warning was
 // answered.
-func (m swModel) logLaunch(target, resolved string, confirmed bool, now time.Time) {
+func (m swModel) logLaunch(target, resolved, note string, confirmed bool, now time.Time) {
 	p := m.newPick
 	// Parentheses are outside accountNameRE, so "" cannot read as a name.
 	chosen := func(account string) string {
@@ -451,8 +454,11 @@ func (m swModel) logLaunch(target, resolved string, confirmed bool, now time.Tim
 		}
 		return "(default)"
 	}
-	launchLogf("account=%s resolved=%s source=%s preselected=%s confirmed=%t target=%q open=[%s] launch=[%s]",
-		chosen(p.account), resolved, p.source, chosen(p.preselected), confirmed, target, p.openMeters, m.meterSummary(now))
+	if note != "" {
+		note = fmt.Sprintf(" note=%q", note)
+	}
+	launchLogf("account=%s resolved=%s source=%s preselected=%s confirmed=%t target=%q open=[%s] launch=[%s]%s",
+		chosen(p.account), resolved, p.source, chosen(p.preselected), confirmed, target, p.openMeters, m.meterSummary(now), note)
 }
 
 // swWindowPct is a window's used percent as the picker shows it: 0 once the

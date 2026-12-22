@@ -359,6 +359,7 @@ func (m *swModel) transferLeft(at time.Time) {
 	m.transferClient = ""
 	if failed {
 		m.closeTransfer()
+		m.runErrUnread = true // the dialog showed it to nobody
 	} else if m.pal.morph != nil {
 		return
 	}

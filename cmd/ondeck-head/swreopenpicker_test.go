@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,39 @@ func TestReopenPickerEnterLaunches(t *testing.T) {
 	}
 	if msg, ok := cmd().(swReopenMsg); !ok || msg.name != "a2" {
 		t.Fatalf("msg = %+v err=%v", msg, msg.err)
+	}
+}
+
+// Enter reopens the highlighted record, not the first: after moving to it, and
+// after filtering to it.
+func TestReopenPickerLaunchesTheHighlighted(t *testing.T) {
+	const first, second = "11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"
+	for name, keys := range map[string][]tea.KeyMsg{
+		"down":   {{Type: tea.KeyDown}},
+		"filter": {swRunes("bravo")},
+	} {
+		a, b := recentClosed("alpha", first, time.Minute), recentClosed("bravo", second, time.Hour)
+		a.LaunchDir, b.LaunchDir = t.TempDir(), t.TempDir()
+		m := reopenModel(t, a, b)
+		var got []string
+		orig := swReopenLaunch
+		t.Cleanup(func() { swReopenLaunch = orig })
+		swReopenLaunch = func(_ context.Context, args []string) (string, error) {
+			got = args
+			return "bravo", nil
+		}
+		m, _ = swPickPress(t, m, swRunes("u"), palEnter)
+		m, _ = swPickPress(t, m, keys...)
+		_, cmd := swPickPress(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil {
+			t.Fatalf("%s: enter returned no cmd", name)
+		}
+		if msg, ok := cmd().(swReopenMsg); !ok || msg.err != nil {
+			t.Fatalf("%s: msg = %+v", name, msg)
+		}
+		if !slices.Contains(got, second) || !slices.Contains(got, b.LaunchDir) {
+			t.Errorf("%s: launched %q, want bravo's session %s", name, got, second)
+		}
 	}
 }
 

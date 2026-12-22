@@ -180,9 +180,11 @@ func warnLogf(format string, args ...any) {
 // appendCapped appends msg to the log at path as one dated line, first
 // rotating a log over warnLogMaxBytes. note, when not nil, writes what goes
 // ahead of any rotation line. who names the log's function in the failures it
-// sends to teardownLogf; warnLogf says what each comes to. Call it holding
-// the log's mutex.
-func appendCapped(who, path, msg string, note func(w io.Writer, stamp string)) {
+// sends to teardownLogf; warnLogf says what each comes to. It also returns
+// those that may have cost the line (directory, open, write or close), for a
+// caller with somewhere else to report them; it must not call warnLogf, which
+// is built on it. Call it holding the log's mutex.
+func appendCapped(who, path, msg string, note func(w io.Writer, stamp string)) error {
 	// The mutex serialises this process only; heads are separate processes.
 	// Two heads that both see the file over the cap both try to rename it.
 	// If the first has already started the fresh file, the second moves that
@@ -207,12 +209,12 @@ func appendCapped(who, path, msg string, note func(w io.Writer, stamp string)) {
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		teardownLogf("%s: creating %s failed: %v", who, filepath.Dir(path), err)
-		return
+		return err
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		teardownLogf("%s: opening %s failed: %v", who, path, err)
-		return
+		return err
 	}
 	stamp := time.Now().Format(time.RFC3339)
 	if note != nil {
@@ -223,10 +225,13 @@ func appendCapped(who, path, msg string, note func(w io.Writer, stamp string)) {
 			teardownLogf("%s: writing to %s failed: %v", who, path, err)
 		}
 	}
-	if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), msg); err != nil {
-		teardownLogf("%s: writing to %s failed: %v", who, path, err)
+	_, werr := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), msg)
+	if werr != nil {
+		teardownLogf("%s: writing to %s failed: %v", who, path, werr)
 	}
-	if err := f.Close(); err != nil {
-		teardownLogf("%s: closing %s failed: %v", who, path, err)
+	cerr := f.Close()
+	if cerr != nil {
+		teardownLogf("%s: closing %s failed: %v", who, path, cerr)
 	}
+	return errors.Join(werr, cerr)
 }

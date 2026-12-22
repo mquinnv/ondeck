@@ -263,6 +263,30 @@ func TestFilterActionHighlightKeepsSessions(t *testing.T) {
 	swAssertWidth(t, m, raw)
 }
 
+// Short of room the actions give up lines first: the sessions keep
+// swFilterMinSessions above them.
+func TestFilterKeepsMinSessionLines(t *testing.T) {
+	m := swBigFleetModel(30)
+	m.width, m.height = 120, 24
+	m = palType(m, "s")
+	for {
+		if it, ok := m.palHighlighted(); !ok || it.isAction {
+			break
+		}
+		m, _ = palPress(m, palDown)
+	}
+	if _, ok := m.palHighlighted(); !ok {
+		t.Fatal("nothing highlighted")
+	}
+	for h := 6; h <= 8; h++ {
+		lines := strings.Split(ansi.Strip(strings.Join(m.filterLines(h, time.Now()), "\n")), "\n")
+		divider := palLineOf(lines, "── actions")
+		if len(lines) > h || divider < swFilterMinSessions || palLineOf(lines[:max(divider, 0)], "sess-00") < 0 {
+			t.Errorf("h %d: divider at %d, want %d session lines above it:\n%s", h, divider, swFilterMinSessions, strings.Join(lines, "\n"))
+		}
+	}
+}
+
 // However small the pane, and whatever is highlighted, the filtered view
 // fits it with the highlight on screen. A pinned preview takes its row limit
 // from the box's layout (listLimit).

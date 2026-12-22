@@ -880,6 +880,19 @@ func TestSwModelCreateFailureShownOnStatusLine(t *testing.T) {
 	}
 }
 
+// A create failure stays until the next attempt, so later notes share its line.
+func TestSwModelCreateFailureKeepsLaterNote(t *testing.T) {
+	next, _ := swTestModel().Update(swCreateMsg{err: errors.New("nope")})
+	next, _ = next.Update(sleepFailedMsg{name: "web", err: errors.New("boom")})
+	m := next.(swModel)
+	if got, want := swStatusText(m), "sleep web failed: boom · create failed: nope"; got != want {
+		t.Errorf("status %q, want %q", got, want)
+	}
+	if got, want := swStatusText(palType(m, "z")), "create failed: nope"; got != want {
+		t.Errorf("after a key: status %q, want %q", got, want)
+	}
+}
+
 func TestSwModelCreateBusyStatusLine(t *testing.T) {
 	m := swTestModel()
 	m.createBusy = true
@@ -1009,6 +1022,7 @@ func TestSwitchboardShouldAutoRestart(t *testing.T) {
 		func(m *swModel) { m.fleetRestarting = true },
 		func(m *swModel) { m.restore = &swRestoreOffer{busy: true} },
 		func(m *swModel) { m.restore = &swRestoreOffer{picking: true} },
+		func(m *swModel) { m.setRunErr("boom", true) },
 	} {
 		mm := newSwModel("%1")
 		mm.launchBin, mm.launchBinOK = stamp, true
@@ -2372,8 +2386,8 @@ func TestUndeferNotSentNote(t *testing.T) {
 	}
 }
 
-// What could not be sent is in that session's next Undefer dialog, once, and
-// goes with the defer it was typed for.
+// What could not be sent is in that session's Undefer dialog until Enter there
+// sends it or clears the defer, and goes with the defer it was typed for.
 func TestUndeferUnsentTextComesBack(t *testing.T) {
 	old := swUndeferCmd
 	swUndeferCmd = func(_, _, name, _ string) tea.Cmd {
@@ -2397,13 +2411,21 @@ func TestUndeferUnsentTextComesBack(t *testing.T) {
 		t.Errorf("kept %v for a defer that is gone", got)
 	}
 
-	for i, want := range []string{"ok", ""} {
+	for i := range 2 { // esc keeps it
 		opened, _ := swLetter(m, "d")
-		m = opened.(swModel)
-		if !m.deferClearing || m.deferInput != want {
-			t.Errorf("undefer %d: clearing %v input %q, want %q", i+1, m.deferClearing, m.deferInput, want)
+		if m = opened.(swModel); !m.deferClearing || m.deferInput != "ok" {
+			t.Errorf("undefer %d: clearing %v input %q, want ok", i+1, m.deferClearing, m.deferInput)
 		}
 		m, _ = palPress(m, palEsc, palEsc)
+	}
+	for name, keys := range map[string][]tea.KeyMsg{"send": {palEnter}, "silent clear": {palBS, palBS, palEnter}} {
+		used := m
+		used.undeferUnsent = maps.Clone(m.undeferUnsent)
+		opened, _ := swLetter(used, "d")
+		used, cmd := palPress(opened.(swModel), keys...)
+		if cmd == nil || used.deferring || len(used.undeferUnsent) != 0 {
+			t.Errorf("%s: cmd %v open %v kept %v", name, cmd != nil, used.deferring, used.undeferUnsent)
+		}
 	}
 }
 

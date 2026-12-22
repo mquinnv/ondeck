@@ -308,7 +308,6 @@ func (m *swModel) openSleepPrompt(sess swSession, capital bool) {
 	m.closeDeferPrompt()
 	m.deferring = true
 	m.deferName = sess.Name
-	m.deferTarget = swDeferTarget(sess)
 	switch {
 	case sess.Sleeping && !capital:
 		m.deferClearing = true

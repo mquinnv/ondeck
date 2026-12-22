@@ -73,6 +73,9 @@ meters are not maxed.
   holds however the account was reached, all accounts being maxed and an account
   maxing out while the dialog is open included. In project mode the project's own
   `claude_account` is resolved at Enter, so a maxed pinned account warns too.
+  Exception: typed text that is neither a listed project nor a directory is
+  resolved by the launcher after Enter, so the lobby cannot check that project's
+  own account and does not warn about it (the log records `(launcher)`).
 - The `(least used)` / `(default maxed)` note shows only beside the preselected
   account.
 - Every launch from the picker appends one line to `launches.log`, beside

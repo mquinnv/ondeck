@@ -450,8 +450,10 @@ type swModel struct {
 	projectDirs []string
 	// Defer input mode (`d` on a row that isn't deferred, or `D` on any row):
 	// a dialog collects the blocker, like creating does a query. The
-	// target and name are captured at the keypress, not re-read from the
-	// selection on enter — a poll can reorder the list while the user types.
+	// name is captured at the keypress, not re-read from the selection on
+	// enter — a poll can reorder the list while the user types. The pane is
+	// looked up by it on enter: a session slept and woken meanwhile has a new
+	// one.
 	// deferEditing marks the `D`-on-a-deferred-row case, where the prompt
 	// starts pre-filled and is wording-wise an edit rather than a new defer;
 	// deferEditValue is that row's mark value ("1" or "wait"), "" for a new
@@ -461,7 +463,6 @@ type swModel struct {
 	deferring      bool
 	deferInput     string
 	deferUntil     untilPicker // the time selector over the prompt, when open
-	deferTarget    string
 	deferName      string
 	deferEditing   bool
 	deferEditValue string
@@ -497,15 +498,18 @@ type swModel struct {
 	// session is still deferred. Shown on the status line until the next key
 	// that is not a dialog's.
 	undeferNote string
-	// undeferUnsent is, by session, what the user typed in an undefer that
-	// could not be sent: that session's next Undefer dialog starts with it.
+	// undeferUnsent is, by session, what the user typed in an Undefer dialog
+	// that could not be sent: that session's next one starts with it, until it
+	// is sent or the defer goes. A lobby restart drops it: it can last for
+	// days, too long to hold one for.
 	undeferUnsent map[string]string
 	// runErr is why the last palette run failed (palErrMsg), or a transfer
 	// whose dialog is gone. It arrives late, when an unrelated dialog may be
 	// open, so it is the status line's and never a dialog's, and is kept as
-	// undeferNote is; one no dialog has shown (runErrUnread) stays until esc or
-	// enter, as it may land mid-word. runErrOver is the undeferNote it arrived
-	// over, so the status line can put the newer first. Set by setRunErr.
+	// undeferNote is; a transfer's that nobody saw in its dialog (runErrUnread)
+	// stays until esc or enter, as it may land mid-word. runErrOver is the
+	// undeferNote it arrived over, so the status line can put the newer first.
+	// Set by setRunErr.
 	runErr       string
 	runErrUnread bool
 	runErrOver   string
@@ -917,7 +921,7 @@ func (m swModel) webSnapshot() swSnapshot {
 // first launch, so a re-exec mid-restore would drop the rest of the queue
 // silently (the rescan finds nothing left to offer, and no failure is ever
 // shown); picking is held too, so a rebuild mid-decision doesn't discard the
-// user's checklist.
+// user's checklist. So is a failure nobody has read yet (runErrUnread).
 //
 // The conductor's own state no longer does. It used to: this waited for
 // swParked with no live snoozes, because discarding conductor.snoozed would
@@ -931,7 +935,7 @@ func (m swModel) webSnapshot() swSnapshot {
 // carries it too.
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
-	return !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
+	return !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring && !m.runErrUnread &&
 		m.launchBinOK && swBinChanged(m.launchBin, now)
 }
 
@@ -1786,8 +1790,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// that arrived behind it, and is kept until the dialog closes.
 		if _, open := m.dialogOps(); !open {
 			m.undeferNote, m.runErrOver = "", ""
-			// The help covers the status line, so its keys read nothing there.
-			ack := !m.helpVisible && (msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter)
+			ack := !m.runErrCovered() && (msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter)
 			if !m.runErrUnread || ack {
 				m.runErr, m.runErrUnread = "", false
 			}
@@ -1851,8 +1854,8 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// setRunErr puts text on the status line. unread says no dialog has shown it.
-// One still unread is kept behind it.
+// setRunErr puts text on the status line. unread keeps it there until esc or
+// enter, not just the next key. One still unread is kept behind it.
 func (m *swModel) setRunErr(text string, unread bool) {
 	if m.runErrUnread {
 		text += " · " + m.runErr
@@ -1890,7 +1893,8 @@ func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		// Gone or put to sleep while the prompt was open: say so and keep
 		// the text, rather than write to a pane that is not there.
-		if sess, ok := m.snap.session(m.deferName); !ok {
+		sess, ok := m.snap.session(m.deferName)
+		if !ok {
 			m.pal.err = m.deferName + " is gone"
 			return m, nil
 		} else if sess.Sleeping {
@@ -1900,7 +1904,7 @@ func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// An empty blocker still defers: the reason is a note, not a
 		// gate. Clearing an edited blocker back to empty is therefore
 		// a real outcome, not a cancel — esc is the way to keep it.
-		target, input, editValue := m.deferTarget, m.deferInput, m.deferEditValue
+		target, input, editValue := swDeferTarget(sess), m.deferInput, m.deferEditValue
 		name := m.deferName
 		m.closeDeferPrompt()
 		rows := fleetFromSnapshot(m.snap.Sessions)
@@ -2462,6 +2466,27 @@ func (m swModel) moreLine(more string) string {
 	return line
 }
 
+// runErrCovered reports whether, with no dialog open, runErr is off screen:
+// View returns before the status line for the help and the restore checklist,
+// and a refusal (pal.err) takes the line. Keep it in step with View.
+func (m swModel) runErrCovered() bool {
+	return m.helpVisible || (m.restore != nil && m.restore.picking) || m.pal.err != ""
+}
+
+// withUndeferNote is status, already styled, sharing the line with
+// undeferNote when there is one. The newer goes first, as a narrow pane cuts
+// the end off: noteNewer says that is the note.
+func (m swModel) withUndeferNote(status string, noteNewer bool) string {
+	if m.undeferNote == "" {
+		return status
+	}
+	note, sep := swDeferStyle.Render(m.undeferNote), swStatusStyle.Render(" · ")
+	if noteNewer {
+		return note + sep + status
+	}
+	return status + sep + note
+}
+
 func (m swModel) View() string {
 	if m.helpVisible {
 		return renderShortcutHelp("Switchboard shortcuts", switchboardShortcuts, m.width, m.height, m.helpOffset)
@@ -2609,16 +2634,7 @@ func (m swModel) View() string {
 		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
 	case m.runErr != "":
-		status = swWaitStyle.Render(m.runErr)
-		if m.undeferNote != "" {
-			// Both, the newer first: a narrow pane cuts the end off.
-			note, sep := swDeferStyle.Render(m.undeferNote), swStatusStyle.Render(" · ")
-			if m.undeferNote == m.runErrOver {
-				status += sep + note
-			} else {
-				status = note + sep + status
-			}
-		}
+		status = m.withUndeferNote(swWaitStyle.Render(m.runErr), m.undeferNote != m.runErrOver)
 		statusStyled = false
 	// The lobby's own transfer falls through to the line that names it, once
 	// a poll has read its record.
@@ -2636,7 +2652,9 @@ func (m swModel) View() string {
 		if m.createErrReopen {
 			status = m.createErr
 		}
-		statusStyle = swStatusStyle
+		// No key clears this one, so a note beside it is taken as the newer.
+		status = m.withUndeferNote(swStatusStyle.Render(status), true)
+		statusStyled = false
 	case len(m.transfers) > 0:
 		status = m.transfersStatus()
 		statusStyle = swStatusStyle
@@ -2963,7 +2981,7 @@ func (m *swModel) closeDeferPrompt() {
 // It also stays, with its input, when the session cannot take typed text right
 // now, since typing into a permission prompt would answer it.
 func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
-	target, input := m.deferTarget, m.deferInput
+	input := m.deferInput
 	sess, ok := m.snap.session(m.deferName)
 	if !ok {
 		m.pal.err = m.deferName + " is gone"
@@ -2972,13 +2990,16 @@ func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 		m.pal.err = m.deferName + " is already asleep"
 		return m, nil
 	}
+	target := swDeferTarget(sess)
 	if strings.TrimSpace(input) == "" {
+		delete(m.undeferUnsent, sess.Name)
 		m.closeDeferPrompt()
 		return m, setDeferCmd(target, false, "")
 	}
 	if undeferBlocked(sess.State, sess.ClaudePane) != "" {
 		return m, nil
 	}
+	delete(m.undeferUnsent, sess.Name) // a send that fails stores it again
 	send := swUndeferCmd(target, sess.ClaudePane, sess.Name, undeferMessage(m.deferWas, input))
 	m.closeDeferPrompt()
 	m.undeferHoldUntil = time.Now().Add(undeferHold)
@@ -3015,11 +3036,9 @@ func (m *swModel) openDeferPrompt(sess swSession) {
 	if sess.Deferred {
 		m.deferWas = sess.DeferReason
 		m.deferInput = m.undeferUnsent[sess.Name]
-		delete(m.undeferUnsent, sess.Name)
 	}
 	m.deferEditValue = ""
 	m.deferComplete.reset()
-	m.deferTarget = swDeferTarget(sess)
 	m.deferName = sess.Name
 }
 
@@ -3045,7 +3064,6 @@ func (m *swModel) openDeferEdit(sess swSession) {
 			m.deferEditValue = deferWaitValue
 		}
 	}
-	m.deferTarget = swDeferTarget(sess)
 	m.deferName = sess.Name
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -982,6 +983,29 @@ func TestNewPickConfirmNeedsQuietGap(t *testing.T) {
 	}
 }
 
+// A project that names an account this machine lacks starts on the default;
+// the log line says why.
+func TestNewPickLogsUnconfiguredProjectAccount(t *testing.T) {
+	m := swMaxPickModel(t, selectProject)
+	file := filepath.Join(m.projectDirs[0], "alpha", projectConfigName)
+	if err := os.WriteFile(file, []byte("claude_account: nosuch\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	swPickPress(t, m, swRunes("n"), palEnter, palEnter)
+	data, err := os.ReadFile(filepath.Join(dir, launchLogName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := fmt.Sprintf("%s names claude account %q, which is not configured here; using ameriglide", projectConfigName, "nosuch")
+	for _, w := range []string{" resolved=ameriglide ", fmt.Sprintf(" note=%q\n", note)} {
+		if !strings.Contains(string(data), w) {
+			t.Errorf("log line lacks %q:\n%s", w, data)
+		}
+	}
+}
+
 // resolved= is only what the lobby knows: the launcher finds the project of
 // a typed query, and with it the account the project names.
 func TestNewPickLogsUnknownResolution(t *testing.T) {
@@ -1013,6 +1037,14 @@ func TestNewPickLogsUnknownResolution(t *testing.T) {
 		data, _ := os.ReadFile(filepath.Join(dir, launchLogName))
 		if !strings.Contains(string(data), " resolved="+tc.want+" ") {
 			t.Errorf("%s: want resolved=%s in %q", tc.name, tc.want, data)
+		}
+		// Nothing chosen or preselected: the project's own default.
+		if tc.name == "listed project" {
+			for _, w := range []string{" account=(default) ", " preselected=(default) "} {
+				if !strings.Contains(string(data), w) {
+					t.Errorf("%s: want %q in %q", tc.name, w, data)
+				}
+			}
 		}
 	}
 }

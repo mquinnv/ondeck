@@ -478,7 +478,7 @@ fuzzily, so `bjxp` finds `beejax-platform`; by topic or last prompt; or by PR nu
 drawn as before and in the same order. The matching actions follow under an `actions` rule, at most
 five at a time, and the best match is highlighted. The per-session actions act on the row the cursor
 was on when you started typing (the actions name it: `Defer acme-api…`), not on the highlighted row.
-Those marked `›` here open a dialog.
+In the table below, `›` marks the ones that open a dialog (on screen every action row starts with `›`).
 
 | Action | Finds it | Does |
 |---|---|---|
@@ -543,7 +543,7 @@ status pane's `x`, decided by that session's head), and for a session with a pul
 in browser** and **Copy PR link** (macOS).
 
 `Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Shift+Tab`/`Tab`) move, except that
-`Tab` on an action marked `›` above opens its dialog, and `Alt+1`–`Alt+9` jump straight to a session row, counting only the ones shown.
+`Tab` on an action the table marks `›` opens its dialog, and `Alt+1`–`Alt+9` jump straight to a session row, counting only the ones shown.
 
 **Getting out.** `Esc` clears the search; on an empty one it returns you to the session you came from
 (**Back to** *origin* is the same action). Going back this way is not a walk-away: the session the
@@ -621,7 +621,10 @@ account that isn't, and says "(default maxed)". `Tab` skips maxed accounts, and 
 project default when that is one. You can still pick one with `N`, but launching on a
 maxed account, the project's own included, takes a second `Enter` after a brief pause: the first shows
 `⚠ <account> is maxed. Enter again to launch`, and any other key
-withdraws it. Each launch from the picker adds a line to
+withdraws it. The one exception: with **project default** chosen, text you typed that is neither a listed
+project nor a directory is resolved by the launcher after `Enter`, so the lobby cannot
+check that project's own account and does not warn about it (the launch log records the
+account as `(launcher)`). Each launch from the picker adds a line to
 `~/.claude/claudemux/launches.log` with the account, how it was chosen, and every
 account's usage at the time. `N` (**New session — choose account**) opens the same picker on
 the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
@@ -741,7 +744,8 @@ the defer without telling the session, and `Esc` leaves it deferred. The explana
 only ever typed into an empty prompt. While the session is on a permission prompt, on a
 question, or still starting, `Enter` does nothing and the prompt says why; and if Claude's
 input turns out to hold a draft, nothing is sent, the session stays deferred, and a note
-says so. To change the blocker
+says so; in the lobby, what you typed is there the next time you open **Undefer…** on it.
+To change the blocker
 without clearing the defer, use `D` (**Edit blocker…**) instead — the same prompt, pre-filled with
 what's recorded now, on the selected row or on your own session; `Enter` saves the
 edit and `Esc` leaves it as it was. A deferred session is out of the queue

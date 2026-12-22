@@ -132,7 +132,11 @@ func removeSleepRecordIfSame(dir string, r sleepRecord) {
 	if !ok || cur.SessionID != r.SessionID || cur.SleptAt != r.SleptAt {
 		return
 	}
-	removeSleepRecord(dir, r.SessionName)
+	if err := removeSleepRecord(dir, r.SessionName); err != nil {
+		// Not warnLogf: the reconcile runs again at every poll, and would fill
+		// the warning log. A wake that leaves its record says so itself.
+		teardownLogf("sleep record for %s not removed: %v", r.SessionName, err)
+	}
 }
 
 // sleepingNames is the set of session names that are asleep.

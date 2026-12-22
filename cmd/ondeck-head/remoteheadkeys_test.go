@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,21 @@ func TestRemoteForgetOnlySleepers(t *testing.T) {
 	rec = remoteDo(t, h, "POST", "/api/remote/forget", testRemoteToken, remoteForgetReq{Name: "nope"})
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown: got %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A record that cannot be deleted would be listed again, so the phone is told
+// rather than answered OK.
+func TestRemoteForgetReportsARecordItCannotDelete(t *testing.T) {
+	dir := useSleepDir(t)
+	if err := os.MkdirAll(filepath.Join(sessionRecordFile(dir, "z"), "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, _, h := newTestRemote(t, testFleet(idleSession(), headKeysSleeper()), nil)
+
+	rec := remoteDo(t, h, "POST", "/api/remote/forget", testRemoteToken, remoteForgetReq{Name: "z"})
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "could not forget z: ") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
 	}
 }
 

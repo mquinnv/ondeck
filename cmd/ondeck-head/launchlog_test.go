@@ -122,7 +122,7 @@ func TestLaunchLogUnopenableIsWarned(t *testing.T) {
 	launchLogf("lost launch")
 
 	data, err := os.ReadFile(filepath.Join(dir, warnLogName))
-	if err != nil || !strings.Contains(string(data), "could not be opened") || !strings.Contains(string(data), "lost launch") {
+	if err != nil || !strings.Contains(string(data), "could not be written") || !strings.Contains(string(data), "lost launch") || !strings.Contains(string(data), "is a directory") {
 		t.Errorf("warning log = %q, %v, want the failed launch-log write", data, err)
 	}
 }
