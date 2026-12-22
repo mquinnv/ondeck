@@ -1,8 +1,10 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSpokenNumber(t *testing.T) {
@@ -86,5 +88,41 @@ func TestRenderBriefKeepsSessionTextOnItsLine(t *testing.T) {
 	}
 	if strings.Count(out, "\nHANDLE ") != 1 || strings.Count(out, "\nOPTION ") != 1 {
 		t.Errorf("a look-alike line got through:\n%s", out)
+	}
+}
+
+func TestSpokenState(t *testing.T) {
+	reset := time.Date(2026, 12, 22, 15, 5, 0, 0, time.Local)
+	for raw, want := range map[string]string{
+		"Idle":            "idle",
+		"Thinking":        "thinking",
+		"Tool:Bash":       "running Bash",
+		"Tool:":           "running a tool",
+		"Awaiting":        "waiting on a permission prompt",
+		"Asking":          "asking a question",
+		"Error":           "stopped on an error",
+		"Compacting":      "compacting",
+		"Starting":        "starting up",
+		"Background:1":    "idle, one background task running",
+		"Background:3":    "idle, three background tasks running",
+		"Background:0":    "idle",
+		"Unsure:2":        "probably idle, two background tasks may be running",
+		"Unsure:0":        "probably idle",
+		"Blocked:account": "blocked on account, needs the desk",
+		"Limited:" + strconv.FormatInt(reset.Unix(), 10): "at its usage limit until 3:05 PM",
+		"Limited:junk": "at its usage limit",
+		"":             "unknown",
+		"Weird":        "Weird",
+	} {
+		if got := spokenState(raw); got != want {
+			t.Errorf("spokenState(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestRenderFleetSpeaksState(t *testing.T) {
+	got := renderFleet(remoteFleetView{Sessions: []remoteFleetSession{{Name: "ondeck-2", State: "Background:1"}}})
+	if want := "SESSION ondeck-2 (ondeck two): idle, one background task running\n"; got != want {
+		t.Errorf("renderFleet = %q, want %q", got, want)
 	}
 }

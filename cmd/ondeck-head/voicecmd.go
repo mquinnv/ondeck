@@ -265,7 +265,7 @@ func renderFleet(f remoteFleetView) string {
 	}
 	var b strings.Builder
 	for _, s := range f.Sessions {
-		state := s.State
+		state := spokenState(s.State)
 		switch {
 		case s.Deferred:
 			state = "deferred"

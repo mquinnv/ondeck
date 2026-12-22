@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Helpers that turn what the voice routes return into lines a text-to-speech
@@ -131,4 +133,54 @@ func writeDeskLines(b *strings.Builder, v voiceNextView) {
 // deskLine is one session waiting at the desk: "DESK remix-6 (remix six): note".
 func deskLine(m voiceDeskWaiting) string {
 	return fmt.Sprintf("DESK %s (%s): %s", m.Session, spokenName(m.Session), spokenText(m.Note))
+}
+
+// spokenState says a published state (statePublishValue's format) in words:
+// "Background:1" is "idle, one background task running". A value it does not
+// know comes back unchanged, so a new state reads raw rather than vanishing.
+func spokenState(raw string) string {
+	kind, arg, _ := strings.Cut(raw, ":")
+	count := func(one, many string) string {
+		if arg == "1" {
+			return "one " + one
+		}
+		return spokenNumber(arg) + " " + many
+	}
+	switch kind {
+	case "":
+		return "unknown"
+	case "Idle", "Thinking", "Compacting":
+		return strings.ToLower(kind)
+	case "Awaiting":
+		return "waiting on a permission prompt"
+	case "Asking":
+		return "asking a question"
+	case "Error":
+		return "stopped on an error"
+	case "Starting":
+		return "starting up"
+	case "Tool":
+		if arg == "" {
+			return "running a tool"
+		}
+		return "running " + arg
+	case "Background":
+		if arg == "0" || arg == "" {
+			return "idle"
+		}
+		return "idle, " + count("background task", "background tasks") + " running"
+	case "Unsure":
+		if arg == "0" || arg == "" {
+			return "probably idle"
+		}
+		return "probably idle, " + count("background task", "background tasks") + " may be running"
+	case "Blocked":
+		return "blocked on " + arg + ", needs the desk"
+	case "Limited":
+		if secs, err := strconv.ParseInt(arg, 10, 64); err == nil {
+			return "at its usage limit until " + time.Unix(secs, 0).Local().Format("3:04 PM")
+		}
+		return "at its usage limit"
+	}
+	return raw
 }
