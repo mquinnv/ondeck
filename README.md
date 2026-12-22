@@ -599,7 +599,7 @@ involved. The new session joins the list and you're switched straight to it;
 The picker also shows an **account line**. With one Claude account it reads
 "Claude"; with more it reads "project default" (no `-a`, so the project's
 `claude_account` or `claude.default_account` applies) or a chosen account,
-with its colour badge and current 5h/weekly usage. The last choice is
+with its usage-colored badge and current 5h/weekly usage. The last choice is
 **ChatGPT**, which launches Codex instead (see *Codex CLI* above). `Tab`
 cycles forward through these choices, `Shift+Tab` backwards, and a Claude
 account launch passes `-a <account>`. When the default account is maxed out (its 5h or
@@ -1336,7 +1336,7 @@ matches), and resolves the way `ondeck <query>` does on the command line (an
 ondeck command such as `setup` or `version` is refused). A root the picker
 can't read is named there. With more than one Claude account configured, an
 **Account** row under the filter offers "Project default" (no `-a`) or each
-account, in its badge colour with its 5h/weekly usage; it starts on the same
+account, in its usage color with its 5h/weekly usage; it starts on the same
 choice as the lobby's picker, so a maxed default account preselects the first
 other account that isn't, with "(default maxed)" beside it. The choice goes
 with a tapped project and a typed name alike, and the lobby refuses an account
@@ -1890,7 +1890,6 @@ onepassword:
 #   accounts:
 #     work:
 #       config_dir: ~/.claude-accounts/work
-#       color: blue            # optional badge color
 #       label: A               # optional display-only name
 #     personal: {}             # no config_dir = ~/.claude
 
@@ -2130,7 +2129,6 @@ claude:
   accounts:
     work:
       config_dir: ~/.claude-accounts/work
-      color: blue          # optional badge color; ondeck picks one if unset
     personal: {}           # no config_dir = the login already in ~/.claude
 ```
 
@@ -2151,6 +2149,8 @@ a committed `claude_account` never blocks a teammate's launch. The account cover
 pane and hooks included). Handoffs resolve the *target* project's account. With more than
 one account configured, sessions show an account badge and the lobby shows a meter row for every configured account,
 idle or not; an account whose meters can't be read yet shows `meters unavailable`.
+The badge takes the color of the account's more alarming 5h or weekly meter (green, yellow
+or red), and is dim while its usage is unknown. An account's old `color:` setting is ignored.
 
 ### Choosing by usage: `select`
 
@@ -2180,7 +2180,7 @@ claude:
   select: least_used
   accounts:
     work:     { config_dir: ~/.claude-accounts/work, label: A }
-    personal: { color: yellow, label: B }
+    personal: { label: B }
 ```
 
 Resuming (`-r <id>`, reboot restore) always uses the account recorded for that session;

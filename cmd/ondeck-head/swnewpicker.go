@@ -506,7 +506,7 @@ func (m swModel) accountChoiceText(name string, now time.Time) string {
 		}
 		return "project default"
 	}
-	return "Claude " + accountBadge(m.claude.Label(name), accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))
+	return "Claude " + accountBadge(m.claude.Label(name), m.usageColor(name, now)) + swStatusStyle.Render(m.accountUsage(name, now))
 }
 
 // newPickAccountLine shows the selected provider and any Claude usage, and

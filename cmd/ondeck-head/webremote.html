@@ -3543,7 +3543,7 @@ function svHead(ds) {
   // Meters: the account, its context, then that account's gauges.
   const l2 = el('div', 'sw-meter sv-line');
   const acct = ds.account || '';
-  if (acct) { const a = el('span', null, (ds.account_label || acct) + ' '); const c = swAccountColor(acct); if (c) a.style.color = c; l2.append(a); }
+  if (acct) { const a = el('span', null, (ds.account_label || acct) + ' '); const c = swAccountColor(acct); if (c) a.style.color = c; else a.className = 'sw-dim'; l2.append(a); }
   l2.append(el('span', null, 'ctx'));
   const pct = ds.context_pct;
   const cb = swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) });
@@ -4075,7 +4075,7 @@ function swRow(s, cols, prW, acctW, now) {
   if (acctW) {
     const a = swCell(null, s.account_label || s.account || '');
     const c = s.account && swAccountColor(s.account);
-    if (c) a.style.color = c;
+    if (c) a.style.color = c; else a.classList.add('sw-dim');
     l1.append(a);
   }
   l1.append(swCell('sw-topic', s.topic || ''));
