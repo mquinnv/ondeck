@@ -35,7 +35,7 @@ type swMorph struct {
 // prompt under it, edits, draws and closes. Every kind that morphs has one
 // (swMorphTable), so no piece can be missed for a kind and fail silently.
 type swMorphOps struct {
-	// title names the morph on the status line; "" for the action's label,
+	// title names the morph on the search line; "" for the action's label,
 	// its ellipsis dropped.
 	title string
 	// open opens what is under the morph, false (with the reason on the
@@ -320,7 +320,7 @@ func (m swModel) morphKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	return m, cmd
 }
 
-// morphTitle names the morph on the status line.
+// morphTitle names the morph on the search line.
 func (m swModel) morphTitle() string {
 	mo := m.pal.morph
 	if t := swMorphTable[mo.act.kind].title; t != "" {
@@ -329,7 +329,7 @@ func (m swModel) morphTitle() string {
 	return strings.TrimRight(mo.act.label, "…")
 }
 
-// morphStatus is the status line in a morph: "<title> › <arg>▏".
+// morphStatus is the search line in a morph: "<title> › <arg>▏".
 func (m swModel) morphStatus() string {
 	if f := swMorphTable[m.pal.morph.act.kind].status; f != nil {
 		if s := f(m); s != "" {
@@ -411,7 +411,7 @@ func (m swModel) morphReopenRows(w, h int) []string {
 	return out
 }
 
-// morphDeferStatus is the status line of a prompt under a morph: the
+// morphDeferStatus is the search line of a prompt under a morph: the
 // argument, then what the prompt says after it (that it links, the time it
 // waits for, on an empty line how to complete it), or the time selector in
 // its place; and why a sleep was refused.

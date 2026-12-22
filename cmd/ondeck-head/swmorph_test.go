@@ -464,7 +464,7 @@ func TestMorphCtrlCCloses(t *testing.T) {
 	}
 }
 
-// A defer prompt opened without the palette draws as it always has: its own status line and footer, no palette.
+// A defer prompt opened without the palette draws as it always has: its own status line and footer, the search line left empty.
 func TestDeferPromptWithoutMorphUnchanged(t *testing.T) {
 	m := deferMorphModel(t)
 	m.openDeferPrompt(m.snap.Sessions[0])
@@ -472,7 +472,8 @@ func TestDeferPromptWithoutMorphUnchanged(t *testing.T) {
 		t.Fatalf("deferring=%v pal=%+v", m.deferring, m.pal)
 	}
 	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "defer remix-3 ") || !strings.Contains(v, "enter defer") || strings.Contains(v, "›") {
+	if !strings.Contains(v, "defer remix-3 ") || !strings.Contains(v, "enter defer") ||
+		!strings.Contains(v, "› ▌") || strings.Count(v, "›") != 1 {
 		t.Errorf("view:\n%s", v)
 	}
 	m = palType(m, "CI")

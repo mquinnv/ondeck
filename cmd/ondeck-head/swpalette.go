@@ -2,8 +2,9 @@ package main
 
 // The lobby's palette: whatever the user types in the lobby narrows one list
 // of sessions and actions, the way the Cmd+S popup's does (switcherpalette.go
-// matches and ranks for both). With nothing typed the lobby draws its own
-// list; with a query, the palette's list takes its place.
+// matches and ranks for both). With nothing typed the lobby draws its whole
+// list; with a query, the rows it matches and the matching actions below
+// them (swfilter.go).
 //
 // The per-session actions act on the row the cursor was on when the query
 // went from empty to typed (swPalette.target), not on the highlight: once
@@ -31,8 +32,8 @@ type swPalette struct {
 	err string
 }
 
-// active reports whether the palette, not the lobby's own list, has the
-// list area.
+// active reports whether the palette has the list area: the filtered list,
+// a → panel's or a morph's, not the whole fleet.
 func (p swPalette) active() bool { return p.query != "" || p.panel != "" || p.morph != nil }
 
 // palCtx is the lobby's switcherCtx: the lobby is live by definition.
@@ -170,7 +171,7 @@ func (m swModel) palRestoreActions() []switcherAction {
 
 // palItems is the palette's list: the → panel's when one is open, else the
 // matching sessions in lobby order and then the matching actions. Nil with
-// no query, when the lobby draws its own list.
+// no query, when the lobby draws its whole list.
 func (m swModel) palItems() []switcherItem {
 	if m.pal.panel != "" {
 		s, ok := m.palSession(m.pal.panel)
@@ -193,7 +194,7 @@ func (m swModel) palItems() []switcherItem {
 	if rest, ok := switcherEventQuery(m.pal.query); ok && rest != "" {
 		events = m.palEvents()
 	}
-	return switcherList(switcherFilter(m.snap.Sessions, m.pal.query), m.pal.query, m.palActions(), events)
+	return switcherList(swFilteredFleet(m.snap.Sessions, m.pal.query), m.pal.query, m.palActions(), events)
 }
 
 // palEvents is the known events and their waiters: the live defers the poll

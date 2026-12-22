@@ -102,7 +102,7 @@ const (
 	swPreviewMinRows = 6
 	swPreviewMaxRows = 16
 	// swChromeRows is what View spends on things that are neither list nor
-	// preview: title, the blank under it, the blank above the box, the blank
+	// preview: title, the search line under it, the blank above the box, the blank
 	// above the status line, and the hints line. A tmux error line costs one
 	// more, so does the meters line when rate-limit data is available, and so
 	// does the reboot-restore offer strip (swrestore.go) when one is showing.

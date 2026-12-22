@@ -5,7 +5,8 @@ import (
 )
 
 // Golden fixtures for the single-account lobby and web page, captured before
-// per-account meters existed: single mode must render byte-identically.
+// per-account meters existed: single mode must render byte-identically. The
+// search line in goldenView came later, in place of a blank row.
 
 // goldenNow is local noon so the meters' wall-clock reset labels read the
 // same in every time zone; webGoldenNow is UTC because the JSON spells out
@@ -47,6 +48,6 @@ func goldenViewModel() swModel {
 const (
 	goldenMeters120 = " 5h ██░░░░░░░░ 20%→5:00p · burn ██████████ 120%/h · wk ███░░░░│░░ 30%→Mon · fable █░░░░░░│░░ 12%→Mon · empty in 1h20m   "
 	goldenMeters60  = " 5h ███░░░░░░░░░░░░ 20%→5:00p · burn ███████████████ 120%/h "
-	goldenView      = "ondeck switchboard   CONDUCTING \n\n      api                          build fixes                              🔔 Idle                  ██░░░  37% opus 4.7     \n      web                      #12                                          🧠 Thinking                                      \n\nconducting · 1 waiting\ntype to search sessions and actions · ↑↓ select · enter jump · → actions · esc back · space conduct/standby · ^R restart all"
+	goldenView      = "ondeck switchboard   CONDUCTING \n› ▌ search sessions and actions\n      api                          build fixes                              🔔 Idle                  ██░░░  37% opus 4.7     \n      web                      #12                                          🧠 Thinking                                      \n\nconducting · 1 waiting\ntype to search sessions and actions · ↑↓ select · enter jump · → actions · esc back · space conduct/standby · ^R restart all"
 	goldenWebJSON   = "{\"taken_at\":\"2026-11-27T12:00:00Z\",\"counts\":{\"sessions\":3,\"waiting\":2,\"deferred\":1,\"closing\":0},\"budget\":{\"five_hour\":{\"used_pct\":20,\"resets_at\":\"2026-11-27T17:00:00Z\",\"color\":\"#04B575\"},\"weekly\":{\"used_pct\":30,\"resets_at\":\"2026-11-30T12:00:00Z\",\"color\":\"#04B575\",\"pace_pct\":75},\"models\":[{\"name\":\"Fable\",\"used_pct\":12,\"resets_at\":\"2026-11-30T12:00:00Z\",\"color\":\"#04B575\",\"pace_pct\":75}]},\"sessions\":[{\"name\":\"api\",\"color\":\"#8b5cf6\",\"emoji\":\"🔀\",\"state\":\"Idle\",\"state_emoji\":\"🔔\",\"state_raw\":\"Idle\",\"waiting\":true,\"since\":\"2026-09-25T14:00:00Z\",\"context_pct\":37,\"context_color\":\"#04B575\",\"model\":\"opus 4.7\",\"topic\":\"build fixes\",\"summary\":\"fixing the build\",\"prompt\":\"run \\u003cb\\u003ethe\\u003c/b\\u003e tests \\u0026 go\",\"deferred\":false,\"depth\":0,\"group\":\"active\"},{\"name\":\"web\",\"state\":\"Thinking\",\"state_emoji\":\"🧠\",\"state_raw\":\"Thinking\",\"waiting\":false,\"since\":\"2026-09-25T14:01:00Z\",\"deferred\":false,\"depth\":0,\"group\":\"active\"},{\"name\":\"blocked\",\"state\":\"Idle\",\"state_emoji\":\"🔔\",\"state_raw\":\"Idle\",\"waiting\":true,\"context_pct\":12,\"context_color\":\"#04B575\",\"topic\":\"phenix deploy\",\"deferred\":true,\"defer_reason\":\"waiting on review\",\"depth\":0,\"group\":\"active\"}]}"
 )

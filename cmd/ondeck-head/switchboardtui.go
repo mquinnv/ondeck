@@ -1853,6 +1853,9 @@ func swSessionRows(sess swSession, reasonInline bool) int {
 const (
 	swDividerLabel        = "─ deferred "
 	swClosingDividerLabel = "─ closing "
+	// swActionsDividerLabel is the filtered list's, above its actions
+	// (swfilter.go).
+	swActionsDividerLabel = "── actions "
 )
 
 // swDividerAt is the label of the divider drawn above row i, "" when there is
@@ -1892,7 +1895,7 @@ func swDividerAt(sessions []swSession, i int) string {
 }
 
 // swDividerLine renders a boundary: a labelled rule spanning the pane, in the
-// hue its group's badge already uses.
+// hue its group's badge already uses; the actions, no group, in none.
 func swDividerLine(label string, width int) string {
 	body := " " + label
 	if pad := width - lipgloss.Width(body); pad > 0 {
@@ -1900,6 +1903,9 @@ func swDividerLine(label string, width int) string {
 	}
 	if label == swClosingDividerLabel {
 		return swCloseStyle.Render(body)
+	}
+	if label == swActionsDividerLabel {
+		return swStatusStyle.Render(body)
 	}
 	return swDeferStyle.Render(body)
 }
@@ -2206,6 +2212,158 @@ func swInlineReason(sess swSession, width, topicW int) string {
 	return reason
 }
 
+// swRowCols is the width of each column that depends on the fleet. It is
+// taken over the whole fleet whatever rows are drawn, so nothing shifts
+// sideways as a query hides some.
+type swRowCols struct{ topicW, prW, acctW int }
+
+// rowCols is this render's swRowCols.
+func (m swModel) rowCols() swRowCols {
+	return swRowCols{topicW: m.rowTopicW(), prW: m.rowPRW(), acctW: m.rowAcctW()}
+}
+
+// sessionLines draws row i of sessions, the whole fleet or the part of it a
+// query matches: the divider above it if a group starts there, the row, and
+// its detail line. sel is the highlighted row, -1 for none. Its line count
+// is what sessionRows budgets.
+func (m swModel) sessionLines(sessions []swSession, i, sel int, cols swRowCols, now time.Time) (lines []string) {
+	sess := sessions[i]
+	// The rule goes above a group's first row even when the window
+	// opens on it — scrolled to the bottom of a long fleet, that is the
+	// one place the boundary still needs saying.
+	if label := swDividerAt(sessions, i); label != "" {
+		lines = append(lines, m.dividerLine(label))
+	}
+	gutter := swGutter(sess)
+	state, style := swRowState(sess, now, m.cond.isSnoozed(sess, now))
+	age := ""
+	if !sess.Since.IsZero() {
+		age = formatDuration(now.Sub(sess.Since))
+	}
+	// Unset context (-1, pre-publish head or unparseable) renders a blank
+	// cell rather than a misleading "-1%" — and a blank of the same width,
+	// so one contextless session doesn't shift the rows under it.
+	ctx := ""
+	if sess.Context >= 0 {
+		pct := float64(sess.Context)
+		ctx = renderBar(swCtxBarW, pct, thresholdColor(pct)) + fmt.Sprintf(" %3d%%", sess.Context)
+	}
+	// Unset model (pre-publish head) renders a blank cell of the same
+	// width, like context, so the grid holds on every row.
+	modelTxt := ""
+	if sess.Model != "" {
+		modelTxt = shortModel(sess.Model)
+	}
+	// The name cell is padded before styling so the selection highlight
+	// covers the whole column, not just the name's own runes. Truncated
+	// by display width (not rune count) for the same reason as swCell: a
+	// CJK name clipped to swNameColW runes still overruns the column in
+	// cells.
+	// A child's tree prefix is dim and drawn ahead of the emoji, so a
+	// child steps right at the row's left edge, not only inside the name
+	// column; its width still comes out of the name column, so the name
+	// shrinks by the prefix's width and the grid holds.
+	prefix, nameW := swFitTreePrefix(sess.TreePrefix)
+	nameStyle := swNameStyle(sess.Color, i == sel)
+	name := nameStyle.Render(swPad(ansi.Truncate(sess.Name, nameW, "…"), nameW))
+	// The badge names the group the row is listed in (swGroupOf), so a
+	// session that is both closing and deferred wears the closing badge.
+	badge := ""
+	switch swGroupOf(sess) {
+	case swGroupClosing:
+		badge = swCloseBadgeText(sess.Closing, sess.State)
+	case swGroupDeferred:
+		badge = swDeferBadgeText(sess)
+	}
+	if sess.Priority {
+		badge = swPriorityBadgeText() + badge
+	}
+	// The blocker rides after the badge when the whole of it fits there,
+	// and moves to line 2 when it does not.
+	inline := swInlineReason(sess, m.width-cols.prW-cols.acctW, cols.topicW)
+	if inline != "" {
+		badge += " " + swDeferStyle.Render(inline)
+	}
+	prCell := ""
+	if cols.prW > 0 {
+		prCell = " " + swPRCell(sess, cols.prW-1)
+	}
+	// The account badge follows the PR: one more thing that says which
+	// session this is, drawn like the head's (accountBadge) less its
+	// trailing space, which the column's own padding replaces.
+	if cols.acctW > 0 {
+		acct := m.rowAccount(sess)
+		cell := ""
+		if acct != "" {
+			cell = strings.TrimSuffix(accountBadge(m.claude.Label(acct), accountColor(m.claude, acct)), " ")
+		}
+		prCell += " " + swPad(cell, cols.acctW-1)
+	}
+	// The PR sits right after the name: it identifies the session as much
+	// as the name does, and there the topic column yields the room for it
+	// (rowTopicW) instead of clipLine cutting it off the right edge.
+	line := fmt.Sprintf(" %s %s%s %s%s %s %s%s  %s %s%s", gutter, swStatusStyle.Render(prefix), emojiCell(sess.Emoji), name,
+		prCell,
+		swCell(sess.Topic, cols.topicW, swTopicStyle, false),
+		swCell(state, swStateColW, style, false),
+		swCell(age, swAgeColW, swUnknownStyle, true),
+		swPad(ctx, swCtxColW),
+		swCell(modelTxt, swModelColW, swUnknownStyle, false),
+		badge)
+	if m.width > 0 {
+		line = clipLine(line, m.width)
+	}
+	if i == sel {
+		line = swHighlightRow(line, m.width)
+	}
+	lines = append(lines, line)
+
+	// Line 2: defer blocker · summary · prompt, whichever are set;
+	// omitted entirely when none are (see swDetailLine), and always in
+	// compact mode (listRows counts one line a session there).
+	if detail := swDetailLine(sess, inline != ""); detail != "" && !m.compact {
+		// Same width guard as line 1: a rune count is not a cell count,
+		// and an unclipped line here wraps in the terminal and shifts
+		// every row below it, destroying the column grid.
+		// It opens with the gutter bar, so a family's block has no gaps,
+		// then the tree's bars continuing down under the glyphs they
+		// extend (clipped by the same leading cells line 1's prefix
+		// lost), and its text starts in this row's name column, so it
+		// reads as this row's continuation and never as a child.
+		dprefix := ansi.TruncateLeft(sess.DetailPrefix, lipgloss.Width(sess.TreePrefix)-lipgloss.Width(prefix), "")
+		lead := swPad(swStatusStyle.Render(dprefix), lipgloss.Width(prefix)+emojiCellW+1)
+		line2 := " " + gutter + " " + lead + detail
+		if m.width > 0 {
+			line2 = clipLine(line2, m.width)
+		}
+		if i == sel {
+			line2 = swHighlightRow(line2, m.width)
+		}
+		lines = append(lines, line2)
+	}
+	return lines
+}
+
+// dividerLine is a divider clipped to the pane.
+func (m swModel) dividerLine(label string) string {
+	rule := swDividerLine(label, m.width)
+	if m.width > 0 {
+		rule = clipLine(rule, m.width)
+	}
+	return rule
+}
+
+// moreLine is the list's overflow line (swMoreText) as drawn.
+func (m swModel) moreLine(more string) string {
+	// Same width guard as every other line here: this text is short, but
+	// consistency is cheaper to maintain than a special case.
+	line := "    " + swStatusStyle.Render(more)
+	if m.width > 0 {
+		line = clipLine(line, m.width)
+	}
+	return line
+}
+
 func (m swModel) View() string {
 	if (m.reopen != nil || m.creating) && !m.helpVisible && m.pal.morph == nil {
 		// The pickers float over the lobby as a fitted box instead of taking
@@ -2288,152 +2446,29 @@ func (m swModel) View() string {
 		}
 		b.WriteString(strip + "\n")
 	}
-	b.WriteString("\n")
+	b.WriteString(m.searchLine(m.width) + "\n")
 	if len(m.snap.Sessions) == 0 && !m.pal.active() {
 		b.WriteString(swUnknownStyle.Render("no ondeck sessions") + "\n")
 	}
 
 	lay, start, end := m.listWindow()
 	if m.pal.active() {
-		// The palette's rows take the list area; the lobby's are not drawn.
+		// The filtered list, a → panel or a morph takes the list area; the
+		// window over the whole fleet below is empty.
 		_, want := m.listRows()
 		_, limit := m.listLimit(want)
 		for _, l := range m.paletteRows(m.palWidth(), limit) {
 			b.WriteString(l + "\n")
 		}
 	}
-	topicW := m.rowTopicW()
-	prW := m.rowPRW()
-	acctW := m.rowAcctW()
-
+	cols := m.rowCols()
 	for i := start; i < end; i++ {
-		sess := m.snap.Sessions[i]
-		// The rule goes above a group's first row even when the window
-		// opens on it — scrolled to the bottom of a long fleet, that is the
-		// one place the boundary still needs saying.
-		if label := swDividerAt(m.snap.Sessions, i); label != "" {
-			rule := swDividerLine(label, m.width)
-			if m.width > 0 {
-				rule = clipLine(rule, m.width)
-			}
-			b.WriteString(rule + "\n")
-		}
-		gutter := swGutter(sess)
-		state, style := swRowState(sess, now, m.cond.isSnoozed(sess, now))
-		age := ""
-		if !sess.Since.IsZero() {
-			age = formatDuration(now.Sub(sess.Since))
-		}
-		// Unset context (-1, pre-publish head or unparseable) renders a blank
-		// cell rather than a misleading "-1%" — and a blank of the same width,
-		// so one contextless session doesn't shift the rows under it.
-		ctx := ""
-		if sess.Context >= 0 {
-			pct := float64(sess.Context)
-			ctx = renderBar(swCtxBarW, pct, thresholdColor(pct)) + fmt.Sprintf(" %3d%%", sess.Context)
-		}
-		// Unset model (pre-publish head) renders a blank cell of the same
-		// width, like context, so the grid holds on every row.
-		modelTxt := ""
-		if sess.Model != "" {
-			modelTxt = shortModel(sess.Model)
-		}
-		// The name cell is padded before styling so the selection highlight
-		// covers the whole column, not just the name's own runes. Truncated
-		// by display width (not rune count) for the same reason as swCell: a
-		// CJK name clipped to swNameColW runes still overruns the column in
-		// cells.
-		// A child's tree prefix is dim and drawn ahead of the emoji, so a
-		// child steps right at the row's left edge, not only inside the name
-		// column; its width still comes out of the name column, so the name
-		// shrinks by the prefix's width and the grid holds.
-		prefix, nameW := swFitTreePrefix(sess.TreePrefix)
-		nameStyle := swNameStyle(sess.Color, i == m.sel)
-		name := nameStyle.Render(swPad(ansi.Truncate(sess.Name, nameW, "…"), nameW))
-		// The badge names the group the row is listed in (swGroupOf), so a
-		// session that is both closing and deferred wears the closing badge.
-		badge := ""
-		switch swGroupOf(sess) {
-		case swGroupClosing:
-			badge = swCloseBadgeText(sess.Closing, sess.State)
-		case swGroupDeferred:
-			badge = swDeferBadgeText(sess)
-		}
-		if sess.Priority {
-			badge = swPriorityBadgeText() + badge
-		}
-		// The blocker rides after the badge when the whole of it fits there,
-		// and moves to line 2 when it does not.
-		inline := swInlineReason(sess, m.width-prW-acctW, topicW)
-		if inline != "" {
-			badge += " " + swDeferStyle.Render(inline)
-		}
-		prCell := ""
-		if prW > 0 {
-			prCell = " " + swPRCell(sess, prW-1)
-		}
-		// The account badge follows the PR: one more thing that says which
-		// session this is, drawn like the head's (accountBadge) less its
-		// trailing space, which the column's own padding replaces.
-		if acctW > 0 {
-			acct := m.rowAccount(sess)
-			cell := ""
-			if acct != "" {
-				cell = strings.TrimSuffix(accountBadge(m.claude.Label(acct), accountColor(m.claude, acct)), " ")
-			}
-			prCell += " " + swPad(cell, acctW-1)
-		}
-		// The PR sits right after the name: it identifies the session as much
-		// as the name does, and there the topic column yields the room for it
-		// (rowTopicW) instead of clipLine cutting it off the right edge.
-		line := fmt.Sprintf(" %s %s%s %s%s %s %s%s  %s %s%s", gutter, swStatusStyle.Render(prefix), emojiCell(sess.Emoji), name,
-			prCell,
-			swCell(sess.Topic, topicW, swTopicStyle, false),
-			swCell(state, swStateColW, style, false),
-			swCell(age, swAgeColW, swUnknownStyle, true),
-			swPad(ctx, swCtxColW),
-			swCell(modelTxt, swModelColW, swUnknownStyle, false),
-			badge)
-		if m.width > 0 {
-			line = clipLine(line, m.width)
-		}
-		if i == m.sel {
-			line = swHighlightRow(line, m.width)
-		}
-		b.WriteString(line + "\n")
-
-		// Line 2: defer blocker · summary · prompt, whichever are set;
-		// omitted entirely when none are (see swDetailLine), and always in
-		// compact mode (listRows counts one line a session there).
-		if detail := swDetailLine(sess, inline != ""); detail != "" && !m.compact {
-			// Same width guard as line 1: a rune count is not a cell count,
-			// and an unclipped line here wraps in the terminal and shifts
-			// every row below it, destroying the column grid.
-			// It opens with the gutter bar, so a family's block has no gaps,
-			// then the tree's bars continuing down under the glyphs they
-			// extend (clipped by the same leading cells line 1's prefix
-			// lost), and its text starts in this row's name column, so it
-			// reads as this row's continuation and never as a child.
-			dprefix := ansi.TruncateLeft(sess.DetailPrefix, lipgloss.Width(sess.TreePrefix)-lipgloss.Width(prefix), "")
-			lead := swPad(swStatusStyle.Render(dprefix), lipgloss.Width(prefix)+emojiCellW+1)
-			line2 := " " + gutter + " " + lead + detail
-			if m.width > 0 {
-				line2 = clipLine(line2, m.width)
-			}
-			if i == m.sel {
-				line2 = swHighlightRow(line2, m.width)
-			}
-			b.WriteString(line2 + "\n")
+		for _, l := range m.sessionLines(m.snap.Sessions, i, m.sel, cols, now) {
+			b.WriteString(l + "\n")
 		}
 	}
 	if more := swMoreText(start, len(m.snap.Sessions)-end); more != "" && !m.pal.active() {
-		// Same width guard as every other line here: this text is short, but
-		// consistency is cheaper to maintain than a special case.
-		moreLine := fmt.Sprintf("    %s", swStatusStyle.Render(more))
-		if m.width > 0 {
-			moreLine = clipLine(moreLine, m.width)
-		}
-		b.WriteString(moreLine + "\n")
+		b.WriteString(m.moreLine(more) + "\n")
 	}
 
 	if ps := m.previewSel(); lay.Show && ps >= 0 && ps < len(m.snap.Sessions) {
@@ -2491,20 +2526,19 @@ func (m swModel) View() string {
 	case "standby":
 		statusStyle = swStatusStandbyStyle
 	}
+	// A morph draws its prompt or picker on the search line instead.
+	prompting := m.deferring && m.pal.morph == nil
 	switch {
-	case m.pal.active():
-		status = m.paletteStatus(m.width)
-		statusStyled = false
-	case m.deferring && m.deferWaking:
+	case prompting && m.deferWaking:
 		status = swDeferStyle.Render("wake "+m.deferName+" ") + undeferPromptText(m.deferInput)
 		statusStyled = false
-	case m.deferring && m.deferClearing:
+	case prompting && m.deferClearing:
 		status = swDeferStyle.Render("undefer "+m.deferName+" ") + undeferPromptText(m.deferInput)
 		statusStyled = false
-	case m.deferring && m.deferSleeping:
+	case prompting && m.deferSleeping:
 		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.blockerPromptTail("◆ sleep: ", "▌")
 		statusStyled = false
-	case m.deferring:
+	case prompting:
 		verb := "defer "
 		if m.deferEditing {
 			verb = "blocker "
@@ -2719,14 +2753,21 @@ func (m swModel) previewOff() bool {
 
 // listRows is each session's row count in the list, its divider included, and
 // their total: what the fleet needs to render whole. While the palette is
-// active its lines are the list (paletteWant), and there are no session rows.
+// active the total is what its lines need (paletteWant), and the lobby's own
+// list has no rows.
 func (m swModel) listRows() (rows []int, want int) {
 	if m.pal.active() {
 		return nil, m.paletteWant(m.palWidth())
 	}
+	return m.sessionRows(m.snap.Sessions)
+}
+
+// sessionRows is the lines each of sessions takes, as sessionLines draws
+// them, and their total.
+func (m swModel) sessionRows(sessions []swSession) (rows []int, want int) {
 	topicW := m.rowTopicW()
-	rows = make([]int, len(m.snap.Sessions))
-	for i, sess := range m.snap.Sessions {
+	rows = make([]int, len(sessions))
+	for i, sess := range sessions {
 		rows[i] = 1
 		if !m.compact {
 			rows[i] = swSessionRows(sess, swInlineReason(sess, m.width-m.rowIdentW(), topicW) != "")
@@ -2734,7 +2775,7 @@ func (m swModel) listRows() (rows []int, want int) {
 		// A divider rides on the row it sits above, so it is budgeted
 		// wherever that row is: View draws it whenever that row is drawn, and
 		// an unbudgeted line here would push the bottom of the pane off.
-		if swDividerAt(m.snap.Sessions, i) != "" {
+		if swDividerAt(sessions, i) != "" {
 			rows[i]++
 		}
 		want += rows[i]
