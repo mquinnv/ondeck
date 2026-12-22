@@ -78,6 +78,12 @@ func main() {
 		os.Exit(runAccount(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
+	// `voice` is what a voice-call session runs to work the lobby's
+	// /remote/voice routes (voicecmd.go).
+	if len(os.Args) > 1 && os.Args[1] == "voice" {
+		os.Exit(runVoice(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "project" {
 		if len(os.Args) > 2 && os.Args[2] == "find" {
 			os.Exit(runProjectFind(os.Args[3:], os.Stdout, os.Stderr))
