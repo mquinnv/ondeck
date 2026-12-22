@@ -168,27 +168,18 @@ func TestSwModelCompactKeepsTreeBars(t *testing.T) {
 	}
 }
 
-// c typed into the find prompt is a letter of the query.
+// c is a letter of the query.
 func TestSwModelCompactKeyGoesToInputs(t *testing.T) {
 	m := swTestModel()
-	m.startFind()
-	next, _ := swPress(m, 'c')
-	if m = next.(swModel); m.compact || m.findInput != "c" {
-		t.Errorf("c in find must type c (compact=%v, input=%q)", m.compact, m.findInput)
+	next, _ := m.Update(keyRune('c'))
+	if m = next.(swModel); m.compact || m.pal.query != "c" {
+		t.Errorf("c must type c (compact=%v, query=%q)", m.compact, m.pal.query)
 	}
 }
 
-// The footer names the mode c switches to, and ? lists the key.
+// ? lists the key. (The footer's c hint went with the one-letter keys: c and
+// Enter runs Compact list / Full list.)
 func TestSwModelCompactFooterAndHelp(t *testing.T) {
-	m := swTestModel()
-	m.width = 300
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "/ find · c compact · R restart") {
-		t.Errorf("full list footer must offer c compact after / find:\n%s", view)
-	}
-	m.compact = true
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "/ find · c full · R restart") {
-		t.Errorf("compact footer must offer c full:\n%s", view)
-	}
 	found := false
 	for _, s := range switchboardShortcuts {
 		if strings.HasPrefix(s, "c ") {

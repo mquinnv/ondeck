@@ -21,64 +21,25 @@ func forgetModel(t *testing.T) swModel {
 	return m
 }
 
-func pressX(t *testing.T, m swModel) swModel {
-	t.Helper()
-	next, _ := m.Update(keyRune('X'))
-	return next.(swModel)
-}
-
-func TestLobbyForgetSleeperTakesTwoX(t *testing.T) {
-	m := pressX(t, forgetModel(t))
-	if !strings.Contains(m.undeferNote, "X again to forget nap") {
-		t.Fatalf("note after one X = %q", m.undeferNote)
-	}
-	if len(readSleepRecords(sleepDirFn())) != 1 {
-		t.Fatal("one X must not forget")
-	}
-	m = pressX(t, m)
-	if len(readSleepRecords(sleepDirFn())) != 0 {
-		t.Fatal("the second X must delete the record")
-	}
-	if _, ok := m.sleepers["nap"]; ok {
-		t.Error("the forgotten sleeper must leave m.sleepers")
-	}
-	if _, ok := m.snap.session("nap"); ok {
-		t.Error("the forgotten sleeper's row must go")
-	}
-}
-
-func TestLobbyForgetDisarmedByOtherKey(t *testing.T) {
-	m := pressX(t, forgetModel(t))
-	next, _ := m.Update(keyRune('v'))
-	m = pressX(t, next.(swModel))
-	if len(readSleepRecords(sleepDirFn())) != 1 {
-		t.Fatal("X, another key, X must only arm again")
-	}
-	if !strings.Contains(m.undeferNote, "X again to forget nap") {
-		t.Errorf("note = %q, want armed again", m.undeferNote)
-	}
-}
-
-func TestLobbyForgetArmExpires(t *testing.T) {
-	m := pressX(t, forgetModel(t))
-	m.forgetArmAt = time.Now().Add(-2 * sleepForgetWindow)
-	pressX(t, m)
-	if len(readSleepRecords(sleepDirFn())) != 1 {
-		t.Fatal("an X past the window must only arm again")
-	}
-}
-
-func TestLobbyForgetOnlyOnSleepers(t *testing.T) {
+// Forget asks first (TestPaletteForgetConfirms); a sleeper whose wake began
+// meanwhile is left to the wake.
+func TestLobbyForgetLeavesAWakingSleeper(t *testing.T) {
 	m := forgetModel(t)
-	m.sel = 0 // api, awake
-	m = pressX(t, pressX(t, m))
-	if len(readSleepRecords(sleepDirFn())) != 1 || m.forgetArm != "" {
-		t.Error("X on an awake row must do nothing")
+	next, _ := swLetter(m, "X")
+	m = next.(swModel)
+	m.waking = map[string]bool{"nap": true}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(swModel)
+	if len(readSleepRecords(sleepDirFn())) != 1 {
+		t.Fatal("a waking sleeper must not be forgotten")
+	}
+	if m.undeferNote != "nap is waking" {
+		t.Errorf("note = %q", m.undeferNote)
 	}
 }
 
 func TestSwitchboardHelpListsForget(t *testing.T) {
-	if !slices.Contains(switchboardShortcuts, "X Forget a sleeper (twice)") {
+	if !slices.Contains(switchboardShortcuts, "X Forget a sleeper") {
 		t.Error("the lobby help must list X")
 	}
 }
@@ -150,10 +111,10 @@ func TestWakeLaunchDirGoneSaysForget(t *testing.T) {
 	done := make(chan error, 1)
 	m.wakeWaiters = map[string][]chan error{"nap": {done}}
 	next, _ := m.Update(swWokeMsg{name: "nap", then: wakeSwitch, err: errLaunchDirGone})
-	if note := next.(swModel).undeferNote; !strings.HasSuffix(note, "launch dir gone · X X to forget") {
+	if note := next.(swModel).undeferNote; !strings.HasSuffix(note, "launch dir gone · X ↵ ↵ to forget") {
 		t.Errorf("note = %q", note)
 	}
-	if err := <-done; err == nil || !strings.HasSuffix(err.Error(), "launch dir gone · X X to forget") {
+	if err := <-done; err == nil || !strings.HasSuffix(err.Error(), "launch dir gone · X ↵ ↵ to forget") {
 		t.Errorf("phone error = %v", err)
 	}
 }

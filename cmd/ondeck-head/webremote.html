@@ -1259,7 +1259,7 @@ const byName = name => S.sessions.find(s => s.name === name);
 // Nor is a blocked session (the account dialog): it reads as waiting and not
 // a dialog, but it refuses typed text, and both verbs refuse it.
 const FORCE_RESTING = new Set(['Idle', 'Awaiting', 'Error', 'Asking', 'Tool:AskUserQuestion']);
-const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') || st.startsWith('Unsure:');
+const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') || st.startsWith('Unsure:') || st.startsWith('Limited:');
 // blockerGlyph is the glyph before a blocker: ⧗ for an event wait (a reason
 // led by a valid @name, as eventInText in deferpub.go), so it reads
 // differently from free text; otherwise the caller's own.
@@ -1900,7 +1900,16 @@ function swatch(color) { const d = el('div', 'swatch'); if (color) d.style.backg
 function stateText(s) {
   // A sleeper: SLEEP and how long, as the lobby row says it.
   if (s.sleeping) return 'SLEEP' + (s.slept_at ? ' · ' + ago(s.slept_at) : '');
-  return (s.state_emoji ? s.state_emoji + ' ' : '') + s.state;
+  // A usage-limited state ("Limited:<unix reset>", limitedPublishPrefix) in
+  // words; every other state passes through.
+  let st = s.state || '';
+  const lim = /^Limited:(\d+)$/.exec(st);
+  if (lim) {
+    const at = new Date(Number(lim[1]) * 1000);
+    const today = at.toDateString() === new Date().toDateString();
+    st = 'Limited · until ' + at.toLocaleString([], today ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  }
+  return (s.state_emoji ? s.state_emoji + ' ' : '') + st;
 }
 
 function render() {
@@ -3534,7 +3543,7 @@ function svHead(ds) {
   // Meters: the account, its context, then that account's gauges.
   const l2 = el('div', 'sw-meter sv-line');
   const acct = ds.account || '';
-  if (acct) { const a = el('span', null, (ds.account_label || acct) + ' '); const c = swAccountColor(acct); if (c) a.style.color = c; l2.append(a); }
+  if (acct) { const a = el('span', null, (ds.account_label || acct) + ' '); const c = swAccountColor(acct); if (c) a.style.color = c; else a.className = 'sw-dim'; l2.append(a); }
   l2.append(el('span', null, 'ctx'));
   const pct = ds.context_pct;
   const cb = swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) });
@@ -4066,7 +4075,7 @@ function swRow(s, cols, prW, acctW, now) {
   if (acctW) {
     const a = swCell(null, s.account_label || s.account || '');
     const c = s.account && swAccountColor(s.account);
-    if (c) a.style.color = c;
+    if (c) a.style.color = c; else a.classList.add('sw-dim');
     l1.append(a);
   }
   l1.append(swCell('sw-topic', s.topic || ''));

@@ -82,6 +82,12 @@ func main() {
 		os.Exit(runAccount(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
+	// `voice` is what a voice-call session runs to work the lobby's
+	// /remote/voice routes (voicecmd.go).
+	if len(os.Args) > 1 && os.Args[1] == "voice" {
+		os.Exit(runVoice(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	// `transfer` moves a live session to another account or to Codex
 	// (transfer.go); bin/ondeck passes `ondeck transfer` through.
 	if len(os.Args) > 1 && os.Args[1] == "transfer" {
@@ -156,7 +162,8 @@ func main() {
 		os.Exit(runBanner(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
-	// `switcher` is the Cmd+S session palette popup (see switchertui.go).
+	// `switcher` is hidden, kept for a tmux server still carrying the old Cmd+S
+	// popup binding (see switchercompat.go).
 	if len(os.Args) > 1 && os.Args[1] == "switcher" {
 		os.Exit(runSwitcher(os.Args[2:], os.Stderr))
 	}
@@ -275,8 +282,7 @@ func main() {
 
 // statusFPS is the frame rate the head and the lobby render at. Bubbletea's
 // default is 60; a status pane changes a few times a second at most, and a
-// fleet of heads each ticking a 60 Hz renderer costs CPU for nothing. The
-// switcher popup, which is typed into, keeps the default.
+// fleet of heads each ticking a 60 Hz renderer costs CPU for nothing.
 const statusFPS = 10
 
 // statusProgramOptions are the program options of the head and the lobby.

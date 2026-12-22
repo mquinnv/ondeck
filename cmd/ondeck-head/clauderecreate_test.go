@@ -323,10 +323,10 @@ func TestPlanRecreateSplit(t *testing.T) {
 			recreateSplit{target: "%1", before: true, resizeHead: true},
 		},
 		{
-			// [head, [claude | t], shell]: the `t` shell took claude's row,
+			// [head, [claude | !], shell]: the `!` shell took claude's row,
 			// and is not the bottom pane, so claude goes back left of it at
-			// `t`'s complement rather than stacked above it.
-			"shell-bottom with a `t` shell: beside the `t` shell",
+			// `!`'s complement rather than stacked above it.
+			"shell-bottom with a `!` shell: beside the `!` shell",
 			[]paneGeom{
 				{id: "%1", height: 5, width: 120, atTop: true},
 				{id: "%7", height: 26, width: 120},
@@ -336,7 +336,7 @@ func TestPlanRecreateSplit(t *testing.T) {
 			recreateSplit{target: "%7", horizontal: true, before: true, size: "70%"},
 		},
 		{
-			"shell-bottom with a `t` shell at a declared size",
+			"shell-bottom with a `!` shell at a declared size",
 			[]paneGeom{
 				{id: "%1", height: 5, width: 120, atTop: true},
 				{id: "%7", height: 26, width: 120},
@@ -911,10 +911,10 @@ func TestResumeDirFor(t *testing.T) {
 	}
 }
 
-// no-shell with a `t` shell ([head, [claude | shell]]): the shell took the
+// no-shell with a `!` shell ([head, [claude | shell]]): the shell took the
 // whole row and the head kept its rows, so claude goes back left of the
-// shell at the complement of `t`'s size. Splitting the 4-row head instead
-// left claude one row (seen on tmux 3.8). Without the `t` shell the head took
+// shell at the complement of `!`'s size. Splitting the 4-row head instead
+// left claude one row (seen on tmux 3.8). Without the `!` shell the head took
 // the space and is split as before.
 func TestPlanRecreateSplitNoShell(t *testing.T) {
 	cases := []struct {
@@ -924,13 +924,13 @@ func TestPlanRecreateSplitNoShell(t *testing.T) {
 		want  recreateSplit
 	}{
 		{
-			"`t` shell took claude's row",
+			"`!` shell took claude's row",
 			[]paneGeom{{id: "%1", height: 4, width: 120, atTop: true}, {id: "%7", height: 35, width: 120}},
 			headShape{rows: 4, layout: layoutNoShell},
 			recreateSplit{target: "%7", horizontal: true, before: true, size: "70%"},
 		},
 		{
-			"`t` shell at a configured size",
+			"`!` shell at a configured size",
 			[]paneGeom{{id: "%1", height: 4, width: 120, atTop: true}, {id: "%7", height: 35, width: 120}},
 			headShape{rows: 4, layout: layoutNoShell, shellSize: "40"},
 			recreateSplit{target: "%7", horizontal: true, before: true, size: "79"},

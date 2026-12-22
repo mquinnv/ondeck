@@ -1,0 +1,319 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// `ondeck-head voice` is the client a Claude Code session on a voice call
+// runs to work the lobby's /remote/voice routes. Its output is read aloud, so
+// it is short, line-oriented and speakable; every failure is one speakable
+// line on stderr.
+
+const (
+	voiceWatchInterval = 2 * time.Second
+	voiceWatchFailures = 3
+)
+
+const (
+	voiceErrLobby = "ondeck voice: the lobby isn't running or web.listen is off"
+	voiceErrToken = "ondeck voice: ONDECK_REMOTE_TOKEN isn't set"
+)
+
+// voiceClient talks to the lobby. base is e.g. "http://100.1.2.3:7474".
+type voiceClient struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+// voiceError is a failure already phrased for the caller to hear.
+type voiceError struct{ msg string }
+
+func (e *voiceError) Error() string { return e.msg }
+
+func voiceRefused(result string) error {
+	return &voiceError{fmt.Sprintf("ondeck voice: refused (%s)", result)}
+}
+
+// newVoiceClient builds the client from the config: the lobby's web.listen
+// and the remote token.
+func newVoiceClient() (*voiceClient, error) {
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, &voiceError{"ondeck voice: the config can't be read"}
+	}
+	l, on, err := parseWebListen(cfg.Web.Listen)
+	if err != nil || !on {
+		return nil, &voiceError{voiceErrLobby}
+	}
+	tok := remoteToken(cfg)
+	if tok == "" {
+		return nil, &voiceError{voiceErrToken}
+	}
+	addr, err := resolveWebListen(l, tailscaleIPv4)
+	if err != nil {
+		return nil, &voiceError{voiceErrLobby}
+	}
+	return &voiceClient{base: "http://" + addr, token: tok, http: &http.Client{Timeout: 20 * time.Second}}, nil
+}
+
+// do sends one request and returns the status and body. A transport failure
+// (nothing listening) is the lobby-isn't-running line.
+func (c *voiceClient) do(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	if c.token == "" {
+		return 0, nil, &voiceError{voiceErrToken}
+	}
+	var rd io.Reader
+	if body != nil {
+		buf, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rd = bytes.NewReader(buf)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return 0, nil, &voiceError{voiceErrLobby}
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, nil, ctx.Err()
+		}
+		return 0, nil, &voiceError{voiceErrLobby}
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return 0, nil, &voiceError{voiceErrLobby}
+	}
+	return resp.StatusCode, data, nil
+}
+
+// get fetches a view; any status but 200 is a refusal naming the result.
+func (c *voiceClient) get(ctx context.Context, path string, into any) error {
+	code, data, err := c.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return voiceRefused(voiceResultOf(code, data))
+	}
+	if err := json.Unmarshal(data, into); err != nil {
+		return &voiceError{"ondeck voice: the lobby sent something unreadable"}
+	}
+	return nil
+}
+
+// voiceResultOf is the {"result": ...} word of a response, or a stand-in for one
+// that carried none (a 401 has no JSON body).
+func voiceResultOf(code int, data []byte) string {
+	var r remoteResult
+	if json.Unmarshal(data, &r) == nil && r.Result != "" {
+		return r.Result
+	}
+	if code == http.StatusUnauthorized {
+		return "bad token"
+	}
+	return fmt.Sprintf("status %d", code)
+}
+
+func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
+	var v voiceNextView
+	err := c.get(ctx, "/remote/voice/next", &v)
+	return v, err
+}
+
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | watch"
+
+// runVoice dispatches the voice verbs.
+func runVoice(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, voiceUsage)
+		return 2
+	}
+	verb, rest := args[0], args[1:]
+	if verb == "start" {
+		if len(rest) != 0 {
+			fmt.Fprintln(stderr, voiceUsage)
+			return 2
+		}
+		dir, err := voiceStateDir()
+		if err == nil {
+			err = voiceStart(dir, execRun, execOut)
+		}
+		if err != nil {
+			return voiceFail(stderr, err)
+		}
+		return 0
+	}
+	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3}
+	if n, ok := need[verb]; ok && len(rest) != n {
+		fmt.Fprintln(stderr, voiceUsage)
+		return 2
+	}
+	if verb == "say" && len(rest) < 3 {
+		fmt.Fprintln(stderr, voiceUsage)
+		return 2
+	}
+	if _, ok := need[verb]; !ok && verb != "say" {
+		fmt.Fprintln(stderr, voiceUsage)
+		return 2
+	}
+	c, err := newVoiceClient()
+	if err != nil {
+		return voiceFail(stderr, err)
+	}
+	return c.run(context.Background(), verb, rest, stdout, stderr)
+}
+
+func voiceFail(stderr io.Writer, err error) int {
+	var ve *voiceError
+	if errors.As(err, &ve) {
+		fmt.Fprintln(stderr, ve.msg)
+	} else {
+		fmt.Fprintln(stderr, "ondeck voice: "+err.Error())
+	}
+	return 1
+}
+
+// run executes one verb whose arguments runVoice has counted.
+func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, stderr io.Writer) int {
+	var err error
+	switch verb {
+	case "next":
+		var v voiceNextView
+		if v, err = c.next(ctx); err == nil {
+			fmt.Fprint(stdout, renderBrief(v))
+		}
+	case "show":
+		var v voiceNextView
+		if err = c.get(ctx, "/remote/voice/show?session="+url.QueryEscape(a[0]), &v); err == nil {
+			fmt.Fprint(stdout, renderBrief(v))
+		}
+	case "list":
+		var f remoteFleetView
+		if err = c.get(ctx, "/remote/fleet", &f); err == nil {
+			fmt.Fprint(stdout, renderFleet(f))
+		}
+	case "answer":
+		err = c.act(ctx, stdout, "/remote/voice/answer", map[string]string{"session": a[0], "episode": a[1], "option": a[2]})
+	case "say":
+		err = c.act(ctx, stdout, "/remote/voice/answer", map[string]string{"session": a[0], "episode": a[1], "text": strings.Join(a[2:], " ")})
+	case "skip":
+		err = c.act(ctx, stdout, "/remote/voice/skip", map[string]string{"session": a[0]})
+	case "defer":
+		err = c.act(ctx, stdout, "/remote/voice/defer", map[string]string{"session": a[0]})
+	case "watch":
+		return c.watch(ctx, voiceWatchInterval, stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, voiceUsage)
+		return 2
+	}
+	if err != nil {
+		return voiceFail(stderr, err)
+	}
+	return 0
+}
+
+// voiceUnconfirmed is what act prints for a result where something reached
+// the pane but did not take for certain: not a refusal, since it may well
+// have worked, and not SENT.
+var voiceUnconfirmed = map[string]string{
+	"unverified": "PRESSED, NOT CONFIRMED", // a key went in; what it did is unknown
+	"stuck":      "PRESSED, NOT CONFIRMED", // a key went in; the dialog is still up
+	"typed":      "TYPED, NOT SUBMITTED",   // text sits in the prompt, not sent
+}
+
+// act posts and prints the result word, upper-cased: "SENT". An unconfirmed
+// result prints its voiceUnconfirmed line and succeeds; any other non-200
+// is a refusal.
+func (c *voiceClient) act(ctx context.Context, stdout io.Writer, path string, body any) error {
+	code, data, err := c.do(ctx, http.MethodPost, path, body)
+	if err != nil {
+		return err
+	}
+	res := voiceResultOf(code, data)
+	if line, ok := voiceUnconfirmed[res]; ok && code == http.StatusConflict {
+		fmt.Fprintln(stdout, line)
+		return nil
+	}
+	if code != http.StatusOK {
+		return voiceRefused(res)
+	}
+	fmt.Fprintln(stdout, strings.ToUpper(res))
+	return nil
+}
+
+// renderFleet is one line per session: "ondeck three: waiting".
+func renderFleet(f remoteFleetView) string {
+	if len(f.Sessions) == 0 {
+		return "NO SESSIONS\n"
+	}
+	var b strings.Builder
+	for _, s := range f.Sessions {
+		state := spokenState(s.State)
+		switch {
+		case s.Deferred:
+			state = "deferred"
+		case s.Waiting:
+			state = "waiting"
+		}
+		fmt.Fprintf(&b, "SESSION %s (%s): %s\n", s.Name, spokenName(s.Name), state)
+	}
+	return b.String()
+}
+
+// watch polls next every interval and prints one NEW line when the head's
+// (session, episode) changes, and one DESK line for each desk-waiting
+// (session, episode) it has not printed yet. It exits 1 once the lobby has
+// failed voiceWatchFailures polls in a row, and 0 when ctx ends.
+func (c *voiceClient) watch(ctx context.Context, interval time.Duration, stdout, stderr io.Writer) int {
+	seen := map[[2]string]bool{}
+	seenDesk := map[[2]string]bool{}
+	fails := 0
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		v, err := c.next(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return 0
+		case err != nil:
+			fails++
+			if fails >= voiceWatchFailures {
+				return voiceFail(stderr, err)
+			}
+		default:
+			fails = 0
+			if d := v.Detail; d != nil && !seen[[2]string{d.Session, d.Episode}] {
+				seen[[2]string{d.Session, d.Episode}] = true
+				fmt.Fprintf(stdout, "NEW %s: %s\n", spokenName(d.Session), d.Kind)
+			}
+			for _, m := range v.DeskWaiting {
+				if k := [2]string{m.Session, m.Episode}; !seenDesk[k] {
+					seenDesk[k] = true
+					fmt.Fprintln(stdout, deskLine(m))
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return 0
+		case <-tick.C:
+		}
+	}
+}

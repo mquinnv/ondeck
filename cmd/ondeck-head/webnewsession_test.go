@@ -981,8 +981,8 @@ func TestRemoteProjectsAccounts(t *testing.T) {
 		webAccountFacts{Name: "work", Color: "#222222", RL: free, RLOK: true, BadgeOnly: true})
 	v, _ := get()
 	want := []remoteAccount{
-		{Name: "home", Color: accountColor(r.claude, "home"), Default: true, Meters: true, FiveHour: 100, Maxed: true},
-		{Name: "work", Color: accountColor(r.claude, "work"), Meters: true, FiveHour: 12, Weekly: 40},
+		{Name: "home", Color: thresholdColor(100), Default: true, Meters: true, FiveHour: 100, Maxed: true},
+		{Name: "work", Color: thresholdColor(0), Meters: true, FiveHour: 12, Weekly: 40},
 	}
 	if !reflect.DeepEqual(v.Accounts, want) {
 		t.Errorf("accounts = %+v, want %+v", v.Accounts, want)

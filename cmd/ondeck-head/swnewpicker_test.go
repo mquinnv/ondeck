@@ -117,7 +117,7 @@ func TestLaunchArgs(t *testing.T) {
 }
 
 func TestSwNewPickerOpensWithProjects(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"))
+	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), palEnter)
 	if !m.creating {
 		t.Fatal("n must open the picker")
 	}
@@ -125,20 +125,20 @@ func TestSwNewPickerOpensWithProjects(t *testing.T) {
 		t.Fatalf("picker must list every project: %+v", m.newPick)
 	}
 	view := ansi.Strip(m.View())
-	for _, want := range []string{"new session:", "alpha", "api-gateway", "zapi", "esc cancel"} {
+	for _, want := range []string{"New session › ", "alpha", "api-gateway", "zapi", "esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
 	}
 	// Even a single Claude account can switch to ChatGPT.
-	if !strings.Contains(view, "account: Claude") || !strings.Contains(view, "tab account") {
+	if !strings.Contains(view, "account: Claude") || !strings.Contains(view, "←→ account") {
 		t.Errorf("a single-account picker must show the account line:\n%s", view)
 	}
 }
 
 func TestSwNewPickerFilterAndEnterLaunchesHighlighted(t *testing.T) {
 	m := swPickModel(t, ClaudeConfig{})
-	m, _ = swPickPress(t, m, swRunes("n"), swRunes("a"), swRunes("p"), swRunes("i"))
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter, swRunes("a"), swRunes("p"), swRunes("i"))
 	if got := m.newPick.projects[m.newPick.matches[0]].Name; got != "api-gateway" || len(m.newPick.matches) != 2 {
 		t.Fatalf("filter api: first %q, %d matches", got, len(m.newPick.matches))
 	}
@@ -154,7 +154,7 @@ func TestSwNewPickerFilterAndEnterLaunchesHighlighted(t *testing.T) {
 }
 
 func TestSwNewPickerCursorKeys(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"),
+	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), palEnter,
 		tea.KeyMsg{Type: tea.KeyCtrlN}, tea.KeyMsg{Type: tea.KeyCtrlN}, tea.KeyMsg{Type: tea.KeyUp})
 	if m.newPick.cursor != 1 {
 		t.Errorf("cursor = %d, want 1", m.newPick.cursor)
@@ -175,7 +175,7 @@ func TestSwNewPickerCursorKeys(t *testing.T) {
 }
 
 func TestSwNewPickerNoMatchLaunchesTypedText(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), swRunes("~/elsewhere"))
+	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), palEnter, swRunes("~/elsewhere"))
 	if len(m.newPick.matches) != 0 {
 		t.Fatalf("expected no matches, got %d", len(m.newPick.matches))
 	}
@@ -189,36 +189,36 @@ func TestSwNewPickerNoMatchLaunchesTypedText(t *testing.T) {
 }
 
 func TestSwNewPickerEscCancels(t *testing.T) {
-	m, cmd := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), swRunes("al"), tea.KeyMsg{Type: tea.KeyEsc})
+	m, cmd := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), palEnter, swRunes("al"), tea.KeyMsg{Type: tea.KeyEsc})
 	if m.creating || m.createInput != "" || m.createBusy || cmd != nil || m.newPick.projects != nil {
 		t.Errorf("esc must close and reset without launching: %+v", m.newPick)
 	}
 }
 
-func TestSwNewPickerTabCyclesAccounts(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"))
+func TestSwNewPickerArrowsCycleAccounts(t *testing.T) {
+	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), palEnter)
 	if m.newPick.account != "" {
 		t.Fatalf("picker must start on project default, got %q", m.newPick.account)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: project default") || !strings.Contains(view, "tab account") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: project default") || !strings.Contains(view, "←→ account") {
 		t.Errorf("multi-account picker must show the account line:\n%s", view)
 	}
-	tab, back := tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyShiftTab}
+	right, left := tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyLeft}
 	var seen []string
 	for range 4 {
-		m, _ = swPickPress(t, m, tab)
+		m, _ = swPickPress(t, m, right)
 		seen = append(seen, m.newPick.account)
 	}
 	if want := []string{"home", "work", codexChoice, ""}; !slices.Equal(seen, want) {
-		t.Errorf("tab cycle = %q, want %q", seen, want)
+		t.Errorf("right cycle = %q, want %q", seen, want)
 	}
-	m, _ = swPickPress(t, m, back)
+	m, _ = swPickPress(t, m, left)
 	if m.newPick.account != codexChoice || !strings.Contains(ansi.Strip(m.View()), "account: ChatGPT") {
 		t.Fatal("missing ChatGPT")
 	}
-	m, _ = swPickPress(t, m, back)
+	m, _ = swPickPress(t, m, left)
 	if m.newPick.account != "work" {
-		t.Errorf("shift+tab from project default = %q, want work", m.newPick.account)
+		t.Errorf("left from project default = %q, want work", m.newPick.account)
 	}
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: Claude work") {
 		t.Errorf("account line must name the choice:\n%s", view)
@@ -229,15 +229,18 @@ func TestSwNewPickerTabCyclesAccounts(t *testing.T) {
 	}
 }
 
-func TestSwNewPickerTabSingleAccount(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), tea.KeyMsg{Type: tea.KeyTab})
+func TestSwNewPickerArrowSingleAccount(t *testing.T) {
+	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), palEnter, tea.KeyMsg{Type: tea.KeyRight})
 	if m.newPick.account != codexChoice || m.createInput != "" {
-		t.Errorf("tab in a single-account picker must choose ChatGPT: account=%q input=%q", m.newPick.account, m.createInput)
+		t.Errorf("right in a single-account picker must choose ChatGPT: account=%q input=%q", m.newPick.account, m.createInput)
 	}
 }
 
+// The picker's own keys, as a head's request opens it (no morph: in one,
+// every letter is text).
 func TestSwNewPickerNFocusesAccounts(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("N"))
+	m := swPickModel(t, swPickAccounts())
+	m.openNewPicker(true, time.Now())
 	if !m.creating || !m.newPick.accountsFocus {
 		t.Fatal("N must open the picker on the account list")
 	}
@@ -260,14 +263,14 @@ func TestSwNewPickerNFocusesAccounts(t *testing.T) {
 	}
 
 	// Esc on the account list backs out entirely.
-	m, _ = swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("N"), tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("N"), palEnter, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.creating {
 		t.Error("esc on the account list must close the picker")
 	}
 }
 
 func TestSwNewPickerNSingleAccountIsN(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("N"))
+	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("N"), palEnter)
 	if !m.creating || m.newPick.accountsFocus {
 		t.Errorf("N with one account must open the plain project picker: %+v", m.newPick)
 	}
@@ -285,7 +288,7 @@ func TestSwNewPickerPreselectsWhenDefaultMaxed(t *testing.T) {
 	m.meters("home").rateOK, m.meters("home").rateLimits = true, maxed
 	m.meters("alt").rateOK, m.meters("alt").rateLimits = true, maxed
 	m.meters("work").rateOK, m.meters("work").rateLimits = true, ok
-	m, _ = swPickPress(t, m, swRunes("n"))
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter)
 	if m.newPick.account != "work" || m.newPick.why != preselectDefaultMaxed {
 		t.Fatalf("maxed default must preselect the first unmaxed account: %+v", m.newPick)
 	}
@@ -300,7 +303,7 @@ func TestSwNewPickerPreselectsWhenDefaultMaxed(t *testing.T) {
 	m2 := swPickModel(t, cc)
 	*m2.meters("home") = *m.meters("home")
 	*m2.meters("work") = *m.meters("work")
-	m2, _ = swPickPress(t, m2, swRunes("N"))
+	m2, _ = swPickPress(t, m2, swRunes("N"), palEnter)
 	if got := swNewPickChoices(cc)[m2.newPick.acctCursor]; got != "work" {
 		t.Errorf("N cursor on %q, want work", got)
 	}
@@ -310,19 +313,19 @@ func TestSwNewPickerPreselectsWhenDefaultMaxed(t *testing.T) {
 	m.meters("home").rateOK = true
 	m.meters("home").rateLimits = RateLimits{SevenDay: Window{UsedPercent: 100, ResetsAt: now.Add(time.Hour)}}
 	m.meters("work").rateOK, m.meters("work").rateLimits = true, ok
-	if m, _ = swPickPress(t, m, swRunes("n")); m.newPick.account != "work" {
+	if m, _ = swPickPress(t, m, swRunes("n"), palEnter); m.newPick.account != "work" {
 		t.Errorf("weekly-maxed default must preselect work, got %q", m.newPick.account)
 	}
 	m = swPickModel(t, swPickAccounts())
 	m.meters("home").rateOK = true
 	m.meters("home").rateLimits = RateLimits{FiveHour: Window{UsedPercent: 100, ResetsAt: now.Add(-time.Minute)}}
-	if m, _ = swPickPress(t, m, swRunes("n")); m.newPick.account != "" || m.newPick.why != preselectNone {
+	if m, _ = swPickPress(t, m, swRunes("n"), palEnter); m.newPick.account != "" || m.newPick.why != preselectNone {
 		t.Errorf("a reset window is not maxed: %+v", m.newPick)
 	}
 
 	// Default not maxed, or its meters unknown: project default stays.
 	m = swPickModel(t, swPickAccounts())
-	if m, _ = swPickPress(t, m, swRunes("n")); m.newPick.account != "" || m.newPick.why != preselectNone {
+	if m, _ = swPickPress(t, m, swRunes("n"), palEnter); m.newPick.account != "" || m.newPick.why != preselectNone {
 		t.Errorf("unknown default meters must not preselect: %+v", m.newPick)
 	}
 }
@@ -335,7 +338,7 @@ func TestSwNewPickerWindowFitsHeight(t *testing.T) {
 	m := newSwModelFor("%9", ClaudeConfig{})
 	m.width, m.height = 80, 12
 	m.projectDirs = []string{swPickRoot(t, names...)}
-	m, _ = swPickPress(t, m, swRunes("n"))
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter)
 	for range 20 {
 		m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyDown})
 	}
@@ -527,5 +530,41 @@ func TestSwNewPickerScrolledHeading(t *testing.T) {
 	got := ansi.Strip(strings.Join(m.newPickRows(6, 40, time.Now()), "\n"))
 	if !strings.Contains(got, "↑ 16 more") || strings.Contains(got, "↓") {
 		t.Errorf("want 16 hidden above:\n%s", got)
+	}
+}
+
+// Tab completes the highlighted project's name onto the search line, then
+// walks the matches; the list stays put, and the account is not touched.
+func TestSwNewPickerTabCompletesProject(t *testing.T) {
+	tab, back := tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyShiftTab}
+	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), palEnter, swRunes("api"))
+	for i, step := range []struct {
+		key  tea.KeyMsg
+		want string
+	}{{tab, "api-gateway"}, {tab, "zapi"}, {tab, "api-gateway"}, {back, "zapi"}} {
+		m, _ = swPickPress(t, m, step.key)
+		if m.createInput != step.want || len(m.newPick.matches) != 2 || m.newPick.account != "" {
+			t.Fatalf("step %d: input=%q matches=%d account=%q, want %q", i, m.createInput, len(m.newPick.matches), m.newPick.account, step.want)
+		}
+		if view := ansi.Strip(m.View()); !strings.Contains(view, "New session › "+step.want+"▏") {
+			t.Fatalf("step %d: search line does not show the completion:\n%s", i, view)
+		}
+	}
+	_, cmd := swPickPress(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if q, _ := swCaptureLaunch(t, cmd); filepath.Base(q) != "zapi" {
+		t.Errorf("launched %q, want the completed zapi", q)
+	}
+	// Editing the completion filters on what the line shows.
+	m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.createInput != "zap" || len(m.newPick.matches) != 1 {
+		t.Errorf("backspace after tab: input=%q matches=%d", m.createInput, len(m.newPick.matches))
+	}
+}
+
+// With no match there is nothing to complete: the typed text stays.
+func TestSwNewPickerTabNoMatch(t *testing.T) {
+	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), palEnter, swRunes("~/x"), tea.KeyMsg{Type: tea.KeyTab})
+	if m.createInput != "~/x" || m.newPick.account != "" {
+		t.Errorf("input=%q account=%q", m.createInput, m.newPick.account)
 	}
 }

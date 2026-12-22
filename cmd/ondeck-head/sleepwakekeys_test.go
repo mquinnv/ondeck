@@ -54,7 +54,9 @@ func typeText(m swModel, text string) swModel {
 
 func TestLobbySOnSleepingRowOpensUnblocked(t *testing.T) {
 	calls := recordWakes(t)
-	next, _ := swSleeperModel().Update(keyRune('s'))
+	// s finds the sleeper's own Wake row, which names it: Enter opens its
+	// wake prompt with no pick.
+	next, _ := swLetter(swSleeperModel(), "s")
 	m := next.(swModel)
 	if !m.deferring || !m.deferClearing || !m.deferWaking || m.deferName != "nap" {
 		t.Fatalf("deferring/clearing/waking/name = %v/%v/%v/%q", m.deferring, m.deferClearing, m.deferWaking, m.deferName)
@@ -77,7 +79,7 @@ func TestLobbySOnSleepingRowOpensUnblocked(t *testing.T) {
 
 	// A blank line wakes and undefers silently.
 	*calls = nil
-	next, _ = swSleeperModel().Update(keyRune('s'))
+	next, _ = swLetter(swSleeperModel(), "s")
 	next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if len(*calls) != 1 || (*calls)[0].then != wakeUndefer || (*calls)[0].note != "" {
 		t.Errorf("blank enter = %+v", *calls)
@@ -95,7 +97,7 @@ func TestLobbyCapitalSOnSleepingRowEditsRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.snap.Sessions[0].Created = 42 // api, so naming it links
-	next, _ := m.Update(keyRune('S'))
+	next, _ := swLetter(m, "S")
 	m = next.(swModel)
 	if !m.deferring || m.deferClearing || m.deferInput != "Ana's review" {
 		t.Fatalf("deferring/clearing/input = %v/%v/%q", m.deferring, m.deferClearing, m.deferInput)
@@ -114,7 +116,7 @@ func TestLobbyCapitalSOnSleepingRowEditsRecord(t *testing.T) {
 	}
 
 	// A plain reword keeps the recorded link.
-	next, _ = next.(swModel).Update(keyRune('S'))
+	next, _ = swLetter(next.(swModel), "S")
 	m = next.(swModel)
 	m.deferInput = "still Ana"
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -134,13 +136,12 @@ func TestLobbyEnterOnSleepingRowWakes(t *testing.T) {
 	if _, cmd := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil || len(*calls) != 1 {
 		t.Errorf("second enter woke again: %+v", *calls)
 	}
-	// Find-mode enter wakes too.
+	// The palette's enter on the sleeper's row wakes too.
 	*calls = nil
 	m := swSleeperModel()
-	m.startFind()
 	m = typeText(m, "nap")
 	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd == nil || len(*calls) != 1 || (*calls)[0].then != wakeSwitch {
-		t.Errorf("find enter = %+v", *calls)
+		t.Errorf("palette enter = %+v", *calls)
 	}
 }
 
@@ -175,7 +176,7 @@ func TestLobbySleepRefusedWhenBusy(t *testing.T) {
 	defer func() { swSleepSessionCmd = old }()
 	m := swTestModel()
 	m.sel = 1 // web, Thinking
-	next, _ := m.Update(keyRune('s'))
+	next, _ := swLetter(m, "s")
 	m = typeText(next.(swModel), "x")
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	got := next.(swModel)
@@ -192,7 +193,7 @@ func TestLobbySleepRefusedWhenBusy(t *testing.T) {
 	// An idle row sleeps.
 	m = swTestModel()
 	m.sel = 0
-	next, _ = m.Update(keyRune('s'))
+	next, _ = swLetter(m, "s")
 	next, cmd = next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("an idle sleep must run")
@@ -209,7 +210,7 @@ func TestLobbyCapitalSOnAwakeRowPrefills(t *testing.T) {
 	m.snap.Sessions[0].DeferWait = true
 	m.snap.Sessions[0].DeferReason = "waiting on CI"
 	m.sel = 0
-	next, _ := m.Update(keyRune('S'))
+	next, _ := swLetter(m, "S")
 	got := next.(swModel)
 	if !got.deferSleeping || got.deferInput != "waiting on CI" || !got.sleepWait || got.deferEditValue != deferWaitValue {
 		t.Errorf("sleeping/input/wait/edit = %v/%q/%v/%q", got.deferSleeping, got.deferInput, got.sleepWait, got.deferEditValue)
@@ -229,7 +230,7 @@ func TestLobbySleepEditKeepsCurrentLink(t *testing.T) {
 	m.snap.Sessions[0].Deferred = true
 	m.snap.Sessions[0].DeferReason = "waiting on ci"
 	m.sel = 0
-	next, _ := m.Update(keyRune('S'))
+	next, _ := swLetter(m, "S")
 	_, cmd := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	cmd()
 	if want := []deferLink{{On: "ci", Created: "77"}}; !reflect.DeepEqual(links, want) {
@@ -282,7 +283,7 @@ func TestLobbySleepPromptPassesEvent(t *testing.T) {
 	defer func() { swSleepSessionCmd = old }()
 	m := swTestModel()
 	m.sel = 0 // idle
-	next, _ := m.Update(keyRune('s'))
+	next, _ := swLetter(m, "s")
 	m = typeText(next.(swModel), "@beejax-roll")
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
@@ -305,13 +306,13 @@ func TestLobbySleepPromptEventHelp(t *testing.T) {
 	m.width = 200
 	m.events = newEventLogReader(t.TempDir() + "/events.jsonl")
 	m.sel = 0
-	next, _ := m.Update(keyRune('s'))
+	next, _ := swLetter(m, "s")
 	m = next.(swModel)
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "Tab: sessions, @events") {
 		t.Errorf("empty sleep prompt lacks the Tab hint:\n%s", view)
 	}
 	m = typeText(m, "@beejax-roll")
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "◆ sleep: @beejax-roll▌ ↳ links") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Sleep api › @beejax-roll▏ ↳ links") {
 		t.Errorf("sleep prompt lacks the links marker:\n%s", view)
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -337,7 +338,7 @@ func TestLobbySleepKeepsEventSince(t *testing.T) {
 	base.snap.Sessions[0].DeferReason = "@beejax-roll"
 	base.sel = 0
 
-	next, _ := base.Update(keyRune('S'))
+	next, _ := swLetter(base, "S")
 	_, cmd := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	cmd()
 	done := make(chan error, 2) // one answer per remote sleep

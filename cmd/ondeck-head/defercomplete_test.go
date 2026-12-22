@@ -361,7 +361,7 @@ func lobbyCompleteModel() swModel {
 func TestLobbyDeferPromptTabCompletes(t *testing.T) {
 	writes := captureDeferWrites(t)
 	var m tea.Model = lobbyCompleteModel()
-	m, _ = m.Update(keyRunes("d"))
+	m, _ = swLetter(m, "d")
 	var seen []string
 	for i := 0; i < 3; i++ {
 		m, _ = m.Update(keyTab)
@@ -371,7 +371,7 @@ func TestLobbyDeferPromptTabCompletes(t *testing.T) {
 		t.Fatalf("tab cycle = %v, want %v (child first, web itself never)", seen, want)
 	}
 	m, _ = m.Update(keyTab)
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "◆ blocker: api▌ ↳ links") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "Defer web › api▏ ↳ links") {
 		t.Errorf("status line missing the link marker:\n%s", view)
 	}
 	_, cmd := m.Update(keyEnter)
@@ -389,14 +389,14 @@ func TestLobbyDeferEditKeepsMarkAndLink(t *testing.T) {
 	base.snap.Sessions[1].DeferReason = "waiting on api: goal"
 
 	var m tea.Model = base
-	m, _ = m.Update(keyRunes("D"))
+	m, _ = swLetter(m, "D")
 	m, _ = m.Update(keyRunes("!"))
 	_, cmd := m.Update(keyEnter)
 	if got, want := runDeferCmd(t, writes, cmd), append(deferReasonArgs("web:", "waiting on api: goal!"), unsetEventArgs("web:")...); !reflect.DeepEqual(got, want) {
 		t.Errorf("free-text edit wrote %v, want %v", got, want)
 	}
 
-	m, _ = tea.Model(base).Update(keyRunes("D"))
+	m, _ = swLetter(tea.Model(base), "D")
 	sm := m.(swModel)
 	sm.deferInput = "api"
 	_, cmd = sm.Update(keyEnter)
@@ -502,7 +502,7 @@ func TestLobbyDeferNewEventNote(t *testing.T) {
 	m := lobbyCompleteModel()
 	m.events = newEventLogReader(t.TempDir() + "/events.jsonl")
 	var tm tea.Model = m
-	for _, k := range []tea.KeyMsg{keyRunes("d"), keyRunes("@new-name"), keyEnter} {
+	for _, k := range []tea.KeyMsg{keyRunes("d"), keyEnter, keyRunes("@new-name"), keyEnter} {
 		tm, _ = tm.Update(k)
 	}
 	if got := tm.(swModel).undeferNote; got != newEventHint("new-name") {
@@ -519,7 +519,7 @@ func TestLobbyDeferTabCompletesEvent(t *testing.T) {
 	m := lobbyCompleteModel()
 	m.events = newEventLogReader(path)
 	var tm tea.Model = m
-	for _, k := range []tea.KeyMsg{keyRunes("d"), keyRunes("@b"), keyTab} {
+	for _, k := range []tea.KeyMsg{keyRunes("d"), keyEnter, keyRunes("@b"), keyTab} {
 		tm, _ = tm.Update(k)
 	}
 	if got := tm.(swModel).deferInput; got != "@beejax-roll" {
@@ -571,13 +571,13 @@ func TestLobbyDeferEditKeepsEventSince(t *testing.T) {
 	base.snap.Sessions[1].Deferred = true
 	base.snap.Sessions[1].DeferReason = "@beejax-roll"
 
-	m, _ := tea.Model(base).Update(keyRunes("D"))
+	m, _ := swLetter(tea.Model(base), "D")
 	_, cmd := m.Update(keyEnter)
 	want := deferEventArgs("web:", deferOnValue, "@beejax-roll", deferEvent{Name: "beejax-roll", Since: "1000"})
 	if got := runDeferCmd(t, writes, cmd); !reflect.DeepEqual(got, want) {
 		t.Errorf("unchanged resubmit wrote %v, want %v", got, want)
 	}
-	m, _ = tea.Model(base).Update(keyRunes("D"))
+	m, _ = swLetter(tea.Model(base), "D")
 	sm := m.(swModel)
 	sm.deferInput = "@other-roll"
 	_, cmd = sm.Update(keyEnter)

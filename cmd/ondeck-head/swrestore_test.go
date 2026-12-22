@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -121,7 +122,7 @@ func TestSwRestoreStripText(t *testing.T) {
 		lostRec("b", "2", "/p", "", newest, true),
 	}}
 	got := swRestoreStripText(o)
-	for _, want := range []string{"2 sessions were running before the reboot", "Sep 18 13:52", "r restore all", "s select", "x dismiss"} {
+	for _, want := range []string{"2 sessions were running before the reboot", "Sep 18 13:52", "r ↵ restore all", "s ↵ select", "x ↵ dismiss"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("strip %q missing %q", got, want)
 		}
@@ -135,7 +136,7 @@ func TestSwRestoreStripText(t *testing.T) {
 		t.Errorf("busy: %q", got)
 	}
 	o.busy, o.done, o.total, o.failed = false, 2, 2, []string{"b: launch dir gone"}
-	if got := swRestoreStripText(o); !strings.Contains(got, "restored 1/2") || !strings.Contains(got, "b: launch dir gone") || !strings.Contains(got, "x dismiss") {
+	if got := swRestoreStripText(o); !strings.Contains(got, "restored 1/2") || !strings.Contains(got, "b: launch dir gone") || !strings.Contains(got, "x ↵ dismiss") {
 		t.Errorf("failures: %q", got)
 	}
 }
@@ -169,36 +170,38 @@ func TestSwRestorePickerAndSelected(t *testing.T) {
 	}
 }
 
+// The strip's letters are search text; its choices are palette rows found by
+// those letters, run with Enter (TestPaletteRestoreActions has each one).
 func TestSwRestoreKeys(t *testing.T) {
 	m := newSwModel("%0")
 	m.restore = &swRestoreOffer{lost: []lostSession{lostRec("a", "1", "/p", "", 1, false)}}
 	m.restoreArchive = func(*swRestoreOffer) {} // no disk in tests
 
-	// x dismisses.
-	mm, _ := m.Update(keyRunes("x"))
-	if mm.(swModel).restore != nil {
-		t.Error("x did not dismiss the offer")
+	// r, s and x alone are typed, not taken by the strip.
+	mm, cmd := m.Update(keyRunes("x"))
+	mm, cmd = mm.(swModel).Update(keyRunes("s"))
+	mm, cmd = mm.(swModel).Update(keyRunes("r"))
+	if sm := mm.(swModel); sm.restore == nil || sm.restore.picking || sm.restore.busy || cmd != nil || sm.pal.query != "xsr" {
+		t.Fatalf("strip letters acted: restore=%+v cmd=%v query=%q", sm.restore, cmd != nil, sm.pal.query)
 	}
-	// s opens the picker; esc backs out; enter with everything unchecked archives and ends.
-	mm, _ = m.Update(keyRunes("s"))
-	sm := mm.(swModel)
-	if !sm.restore.picking {
-		t.Fatal("s did not open the picker")
+	// s and Enter opens the picker, which still takes esc.
+	mm, _ = swLetter(m, "s")
+	if !mm.(swModel).restore.picking {
+		t.Fatal("s and Enter did not open the picker")
 	}
-	mm, _ = sm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	mm, _ = mm.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if mm.(swModel).restore.picking {
 		t.Error("esc did not close the picker")
 	}
-	// r starts a restore: busy, with a command to run.
-	mm, cmd := m.Update(keyRunes("r"))
+	// r and Enter starts a restore: busy, with a command to run.
+	mm, cmd = swLetter(mm, "r")
 	if !mm.(swModel).restore.busy || cmd == nil {
-		t.Error("r did not start restoring")
+		t.Error("r and Enter did not start restoring")
 	}
-	// Keys do nothing with no offer.
-	m.restore = nil
-	mm, _ = m.Update(keyRunes("x"))
-	if mm.(swModel).restore != nil {
-		t.Error("offer appeared from nowhere")
+	// x and Enter dismisses.
+	m.restore = &swRestoreOffer{lost: []lostSession{lostRec("a", "1", "/p", "", 1, false)}}
+	if mm, _ = swLetter(m, "x"); mm.(swModel).restore != nil {
+		t.Error("x and Enter did not dismiss the offer")
 	}
 }
 
@@ -223,7 +226,7 @@ func TestSwRestoreStepAdvances(t *testing.T) {
 	}
 }
 
-// While picking, the strip's own hint text ("r restore all · s select · x
+// While picking, the strip's own hint text ("r ↵ restore all · s ↵ select · x ↵
 // dismiss") must not appear above the checklist — those keys do nothing in
 // picking mode, and the picker's own header line already says what does.
 func TestSwRestoreViewPickingHidesStripText(t *testing.T) {
@@ -234,7 +237,7 @@ func TestSwRestoreViewPickingHidesStripText(t *testing.T) {
 	m.restore.startPicking()
 
 	view := m.View()
-	if strings.Contains(view, "r restore all") || strings.Contains(view, "s select") {
+	if strings.Contains(view, "r ↵ restore all") || strings.Contains(view, "s ↵ select") {
 		t.Errorf("strip hint text must not render while picking:\n%s", view)
 	}
 	if !strings.Contains(view, "restore which sessions?") {
@@ -371,5 +374,20 @@ func TestRestoreArgsEvent(t *testing.T) {
 	}
 	if j := strings.Join(got, " "); !strings.Contains(j, "@claudemux_defer_event_since 1700000000000") || strings.Contains(j, "@claudemux_defer_on ") && !strings.Contains(j, "-u @claudemux_defer_on ") {
 		t.Errorf("argv %q must keep the original since and unset the link", j)
+	}
+}
+
+// The voice conductor is never restored: a relaunch would come back in the
+// launcher's auto mode without its conductor mark. voice start makes it again.
+func TestRestoreArgsRefusesVoiceConductor(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/st")
+	exists := func(string) bool { return true }
+	for _, dir := range []string{"/st/ondeck/voice", "/st/ondeck/voice/"} {
+		if _, err := restoreArgs(lostRec("voice", "abc", dir, "", 1, false), ClaudeConfig{}, exists); !errors.Is(err, errVoiceConductorRestore) {
+			t.Errorf("%s: err = %v, want errVoiceConductorRestore", dir, err)
+		}
+	}
+	if _, err := restoreArgs(lostRec("voice", "abc", "/st/ondeck/voice-x", "", 1, false), ClaudeConfig{}, exists); err != nil {
+		t.Errorf("a neighbouring dir is refused: %v", err)
 	}
 }

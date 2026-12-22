@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 var armT0 = time.Unix(1_800_000_000, 0)
@@ -200,46 +198,5 @@ func TestSwitcherStayArmAndArmedList(t *testing.T) {
 	}
 	if err := switcherStayArm("", "web", true); err == nil {
 		t.Error("no pane must fail")
-	}
-}
-
-func TestSwitcherStayAction(t *testing.T) {
-	rows := swRows("c", "a")
-	rows[0].HeadPane, rows[1].HeadPane = "%1", "%2"
-	m := newTestSwitcher(rows, "c", nil)
-	type call struct {
-		pane, name string
-		arm        bool
-	}
-	var calls []call
-	m.stayFn = func(p, n string, arm bool) error { calls = append(calls, call{p, n, arm}); return nil }
-	got := switcherType(m, "stay")
-	if selectedTitle(got) != "Stay here for the next prompt" {
-		t.Fatalf("selected %q (%v)", selectedTitle(got), itemTitles(got))
-	}
-	_, cmd := swKey(got, tea.KeyMsg{Type: tea.KeyEnter})
-	if !isQuit(cmd) || len(calls) != 1 || calls[0] != (call{"%1", "c", true}) {
-		t.Errorf("arm: %+v", calls)
-	}
-	// Armed: the action cancels.
-	calls = nil
-	m.stayArmed = map[string]bool{"%1": true}
-	got = switcherType(m, "stay")
-	if selectedTitle(got) != "Cancel stay" {
-		t.Fatalf("armed: selected %q", selectedTitle(got))
-	}
-	swKey(got, tea.KeyMsg{Type: tea.KeyEnter})
-	if len(calls) != 1 || calls[0] != (call{"%1", "c", false}) {
-		t.Errorf("cancel: %+v", calls)
-	}
-	// Not offered on the lobby, or a session with no status pane.
-	for _, cur := range []string{swLobbySession, "x"} {
-		r := swRows("x", "a")
-		m := newTestSwitcher(r, cur, nil)
-		for _, a := range m.actions() {
-			if a.kind == swActStay {
-				t.Errorf("cur %q: offered %q", cur, a.label)
-			}
-		}
 	}
 }

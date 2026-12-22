@@ -156,6 +156,36 @@ func TestSendRemoteAnswerSuggestRefusesLeadingBang(t *testing.T) {
 	}
 }
 
+// A suggested label (the glasses' suggest path) or voice text may not start a
+// command, even behind leading whitespace of any kind.
+func TestUnsafeNudgeLabelLeadingCommand(t *testing.T) {
+	for _, l := range []string{"/clear", " /clear", "\u00a0/compact", " !rm x", "!rm x", "#remember this", "  # note", "\u3000/clear", "\u2003!ls"} {
+		if !unsafeNudgeLabel(l, true) {
+			t.Errorf("suggested %q passed", l)
+		}
+		d := remoteDetail{Episode: "a", Options: []remoteOption{{ID: "suggest:0", Label: l}}}
+		f := &sendFake{details: []remoteDetail{d}, nudgeOut: nudgeSent}
+		if err := sendRemoteAnswer("%1", "a", "suggest:0", f.io()); !errors.Is(err, errRemoteUnsafe) || len(f.nudges) != 0 {
+			t.Errorf("glasses suggest %q: err=%v nudges=%v", l, err, f.nudges)
+		}
+	}
+	for _, l := range []string{"yes, go ahead", "use a/b paths", "PR #1306 looks fine", "  carry on"} {
+		if unsafeNudgeLabel(l, true) {
+			t.Errorf("suggested %q refused", l)
+		}
+	}
+	// A fixed reply is the user's own configuration: it may be a command.
+	for _, l := range []string{"/compact", " /compact", "#note"} {
+		if unsafeNudgeLabel(l, false) {
+			t.Errorf("reply %q refused", l)
+		}
+	}
+	// All whitespace is nothing to send.
+	if !unsafeNudgeLabel("   ", true) {
+		t.Error("blank suggested label passed")
+	}
+}
+
 func TestSendRemoteAnswerReplyMaySlash(t *testing.T) {
 	d := remoteDetail{Episode: "a", Options: []remoteOption{{ID: "reply:0", Label: "/compact"}}}
 	f := &sendFake{details: []remoteDetail{d}, nudgeOut: nudgeSent}

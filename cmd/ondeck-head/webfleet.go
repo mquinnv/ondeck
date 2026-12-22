@@ -54,7 +54,7 @@ type webFleet struct {
 func newWebFleet() *webFleet { return &webFleet{title: defaultWebTitle} }
 
 // webAccountFacts is one account for the page (multi mode only): the
-// account, its badge colour as "#rrggbb", and its own budget facts. A
+// account, its badge colour as "#rrggbb" by usage ("" when unknown), and its own budget facts. A
 // BadgeOnly account only colours session badges and draws no meter row (its
 // RL and RLOK may still be set; the New picker reads them).
 type webAccountFacts struct {
@@ -334,6 +334,15 @@ func webStateWord(raw string) string {
 	return raw
 }
 
+// webFleetStateWord is webStateWord for the status page, which shows the word
+// as is: a usage-limited state drops its reset time ("Limited:<unix>").
+func webFleetStateWord(raw string) string {
+	if _, ok := publishedLimit(raw); ok {
+		return "Limited"
+	}
+	return webStateWord(raw)
+}
+
 func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []ModelWindow, taken time.Time, h webHeadline, accounts ...webAccountFacts) webFleetView {
 	v := webFleetView{TakenAt: webTime(taken), Sessions: []webSession{}}
 	now := taken
@@ -350,7 +359,7 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 			Name:        s.Name,
 			Emoji:       s.Emoji,
 			Description: s.Description,
-			State:       webStateWord(s.State),
+			State:       webFleetStateWord(s.State),
 			StateRaw:    s.State,
 			Waiting:     isWaiting(s.State),
 			Since:       webTime(s.Since),

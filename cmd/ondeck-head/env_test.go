@@ -37,6 +37,7 @@ func TestMain(m *testing.M) {
 	// swap these must never write or delete the real ~/.claude/claudemux.
 	sleepDirFn = func() string { return filepath.Join(xdg, "sleeping") }
 	heartbeatDirFn = func() string { return filepath.Join(xdg, "sessions") }
+	transferInFlightDirFn = func() string { return filepath.Join(xdg, "transferring") }
 	// The event log too: a real emit (@beejax-roll) would otherwise be offered
 	// as a Tab completion, and a test could append to it.
 	eventLogPathFn = func() string { return filepath.Join(xdg, "events.log") }

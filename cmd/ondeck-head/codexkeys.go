@@ -15,7 +15,7 @@ type codexSent struct{ err error }
 var codexHelp = []string{
 	"x Run /done, review result before x closes", "X Twice to force end, discarding drafts and active work", "Esc Cancel",
 	"s Sleep", "S Sleep with current blocker", "d Defer / resume", "D Edit blocker", "Tab Complete blocker", "Ctrl+T/Ctrl+D Time",
-	"t Open terminal", "Enter Return to Codex", "Space Conduct/standby", "p Parent", "R Reload head", "q/Ctrl+C Quit head",
+	"t or ! Open terminal", "Enter Return to Codex", "Space Conduct/standby", "p Parent", "R Reload head", "q/Ctrl+C Quit head",
 }
 
 func (h *codexHead) clearWrap() {
@@ -115,7 +115,7 @@ func (h *codexHead) key(k tea.KeyMsg, now time.Time) tea.Cmd {
 		fallthrough
 	case "enter":
 		return func() tea.Msg { execTmux("select-pane", "-t", h.pane); return nil }
-	case "t":
+	case "t", "!":
 		return splitShellCmd("", m.paneDir, h.pane, m.shellSplitSize)
 	case "p":
 		if s.Parent != "" {

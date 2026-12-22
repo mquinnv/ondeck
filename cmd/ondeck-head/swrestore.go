@@ -182,6 +182,9 @@ func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) (
 	if r.LaunchDir == "" || !dirExists(r.LaunchDir) {
 		return nil, errLaunchDirGone
 	}
+	if vdir, err := voiceStateDir(); err == nil && filepath.Clean(r.LaunchDir) == vdir {
+		return nil, errVoiceConductorRestore
+	}
 	args := []string{"-d", "-W", "-N", r.SessionName, "-r", r.SessionID}
 	if r.ClaudeCwd != "" && r.ClaudeCwd != r.LaunchDir && dirExists(r.ClaudeCwd) {
 		args = append(args, "-C", r.ClaudeCwd)
@@ -199,6 +202,11 @@ func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) (
 	}
 	return append(args, "--", r.LaunchDir), nil
 }
+
+// errVoiceConductorRestore is restoreArgs' refusal for the voice conductor:
+// relaunched here it would run in the launcher's auto mode and without its
+// conductor mark, so `ondeck-head voice start` makes it again instead.
+var errVoiceConductorRestore = errors.New("the voice conductor is not restored; run ondeck-head voice start")
 
 // errLaunchDirGone is restoreArgs' refusal for a record whose launch dir no
 // longer exists: such a session can never relaunch.
@@ -432,7 +440,7 @@ func swRestoreStripText(o *swRestoreOffer) string {
 	case o.busy:
 		return fmt.Sprintf("⏻ restoring %d/%d…", o.done+1, o.total)
 	case o.total > 0:
-		return fmt.Sprintf("⏻ restored %d/%d · failed: %s · x dismiss",
+		return fmt.Sprintf("⏻ restored %d/%d · failed: %s · x ↵ dismiss",
 			o.total-len(o.failed), o.total, strings.Join(o.failed, ", "))
 	}
 	n := len(o.lost)
@@ -441,7 +449,7 @@ func swRestoreStripText(o *swRestoreOffer) string {
 		noun = "session was"
 	}
 	when := time.Unix(o.newest, 0).Format("Jan 2 15:04")
-	return fmt.Sprintf("⏻ %d %s running before the reboot (%s) · r restore all · s select · x dismiss", n, noun, when)
+	return fmt.Sprintf("⏻ %d %s running before the reboot (%s) · r ↵ restore all · s ↵ select · x ↵ dismiss", n, noun, when)
 }
 
 // swRestorePickerLines renders the checklist, one line per lost session.

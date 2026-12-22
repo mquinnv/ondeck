@@ -36,6 +36,18 @@ func rewriteAccountIDs(data []byte, to accountIdentity) ([]byte, int) {
 	return data, n
 }
 
+// limitNoticeRe takes in the mark with the field, so a second transfer finds it
+// and adds nothing. Text quoted inside a message has its quotes escaped and
+// does not match.
+var limitNoticeRe = regexp.MustCompile(`"apiError":"` + usageLimitAPIError + `"(,"ondeckTransferred":true)?`)
+
+// markLimitsLifted marks every usage-limit notice as the old account's. A
+// notice does not say whose limit it was, so unmarked, the new account would
+// read as limited until the old one's reset.
+func markLimitsLifted(data []byte) []byte {
+	return limitNoticeRe.ReplaceAllLiteral(data, []byte(`"apiError":"`+usageLimitAPIError+`","ondeckTransferred":true`))
+}
+
 // transcriptFiles is the transcript plus every *.jsonl under its sibling
 // directory (subagent transcripts), sorted.
 func transcriptFiles(jsonl string) []string {
@@ -128,7 +140,7 @@ func rewriteTranscriptAccount(jsonl string, to accountIdentity, backupDir string
 
 	for i, p := range files {
 		out, _ := rewriteAccountIDs(contents[i], to)
-		if err := writeAtomic(p, out, 0o600); err != nil {
+		if err := writeAtomic(p, markLimitsLifted(out), 0o600); err != nil {
 			if rerr := restore(); rerr != nil {
 				return nil, fmt.Errorf("%w (and restoring failed: %v)", err, rerr)
 			}

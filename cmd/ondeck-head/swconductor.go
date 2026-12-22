@@ -74,13 +74,6 @@ type conductor struct {
 	// a session the user deliberately walked into knowing it was deferred.
 	// Only the first means "take me on".
 	pausedCurDeferred bool
-	// backFrom is the session the switcher popup's ⌫ just went back from,
-	// and backAt when the lobby saw the request (noteBack). The walk-away
-	// branch reads it once: if the user left the escortee this way, they
-	// went back to something they were not done with, not away from the
-	// escortee, so it is not snoozed and keeps its place in line.
-	backFrom string
-	backAt   time.Time
 }
 
 func newConductor() conductor {
@@ -135,10 +128,10 @@ func (s swSnapshot) waitingQueue(snoozed map[string]swSnooze, now time.Time) []s
 	return q
 }
 
-// noteBack records that the switcher's ⌫ left session left at at. It only
-// matters to the next walk-away: see backFrom.
-func (c *conductor) noteBack(left string, at time.Time) {
-	c.backFrom, c.backAt = left, at
+// unsnooze forgets name's snooze: the user went back to it on purpose, so
+// the walk-away that snoozed it was not a skip.
+func (c *conductor) unsnooze(name string) {
+	delete(c.snoozed, name)
 }
 
 // resolveClient keeps driving the same client while it exists, else adopts
@@ -286,15 +279,8 @@ func (c *conductor) step(s swSnapshot, now time.Time) (swAction, bool) {
 		if cur != c.escortee {
 			// The user moved themselves with the same client. Snooze the
 			// abandoned session's current episode so the lobby doesn't bounce
-			// them right back — unless they left through the switcher's ⌫,
-			// back to the session they had just handed over. That is not a
-			// skip: the user never looked at the escortee, so it keeps its
-			// normal place in line for when they hand that session back
-			// again. The note is consumed either way, so a later walk-away
-			// from some other escort is judged on its own.
-			backed := c.backFrom == c.escortee && now.Sub(c.backAt) < conductStaleAfter
-			c.backFrom = ""
-			if sess, ok := s.session(c.escortee); ok && isWaiting(sess.State) && !backed {
+			// them right back.
+			if sess, ok := s.session(c.escortee); ok && isWaiting(sess.State) {
 				c.snoozed[c.escortee] = swSnooze{since: sess.Since, at: now}
 			}
 			c.escortee = ""
@@ -433,7 +419,6 @@ func (c *conductor) next(s swSnapshot, client string, now time.Time) (swAction, 
 	}
 	c.pruneSnoozes(s, now)
 	c.client = client
-	c.backFrom = ""
 	c.clearPaused()
 	var left swSnooze
 	snoozedLeft := false

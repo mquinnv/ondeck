@@ -20,14 +20,14 @@ func TestCodexStates(t *testing.T) {
 
 func TestCodexPicker(t *testing.T) {
 	m := swPickModel(t, labelled(t))
-	m, _ = swPickPress(t, m, swRunes("n"), swRunes("api"), tea.KeyMsg{Type: tea.KeyShiftTab})
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter, swRunes("api"), tea.KeyMsg{Type: tea.KeyLeft})
 	if m.newPick.account != codexChoice || m.newPickAccountLine(time.Now()) != "account: ChatGPT" || m.createInput != "api" {
 		t.Fatal("ChatGPT selection failed")
 	}
 	if got := codexLaunchArgs("-my project"); !reflect.DeepEqual(got, []string{"--codex", "-n", "-d", "--", "-my project"}) {
 		t.Fatal(got)
 	}
-	m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyRight})
 	if m.newPick.account != "" || m.createInput != "api" {
 		t.Fatal("lost filter or failed to wrap")
 	}
@@ -96,5 +96,16 @@ func TestCodexMeterWidths(t *testing.T) {
 	v = parseCodexTitle("Ready | GPT-6 medium | Context 0% used | weekly 96% left")
 	if line := ansi.Strip(codexMeters(v, 120)); strings.Contains(line, "5h") || !strings.Contains(line, "96% left") {
 		t.Fatal(line)
+	}
+}
+
+// Claude uses t for transfer. Codex has no outbound transfer, so both
+// its t shortcut and the shared ! shortcut open a terminal.
+func TestCodexTerminalKeys(t *testing.T) {
+	h := &codexHead{pane: "%1"}
+	for _, key := range []string{"t", "!"} {
+		if h.key(swRunes(key), time.Now()) == nil {
+			t.Fatalf("%q did not request a terminal", key)
+		}
 	}
 }

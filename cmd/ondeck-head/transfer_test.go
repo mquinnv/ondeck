@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,6 +60,10 @@ type xferWorld struct {
 	launchLeaves string            // with launchErr: a session the failed launch left running
 	stateAfter   map[string]string // state a session publishes once its prompt is submitted
 	noComposer   bool              // the agent pane shows no input box
+	clients      map[string]string // tmux client -> session it shows
+	shown        map[string]string // client -> last display-message text
+	noLobby      bool              // no switchboard session is running
+	onSwitch     func(client, session string)
 }
 
 func newXferWorld(t *testing.T) *xferWorld {
@@ -80,6 +85,8 @@ func newXferWorld(t *testing.T) *xferWorld {
 		sleep:       filepath.Join(root, "sleeping"),
 		clock:       time.Unix(1_700_000_000, 0),
 		submitAfter: 1,
+		clients:     map[string]string{},
+		shown:       map[string]string{},
 	}
 	if err := os.MkdirAll(w.work, 0o700); err != nil {
 		t.Fatal(err)
@@ -119,13 +126,14 @@ func newXferWorld(t *testing.T) *xferWorld {
 		t.Fatal(err)
 	}
 
-	prevHB, prevClosed, prevBackup, prevSleep := heartbeatDirFn, closedDirFn, transferBackupDirFn, sleepDirFn
+	prevHB, prevClosed, prevBackup, prevSleep, prevInFlight := heartbeatDirFn, closedDirFn, transferBackupDirFn, sleepDirFn, transferInFlightDirFn
 	heartbeatDirFn = func() string { return w.hb }
 	closedDirFn = func() string { return w.closed }
 	transferBackupDirFn = func(id string) string { return filepath.Join(root, "backup", id) }
 	sleepDirFn = func() string { return w.sleep }
+	transferInFlightDirFn = func() string { return filepath.Join(root, "transferring") }
 	t.Cleanup(func() {
-		heartbeatDirFn, closedDirFn, transferBackupDirFn, sleepDirFn = prevHB, prevClosed, prevBackup, prevSleep
+		heartbeatDirFn, closedDirFn, transferBackupDirFn, sleepDirFn, transferInFlightDirFn = prevHB, prevClosed, prevBackup, prevSleep, prevInFlight
 	})
 	stubPidAlive(t, func(int) bool { return false })
 	return w
@@ -140,11 +148,76 @@ func xferTarget(args []string) string {
 	return ""
 }
 
+func xferClient(args []string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-c" {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// running is whether a session exists. The lobby does unless noLobby, and is
+// kept out of alive so it never shows up in the listings a test counts.
+func (w *xferWorld) running(name string) bool {
+	return w.alive[name] || (name == swLobbySession && !w.noLobby)
+}
+
+// touched is the events that change something other than what a client is
+// shown: a refused transfer may look around and say why, and nothing else.
+func (w *xferWorld) touched() []string {
+	var out []string
+	for _, e := range w.events {
+		switch f := strings.Fields(e); {
+		case f[0] != "tmux":
+		case f[1] == "list-clients" || f[1] == "has-session" || f[1] == "display-message":
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (w *xferWorld) wantClient(client, session string) {
+	w.t.Helper()
+	if got, ok := w.clients[client]; !ok || got != session {
+		w.t.Errorf("%s on %q (attached %v), want %q; events %q", client, got, ok, session, w.events)
+	}
+}
+
+// inFlightFiles is the names in the in-flight directory, live or not.
+func (w *xferWorld) inFlightFiles() []string {
+	files, _ := filepath.Glob(filepath.Join(transferInFlightDirFn(), "*.json"))
+	return files
+}
+
 func (w *xferWorld) tmux(args ...string) (string, error) {
 	w.events = append(w.events, "tmux "+strings.Join(args, " "))
 	sess := xferTarget(args)
 	switch args[0] {
-	case "list-clients", "set-option":
+	case "set-option":
+		return "", nil
+	case "list-clients":
+		var lines []string
+		for c, s := range w.clients {
+			lines = append(lines, c+"\t"+s)
+		}
+		return strings.Join(lines, "\n"), nil
+	case "new-session":
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "-s" {
+				w.alive[args[i+1]] = true
+			}
+		}
+		return "", nil
+	case "switch-client":
+		if !w.running(sess) {
+			return "", errors.New("can't find session")
+		}
+		if w.onSwitch != nil {
+			w.onSwitch(xferClient(args), sess)
+		}
+		w.clients[xferClient(args)] = sess
 		return "", nil
 	case "send-keys":
 		if args[len(args)-1] == "Enter" {
@@ -187,9 +260,15 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 		}
 		delete(w.alive, sess)
 		delete(w.state, sess)
+		// tmux detaches whoever is still on it, closing their terminal.
+		for c, s := range w.clients {
+			if s == sess {
+				delete(w.clients, c)
+			}
+		}
 		return "", nil
 	case "has-session":
-		if w.alive[sess] {
+		if w.running(sess) {
 			return "", nil
 		}
 		return "", errors.New("can't find session")
@@ -207,6 +286,10 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	case "display-message":
+		if c := xferClient(args); c != "" {
+			w.shown[c] = args[len(args)-1]
+			return "", nil
+		}
 		if args[len(args)-1] == "#{pane_title}" {
 			return w.titles[sess], nil
 		}
@@ -436,7 +519,7 @@ func TestTransferRefusesOwnSession(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "inside") {
 		t.Fatalf("err = %v", err)
 	}
-	if len(w.events) != 0 || len(w.launches) != 0 {
+	if len(w.touched()) != 0 {
 		t.Fatalf("nothing may run: %q", w.events)
 	}
 }
@@ -448,14 +531,14 @@ func TestTransferRefusesMissingRecord(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
-	if len(w.events) != 0 {
+	if len(w.touched()) != 0 {
 		t.Fatalf("nothing may run: %q", w.events)
 	}
 }
 
 func TestTransferUsage(t *testing.T) {
 	w := newXferWorld(t)
-	for _, args := range [][]string{{"src", "-a", "b", "--codex"}, {}, {"src", "-a"}, {"src", "extra"}, {"--bogus", "src"}} {
+	for _, args := range [][]string{{"src", "-a", "b", "--codex"}, {}, {"src", "-a"}, {"src", "extra"}, {"--bogus", "src"}, {"src", "--follow"}, {"src", "--follow", ""}} {
 		var out, errb bytes.Buffer
 		if code := runTransferWith(args, &out, &errb, w.load, w.depsFor); code != 2 {
 			t.Errorf("%q: exit %d, want 2", args, code)
@@ -464,7 +547,7 @@ func TestTransferUsage(t *testing.T) {
 			t.Errorf("%q: stderr %q", args, errb.String())
 		}
 	}
-	if len(w.events) != 0 {
+	if len(w.touched()) != 0 {
 		t.Fatalf("nothing may run: %q", w.events)
 	}
 }
@@ -490,7 +573,7 @@ func TestTransferRefusesUnsharedProjects(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
-	if len(w.events) != 0 || len(w.launches) != 0 {
+	if len(w.touched()) != 0 {
 		t.Fatalf("source must be untouched: %q", w.events)
 	}
 	if len(readSessionRecords(w.hb)) != 1 {
@@ -526,11 +609,11 @@ func TestTransferRefusesUnknownCaller(t *testing.T) {
 	w := newXferWorld(t)
 	w.callerErr = errors.New("tmux did not answer")
 	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
-	want := "can't tell which session this is running in; run ondeck transfer from the lobby (t) or another session"
+	want := "can't tell which session this is running in; run ondeck transfer from the lobby (t, Enter) or another session"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
-	if len(w.events) != 0 || len(w.launches) != 0 {
+	if len(w.touched()) != 0 {
 		t.Fatalf("nothing may run: %q", w.events)
 	}
 }
@@ -902,5 +985,462 @@ func TestTransferRefusesLeftoverBackup(t *testing.T) {
 	}
 	if w.index("tmux kill-session") >= 0 || len(w.launches) != 0 {
 		t.Fatalf("the source must be untouched: %q", w.events)
+	}
+}
+
+func TestTransferFollowsToClaude(t *testing.T) {
+	w := newXferWorld(t)
+	w.clients["c1"] = "src"
+	w.launchName, w.launchState = "src-2", "Idle"
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err != nil {
+		t.Fatal(err)
+	}
+	w.wantClient("c1", "src-2")
+	live, land := w.index("tmux show-options -t =src-2:"), w.index("tmux switch-client -c c1 -t =src-2")
+	if live < w.index("launch ") || land < live {
+		t.Fatalf("want launch, then seen live, then the switch; events %q", w.events)
+	}
+	if park := w.index("tmux switch-client -c c1 -t =" + swLobbySession); park < 0 || park > w.index("tmux kill-session -t =src") {
+		t.Fatalf("want c1 parked before the source is killed; events %q", w.events)
+	}
+	if len(w.shown) != 0 {
+		t.Errorf("messages on success: %q", w.shown)
+	}
+}
+
+func TestTransferFollowsToCodexAfterPrompt(t *testing.T) {
+	w := codexWorld(t, 1)
+	w.clients["c1"] = "src"
+	if _, err := transfer(w.cfg, w.deps(), "src", "", true); err != nil {
+		t.Fatal(err)
+	}
+	w.wantClient("c1", "src-codex")
+	enter, land := w.index("tmux send-keys -t %8 Enter"), w.index("tmux switch-client -c c1 -t =src-codex")
+	if enter < 0 || land < enter {
+		t.Fatalf("want the switch after the prompt's Enter; events %q", w.events)
+	}
+}
+
+// Partial success: the target is live, so that is where the work is.
+func TestTransferPartialSuccessLandsOnTarget(t *testing.T) {
+	w := codexWorld(t, 1)
+	w.clients["c1"] = "src"
+	w.promptErr = errors.New("no pane")
+	if name, err := transfer(w.cfg, w.deps(), "src", "", true); name != "src-codex" || err == nil {
+		t.Fatalf("transfer = %q, %v", name, err)
+	}
+	w.wantClient("c1", "src-codex")
+	if !strings.Contains(w.shown["c1"], "prompt was not sent") {
+		t.Errorf("shown %q", w.shown)
+	}
+}
+
+func TestTransferRollbackReturnsClients(t *testing.T) {
+	w := newXferWorld(t)
+	w.clients["c1"], w.clients["c2"] = "src", swLobbySession
+	w.launchState = "Starting"
+	w.onLaunch = func(args []string) string {
+		if containsSeq(args, "-a", "b") {
+			return "src"
+		}
+		// The launcher may have to pick another name for the restored one.
+		return "src-back"
+	}
+	if _, _, err := transferTo(w.cfg, w.deps(), "src", "b", false, []string{"c2"}); err == nil {
+		t.Fatal("want an error")
+	}
+	w.wantClient("c1", "src-back")
+	w.wantClient("c2", swLobbySession)
+	if !strings.HasPrefix(w.shown["c1"], "transfer failed, source restored: ") {
+		t.Errorf("shown %q", w.shown)
+	}
+	if f := w.inFlightFiles(); len(f) != 0 {
+		t.Errorf("record left behind: %q", f)
+	}
+}
+
+// Nothing to go back to: the clients wait where they are, and are told.
+func TestTransferRollbackFailedLeavesClientsParked(t *testing.T) {
+	w := newXferWorld(t)
+	w.clients["c1"] = "src"
+	d := w.deps()
+	d.launch = func(context.Context, []string) (string, error) { return "", errors.New("boom") }
+	if _, err := transfer(w.cfg, d, "src", "b", false); err == nil {
+		t.Fatal("want an error")
+	}
+	w.wantClient("c1", swLobbySession)
+	if !strings.Contains(w.shown["c1"], "could not be fully restored") {
+		t.Errorf("shown %q", w.shown)
+	}
+}
+
+// The close fails with the source alive: the clients were parked already, so
+// they go back to it.
+func TestTransferCloseFailedReturnsClients(t *testing.T) {
+	for _, codex := range []bool{false, true} {
+		w := codexWorld(t, 1)
+		w.clients["c1"] = "src"
+		w.killErr["src"] = errors.New("tmux busy")
+		if name, err := transfer(w.cfg, w.deps(), "src", "", codex); name != "" || err == nil {
+			t.Fatalf("codex %v: transfer = %q, %v", codex, name, err)
+		}
+		if w.index("tmux switch-client -c c1 -t ="+swLobbySession) < 0 {
+			t.Fatalf("codex %v: c1 never parked; events %q", codex, w.events)
+		}
+		w.wantClient("c1", "src")
+		if !strings.HasPrefix(w.shown["c1"], "transfer failed, source untouched: ") {
+			t.Errorf("codex %v: shown %q", codex, w.shown)
+		}
+		if f := w.inFlightFiles(); len(f) != 0 {
+			t.Errorf("codex %v: record left behind: %q", codex, f)
+		}
+	}
+}
+
+// A Codex target that never comes up fails before anyone was parked.
+func TestTransferCodexTargetFailsMovesNobody(t *testing.T) {
+	for _, launchErr := range []error{nil, errors.New("boom")} {
+		w := codexWorld(t, 1)
+		w.launchState = "Error"
+		w.launchErr = launchErr
+		w.clients["c1"], w.clients["c2"] = "src", swLobbySession
+		if _, _, err := transferTo(w.cfg, w.deps(), "src", "", true, []string{"c2"}); err == nil {
+			t.Fatal("want an error")
+		}
+		if w.index("tmux switch-client") >= 0 {
+			t.Fatalf("launch error %v: someone was moved: %q", launchErr, w.events)
+		}
+		if !strings.HasPrefix(w.shown["c1"], "transfer failed, source untouched: ") {
+			t.Errorf("launch error %v: shown %q", launchErr, w.shown)
+		}
+		if f := w.inFlightFiles(); len(f) != 0 {
+			t.Errorf("launch error %v: record left behind: %q", launchErr, f)
+		}
+	}
+}
+
+func TestTransferRefusalTellsWatchers(t *testing.T) {
+	w := newXferWorld(t)
+	w.clients["c1"] = "src"
+	link := filepath.Join(w.root, "b", "projects")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(link, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err == nil {
+		t.Fatal("want a refusal")
+	}
+	w.wantClient("c1", "src")
+	if w.index("tmux switch-client") >= 0 {
+		t.Errorf("someone was moved: %q", w.events)
+	}
+	if !strings.Contains(w.shown["c1"], "do not share a projects folder") {
+		t.Errorf("shown %q", w.shown)
+	}
+}
+
+func TestTransferFollowFlag(t *testing.T) {
+	w := newXferWorld(t)
+	w.clients["c1"], w.clients["c2"], w.clients["c4"] = "src", swLobbySession, swLobbySession
+	w.launchName, w.launchState = "src", "Idle"
+	var out, errb bytes.Buffer
+	if code := runTransferWith([]string{"src", "--follow", "c2", "-a", "b", "--follow", "c4"}, &out, &errb, w.load, w.depsFor); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	for _, c := range []string{"c1", "c2", "c4"} {
+		w.wantClient(c, "src")
+	}
+}
+
+func TestTransferCallerStaysPut(t *testing.T) {
+	w := newXferWorld(t)
+	w.caller = "other"
+	w.clients["c1"], w.clients["c3"] = "src", "other"
+	w.launchName, w.launchState = "src", "Idle"
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err != nil {
+		t.Fatal(err)
+	}
+	w.wantClient("c3", "other")
+	if w.index("tmux switch-client -c c3") >= 0 {
+		t.Errorf("the caller was moved: %q", w.events)
+	}
+}
+
+func TestTransferSecondIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name, recorded string // what the running transfer calls its source
+	}{
+		{"same name", "src"},
+		// Known by another name, it is only found by its session id.
+		{"same id", "src-before"},
+	} {
+		for _, codex := range []bool{false, true} {
+			w := codexWorld(t, 1)
+			w.clients["c1"], w.clients["c2"] = "src", swLobbySession
+			stubPidAlive(t, func(pid int) bool { return pid == os.Getpid() })
+			first := inFlightTransfer{Source: tc.recorded, Target: "b", Clients: []string{"c2"}}
+			if _, err := beginInFlight(transferInFlightDirFn(), xferID, first, w.clock); err != nil {
+				t.Fatal(err)
+			}
+			file := w.inFlightFiles()[0]
+			before, _ := os.ReadFile(file)
+
+			_, err := transfer(w.cfg, w.deps(), "src", "", codex)
+			if want := "a transfer of " + tc.recorded + " is already running"; err == nil || err.Error() != want {
+				t.Fatalf("%s, codex %v: err = %v, want %q", tc.name, codex, err, want)
+			}
+			if len(w.touched()) != 0 {
+				t.Fatalf("%s, codex %v: nothing may run: %q", tc.name, codex, w.touched())
+			}
+			w.wantClient("c1", "src")
+			w.wantClient("c2", swLobbySession)
+			if after, _ := os.ReadFile(file); !bytes.Equal(after, before) {
+				t.Errorf("%s, codex %v: the running transfer's record changed: %s", tc.name, codex, after)
+			}
+			if !strings.Contains(w.shown["c1"], "already running") {
+				t.Errorf("%s, codex %v: shown %q", tc.name, codex, w.shown)
+			}
+		}
+	}
+}
+
+func TestInFlightRemovedAfterLanding(t *testing.T) {
+	w := newXferWorld(t)
+	stubPidAlive(t, func(pid int) bool { return pid == os.Getpid() })
+	w.clients["c1"], w.clients["c2"] = "src", swLobbySession
+	w.launchName, w.launchState = "src", "Idle"
+	at := map[string][]inFlightTransfer{}
+	w.onSwitch = func(_, session string) { at[session] = readInFlight(transferInFlightDirFn(), w.clock) }
+	if _, _, err := transferTo(w.cfg, w.deps(), "src", "b", false, []string{"c2"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sess := range []string{swLobbySession, "src"} {
+		got := at[sess]
+		if len(got) != 1 || got[0].Source != "src" || got[0].Target != "b" || !slices.Equal(got[0].Clients, []string{"c1", "c2"}) {
+			t.Errorf("records at the switch to %s = %+v", sess, got)
+		}
+	}
+	if f := w.inFlightFiles(); len(f) != 0 {
+		t.Errorf("record left behind: %q", f)
+	}
+}
+
+// Codex boots before anyone is parked; the client that asked for the transfer
+// must already be held for that long.
+func TestInFlightHoldsFollowersWhileCodexBoots(t *testing.T) {
+	w := codexWorld(t, 1)
+	stubPidAlive(t, func(pid int) bool { return pid == os.Getpid() })
+	w.clients["c2"] = swLobbySession
+	var got []inFlightTransfer
+	w.onLaunch = func([]string) string {
+		got = readInFlight(transferInFlightDirFn(), w.clock)
+		return "src-codex"
+	}
+	if _, _, err := transferTo(w.cfg, w.deps(), "src", "", true, []string{"c2"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Target != "codex" || !slices.Equal(got[0].Clients, []string{"c2"}) {
+		t.Errorf("records during the launch = %+v", got)
+	}
+}
+
+// Half way through, the source has no heartbeat and its backup is still
+// needed. The refusal must name the running transfer, not tell the user to
+// remove that backup.
+func TestTransferSecondIsRefusedMidway(t *testing.T) {
+	w := newXferWorld(t)
+	stubPidAlive(t, func(pid int) bool { return pid == os.Getpid() })
+	if _, err := beginInFlight(transferInFlightDirFn(), xferID, inFlightTransfer{Source: "src", Target: "b"}, w.clock); err != nil {
+		t.Fatal(err)
+	}
+	dir := transferBackupDir(xferID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest"), []byte(w.jsonl+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := "a transfer of src is already running"
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err == nil || err.Error() != want {
+		t.Errorf("with a backup: err = %v, want %q", err, want)
+	}
+	if err := os.RemoveAll(w.hb); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err == nil || err.Error() != want {
+		t.Errorf("with no heartbeat: err = %v, want %q", err, want)
+	}
+}
+
+// Started by a head, the command has no terminal to print this on.
+func TestTransferConfigErrorTellsWatchers(t *testing.T) {
+	w := newXferWorld(t)
+	w.clients["c1"] = "src"
+	load := func() (Config, error) { return Config{}, errors.New("bad config") }
+	var out, errb bytes.Buffer
+	if code := runTransferWith([]string{"src"}, &out, &errb, load, w.depsFor); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	w.wantClient("c1", "src")
+	if w.shown["c1"] != "bad config" || len(w.touched()) != 0 {
+		t.Errorf("shown %q, events %q", w.shown, w.events)
+	}
+}
+
+func TestTransferNoLobbyWaitsInTemporarySession(t *testing.T) {
+	w := newXferWorld(t)
+	w.noLobby = true
+	w.clients["c1"] = "src"
+	w.launchState = "Idle"
+	temp := tempMovingSession()
+	w.onLaunch = func([]string) string {
+		w.wantClient("c1", temp)
+		return "src"
+	}
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err != nil {
+		t.Fatal(err)
+	}
+	w.wantClient("c1", "src")
+	if w.alive[temp] {
+		t.Errorf("temporary session not killed: %q", w.events)
+	}
+}
+
+// Whoever opened the target while it booted is moved off before a rollback
+// kills it: c1 was parked first, c5 came from elsewhere, c2 is the lobby's.
+func TestTransferRollbackMovesClientsOffTarget(t *testing.T) {
+	for _, noLobby := range []bool{false, true} {
+		w := newXferWorld(t)
+		w.noLobby = noLobby
+		w.clients["c1"], w.clients["c2"], w.clients["c5"] = "src", "other", "other"
+		w.launchState = "Starting"
+		w.onLaunch = func(args []string) string {
+			if containsSeq(args, "-a", "b") {
+				for c := range w.clients {
+					w.clients[c] = "src-b"
+				}
+				return "src-b"
+			}
+			return "src"
+		}
+		if _, _, err := transferTo(w.cfg, w.deps(), "src", "b", false, []string{"c2"}); err == nil {
+			t.Fatal("want an error")
+		}
+		if w.index("tmux kill-session -t =src-b") < 0 {
+			t.Fatalf("target not killed: %q", w.events)
+		}
+		for _, c := range []string{"c1", "c2", "c5"} {
+			w.wantClient(c, "src")
+			if !strings.HasPrefix(w.shown[c], "transfer failed, source restored: ") {
+				t.Errorf("no lobby %v: %s shown %q", noLobby, c, w.shown[c])
+			}
+		}
+		if w.alive[tempMovingSession()] {
+			t.Errorf("no lobby %v: temporary session not killed", noLobby)
+		}
+	}
+}
+
+// Codex fails before (never ready) or after (the close fails) the source's
+// clients are parked. Nobody is on the source here, so the waiting session
+// has to be found for the target's client alone.
+func TestTransferCodexFailureMovesClientsOffTarget(t *testing.T) {
+	for _, noLobby := range []bool{false, true} {
+		for _, closeFails := range []bool{false, true} {
+			w := codexWorld(t, 1)
+			w.noLobby = noLobby
+			w.clients["c5"] = "other"
+			if closeFails {
+				w.killErr["src"] = errors.New("tmux busy")
+			} else {
+				w.launchState = "Error"
+			}
+			w.onLaunch = func([]string) string {
+				w.clients["c5"] = "src-codex"
+				return "src-codex"
+			}
+			if name, err := transfer(w.cfg, w.deps(), "src", "", true); name != "" || err == nil {
+				t.Fatalf("transfer = %q, %v", name, err)
+			}
+			if w.alive["src-codex"] {
+				t.Fatalf("target not killed: %q", w.events)
+			}
+			w.wantClient("c5", "src")
+			if !strings.HasPrefix(w.shown["c5"], "transfer failed, source untouched: ") {
+				t.Errorf("no lobby %v, close fails %v: shown %q", noLobby, closeFails, w.shown)
+			}
+			if w.alive[tempMovingSession()] {
+				t.Errorf("no lobby %v, close fails %v: temporary session not killed", noLobby, closeFails)
+			}
+		}
+	}
+}
+
+// Only the first line reaches a client's screen and the lobby's status row,
+// so it has to be the one asking for something to be done.
+func TestTransferCodexPromptErrorComesFirst(t *testing.T) {
+	w := codexWorld(t, 1)
+	w.clients["c1"] = "src"
+	w.promptErr = errors.New("no pane")
+	// Archiving the heartbeat fails, with the source already killed.
+	if err := os.WriteFile(w.closed, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := runTransferWith([]string{"src", "--codex"}, &out, &errb, w.load, w.depsFor); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	const want = "the takeover prompt was not sent (no pane); paste it into src-codex yourself:"
+	line, err := swTransferResult(out.String(), errb.String(), errors.New("exit status 1"))
+	if line != "transferred src → src-codex (codex)" || err == nil || err.Error() != want {
+		t.Errorf("the lobby reads %q, %v", line, err)
+	}
+	if !strings.HasPrefix(w.shown["c1"], want) {
+		t.Errorf("shown %q", w.shown["c1"])
+	}
+	if !strings.Contains(errb.String(), "closing the source: ") {
+		t.Errorf("the close error is lost: %q", errb.String())
+	}
+}
+
+// Another transfer ran from start to finish between reading the heartbeat and
+// recording this one: what was read no longer describes the source.
+func TestTransferRefusesSourceThatChanged(t *testing.T) {
+	for name, change := range map[string]func(w *xferWorld){
+		"account": func(w *xferWorld) {
+			rec := sessionRecord{SessionName: "src", SessionID: xferID, LaunchDir: w.work, ClaudeCwd: w.work, Account: "b", LastSeen: 2}
+			if err := writeSessionRecord(w.hb, rec); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"name": func(w *xferWorld) {
+			if err := os.RemoveAll(w.hb); err != nil {
+				t.Fatal(err)
+			}
+			rec := sessionRecord{SessionName: "src-2", SessionID: xferID, LaunchDir: w.work, ClaudeCwd: w.work, Account: "a", LastSeen: 2}
+			if err := writeSessionRecord(w.hb, rec); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		for _, codex := range []bool{false, true} {
+			w := codexWorld(t, 1)
+			w.clients["c1"] = "src"
+			d := w.deps()
+			// Asked for after the heartbeat was read.
+			d.callerSession = func() (string, error) { change(w); return "", nil }
+			_, err := transfer(w.cfg, d, "src", "", codex)
+			if want := "src changed while its transfer was starting; check it and try again"; err == nil || err.Error() != want {
+				t.Errorf("%s, codex %v: err = %v, want %q", name, codex, err, want)
+			}
+			if len(w.touched()) != 0 {
+				t.Errorf("%s, codex %v: nothing may run: %q", name, codex, w.touched())
+			}
+			if w.shown["c1"] == "" || len(w.inFlightFiles()) != 0 {
+				t.Errorf("%s, codex %v: shown %q, records %q", name, codex, w.shown, w.inFlightFiles())
+			}
+		}
 	}
 }

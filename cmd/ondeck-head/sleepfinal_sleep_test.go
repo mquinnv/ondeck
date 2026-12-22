@@ -128,7 +128,7 @@ func TestLobbySleepInFlightGuard(t *testing.T) {
 
 	m := swTestModel()
 	m.sel = 0 // api, Idle
-	next, _ := m.Update(keyRune('s'))
+	next, _ := swLetter(m, "s")
 	next, cmd := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("the first sleep must run")
@@ -138,7 +138,7 @@ func TestLobbySleepInFlightGuard(t *testing.T) {
 		t.Fatal("a sleep in flight must be guarded")
 	}
 	// Again from the keys: refused with a note.
-	next, _ = m.Update(keyRune('s'))
+	next, _ = swLetter(m, "s")
 	next, cmd2 := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd2 != nil {
 		cmd2()
