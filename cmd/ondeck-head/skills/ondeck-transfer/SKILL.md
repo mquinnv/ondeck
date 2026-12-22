@@ -21,11 +21,14 @@ description: Use when a Claude session is out of usage or wedged and its work sh
    - **Partial success** (exit 1 *with* the `transferred …` line on stdout): the target **is live** and the source is closed; only a step after the move failed (relinking dependents, or the Codex takeover prompt, whose full text stderr includes). **Do not retry**: a second run would move the session again. Give the user the new session name and relay the stderr error verbatim (for Codex, with the prompt to paste).
    - **Failure** (exit 1, no `transferred` line): relay stderr verbatim. `transfer failed, source restored: …` means the source is live again on its original account (Claude → Claude); `transfer failed, source untouched: …` means it was never closed. **`transfer failed and the source could not be fully restored: …` needs the user now**: tell them immediately, with the message, and do nothing else to that session.
 
+Anyone watching the session waits in the lobby while it moves and is switched to the new one when it is ready. Anyone who goes to another session meanwhile is left alone. If the transfer fails, they go back to the source and are shown the error. This session, the one that ran the command, stays where it is.
+
 ## Refusals (don't work around them)
 
 - Run inside the source session: start from another session.
 - Codex sources (`no ondeck session record for …`): Codex → Claude and Codex → Codex are unsupported.
 - `<name> is not running`: the session is gone; there is nothing to move.
+- `a transfer of <name> is already running`: wait for that one to finish; don't start another.
 - `only one Claude account is configured`: there is no other Claude account; `--codex` is the only move.
 - `unknown account "<x>"`: use a configured account name.
 - `session already runs on <account>`: `-a` named the source's own account.

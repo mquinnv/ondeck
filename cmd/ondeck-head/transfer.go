@@ -93,19 +93,23 @@ func runTransfer(args []string, stdout, stderr io.Writer) int {
 // runTransferWith parses args, loads the config and runs the transfer with
 // the deps built for that config.
 func runTransferWith(args []string, stdout, stderr io.Writer, load func() (Config, error), deps func(Config) transferDeps) int {
-	name, account, codex, ok := parseTransferArgs(args)
+	a, ok := parseTransferArgs(args)
 	if !ok {
 		fmt.Fprintln(stderr, transferUsage)
 		return 2
 	}
 	cfg, err := load()
 	if err != nil {
+		// Whoever started it from the source's head has no stderr to read.
+		f := newTransferFollow(deps(cfg).tmux, a.name, nil)
+		f.failed = true
+		f.land("", err)
 		fmt.Fprintf(stderr, "ondeck transfer: %v\n", err)
 		return 1
 	}
-	newName, target, err := transferTo(cfg, deps(cfg), name, account, codex)
+	newName, target, err := transferTo(cfg, deps(cfg), a.name, a.account, a.codex, a.follow)
 	if newName != "" {
-		fmt.Fprintf(stdout, "transferred %s → %s (%s)\n", name, newName, target)
+		fmt.Fprintf(stdout, "transferred %s → %s (%s)\n", a.name, newName, target)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "ondeck transfer: %v\n", err)
@@ -114,29 +118,45 @@ func runTransferWith(args []string, stdout, stderr io.Writer, load func() (Confi
 	return 0
 }
 
+// transferArgs is a parsed `ondeck-head transfer` command line.
+type transferArgs struct {
+	name, account string
+	codex         bool
+	follow        []string // tmux clients to take along from wherever they are
+}
+
 // parseTransferArgs accepts one session name plus either -a <account> or
-// --codex, in any order.
-func parseTransferArgs(args []string) (name, account string, codex, ok bool) {
+// --codex, in any order. --follow <client>, repeatable, is how the lobby has
+// its own client taken along; it is left out of the usage line because only
+// ondeck itself passes it.
+func parseTransferArgs(args []string) (transferArgs, bool) {
+	var p transferArgs
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "-a" || a == "--account":
-			if i+1 >= len(args) || args[i+1] == "" || account != "" {
-				return "", "", false, false
+			if i+1 >= len(args) || args[i+1] == "" || p.account != "" {
+				return transferArgs{}, false
 			}
-			account = args[i+1]
+			p.account = args[i+1]
+			i++
+		case a == "--follow":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return transferArgs{}, false
+			}
+			p.follow = append(p.follow, args[i+1])
 			i++
 		case a == "--codex":
-			codex = true
-		case strings.HasPrefix(a, "-") || a == "" || name != "":
-			return "", "", false, false
+			p.codex = true
+		case strings.HasPrefix(a, "-") || a == "" || p.name != "":
+			return transferArgs{}, false
 		default:
-			name = a
+			p.name = a
 		}
 	}
-	if name == "" || (codex && account != "") {
-		return "", "", false, false
+	if p.name == "" || (p.codex && p.account != "") {
+		return transferArgs{}, false
 	}
-	return name, account, codex, true
+	return p, true
 }
 
 // transfer moves session name to account (or, with codex, to a fresh Codex
@@ -144,15 +164,67 @@ func parseTransferArgs(args []string) (name, account string, codex, ok bool) {
 // non-empty name with an error means the target is live but something after
 // the move (prompt, relink) failed.
 func transfer(cfg Config, d transferDeps, name, account string, codex bool) (newName string, err error) {
-	newName, _, err = transferTo(cfg, d, name, account, codex)
+	newName, _, err = transferTo(cfg, d, name, account, codex, nil)
 	return newName, err
 }
 
-// transferTo is transfer, also returning what the session moved to: the
-// target account's name, or "codex".
-func transferTo(cfg Config, d transferDeps, name, account string, codex bool) (string, string, error) {
+// transferRun is what one transfer has going besides the move itself.
+type transferRun struct {
+	follow *transferFollow
+	// record is nil until begin, so for every refusal.
+	record *inFlightHandle
+	// reopened is the source's name after a rollback brought it back.
+	reopened string
+}
+
+// begin records the transfer as running, or refuses because another one of
+// the session is. It comes after every other refusal: from here on the
+// conductor leaves the followers alone.
+func (r *transferRun) begin(d transferDeps, rec sessionRecord, target string) error {
+	// The extras already wait, though a Codex target boots before park.
+	t := inFlightTransfer{Source: rec.SessionName, Target: target, Clients: r.follow.extra}
+	h, err := beginInFlight(transferInFlightDirFn(), rec.SessionID, t, d.now())
+	if err != nil {
+		return err
+	}
+	r.record, r.follow.onPark = h, h.setClients
+	return nil
+}
+
+// transferTo is transfer, also returning what the session moved to (the
+// target account's name, or "codex") and taking along whoever is watching it,
+// plus the follow clients. Every way out of the move comes through here, so
+// the followers land exactly once.
+func transferTo(cfg Config, d transferDeps, name, account string, codex bool, follow []string) (string, string, error) {
+	run := &transferRun{follow: newTransferFollow(d.tmux, name, follow)}
+	newName, target, err := transferSession(cfg, d, run, name, account, codex)
+	dest := newName
+	if newName == "" {
+		run.follow.failed = true
+		dest = run.reopened
+		if dest == "" && transferAlive(d, name) {
+			dest = name
+		}
+	}
+	run.follow.land(dest, err)
+	// Only now: the lobby reads the records before it lists the clients, so
+	// one that is gone has to mean they are already where they belong.
+	run.record.end()
+	return newName, target, err
+}
+
+// transferSession does the move for transferTo.
+func transferSession(cfg Config, d transferDeps, run *transferRun, name, account string, codex bool) (string, string, error) {
 	if codex && account != "" {
 		return "", "", errors.New("-a and --codex are mutually exclusive")
+	}
+	// First, by name: a running transfer leaves the source without a record,
+	// or with a backup, and the refusals over those would tell the user to
+	// remove what it still needs. begin settles it for good.
+	for _, t := range readInFlight(transferInFlightDirFn(), d.now()) {
+		if t.Source == name {
+			return "", "", errTransferRunning(name)
+		}
 	}
 	var rec sessionRecord
 	found := false
@@ -184,13 +256,13 @@ func transferTo(cfg Config, d transferDeps, name, account string, codex bool) (s
 		return "", "", fmt.Errorf("transcript for %s: %w", name, err)
 	}
 	if codex {
-		newName, err := transferToCodex(d, rec, jsonl)
+		newName, err := transferToCodex(d, run, rec, jsonl)
 		return newName, "codex", err
 	}
-	return transferToClaude(cfg, d, rec, account, jsonl)
+	return transferToClaude(cfg, d, run, rec, account, jsonl)
 }
 
-func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, jsonl string) (string, string, error) {
+func transferToClaude(cfg Config, d transferDeps, run *transferRun, rec sessionRecord, account, jsonl string) (string, string, error) {
 	name := rec.SessionName
 	source := rec.Account
 	if source == "" && cfg.Claude.Multi() {
@@ -226,17 +298,25 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 	if !transferAlive(d, name) {
 		return "", "", fmt.Errorf("%s is not running", name)
 	}
-	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep); err != nil {
+	if err := run.begin(d, rec, target); err != nil {
+		return "", "", err
+	}
+	rollback := func(targetName string, restore func() error, cause error) error {
+		reopened, err := rollbackTransfer(cfg, d, rec, targetName, restore, cause)
+		run.reopened = reopened
+		return err
+	}
+	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep, run.follow.park); err != nil {
 		if transferAlive(d, name) {
 			return "", "", fmt.Errorf("transfer failed, source untouched: %w", err)
 		}
-		return "", "", rollbackTransfer(cfg, d, rec, "", nil, err)
+		return "", "", rollback("", nil, err)
 	}
 
 	backup := transferBackupDir(rec.SessionID)
 	restore, err := rewriteTranscriptAccount(jsonl, ident, backup)
 	if err != nil {
-		return "", "", rollbackTransfer(cfg, d, rec, "", nil, fmt.Errorf("rewriting the transcript: %w", err))
+		return "", "", rollback("", nil, fmt.Errorf("rewriting the transcript: %w", err))
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
@@ -244,10 +324,10 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 	cancel()
 	if err != nil {
 		// -N: a session by the source's name can only be the target now.
-		return "", "", rollbackTransfer(cfg, d, rec, name, restore, fmt.Errorf("launching on %s: %w", target, err))
+		return "", "", rollback(name, restore, fmt.Errorf("launching on %s: %w", target, err))
 	}
 	if err := waitTransferLive(d.tmux, newName, transferLiveTimeout, d.now, d.sleep); err != nil {
-		return "", "", rollbackTransfer(cfg, d, rec, newName, restore, err)
+		return "", "", rollback(newName, restore, err)
 	}
 
 	moved.SessionName = newName
@@ -293,8 +373,9 @@ func sharedProjects(cc ClaudeConfig, src, dst string) error {
 // refuse the source's own account; puts the transcript back; reopens the
 // source from its closed record, on its original account; and repoints the
 // source's dependents at the reopened session. Only heartbeats of the
-// session id under the target's or the source's name are dropped.
-func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName string, restore func() error, cause error) error {
+// session id under the target's or the source's name are dropped. It returns
+// the reopened session's name, "" when the source could not be reopened.
+func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName string, restore func() error, cause error) (string, error) {
 	var problems []string
 	if targetName != "" && transferAlive(d, targetName) {
 		if err := killTransferSession(d.tmux, targetName, transferWaitPids, d.sleep); err != nil {
@@ -333,12 +414,12 @@ func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName 
 		warnLogf("transfer: relinking %s's dependents after the rollback failed: %v", reopened, err)
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("transfer failed and the source could not be fully restored: %w; %s", cause, strings.Join(problems, "; "))
+		return reopened, fmt.Errorf("transfer failed and the source could not be fully restored: %w; %s", cause, strings.Join(problems, "; "))
 	}
-	return fmt.Errorf("transfer failed, source restored: %w", cause)
+	return reopened, fmt.Errorf("transfer failed, source restored: %w", cause)
 }
 
-func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, error) {
+func transferToCodex(d transferDeps, run *transferRun, rec sessionRecord, jsonl string) (string, error) {
 	name := rec.SessionName
 	cwd := rec.ClaudeCwd
 	if cwd == "" {
@@ -346,6 +427,9 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 	}
 	if !transferAlive(d, name) {
 		return "", fmt.Errorf("%s is not running", name)
+	}
+	if err := run.begin(d, rec, "codex"); err != nil {
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
 	newName, err := d.launch(ctx, codexTransferArgs(d, name, cwd))
@@ -361,7 +445,7 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 	}
 
 	var errs []error
-	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep); err != nil {
+	if err := closeForTransfer(d.tmux, heartbeatDirFn(), closedDirFn(), name, rec.SessionID, transferWaitPids, d.sleep, run.follow.park); err != nil {
 		if transferAlive(d, name) {
 			// Never closed: leave the work where it was.
 			if kerr := killTransferSession(d.tmux, newName, transferWaitPids, d.sleep); kerr != nil {

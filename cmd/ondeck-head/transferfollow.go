@@ -146,12 +146,13 @@ func (f *transferFollow) land(dest string, err error) {
 			}
 		}
 	}
-	// After the switches, so the message lands where the client now is.
+	// After the switches, so the message lands where the client now is. The
+	// "--" keeps one that starts with "-" from being read as a flag.
 	if err != nil {
 		warnLogf("transfer %s: %v", f.source, err)
 		first, _, _ := strings.Cut(err.Error(), "\n")
 		for _, c := range tell {
-			if _, serr := f.tmux("display-message", "-c", c, "-d", "10000", tmuxMessageLiteral(first)); serr != nil {
+			if _, serr := f.tmux("display-message", "-c", c, "-d", "10000", "--", tmuxMessageLiteral(first)); serr != nil {
 				warnLogf("transfer %s: could not show %s the error: %v", f.source, c, serr)
 			}
 		}
@@ -160,13 +161,21 @@ func (f *transferFollow) land(dest string, err error) {
 }
 
 // dropTemp kills the temporary session once nobody is waiting in it. A client
-// still there would be detached, closing its terminal.
+// still there would be detached, closing its terminal, and so it would when
+// the session's sleep ran out: it gets a shell instead, which keeps the
+// session for as long as they want it.
 func (f *transferFollow) dropTemp() {
 	if f.temp == "" {
 		return
 	}
 	listing, err := f.tmux("list-clients", "-F", "#{client_name}\t#{client_session}")
-	if err != nil || len(clientsOnSession(listing, f.temp)) > 0 {
+	if err != nil {
+		return
+	}
+	if len(clientsOnSession(listing, f.temp)) > 0 {
+		if _, err := f.tmux("new-window", "-t", "="+f.temp+":"); err != nil {
+			warnLogf("transfer %s: new-window in %s: %v", f.source, f.temp, err)
+		}
 		return
 	}
 	if _, err := f.tmux("kill-session", "-t", "="+f.temp); err != nil {

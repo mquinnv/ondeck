@@ -1724,11 +1724,17 @@ the source is closed, so if it fails the source is untouched (`transfer failed, 
 Exit 1 *with* the `transferred` line means the target is live and only a later step failed
 (relinking dependents, or typing the Codex takeover prompt, which is printed for you to paste);
 don't rerun it. It refuses to run inside the session being moved, for Codex sources, for a
-session that isn't running, when no other account has headroom (pass `-a` to override), when the
-two accounts don't share a projects folder, and when an interrupted earlier transfer left a
-transcript backup behind. The lobby's **Transfer to another account…** action (`t`, `Enter` on the selected
+session that isn't running, while another transfer of it is running, when no other account has
+headroom (pass `-a` to override), when the two accounts don't share a projects folder, and when
+an interrupted earlier transfer left a transcript backup behind. The lobby's **Transfer to another account…** action (`t`, `Enter` on the selected
 session) does the same with a picker, and
 the bundled `ondeck-transfer` skill lets a Claude session run it for you.
+
+Anyone watching the session waits in the lobby while it moves (or in a small temporary session
+when no lobby is running) and is switched to the new one when it is ready; for Codex, once the
+takeover prompt was sent. Anyone who goes to another session meanwhile is left alone. If the
+transfer fails, they go back to the source and are shown the error. The session that ran
+`ondeck transfer` stays where it is.
 
 ## The statusline command and the account meters
 

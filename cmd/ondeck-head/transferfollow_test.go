@@ -17,6 +17,8 @@ type fakeFollowTmux struct {
 	deny     map[string]bool   // "<client> <session>" switches that fail
 	shown    map[string]string // client -> last display-message text
 	calls    []string
+	noList   bool     // list-clients fails
+	windows  []string // sessions given a new window
 }
 
 func newFakeFollowTmux(clients map[string]string, sessions ...string) *fakeFollowTmux {
@@ -38,6 +40,9 @@ func (f *fakeFollowTmux) run(args ...string) (string, error) {
 	}
 	switch args[0] {
 	case "list-clients":
+		if f.noList {
+			return "", errors.New("tmux busy")
+		}
 		var lines []string
 		for c, s := range f.clients {
 			lines = append(lines, c+"\t"+s)
@@ -52,6 +57,11 @@ func (f *fakeFollowTmux) run(args ...string) (string, error) {
 		f.sessions[flag("-s")] = true
 	case "kill-session":
 		delete(f.sessions, strings.TrimPrefix(flag("-t"), "="))
+	case "new-window":
+		if args[len(args)-1] != flag("-t") {
+			return "", fmt.Errorf("window runs a command: %q", args)
+		}
+		f.windows = append(f.windows, flag("-t"))
 	case "switch-client":
 		c := flag("-c")
 		dest := f.last[c]
@@ -67,6 +77,9 @@ func (f *fakeFollowTmux) run(args ...string) (string, error) {
 		}
 		f.clients[c] = dest
 	case "display-message":
+		if args[len(args)-2] != "--" {
+			return "", fmt.Errorf("the message could be read as a flag: %q", args)
+		}
 		f.shown[flag("-c")] = args[len(args)-1]
 	}
 	return "", nil
@@ -193,6 +206,23 @@ func TestFollowKeepsTemporarySessionWithClients(t *testing.T) {
 	if f.shown["c1"] != "gone" {
 		t.Errorf("shown %q", f.shown)
 	}
+	// Its sleep ends and would take the session, and the terminal, with it.
+	if !slices.Equal(f.windows, []string{"=" + temp + ":"}) {
+		t.Errorf("windows opened in %q, want one shell in %s", f.windows, temp)
+	}
+}
+
+// With tmux not saying where anyone is, nobody can be shown to still be
+// waiting, so nobody is moved.
+func TestFollowFailedListingsMoveNobody(t *testing.T) {
+	f := newFakeFollowTmux(map[string]string{"c1": "src"}, "src", "switchboard", "dst")
+	fl := newTransferFollow(f.run, "src", nil)
+	// park still sees c1 on the source; its read-back and land's do not.
+	fl.onPark = func([]string) { f.noList = true }
+	fl.park()
+	f.wantAt(t, "c1", "switchboard")
+	fl.land("dst", nil)
+	f.wantAt(t, "c1", "switchboard")
 }
 
 // One client that cannot be switched to the lobby falls back to its last
