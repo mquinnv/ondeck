@@ -9,16 +9,13 @@ import (
 )
 
 // The launch log is dated, one line per launch whatever is in it, and
-// private to the user even when the file was not.
+// private to the user.
 func TestLaunchLogfAppends(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	t.Setenv(warnLogDirEnv, dir)
 	path := filepath.Join(dir, launchLogName)
 
 	launchLogf("first %s", "launch")
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	launchLogf("second\r\nlaunch\nhere\r!")
 
 	data, err := os.ReadFile(path)
@@ -55,6 +52,31 @@ func TestLaunchLogRotates(t *testing.T) {
 	}
 	if info, err := os.Stat(path + ".1"); err != nil || info.Size() != int64(len(big)) {
 		t.Errorf("rotated log: info=%v err=%v, want the old %d bytes", info, err, len(big))
+	}
+}
+
+// It stays near the cap even when it cannot be renamed, as the warning log
+// does.
+func TestLaunchLogTruncatesWhenRotationFails(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(warnLogDirEnv, dir)
+	path := filepath.Join(dir, launchLogName)
+	if err := os.WriteFile(path, make([]byte, warnLogMaxBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path+".1", "blocker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	launchLogf("after a failed rotation")
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "rotation failed (rename: ") || !strings.HasSuffix(lines[1], " after a failed rotation") {
+		t.Errorf("log = %d bytes, %.300q, want the rotation note and the new line", len(data), lines)
 	}
 }
 

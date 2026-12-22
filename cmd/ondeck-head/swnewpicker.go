@@ -52,10 +52,12 @@ type swNewPicker struct {
 	// "tab" or "list" (`N`).
 	source string
 	// maxedAsk is set by an Enter that would launch on a maxed account,
-	// askAccount: the dialog says so, and the next Enter launches. Any other
-	// key withdraws it (Update).
+	// askAccount: the dialog says so, and the next Enter launches, if it
+	// comes palBackspaceGap or more after the last one, at askEnterAt. Any
+	// other key withdraws it (update).
 	maxedAsk   bool
 	askAccount string
+	askEnterAt time.Time
 	// openMeters is meterSummary when the picker opened, for the launch log.
 	openMeters string
 	// accountsFocus is `N`'s first step: the account list has the keys
@@ -352,6 +354,16 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	}
 	switch key {
 	case "enter":
+		if p.maxedAsk {
+			// A double tap or a held Enter is not an answer to a warning
+			// nobody has read yet.
+			at := m.palNow()
+			quiet := at.Sub(p.askEnterAt) >= palBackspaceGap
+			p.askEnterAt = at
+			if !quiet {
+				return m, nil
+			}
+		}
 		target, dir := "", ""
 		if len(p.matches) > 0 {
 			target = p.projects[p.matches[p.cursor]].Path
@@ -376,10 +388,21 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		// A yes is to the account it was asked about: the automatic choice
 		// can move to another maxed one in between.
 		if maxed && (!p.maxedAsk || p.askAccount != resolved) {
-			p.maxedAsk, p.askAccount = true, resolved
+			p.maxedAsk, p.askAccount, p.askEnterAt = true, resolved, m.palNow()
 			return m, nil
 		}
-		m.logLaunch(target, resolved, maxed, now)
+		logged := resolved
+		switch {
+		case account != "":
+		case m.claude.LeastUsed():
+			// Named, so the launcher cannot pick another than the one
+			// checked here.
+			account = resolved
+		case m.claude.Multi() && dir == "":
+			// The launcher finds the project, and the account it names.
+			logged = "(launcher)"
+		}
+		m.logLaunch(target, logged, maxed, now)
 		m.closeNewPicker()
 		m.createBusy = true
 		m.createErr = ""
@@ -420,7 +443,9 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 }
 
 // logLaunch writes the launch log's line for the launch the open picker is
-// about to make on target. confirmed is whether a maxed warning was answered.
+// about to make on target. resolved is the account it runs on, "(launcher)"
+// when only the launcher can tell; confirmed is whether a maxed warning was
+// answered.
 func (m swModel) logLaunch(target, resolved string, confirmed bool, now time.Time) {
 	p := m.newPick
 	// Parentheses are outside accountNameRE, so "" cannot read as a name.

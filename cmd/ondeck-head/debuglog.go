@@ -170,51 +170,63 @@ func warnLogf(format string, args ...any) {
 	path, fallbackReason := warnLogPath()
 	warnLogMu.Lock()
 	defer warnLogMu.Unlock()
-	// warnLogMu serialises this process only; heads are separate processes.
+	var note func(w io.Writer, stamp string)
+	if fallbackReason != nil {
+		note = func(w io.Writer, stamp string) { warnLogNoteFallback(w, path, stamp, fallbackReason) }
+	}
+	appendCapped("warnLogf", path, msg, note)
+}
+
+// appendCapped appends msg to the log at path as one dated line, first
+// rotating a log over warnLogMaxBytes. note, when not nil, writes what goes
+// ahead of any rotation line. who names the log's function in the failures it
+// sends to teardownLogf; warnLogf says what each comes to. Call it holding
+// the log's mutex.
+func appendCapped(who, path, msg string, note func(w io.Writer, stamp string)) {
+	// The mutex serialises this process only; heads are separate processes.
 	// Two heads that both see the file over the cap both try to rename it.
 	// If the first has already started the fresh file, the second moves that
-	// (a line or two) over the first's warnings.log.1, losing the rotated
-	// megabyte. If not, the second's rename finds no file (ENOENT), which is
-	// another head's rotation and is left alone. Warnings are rare and the
-	// window is one stat-to-rename, so the race is accepted rather than locked
-	// across processes. A rename that fails for any other reason (a
-	// warnings.log.1 that is a directory, say) truncates the log instead, so
-	// it still stays near the cap, and the first line after any fallback
-	// note in the truncated file says why. If the truncate fails too, the
-	// log is left as it is and both failures go to teardownLogf (off unless
-	// ONDECK_TEARDOWN_LOG is set).
+	// (a line or two) over the first's .1, losing the rotated megabyte. If
+	// not, the second's rename finds no file (ENOENT), which is another
+	// head's rotation and is left alone. Lines are rare and the window is one
+	// stat-to-rename, so the race is accepted rather than locked across
+	// processes. A rename that fails for any other reason (a .1 that is a
+	// directory, say) truncates the log instead, so it still stays near the
+	// cap, and the first line after any note in the truncated file says why.
+	// If the truncate fails too, the log is left as it is and both failures
+	// go to teardownLogf (off unless ONDECK_TEARDOWN_LOG is set).
 	rotation := ""
 	if info, err := os.Stat(path); err == nil && info.Size() > warnLogMaxBytes {
 		if err := os.Rename(path, path+".1"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			if terr := os.Truncate(path, 0); terr != nil {
-				teardownLogf("warnLogf: rotating %s failed (rename: %v), and so did truncating it: %v", path, err, terr)
+				teardownLogf("%s: rotating %s failed (rename: %v), and so did truncating it: %v", who, path, err, terr)
 			} else {
 				rotation = fmt.Sprintf("rotation failed (rename: %v); log truncated", err)
 			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		teardownLogf("warnLogf: creating %s failed: %v", filepath.Dir(path), err)
+		teardownLogf("%s: creating %s failed: %v", who, filepath.Dir(path), err)
 		return
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		teardownLogf("warnLogf: opening %s failed: %v", path, err)
+		teardownLogf("%s: opening %s failed: %v", who, path, err)
 		return
 	}
 	stamp := time.Now().Format(time.RFC3339)
-	if fallbackReason != nil {
-		warnLogNoteFallback(f, path, stamp, fallbackReason)
+	if note != nil {
+		note(f, stamp)
 	}
 	if rotation != "" {
 		if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), rotation); err != nil {
-			teardownLogf("warnLogf: writing to %s failed: %v", path, err)
+			teardownLogf("%s: writing to %s failed: %v", who, path, err)
 		}
 	}
 	if _, err := fmt.Fprintf(f, "%s pid=%d %s\n", stamp, os.Getpid(), msg); err != nil {
-		teardownLogf("warnLogf: writing to %s failed: %v", path, err)
+		teardownLogf("%s: writing to %s failed: %v", who, path, err)
 	}
 	if err := f.Close(); err != nil {
-		teardownLogf("warnLogf: closing %s failed: %v", path, err)
+		teardownLogf("%s: closing %s failed: %v", who, path, err)
 	}
 }
