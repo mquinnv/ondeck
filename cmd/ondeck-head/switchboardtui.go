@@ -2821,10 +2821,11 @@ func (m swModel) sessionRows(sessions []swSession) (rows []int, want int) {
 // followSelection re-derives the scroll offset after anything that can move
 // the selection or change the list's room: a key, a poll, a resize, a toggle.
 // It also drops a p-pin once the fleet fits beside the box again, so the next
-// time the fleet outgrows it the box closes on its own once more.
+// time the fleet outgrows it the box closes on its own once more. The whole
+// fleet counts, also while a query shows less of it.
 func (m *swModel) followSelection() {
 	if m.previewPinned {
-		if _, want := m.listRows(); !m.previewCrowds(want) {
+		if _, want := m.sessionRows(m.snap.Sessions); !m.previewCrowds(want) {
 			m.previewPinned = false
 		}
 	}

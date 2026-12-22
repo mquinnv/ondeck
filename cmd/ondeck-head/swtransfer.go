@@ -348,17 +348,18 @@ func (m swModel) transferFooter() string {
 // session, or gone elsewhere by itself. Nobody is there to read a failure or
 // to clear the search the dialog was opened from, and either would hold the
 // conductor. A failure goes to the status line, for when someone is back. A
-// prompt opened since holds the user's own text and is left open.
+// prompt opened since holds the user's own text and is left open. A poll from
+// before the end cannot tell: the client may have reached the lobby after it.
 func (m *swModel) transferLeft(at time.Time) {
 	c := m.transferClient
-	if c == "" || m.transferBusy || m.snap.Lobby == "" {
+	if c == "" || m.transferBusy || m.snap.Lobby == "" || !at.After(m.transferEnded) {
 		return
 	}
 	failed := m.transfer != nil && m.transfer.result != ""
 	if m.snap.Clients[c] == m.snap.Lobby {
 		// It stayed. What it does from here on is not the transfer's, once
-		// the failure is read. A poll from before the end cannot tell.
-		if !failed && at.After(m.transferEnded) {
+		// the failure is read.
+		if !failed {
 			m.transferClient = ""
 		}
 		return

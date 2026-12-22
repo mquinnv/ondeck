@@ -1166,3 +1166,31 @@ func TestSwTransferFollowsTypedClient(t *testing.T) {
 		t.Errorf("transfer calls %v, want %q taken along", *calls, typed)
 	}
 }
+
+// The client may be the conductor's already and still not be on the lobby in
+// the last snapshot. It is taken along, and a poll from before the transfer
+// failed does not close the reason in front of the user.
+func TestSwTransferClientArrivedAfterPoll(t *testing.T) {
+	calls := swStubTransfer(t, "", errors.New("refused"))
+	m := swTransferModel(t)
+	m.snap.Lobby = "switchboard"
+	m.snap.Clients = map[string]string{swTransferClient: "cx"}
+	m.cond.client = swTransferClient
+	m, _ = swPickPress(t, m, swRunes("t"), swEnter)
+	m.lobbyClientsFn = func() (string, error) { return swTransferClient + "\t200\tswitchboard\n", nil }
+	m, cmd := swPickPress(t, palPause(m), swEnter)
+	if cmd == nil || m.transferClient != swTransferClient {
+		t.Fatalf("cmd=%v follows %q, want %q", cmd != nil, m.transferClient, swTransferClient)
+	}
+	next, _ := m.Update(cmd())
+	m = next.(swModel)
+	if len(*calls) != 1 || m.transfer == nil || m.transfer.result == "" {
+		t.Fatalf("calls %v, dialog %+v, want the failure in it", *calls, m.transfer)
+	}
+	for at, open := range map[time.Duration]bool{-time.Second: true, time.Second: false} {
+		next, _ := m.Update(swSnapshotMsg{at: m.transferEnded.Add(at), snap: m.snap})
+		if got := next.(swModel).transfer != nil; got != open {
+			t.Errorf("poll %v from the end: dialog open=%v, want %v", at, got, open)
+		}
+	}
+}

@@ -509,3 +509,13 @@ func TestFilterAltDigitCountsVisibleRows(t *testing.T) {
 		t.Errorf("alt+2 woke %+v, want kid-nap, to switch to", *calls)
 	}
 }
+
+// A query that leaves few rows does not make the fleet fit: the preview
+// reopened with v is still open after it.
+func TestFilterKeepsPreviewPin(t *testing.T) {
+	m, _ := palPress(palType(swBigFleetModel(30), "sess-07"))
+	m.followSelection()
+	if !m.previewPinned {
+		t.Error("the search dropped the pin")
+	}
+}

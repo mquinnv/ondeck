@@ -217,3 +217,14 @@ func TestReopenBoxFitsAndCenters(t *testing.T) {
 		t.Errorf("box top at row %d, want mid-screen", top)
 	}
 }
+
+// The reopened session goes to the window Enter was pressed in.
+func TestReopenClaimsTypedClient(t *testing.T) {
+	m := reopenModel(t, recentClosed("alpha", "11111111-2222-3333-4444-555555555555", time.Minute))
+	m.snap.Lobby, m.cond.client = "switchboard", "/dev/ttys000"
+	m.lobbyClientsFn = func() (string, error) { return "/dev/ttys042\t200\tswitchboard\n", nil }
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter, palEnter)
+	if !m.reopenBusy || m.cond.client != "/dev/ttys042" {
+		t.Errorf("busy=%v client=%q", m.reopenBusy, m.cond.client)
+	}
+}
