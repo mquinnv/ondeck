@@ -2,9 +2,33 @@ package main
 
 import "time"
 
-// voiceConductorOption marks the voice conductor's own session, so the voice
-// cursor never offers it as something to answer.
-const voiceConductorOption = "@claudemux_voice"
+const (
+	// voiceConductorOption marks the voice conductor's own session, so the
+	// voice cursor never offers it as something to answer.
+	voiceConductorOption = "@claudemux_voice"
+	// voiceDeskOption records that voice set a session's priority mark
+	// because only the desk can answer it: its value is the Since of the
+	// waiting episode it was set in (RFC 3339, nanoseconds). Voice clears the
+	// mark and the option once that episode moves; a priority mark without
+	// this option is the user's own.
+	voiceDeskOption = "@claudemux_voice_desk"
+)
+
+// voiceDeskWaiting is a session voice passed over because only the desk can
+// answer it, still waiting in the episode it was found in.
+type voiceDeskWaiting struct {
+	Session string `json:"session"`
+	Title   string `json:"title"`
+	Note    string `json:"note"`
+	Episode string `json:"episode"`
+}
+
+// voiceDeskEntry is one desk-only session: the Since it was found desk-only
+// in, and what to report about it.
+type voiceDeskEntry struct {
+	since time.Time
+	desk  voiceDeskWaiting
+}
 
 // voiceCursor is the voice routes' own place in the waiting queue, separate
 // from the glasses' remoteCursor: skipping on one never moves the other. It
@@ -13,7 +37,7 @@ const voiceConductorOption = "@claudemux_voice"
 // the caller holds the lock.
 type voiceCursor struct {
 	remoteCursor
-	desk map[string]time.Time // session name -> the Since it was found desk-only in
+	desk map[string]voiceDeskEntry // session name -> the episode it was found desk-only in
 }
 
 // pick is remoteCursor.pick over the sessions voice may offer.
@@ -29,7 +53,7 @@ func (c *voiceCursor) offered(sessions []swSession) []swSession {
 		if s.VoiceConductor {
 			continue
 		}
-		if since, ok := c.desk[s.Name]; ok && since.Equal(s.Since) {
+		if e, ok := c.desk[s.Name]; ok && e.since.Equal(s.Since) {
 			continue
 		}
 		out = append(out, s)
@@ -37,20 +61,34 @@ func (c *voiceCursor) offered(sessions []swSession) []swSession {
 	return out
 }
 
-// markDesk hides name until its waiting episode moves off since.
-func (c *voiceCursor) markDesk(name string, since time.Time) {
+// markDesk hides d's session until its waiting episode moves off since.
+func (c *voiceCursor) markDesk(d remoteDetail, since time.Time) {
 	if c.desk == nil {
-		c.desk = map[string]time.Time{}
+		c.desk = map[string]voiceDeskEntry{}
 	}
-	c.desk[name] = since
+	c.desk[d.Session] = voiceDeskEntry{since: since, desk: voiceDeskWaiting{
+		Session: d.Session, Title: d.Title, Note: d.Note, Episode: d.Episode,
+	}}
 }
 
-// prune drops skips as remoteCursor does, and desk entries whose session left
-// or whose Since moved.
+// deskWaiting lists, in sessions' order, every session hidden as desk-only
+// that is still waiting in the episode it was found in. Never nil.
+func (c *voiceCursor) deskWaiting(sessions []swSession) []voiceDeskWaiting {
+	out := []voiceDeskWaiting{}
+	for _, s := range sessions {
+		if e, ok := c.desk[s.Name]; ok && e.since.Equal(s.Since) && isWaiting(s.State) {
+			out = append(out, e.desk)
+		}
+	}
+	return out
+}
+
+// prune drops skips as remoteCursor does, and desk entries whose session left,
+// stopped waiting or whose Since moved.
 func (c *voiceCursor) prune(s swSnapshot, now time.Time) {
 	c.remoteCursor.prune(s, now)
-	for name, since := range c.desk {
-		if sess, ok := s.session(name); !ok || !sess.Since.Equal(since) {
+	for name, e := range c.desk {
+		if sess, ok := s.session(name); !ok || !isWaiting(sess.State) || !sess.Since.Equal(e.since) {
 			delete(c.desk, name)
 		}
 	}

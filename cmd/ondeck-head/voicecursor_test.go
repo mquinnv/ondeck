@@ -27,11 +27,17 @@ func TestVoiceCursorSkipsDeskUntilEpisodeMoves(t *testing.T) {
 	if got, _, _, _ := c.pick([]swSession{a, b}, now); got.Name != "a" {
 		t.Fatalf("first pick %q, want a", got.Name)
 	}
-	c.markDesk("a", a.Since)
+	c.markDesk(remoteDetail{Session: "a", Note: "n", Episode: "e"}, a.Since)
+	if got := c.deskWaiting([]swSession{a, b}); len(got) != 1 || got[0] != (voiceDeskWaiting{Session: "a", Note: "n", Episode: "e"}) {
+		t.Fatalf("deskWaiting = %+v", got)
+	}
 	if got, _, _, _ := c.pick([]swSession{a, b}, now); got.Name != "b" {
 		t.Fatalf("after markDesk pick %q, want b", got.Name)
 	}
 	a2 := waiting("a", 300)
+	if got := c.deskWaiting([]swSession{a2, b}); len(got) != 0 {
+		t.Fatalf("deskWaiting after Since moved = %+v", got)
+	}
 	c.prune(swSnapshot{Sessions: []swSession{a2, b}}, now)
 	if len(c.desk) != 0 {
 		t.Fatalf("desk = %v, want pruned after Since moved", c.desk)
@@ -44,6 +50,22 @@ func TestVoiceCursorSkipsDeskUntilEpisodeMoves(t *testing.T) {
 	c.pinned = ""
 	if got, _, total, _ := c.pick([]swSession{a2}, now); got.Name != "a" || total != 1 {
 		t.Fatalf("new episode of a not offered: %q total %d", got.Name, total)
+	}
+}
+
+// A desk entry goes once its session stops waiting, even on the same Since.
+func TestVoiceCursorPrunesDeskNotWaiting(t *testing.T) {
+	var c voiceCursor
+	a := waiting("a", 100)
+	c.markDesk(remoteDetail{Session: "a"}, a.Since)
+	busy := a
+	busy.State = "Working"
+	if got := c.deskWaiting([]swSession{busy}); len(got) != 0 {
+		t.Fatalf("deskWaiting for a busy session = %+v", got)
+	}
+	c.prune(swSnapshot{Sessions: []swSession{busy}}, time.Now())
+	if len(c.desk) != 0 {
+		t.Fatalf("desk = %v, want pruned", c.desk)
 	}
 }
 
@@ -71,7 +93,7 @@ func TestVoiceCursorIndependentOfGlasses(t *testing.T) {
 
 func TestBuildSwSnapshotParsesVoiceConductor(t *testing.T) {
 	base := []string{"s", "Idle", "100", "10", "sum", "prm", "m", "", "", "", "", "", "d", "", "777", "", "", "", "work", "/p/x", "", ""}
-	with := strings.Join(append(append([]string{}, base...), "1"), "\t")
+	with := strings.Join(append(append([]string{}, base...), "1", ""), "\t")
 	old := append([]string{}, base...)
 	old[0] = "t"
 	paneOut := "s\t%1\tondeck-head\ttopic\nt\t%2\tondeck-head\ttopic"

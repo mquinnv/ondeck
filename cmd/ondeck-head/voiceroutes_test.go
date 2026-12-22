@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -12,15 +14,20 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// prioCalls records the hub's priorityFn calls as "name on".
+// prioCalls records the hub's voiceDeskFn calls as "name on", failing them
+// all while err is set.
 type prioCalls struct {
 	mu    sync.Mutex
 	calls []string
+	err   error
 }
 
 func (p *prioCalls) fn(s swSession, on bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.err != nil {
+		return p.err
+	}
 	if on {
 		p.calls = append(p.calls, s.Name+" on")
 	} else {
@@ -39,7 +46,7 @@ func voiceTestHub(t *testing.T, sessions []swSession, f *fakeRemote) (*remoteHub
 	t.Helper()
 	hub, h := remoteTestHub(t, sessions, f)
 	p := &prioCalls{}
-	hub.priorityFn = p.fn
+	hub.voiceDeskFn = p.fn
 	return hub, h, p
 }
 
@@ -83,8 +90,8 @@ func idleSess(name, pane string, since time.Time) swSession {
 }
 
 // A session only the desk can answer must not trap voice on it: it moves to
-// the front of the desk queue (priority) and voice goes on to the next one,
-// reporting the move once.
+// the front of the desk queue (priority) and voice goes on to the next one.
+// It is listed in desk_waiting on every call while it waits, never consumed.
 func TestVoiceNextSkipsDeskAndMarksPriority(t *testing.T) {
 	f := newFakeRemote()
 	f.commandPane(t, "%1", "gh pr merge 1306 --squash")
@@ -94,32 +101,34 @@ func TestVoiceNextSkipsDeskAndMarksPriority(t *testing.T) {
 		idleSess("idle", "%2", remoteT0.Add(time.Minute)),
 	}, f)
 
-	v := getVoice(t, h, "/remote/voice/next")
-	if v.Detail == nil || v.Detail.Session != "idle" || v.Detail.Kind != "idle" {
-		t.Fatalf("detail %+v", v.Detail)
-	}
-	if len(v.DeskMoved) != 1 || v.DeskMoved[0].Session != "merge" || v.DeskMoved[0].Note != noteVoiceDesk+"a merge" || v.DeskMoved[0].Title == "" {
-		t.Fatalf("desk_moved %+v", v.DeskMoved)
+	for i := range 3 {
+		v := getVoice(t, h, "/remote/voice/next")
+		if v.Detail == nil || v.Detail.Session != "idle" || v.Detail.Kind != "idle" {
+			t.Fatalf("call %d: detail %+v", i, v.Detail)
+		}
+		if len(v.DeskWaiting) != 1 || v.DeskWaiting[0].Session != "merge" || v.DeskWaiting[0].Note != noteVoiceDesk+"a merge" ||
+			v.DeskWaiting[0].Title == "" || v.DeskWaiting[0].Episode == "" {
+			t.Fatalf("call %d: desk_waiting %+v", i, v.DeskWaiting)
+		}
 	}
 	if got := prio.got(); !reflect.DeepEqual(got, []string{"merge on"}) {
-		t.Fatalf("priority calls %v", got)
-	}
-
-	v = getVoice(t, h, "/remote/voice/next")
-	if v.Detail == nil || v.Detail.Session != "idle" || len(v.DeskMoved) != 0 {
-		t.Fatalf("second next: %+v", v)
-	}
-	if got := prio.got(); len(got) != 1 {
-		t.Fatalf("priority repeated: %v", got)
-	}
-	rec := serve(h, remoteReq("GET", "/remote/voice/next", "", remoteTestToken))
-	if strings.Contains(rec.Body.String(), "desk_moved") {
-		t.Errorf("empty desk_moved should be omitted: %s", rec.Body)
+		t.Fatalf("priority calls %v, want one", got)
 	}
 }
 
-// Every desk-kind detail moves the same way, not only the policy's.
-func TestVoiceNextMovesUnreadableAndAtDesk(t *testing.T) {
+// With nothing at the desk, desk_waiting is an empty list, not missing.
+func TestVoiceNextDeskWaitingEmpty(t *testing.T) {
+	f := newFakeRemote()
+	f.idlePane(t, "%1", "Done.")
+	_, h, _ := voiceTestHub(t, []swSession{idleSess("idle", "%1", remoteT0)}, f)
+	rec := serve(h, remoteReq("GET", "/remote/voice/next", "", remoteTestToken))
+	if !strings.Contains(rec.Body.String(), `"desk_waiting":[]`) {
+		t.Errorf("body %s, want desk_waiting []", rec.Body)
+	}
+}
+
+// A capture voice cannot make sense of moves like a policy desk detail.
+func TestVoiceNextMovesAtDesk(t *testing.T) {
 	f := newFakeRemote()
 	f.capture["%1"] = "nothing recognisable\n"
 	_, h, prio := voiceTestHub(t, []swSession{waitingSess("blind", "%1", remoteT0)}, f)
@@ -127,11 +136,123 @@ func TestVoiceNextMovesUnreadableAndAtDesk(t *testing.T) {
 	if v.Detail != nil {
 		t.Fatalf("detail %+v, want none", v.Detail)
 	}
-	if len(v.DeskMoved) != 1 || v.DeskMoved[0].Note != noteAtDesk {
-		t.Fatalf("desk_moved %+v", v.DeskMoved)
+	if len(v.DeskWaiting) != 1 || v.DeskWaiting[0].Note != noteAtDesk {
+		t.Fatalf("desk_waiting %+v", v.DeskWaiting)
 	}
 	if got := prio.got(); !reflect.DeepEqual(got, []string{"blind on"}) {
 		t.Errorf("priority %v", got)
+	}
+}
+
+// A pane that cannot be read right now is not moved to the desk: it is the
+// head, saying so, and the normal skip passes it.
+func TestVoiceNextShowsCannotRead(t *testing.T) {
+	f := newFakeRemote()
+	f.gatherErr = errors.New("tmux not answering")
+	_, h, prio := voiceTestHub(t, []swSession{waitingSess("a", "%1", remoteT0)}, f)
+	v := getVoice(t, h, "/remote/voice/next")
+	if v.Detail == nil || v.Detail.Session != "a" || v.Detail.Note != noteCannotRead || len(v.DeskWaiting) != 0 {
+		t.Fatalf("next %+v", v)
+	}
+	if got := prio.got(); len(got) != 0 {
+		t.Errorf("priority %v", got)
+	}
+	if rec := serve(h, remoteReq("POST", "/remote/voice/skip", `{"session":"a"}`, remoteTestToken)); rec.Code != 200 {
+		t.Fatalf("skip %d %s", rec.Code, rec.Body)
+	}
+	f.gatherErr = nil
+	f.commandPane(t, "%1", "go test ./...")
+	// The only waiter: its skip is released, and it reads now.
+	if v := getVoice(t, h, "/remote/voice/next"); v.Detail == nil || v.Detail.Kind != "permit" {
+		t.Errorf("after the read recovers: %+v", v.Detail)
+	}
+}
+
+// A failed priority write hides nothing and reports nothing: voice passes the
+// session for this call and tries again once the queue comes back to it.
+func TestVoiceNextPriorityFailure(t *testing.T) {
+	f := newFakeRemote()
+	f.commandPane(t, "%1", "gh pr merge 1306 --squash")
+	f.idlePane(t, "%2", "Done.")
+	_, h, prio := voiceTestHub(t, []swSession{
+		waitingSess("merge", "%1", remoteT0),
+		idleSess("idle", "%2", remoteT0.Add(time.Minute)),
+	}, f)
+	prio.err = errors.New("tmux not answering")
+	v := getVoice(t, h, "/remote/voice/next")
+	if v.Detail == nil || v.Detail.Session != "idle" || len(v.DeskWaiting) != 0 {
+		t.Fatalf("next %+v", v)
+	}
+	prio.mu.Lock()
+	prio.err = nil
+	prio.mu.Unlock()
+	// The head stays put until it is answered or skipped.
+	if rec := serve(h, remoteReq("POST", "/remote/voice/skip", `{"session":"idle"}`, remoteTestToken)); rec.Code != 200 {
+		t.Fatalf("skip %d %s", rec.Code, rec.Body)
+	}
+	v = getVoice(t, h, "/remote/voice/next")
+	if len(v.DeskWaiting) != 1 || !reflect.DeepEqual(prio.got(), []string{"merge on"}) {
+		t.Fatalf("retry: desk %+v calls %v", v.DeskWaiting, prio.got())
+	}
+}
+
+// A priority the user set is left as theirs: voice neither sets it again nor
+// clears it.
+func TestVoiceNextKeepsUserPriority(t *testing.T) {
+	f := newFakeRemote()
+	f.commandPane(t, "%1", "gh pr merge 1306 --squash")
+	s := waitingSess("merge", "%1", remoteT0)
+	s.Priority = true
+	hub, h, prio := voiceTestHub(t, []swSession{s}, f)
+	if v := getVoice(t, h, "/remote/voice/next"); len(v.DeskWaiting) != 1 {
+		t.Fatalf("desk %+v", v.DeskWaiting)
+	}
+	// Its episode moves on: still the user's, so not cleared.
+	s.Since = remoteT0.Add(time.Hour)
+	s.State = "Working"
+	hub.fleet.publish(swSnapshot{Sessions: []swSession{s}}, RateLimits{}, false, nil, remoteT0)
+	getVoice(t, h, "/remote/voice/next")
+	if got := prio.got(); len(got) != 0 {
+		t.Errorf("priority calls %v, want none", got)
+	}
+}
+
+// voice takes back the marks it set once the episode they were set in is
+// over, and only those.
+func TestVoiceNextClearsItsOwnPriority(t *testing.T) {
+	f := newFakeRemote()
+	f.idlePane(t, "%1", "Done.")
+	f.idlePane(t, "%2", "Done.")
+	f.idlePane(t, "%3", "Done.")
+	f.idlePane(t, "%4", "Done.")
+	mark := func(s swSession, since time.Time) swSession {
+		s.Priority, s.VoiceDesk = true, since.Format(time.RFC3339Nano)
+		return s
+	}
+	moved := mark(idleSess("moved", "%1", remoteT0.Add(time.Minute)), remoteT0)
+	current := mark(idleSess("current", "%2", remoteT0), remoteT0)
+	busy := mark(idleSess("busy", "%3", remoteT0), remoteT0)
+	busy.State = "Working"
+	user := idleSess("user", "%4", remoteT0.Add(2*time.Minute))
+	user.Priority = true
+	_, h, prio := voiceTestHub(t, []swSession{moved, current, busy, user}, f)
+	getVoice(t, h, "/remote/voice/next")
+	got := prio.got()
+	sort.Strings(got)
+	if want := []string{"busy off", "moved off"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %v, want %v", got, want)
+	}
+}
+
+func TestVoiceDeskArgs(t *testing.T) {
+	since := time.Date(2026, 12, 22, 10, 0, 0, 5, time.UTC)
+	on := voiceDeskArgs("a:", since, true)
+	if want := []string{"set-option", "-t", "a:", priorityOption, "1", ";", "set-option", "-t", "a:", voiceDeskOption, "2026-12-22T10:00:00.000000005Z"}; !reflect.DeepEqual(on, want) {
+		t.Errorf("on = %q", on)
+	}
+	off := voiceDeskArgs("a:", since, false)
+	if want := []string{"set-option", "-t", "a:", "-u", priorityOption, ";", "set-option", "-t", "a:", "-u", voiceDeskOption}; !reflect.DeepEqual(off, want) {
+		t.Errorf("off = %q", off)
 	}
 }
 
@@ -173,8 +294,12 @@ func TestVoiceShow(t *testing.T) {
 		t.Errorf("show set priority: %v", prio.got())
 	}
 	// show does not move the cursor: next still starts at the head.
-	if v := getVoice(t, h, "/remote/voice/next"); len(v.DeskMoved) != 1 || v.DeskMoved[0].Session != "merge" {
+	if v := getVoice(t, h, "/remote/voice/next"); len(v.DeskWaiting) != 1 || v.DeskWaiting[0].Session != "merge" {
 		t.Errorf("next after show: %+v", v)
+	}
+	// show lists the desk too, once next has moved it there.
+	if v := getVoice(t, h, "/remote/voice/show?session=idle"); len(v.DeskWaiting) != 1 || v.DeskWaiting[0].Session != "merge" {
+		t.Errorf("show desk_waiting: %+v", v.DeskWaiting)
 	}
 	for _, q := range []string{"?session=zzz", ""} {
 		rec := serve(h, remoteReq("GET", "/remote/voice/show"+q, "", remoteTestToken))
@@ -291,13 +416,39 @@ func TestVoiceAnswerAllowsPlainYes(t *testing.T) {
 	if keys, _ := f.sent(); !reflect.DeepEqual(keys, []string{"%1 1"}) {
 		t.Errorf("keys %v", keys)
 	}
-	// Answered: the same episode is not offered again, and a repeat is stale.
-	if v := getVoice(t, h, "/remote/voice/next"); v.Detail == nil || v.Detail.Note != noteSent || len(v.Detail.Options) != 0 {
-		t.Errorf("after answer: %+v", v.Detail)
+	// Answered: next passes over it rather than offer it again; show says
+	// it was sent, with nothing to press; and a repeat is stale.
+	if v := getVoice(t, h, "/remote/voice/next"); v.Detail != nil {
+		t.Errorf("next after answer: %+v", v.Detail)
+	}
+	if v := getVoice(t, h, "/remote/voice/show?session=a"); v.Detail == nil || v.Detail.Note != noteSent || len(v.Detail.Options) != 0 {
+		t.Errorf("show after answer: %+v", v.Detail)
 	}
 	rec = serve(h, remoteReq("POST", "/remote/voice/answer", voiceAnswerBody("a", v.Detail.Episode, "key:1", ""), remoteTestToken))
 	if rec.Code != 409 || resultOf(t, rec) != "changed" {
 		t.Errorf("repeat: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A session answered in this episode is passed over for the next waiter.
+func TestVoiceNextPassesSent(t *testing.T) {
+	f := newFakeRemote()
+	f.commandPane(t, "%1", "go test ./...")
+	f.idlePane(t, "%2", "Done.")
+	_, h, _ := voiceTestHub(t, []swSession{
+		waitingSess("a", "%1", remoteT0),
+		idleSess("b", "%2", remoteT0.Add(time.Minute)),
+	}, f)
+	v := getVoice(t, h, "/remote/voice/next")
+	if v.Detail == nil || v.Detail.Session != "a" {
+		t.Fatalf("head %+v", v.Detail)
+	}
+	rec := serve(h, remoteReq("POST", "/remote/voice/answer", voiceAnswerBody("a", v.Detail.Episode, "key:1", ""), remoteTestToken))
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if v := getVoice(t, h, "/remote/voice/next"); v.Detail == nil || v.Detail.Session != "b" || v.Queue.Total != 1 {
+		t.Errorf("after answering a: %+v %+v", v.Detail, v.Queue)
 	}
 }
 

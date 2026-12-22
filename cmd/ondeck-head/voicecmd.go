@@ -272,10 +272,12 @@ func renderFleet(f remoteFleetView) string {
 }
 
 // watch polls next every interval and prints one NEW line when the head's
-// (session, episode) changes. It exits 1 once the lobby has failed
-// voiceWatchFailures polls in a row, and 0 when ctx ends.
+// (session, episode) changes, and one DESK line for each desk-waiting
+// (session, episode) it has not printed yet. It exits 1 once the lobby has
+// failed voiceWatchFailures polls in a row, and 0 when ctx ends.
 func (c *voiceClient) watch(ctx context.Context, interval time.Duration, stdout, stderr io.Writer) int {
 	seen := map[[2]string]bool{}
+	seenDesk := map[[2]string]bool{}
 	fails := 0
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
@@ -294,6 +296,12 @@ func (c *voiceClient) watch(ctx context.Context, interval time.Duration, stdout,
 			if d := v.Detail; d != nil && !seen[[2]string{d.Session, d.Episode}] {
 				seen[[2]string{d.Session, d.Episode}] = true
 				fmt.Fprintf(stdout, "NEW %s: %s\n", spokenName(d.Session), d.Kind)
+			}
+			for _, m := range v.DeskWaiting {
+				if k := [2]string{m.Session, m.Episode}; !seenDesk[k] {
+					seenDesk[k] = true
+					fmt.Fprintln(stdout, deskLine(m))
+				}
 			}
 		}
 		select {

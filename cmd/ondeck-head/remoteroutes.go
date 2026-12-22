@@ -39,7 +39,7 @@ const (
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
 // model. mu guards cursor, voice, busy, pending, answered and deferFn. suggest and
-// texts carry their own locks. gather, rio, suggestFn and priorityFn are set
+// texts carry their own locks. gather, rio, suggestFn and voiceDeskFn are set
 // once at construction (tests replace them before serving).
 type remoteHub struct {
 	fleet *webFleet
@@ -62,9 +62,10 @@ type remoteHub struct {
 	gather    func(swSession) (remoteInputs, error)                            // reads transcript and marker, captures the pane last
 	rio       func(pane string, rebuild func() (remoteDetail, error)) remoteIO // the sender's tmux calls, bound to pane
 	suggestFn func(lastText string) ([]string, error)                          // nil: no suggestions
-	// priorityFn sets or clears a session's priority mark (the lobby's p),
-	// which voice uses to put a desk-only session first in the desk's queue.
-	priorityFn func(swSession, bool) error
+	// voiceDeskFn sets (on) a session's priority mark (the lobby's p) with
+	// voiceDeskOption at its Since, which voice uses to put a desk-only
+	// session first in the desk's queue, or clears both (off).
+	voiceDeskFn func(swSession, bool) error
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
@@ -76,18 +77,16 @@ func newRemoteHub(fleet *webFleet, cfg RemoteConfig, token string, sum *Summariz
 // newRemoteHubWith is newRemoteHub with a secret that may still be loading.
 func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, sum *Summarizer) *remoteHub {
 	h := &remoteHub{
-		fleet:    fleet,
-		cfg:      cfg,
-		secret:   secret,
-		busy:     map[string]bool{},
-		pending:  map[string]bool{},
-		answered: map[string]time.Time{},
-		voice:    voiceCursor{desk: map[string]time.Time{}},
-		texts:    remoteTextCache{read: lastAssistantText},
-		rio:      liveRemoteIO,
-		priorityFn: func(s swSession, on bool) error {
-			return switcherSetPriority(swDeferTarget(s), on)
-		},
+		fleet:       fleet,
+		cfg:         cfg,
+		secret:      secret,
+		busy:        map[string]bool{},
+		pending:     map[string]bool{},
+		answered:    map[string]time.Time{},
+		voice:       voiceCursor{desk: map[string]voiceDeskEntry{}},
+		texts:       remoteTextCache{read: lastAssistantText},
+		rio:         liveRemoteIO,
+		voiceDeskFn: setVoiceDesk,
 	}
 	h.gather = func(s swSession) (remoteInputs, error) { return gatherRemote(s, h.texts.get) }
 	if sum != nil {

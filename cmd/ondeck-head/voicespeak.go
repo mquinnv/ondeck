@@ -96,12 +96,13 @@ func spokenText(s string) string {
 	})
 }
 
-// renderBrief is the line-oriented text a voice session reads aloud.
+// renderBrief is the line-oriented text a voice session reads aloud. Every
+// session waiting at the desk is listed each time, as a DESK line.
 func renderBrief(v voiceNextView) string {
 	var b strings.Builder
 	d := v.Detail
 	if d == nil {
-		fmt.Fprintf(&b, "NOTHING WAITING, %d working\n", v.Working)
+		fmt.Fprintf(&b, "NOTHING WAITING, %d working, %d at the desk\n", v.Working, len(v.DeskWaiting))
 		writeDeskLines(&b, v)
 		return b.String()
 	}
@@ -120,9 +121,14 @@ func renderBrief(v voiceNextView) string {
 	return b.String()
 }
 
-// writeDeskLines reports the sessions this call passed over to the desk.
+// writeDeskLines lists the sessions waiting at the desk.
 func writeDeskLines(b *strings.Builder, v voiceNextView) {
-	for _, m := range v.DeskMoved {
-		fmt.Fprintf(b, "DESK %s: %s\n", spokenName(m.Session), spokenText(m.Note))
+	for _, m := range v.DeskWaiting {
+		fmt.Fprintln(b, deskLine(m))
 	}
+}
+
+// deskLine is one session waiting at the desk: "DESK remix-6 (remix six): note".
+func deskLine(m voiceDeskWaiting) string {
+	return fmt.Sprintf("DESK %s (%s): %s", m.Session, spokenName(m.Session), spokenText(m.Note))
 }

@@ -76,8 +76,36 @@ func TestVoiceCmdListAndNext(t *testing.T) {
 	if _, out, _ := runVoiceVerb(c, "list"); out != "SESSION ondeck-3 (ondeck three): waiting\nSESSION remix-6 (remix six): working\n" {
 		t.Errorf("list: %q", out)
 	}
-	if _, out, _ := runVoiceVerb(c, "next"); out != "NOTHING WAITING, 2 working\n" {
+	if _, out, _ := runVoiceVerb(c, "next"); out != "NOTHING WAITING, 2 working, 0 at the desk\n" {
 		t.Errorf("next: %q", out)
+	}
+}
+
+// watch reports each desk episode once, however many polls list it, and a
+// new episode of the same session again.
+func TestVoiceWatchDesk(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		desk := map[int32]string{
+			1: `[{"session":"remix-6","note":"needs the desk: a merge","episode":"D1"}]`,
+			2: `[{"session":"remix-6","note":"needs the desk: a merge","episode":"D1"},{"session":"api","note":"answer at the desk","episode":"D2"}]`,
+			3: `[{"session":"remix-6","note":"needs the desk: a deploy","episode":"D3"}]`,
+		}[n.Add(1)]
+		if desk == "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte(`{"detail":null,"desk_waiting":` + desk + `}`))
+	}))
+	defer srv.Close()
+	c := &voiceClient{base: srv.URL, token: "tok", http: srv.Client()}
+	var out, errb bytes.Buffer
+	c.watch(context.Background(), time.Millisecond, &out, &errb)
+	want := "DESK remix-6 (remix six): needs the desk: a merge\n" +
+		"DESK api (api): answer at the desk\n" +
+		"DESK remix-6 (remix six): needs the desk: a deploy\n"
+	if out.String() != want {
+		t.Errorf("out %q, want %q", out.String(), want)
 	}
 }
 
