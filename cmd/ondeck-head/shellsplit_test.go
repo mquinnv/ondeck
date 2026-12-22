@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 // The width follows bin/ondeck's shell_size_for: project, then config.yml,
@@ -62,24 +60,5 @@ func TestShellSplitChip(t *testing.T) {
 	}
 	if got := shellSplitChip("no claude pane", now.Add(-teardownNoteTTL), now); got != "" {
 		t.Errorf("expired note: chip = %q, want empty", got)
-	}
-}
-
-// `t` issues the split only inside tmux, and clears a stale failure so the
-// chip doesn't outlive the retry that may fix it.
-func TestShellSplitKey(t *testing.T) {
-	key := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")}
-
-	if _, cmd := (model{shellSplitSize: "30%"}).Update(key); cmd != nil {
-		t.Error("outside tmux: want no command")
-	}
-
-	m := model{selfPane: "%1", shellSplitSize: "30%", shellSplitNote: "shell split failed", shellSplitNoteAt: time.Now()}
-	got, cmd := m.Update(key)
-	if cmd == nil {
-		t.Fatal("inside tmux: want a split command")
-	}
-	if n := got.(model).shellSplitNote; n != "" {
-		t.Errorf("note not cleared: %q", n)
 	}
 }

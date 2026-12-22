@@ -46,10 +46,10 @@ func TestHelpSwallowsSessionActions(t *testing.T) {
 	m := model{ready: true, width: 80, height: 4, selfPane: "%1"}
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
 	m = updated.(model)
-	for _, key := range []rune{'x', 'X', 'c', 'r', 's', 'd', 't', 'p'} {
+	for _, key := range []rune{'x', 'X', 'c', 'r', 's', 'd', 't', '!', 'p'} {
 		updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
 		m = updated.(model)
-		if cmd != nil || m.claudeRestartArmed || m.tabPinned || m.deferPrompting || m.teardown != teardownIdle {
+		if cmd != nil || m.claudeRestartArmed || m.tabPinned || m.deferPrompting || m.transfer != nil || m.teardown != teardownIdle {
 			t.Fatalf("help dispatched %q", key)
 		}
 	}

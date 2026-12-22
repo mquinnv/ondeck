@@ -26,7 +26,8 @@ const swTransferTimeout = 3 * time.Minute
 
 const swTransferCodexRefusal = "Codex sessions can't be transferred yet"
 
-// swTransferPicker is the picker's state; nil on the model means closed.
+// swTransferPicker is the picker's state; nil on the model means closed. name
+// is "" in the head, where the session is the one on screen.
 type swTransferPicker struct {
 	name    string
 	choices []string
@@ -151,28 +152,40 @@ func (m *swModel) openTransferPicker() {
 	m.transfer = &swTransferPicker{name: s.Name, choices: swTransferChoices(m.claude, m.claude.SessionAccount(s.Account))}
 }
 
-// transferKey handles keys while the picker is open.
-func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	p := m.transfer
+// key applies one key to the picker, for the lobby and the head (headtransfer.go)
+// alike. closed means the picker is done with; choice is what Enter picked, ""
+// when it was cancelled.
+func (p *swTransferPicker) key(k string) (choice string, closed bool) {
 	n := len(p.choices)
-	switch msg.String() {
+	switch k {
 	case "ctrl+c", "esc":
-		m.transfer = nil
+		return "", true
 	case "tab", "j", "down":
 		p.cursor = (p.cursor + 1) % n
 	case "shift+tab", "k", "up":
 		p.cursor = (p.cursor - 1 + n) % n
 	case "enter":
-		choice := p.choices[p.cursor]
-		m.transfer = nil
-		m.createBusy, m.transferBusy = true, true
-		m.createErr, m.createErrReopen = "", false
-		if choice == codexChoice {
-			return m, swTransferCmd(p.name, "", true, m.transferFollower())
-		}
-		return m, swTransferCmd(p.name, choice, false, m.transferFollower())
+		return p.choices[p.cursor], true
 	}
-	return m, nil
+	return "", false
+}
+
+// transferKey handles keys while the picker is open.
+func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
+	p := m.transfer
+	choice, closed := p.key(msg.String())
+	if closed {
+		m.transfer = nil
+	}
+	if choice == "" {
+		return m, nil
+	}
+	m.createBusy, m.transferBusy = true, true
+	m.createErr, m.createErrReopen = "", false
+	if choice == codexChoice {
+		return m, swTransferCmd(p.name, "", true, m.transferFollower())
+	}
+	return m, swTransferCmd(p.name, choice, false, m.transferFollower())
 }
 
 // transferFollower is the client a transfer started here takes along: the
@@ -205,16 +218,24 @@ func (m swModel) transfersStatus() string {
 	return strings.Join(parts, " · ")
 }
 
-// transferStatus is the picker's status line: the session and the targets
-// with the cursor's marked.
-func (m swModel) transferStatus() string {
-	p := m.transfer
-	s := "transfer " + p.name + " →"
+// swTransferLabel is how a target reads on screen.
+func swTransferLabel(choice string) string {
+	if choice == codexChoice {
+		return "codex"
+	}
+	return choice
+}
+
+// line is the picker on one line: the session, when it is named, and the
+// targets with the cursor's marked.
+func (p swTransferPicker) line() string {
+	s := "transfer "
+	if p.name != "" {
+		s += p.name + " "
+	}
+	s += "→"
 	for i, c := range p.choices {
-		label := c
-		if c == codexChoice {
-			label = "codex"
-		}
+		label := swTransferLabel(c)
 		if i == p.cursor {
 			label = "[" + label + "]"
 		}

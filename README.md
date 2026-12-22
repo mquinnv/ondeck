@@ -1729,7 +1729,7 @@ don't rerun it. It refuses to run inside the session being moved, for Codex sour
 session that isn't running, while another transfer of it is running, when no other account has
 headroom (pass `-a` to override), when the two accounts don't share a projects folder, and when
 an interrupted earlier transfer left a transcript backup behind. The lobby's **Transfer to another account…** action (`t`, `Enter` on the selected
-session) does the same with a picker, and
+session) does the same with a picker, as does `t` in the session's own status pane, and
 the bundled `ondeck-transfer` skill lets a Claude session run it for you.
 
 Anyone watching the session waits in the lobby while it moves (or in a small temporary session
@@ -2534,13 +2534,22 @@ session as soon as `claude` announces it. While a session has no transcript yet
 `n new`. `c` does nothing while a teardown is in flight, and `x`/`X` do nothing
 while a restart is armed; outside tmux `c` does nothing at all.
 
-**Opening a shell.** Press `t` to split a shell off the right of the `claude`
-pane and move the focus into it — the `shell-right` layout's pane, on demand: for
-a `no-shell` session, a shell you closed, or a second one. It starts in `claude`'s
-current directory (a worktree it entered mid-session included) and is as wide as
-the launch shell would be — the project's `shell_size`, else `launch.shell_size`,
-else 30%. It is a plain shell; `shell_command` is not run in it. Outside tmux `t`
-does nothing.
+**Transferring from the status pane.** Press `t` to move this session to another
+account, or to Codex, when its account runs out of usage. The targets take the defer
+chip's place on the top line: `Tab`/`j`/`k` cycle, `Enter` starts the transfer, `Esc`
+cancels. You wait in the lobby while it moves and are taken to the new session when
+it is ready, as with the lobby's own transfer; if it can't be moved, you are shown why (see
+[Moving a session](#moving-a-session-to-another-account-or-to-codex)). `t` does nothing
+outside tmux or while a teardown is in flight, and in a Codex session's status pane it
+only says that Codex sessions can't be transferred yet.
+
+**Opening a shell.** Press `!` (it was `t` before `t` became the transfer key) to split
+a shell off the right of the `claude` pane and move the focus into it — the
+`shell-right` layout's pane, on demand: for a `no-shell` session, a shell you closed, or
+a second one. It starts in `claude`'s current directory (a worktree it entered
+mid-session included) and is as wide as the launch shell would be — the project's
+`shell_size`, else `launch.shell_size`, else 30%. It is a plain shell; `shell_command`
+is not run in it. Outside tmux `!` does nothing.
 
 **Handoff breadcrumbs.** A session another Claude session launched (see
 [The handoff skill](#the-handoff-skill)) shows the whole chain in place of its

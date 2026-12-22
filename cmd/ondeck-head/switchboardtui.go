@@ -2543,7 +2543,7 @@ func (m swModel) View() string {
 		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
 	case m.transfer != nil:
-		status = m.transferStatus()
+		status = m.transfer.line()
 		statusStyle = swStatusStyle
 	// The lobby's own transfer falls through to the line that names it, once
 	// a poll has read its record.

@@ -179,7 +179,7 @@ func codexMeters(v codexView, width int) string {
 	return build(compact, max(0, space/len(gauges)-1))
 }
 
-func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason string, width, height int) string {
+func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason, note string, width, height int) string {
 	bg, fg := "#087f77", "#ffffff"
 	if r.color != "" {
 		bg, fg = "#"+r.color, r.fg
@@ -189,6 +189,10 @@ func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason str
 	_, stateStyle := swRowState(swSession{State: statePublishValue(v.state)}, time.Time{}, false)
 	if v.state.Kind == StateError {
 		stateStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
+	}
+	if note != "" {
+		// Right after the badge: the row's end is cut off on a narrow pane.
+		project += "  ·  " + swWaitStyle.Bold(true).Render(note)
 	}
 	status := fmt.Sprintf(" %s  ·  Codex  ·  %s  %s", project, stateStyle.Bold(true).Render(v.state.Label()), elapsed.Round(time.Second))
 	if v.model != "" {
@@ -217,6 +221,14 @@ func codexRows(v codexView, r codexRepo, elapsed time.Duration, mark, reason str
 		rows[i] = ansi.Truncate(line, max(1, width-1), "…")
 	}
 	return strings.Join(rows[:min(len(rows), max(1, height))], "\r\n")
+}
+
+// codexKeyNote is what the status row says after a key, until the next one.
+func codexKeyNote(k byte) string {
+	if k == 't' {
+		return swTransferCodexRefusal
+	}
+	return ""
 }
 
 func runCodexHead(self, pane string) {
@@ -253,7 +265,7 @@ func runCodexHead(self, pane string) {
 	result := make(chan codexRepo, 1)
 	var next, prNext, since time.Time
 	busy := false
-	last, meta, mark := "", "", ""
+	last, meta, mark, note := "", "", "", ""
 	for {
 		raw, err := execTmux("display-message", "-p", "-t", pane, "#{pane_id}\t#{pane_dead}\t#{pane_current_path}\t#{"+deferOption+"}\t#{"+deferReasonOption+"}\t#{client_theme}\t#{pane_title}")
 		if err != nil {
@@ -313,10 +325,11 @@ func runCodexHead(self, pane string) {
 		if e != nil {
 			w, h = 80, 4
 		}
-		fmt.Print("\033[H\033[2J", codexRows(v, repo, now.Sub(since), mark, fields[4], w, h))
+		fmt.Print("\033[H\033[2J", codexRows(v, repo, now.Sub(since), mark, fields[4], note, w, h))
 		select {
 		case <-ticker.C:
 		case k := <-keys:
+			note = codexKeyNote(k)
 			switch k {
 			case 'd':
 				if mark != deferWaitValue {
