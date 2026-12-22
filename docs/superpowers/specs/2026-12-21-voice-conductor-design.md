@@ -1,6 +1,6 @@
 # Voice conductor: run the whole fleet from one voice call
 
-Date: 2026-12-21. Status: design, awaiting approval.
+Date: 2026-12-21. Status: design, awaiting approval. Questions answered 2026-12-22.
 
 ## Intent
 
@@ -149,7 +149,8 @@ says so and re-reads.
   migrations (`migrate`, `prisma migrate`, `alembic`, raw DDL), deploys and
   infra (`helm`, `kubectl` mutating verbs, `terraform`/`tofu apply`,
   `fly deploy`, `gh workflow run`), merges and pushes to the default branch
-  (`gh pr merge`, `git push` to main/master), and prod database clients. The
+  (`gh pr merge`, `git push` to main/master). Database clients are **not**
+  on it (Michael, 2026-12-22): reads, dev and prod writes are all fine by voice. The
   list lives in code with tests and is meant to grow.
 - Desk-only answers return a fixed refusal; the conductor says it's waiting for
   the screen, marks the session (`priority`) so it leads the queue at the desk,
@@ -165,6 +166,10 @@ says so and re-reads.
   confirmation. This one is skill-level only (the model calls the command, so
   code cannot tell a confirmation from none); the hard limits above are what
   code guarantees.
+- **Plain-text approvals.** When an idle session asks in prose ("want me to
+  merge thirteen oh six?") and the reply would approve it, `voice say` sends
+  it like any reply: the spoken read-back is the whole control, by Michael's
+  choice (2026-12-22). The privileged list applies to dialog rows only.
 
 ### How it speaks (skill rules)
 
