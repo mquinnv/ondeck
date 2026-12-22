@@ -64,9 +64,9 @@ at 5%. The cause is unproven; a stray Tab in the picker is the leading suspect.
 "Maxed" is `rateLimitsMaxed`: 5h or weekly window at 100% and not reset. Unknown
 meters are not maxed.
 
-- `Tab`/`Shift+Tab` skip maxed accounts. The project-default / auto choice is
+- `←`/`→` skip maxed accounts (`Tab` completes the project). The project-default / auto choice is
   skipped when it resolves to a maxed account. ChatGPT is never skipped. With one
-  account Tab still alternates Claude and ChatGPT.
+  account they still alternate Claude and ChatGPT.
 - A maxed account can be chosen from the account list (`N`).
 - Launching on one takes two Enters: the first shows
   `⚠ <label> is maxed. Enter again to launch`; any other key withdraws it. This
@@ -80,7 +80,7 @@ meters are not maxed.
   account.
 - Every launch from the picker appends one line to `launches.log`, beside
   `warnings.log`, 0600, rotated at 1 MiB: account as chosen and as resolved,
-  source (`preselect`, `tab`, `list`), whether a maxed warning was confirmed,
+  source (`preselect`, `arrows`, `list`), whether a maxed warning was confirmed,
   target, and each account's state, 5h % and weekly % at open and at launch.
 
 ## Non-goals

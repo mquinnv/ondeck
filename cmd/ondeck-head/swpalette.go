@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 // The lobby's palette: whatever the user types in the lobby narrows one list
 // of sessions and actions, the way the Cmd+S popup's does (switcherpalette.go
 // matches and ranks for both). With nothing typed the lobby draws its whole
@@ -247,15 +249,16 @@ func (m *swModel) palHome() {
 // palReselect keeps the highlight on its row across a snapshot, or falls
 // back to the best match when the row is gone; so does an open morph's. A
 // panel whose session is gone closes, back to the main list as it was, and
-// says so, but not in a dialog opened from it: that says so itself on Enter,
-// and has notes of its own to show (dialogNote).
+// says so, but not while it is being transferred, nor in a dialog opened from
+// it: that says so itself on Enter, and has notes of its own (dialogNote).
 func (m *swModel) palReselect() {
 	if m.pal.morph != nil {
 		m.morphReselect()
 	}
 	if m.pal.panel != "" {
 		if _, ok := m.palSession(m.pal.panel); !ok {
-			if m.pal.morph == nil {
+			moving := slices.ContainsFunc(m.transfers, func(t inFlightTransfer) bool { return t.Source == m.pal.panel })
+			if m.pal.morph == nil && !moving {
 				m.pal.err = m.pal.panel + " is gone"
 			}
 			m.pal.panel, m.pal.query, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedKey

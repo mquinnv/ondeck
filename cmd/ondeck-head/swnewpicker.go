@@ -17,7 +17,7 @@ import (
 // type, and, when more than one Claude account is configured, lets you choose which account the session
 // runs on — the reason it exists: with the default account at its usage
 // limit, the only way to start a session on another one used to be a shell.
-// It does not start one on a maxed account by accident: Tab skips those,
+// It does not start one on a maxed account by accident: ←→ skip those,
 // launching on one takes a second Enter, and every launch is logged
 // (launchLogf) with what the picker knew.
 //
@@ -47,7 +47,7 @@ type swNewPicker struct {
 	why         preselectWhy
 	preselected string
 	// source is how account was chosen, for the launch log: "preselect",
-	// "tab" or "list" (`N`).
+	// "arrows" or "list" (`N`).
 	source string
 	// maxedAsk is set by an Enter that would launch on a maxed account,
 	// askAccount: the dialog says so, and the next Enter launches, if it
@@ -324,10 +324,27 @@ func (m *swModel) cycleAccount(step int) {
 	for range choices {
 		i = (i + step + len(choices)) % len(choices)
 		if _, maxed, _ := m.resolvePick(choices[i], "", now); !maxed || !m.claude.Multi() {
-			m.newPick.account, m.newPick.source = choices[i], "tab"
+			m.newPick.account, m.newPick.source = choices[i], "arrows"
 			return
 		}
 	}
+}
+
+// completeProject puts the highlighted project's name in the filter; when it
+// is already there, it moves the highlight by step (wrapping) and puts that
+// one in. The matches stay those of the text as typed, so repeated tabs walk
+// them, and enter launches the highlighted one even if another folder has a
+// project of the same name.
+func (m *swModel) completeProject(step int) {
+	p := &m.newPick
+	n := len(p.matches)
+	if n == 0 {
+		return
+	}
+	if m.createInput == p.projects[p.matches[p.cursor]].Name {
+		p.cursor = (p.cursor + step + n) % n
+	}
+	m.createInput = p.projects[p.matches[p.cursor]].Name
 }
 
 // newPickKey is a key while the picker is open.
@@ -415,8 +432,12 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			p.cursor++
 		}
 	case "tab":
-		m.cycleAccount(1)
+		m.completeProject(1)
 	case "shift+tab":
+		m.completeProject(-1)
+	case "right":
+		m.cycleAccount(1)
+	case "left":
 		m.cycleAccount(-1)
 	case "backspace":
 		if r := []rune(m.createInput); len(r) > 0 {
@@ -630,11 +651,11 @@ func (m swModel) newPickRows(rows, inner int, now time.Time) []string {
 	return lines
 }
 
-// newPickFooter is the key hints while the picker is open. Tab cycles the
+// newPickFooter is the key hints while the picker is open. ←→ cycle the
 // Claude accounts and ChatGPT even with one account.
 func (m swModel) newPickFooter() string {
 	if m.newPick.accountsFocus {
 		return "enter choose · esc back · ↑↓ account"
 	}
-	return "enter create · esc back · ↑↓ select · tab account"
+	return "enter create · esc back · ↑↓ select · tab complete · ←→ account"
 }

@@ -163,7 +163,7 @@ func swNewMorph() swMorphOps {
 		close:  (*swModel).closeNewPicker,
 		isOpen: func(m swModel) bool { return m.creating },
 		setArg: func(m *swModel, arg string) { m.createInput = arg; m.refilter() },
-		key:    swModel.newPickKey,
+		key:    swModel.morphNewKey,
 		dialog: swDialogOps{
 			title:  func(swModel) string { return "New session" },
 			input:  func(m swModel) string { return m.createInput },
@@ -171,6 +171,16 @@ func swNewMorph() swMorphOps {
 			footer: swModel.newPickFooter,
 		},
 	}
+}
+
+// morphNewKey is newPickKey, with the project name tab completed read back
+// into the argument, which the next letter or ⌫ edits.
+func (m swModel) morphNewKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
+	m, cmd := m.newPickKey(msg)
+	if m.creating {
+		m.pal.morph.arg = m.createInput
+	}
+	return m, cmd
 }
 
 // swDeferMorph is the defer, blocker, sleep and named wake prompts', Defer
@@ -355,8 +365,8 @@ func (m *swModel) morphSetArg(arg string) {
 // and ⌫ on an empty argument, go back one step; that ⌫ only after a quiet
 // gap, so a held one stops at the empty argument. Then a morph that edits its
 // argument takes text and ⌫, and every other key is the kind's own
-// (swMorphOps.key): arrows, Enter, and on New, tab through the accounts; a
-// prompt under the morph has every key.
+// (swMorphOps.key): arrows, Enter, and on New, tab to complete a project;
+// a prompt under the morph has every key.
 func (m swModel) morphKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	m.pal.err = ""
 	// A copy, so the edits below never reach a model already handed back.

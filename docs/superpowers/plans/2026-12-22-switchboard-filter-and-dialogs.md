@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-22-switchboard-filter-and-dialogs-design.md`
 
+> Since this plan: in the New session dialog `←`/`→` switch accounts and `Tab` completes the project, so read "Tab" there as the arrows, and the log's `source=tab` as `source=arrows`.
+
 ## Global Constraints
 
 - All paths below are in `cmd/ondeck-head/` unless they say otherwise.

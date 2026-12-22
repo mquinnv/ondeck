@@ -32,7 +32,7 @@ var switchboardShortcuts = []string{
 	"Restore offer: r restore all / s select / x dismiss (+ Enter)",
 	"Restore picker: Space toggle / Enter restore / Esc back",
 	"In a dialog: ↑↓ select (blocker prompt: Tab completes) / Enter confirm / Esc back a step / Ctrl+C close",
-	"New session: type to filter / Tab Shift+Tab account (skips maxed) / Enter create",
+	"New session: type to filter / Tab complete / ←→ account (skips maxed) / Enter create",
 }
 
 // Pack complete shortcut entries across the available width before adding

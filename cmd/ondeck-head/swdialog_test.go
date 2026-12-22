@@ -892,3 +892,19 @@ func TestDialogKeyBetweenEntersConfirms(t *testing.T) {
 		t.Errorf("held enter acted: calls %v picker %+v", *calls, m.transfer)
 	}
 }
+
+// A session being transferred is missing between its two lives: its action
+// list closes, but does not call it gone.
+func TestDialogActionsOfMovingSession(t *testing.T) {
+	i := slices.IndexFunc(dialogCases, func(c dialogCase) bool { return c.name == "actions" })
+	m := dialogCases[i].open(dialogTestModel(t))
+	if m.pal.panel != "work" {
+		t.Fatalf("no action list: %+v", m.pal)
+	}
+	m.transfers = []inFlightTransfer{{Source: "work", Target: "codex"}}
+	m.snap.Sessions = []swSession{m.snap.Sessions[1]}
+	m.palReselect()
+	if m.pal.panel != "" || m.pal.err != "" {
+		t.Errorf("panel %q err %q, want it closed without a word", m.pal.panel, m.pal.err)
+	}
+}
