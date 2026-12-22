@@ -17,13 +17,14 @@ const busy = (name) => ({ name, waiting: false, deferred: false, booting: false,
 const deferredWaiting = (name, since) => ({ ...waiting(name, since), deferred: true });
 const starting = (name) => ({ ...busy(name), booting: true });
 const staying = (name) => ({ ...busy(name), stay: true });
+const voice = (s) => ({ ...s, voice: true });
 
 // snap builds what GET /api/remote/queue gives the page: sessions plus the
 // lobby's waitingQueue order with no snoozes (waiting, not deferred, oldest
-// first, name as tiebreak).
+// first, name as tiebreak). The voice session is never in it.
 function snap(...sessions) {
   const queue = sessions
-    .filter((s) => s.waiting && !s.deferred)
+    .filter((s) => s.waiting && !s.deferred && !s.voice)
     .sort((a, b) => a.since_unix - b.since_unix || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((s) => s.name);
   return { sessions, queue };
@@ -557,5 +558,42 @@ test('snooze leaves a session that is not waiting alone', () => {
   const c = WC.create();
   assert.equal(WC.snooze(c, busy('x'), NOW), false);
   assert.equal(WC.snooze(c, null, NOW), false);
+  assert.equal(c.snoozed.size, 0);
+});
+
+// TestConductorNeverDispatchesToVoice
+test('never dispatches to the voice session', () => {
+  const c = WC.create();
+  assert.equal(WC.step(c, snap(voice(waiting('v', 1))), LOBBY, NOW), null);
+  c.snoozed.set('a', { since: 100, at: NOW });
+  assert.equal(WC.step(c, snap(voice(waiting('v', 1)), waiting('a', 100)), LOBBY, NOW), 'a');
+});
+
+// TestPausedVoiceTurnIsNoHandBack
+test('paused voice turn is not the hand-back edge', () => {
+  const idle = voice(waiting('v', 50));
+  const c = pauseAt('v', idle);
+  assert.equal(WC.step(c, snap(idle, waiting('a', 100)), 'v', sec(1)), null);
+  assert.equal(WC.step(c, snap(voice(busy('v')), waiting('a', 100)), 'v', sec(2)), null);
+  assert.equal(WC.step(c, snap(voice(busy('v')), waiting('a', 100)), 'v', sec(3)), null);
+  // A defer pressed there still moves them on.
+  const held = voice(deferredWaiting('v', 50));
+  assert.equal(WC.step(c, snap(held, waiting('a', 100)), 'v', sec(4)), 'a');
+});
+
+// TestEscortedVoiceTurnIsNoHandBack
+test('escorted voice turn holds, and leaving it snoozes nothing', () => {
+  const c = escortTo([waiting('v', 50)], 'v');
+  const s = snap(voice(busy('v')), waiting('a', 100));
+  assert.equal(WC.step(c, s, 'v', sec(1)), null);
+  assert.equal(WC.statusLine(c, s, sec(1)), 'staying on v · 1 waiting');
+  WC.step(c, snap(voice(waiting('v', 200)), waiting('a', 100)), LOBBY, sec(2));
+  assert.equal(c.snoozed.size, 0);
+});
+
+// TestNextFromVoiceLeavesNoSnooze
+test('the voice session is never snoozed', () => {
+  const c = WC.create();
+  assert.equal(WC.snooze(c, voice(waiting('v', 1)), NOW), false);
   assert.equal(c.snoozed.size, 0);
 });

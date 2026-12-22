@@ -420,7 +420,7 @@ func (h *remoteHub) serveFleet(w http.ResponseWriter, r *http.Request) {
 			Name:     s.Name,
 			Title:    remoteTitle(s),
 			State:    s.State,
-			Waiting:  isWaiting(s.State),
+			Waiting:  isWaiting(s.State) && !voiceIdle(s),
 			Deferred: s.Deferred,
 		})
 	}

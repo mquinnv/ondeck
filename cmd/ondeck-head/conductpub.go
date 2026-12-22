@@ -229,9 +229,21 @@ func conductChipFor(raw string, now time.Time, staying, armed bool) string {
 	return conductChipStyle.Render("⏵ conduct")
 }
 
-// stayingTurn reports whether this session is busy on a #stay-marked prompt —
-// the head-side twin of the conductor's stayingIn, fed the same values the
-// head publishes so the chip and the lobby cannot disagree.
+// stayingTurn reports whether this session is busy on a turn that must not
+// carry you away (#stay, or the voice session) — the head-side twin of the
+// conductor's stayingIn, fed the same values the lobby reads so the chip and
+// the lobby cannot disagree.
 func (m *model) stayingTurn() bool {
-	return stayingIn(swSession{State: statePublishValue(m.state), Stay: m.turnStays})
+	return stayingIn(swSession{State: statePublishValue(m.state), Stay: m.turnStays, VoiceConductor: m.voice})
+}
+
+// headConductChip is this head's conductChipFor. A voice turn nobody marked
+// #stay reads plain "⏸ stay".
+func (m *model) headConductChip(now time.Time) string {
+	staying := m.stayingTurn()
+	c := conductChipFor(m.conductRawFor(now), now, staying, m.stayArm.waiting(now))
+	if c != "" && staying && !m.turnStays {
+		return stayChipStyle.Render("⏸ stay")
+	}
+	return c
 }

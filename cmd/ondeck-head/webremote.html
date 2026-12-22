@@ -775,6 +775,7 @@ body.chat.kb-open .esc-near { display: block; }
   .sw-badge { font-weight: 700; color: var(--sw-ink); padding: 0 1ch; margin-right: 1ch; }
   .sw-badge.first, .sw-badge.close-wait { background: var(--sw-badge-wait, var(--sw-wait)); }
   .sw-badge.defer, .sw-badge.sleep { background: var(--sw-badge-defer, var(--sw-defer)); }
+  .sw-badge.voice { background: #af87ff; }
   .sw-badge.close-ready { background: var(--sw-badge-close, var(--sw-close)); }
   .sw-badge.close-run { background: var(--sw-close-run-bg); color: var(--sw-close); }
   .sw-badge.close-wait, .sw-badge.close-ready, .sw-badge.close-run { display: inline-block; min-width: 9ch; }
@@ -1890,10 +1891,16 @@ function afterAnswer(name, episode) {
 }
 
 // ---------- rendering ----------
+// voiceIdle is the voice conductor's session with nothing open in it: never
+// conducted to, so it is not drawn or listed as your turn. A dialog is.
+// It only means something together with waiting: a busy one passes it too.
+function voiceIdle(s) { return !!(s.voice && !s.dialog && !s.blocked); }
+// IS_BUSY is who the empty screen counts as working.
+const IS_BUSY = s => !s.waiting || (s.voice && !s.deferred);
 function stateClass(s) {
   if (s.sleeping) return 'sleep';
   if (s.deferred) return 'defer';
-  if (s.waiting) return 'wait';
+  if (s.waiting && !voiceIdle(s)) return 'wait';
   return 'busy';
 }
 function swatch(color) { const d = el('div', 'swatch'); if (color) d.style.background = color; return d; }
@@ -2149,7 +2156,7 @@ function renderEmpty() {
   const box = el('div', 'empty');
   box.append(el('div', 'empty-big', S.online ? '✨' : '⚡'));
   box.append(el('div', 'empty-title', S.online ? 'Nothing is waiting on you' : 'Lobby not reachable'));
-  const busy = S.sessions.filter(s => !s.waiting);
+  const busy = S.sessions.filter(IS_BUSY);
   box.append(el('div', 'empty-sub', S.online
     ? (S.sessions.length ? busy.length + ' session' + (busy.length === 1 ? '' : 's') + ' working. This screen moves to the next one that needs you.' : 'No sessions are running.')
     : 'Retrying…'));
@@ -2258,7 +2265,7 @@ function nextWaiting() {
 // back; when it isn't the one waiting on you, a sticky bar names who is
 // and goes there on tap.
 function nextBar(m, cur) {
-  if (cur.waiting && !cur.deferred) return;
+  if (cur.waiting && !cur.deferred && !voiceIdle(cur)) return;
   // A conductor-driven view with nothing holding it moves on by itself; a
   // draft in the composer holds it, so say who is waiting then too.
   if (S.viewByConductor && S.conduct && $('input').value.trim() === '') return;
@@ -3790,7 +3797,7 @@ function statusGroups() {
   return [
     ['Waiting', S.queue.map(byName).filter(Boolean)],
     ['Closing', S.sessions.filter(s => s.closing && !s.deferred && !s.queue)],
-    ['Working', S.sessions.filter(s => !s.waiting && !s.deferred && !s.closing)],
+    ['Working', S.sessions.filter(s => (!s.waiting || s.voice) && !s.deferred && !s.closing)],
     ['Deferred', S.sessions.filter(s => s.deferred)],
   ];
 }
@@ -4031,14 +4038,15 @@ function swAccountColor(name) {
   return a ? a.color : '';
 }
 // swRowState is swRowState: the state cell's text and class. A snoozed
-// waiting row loses its orange (the user said "not now").
+// waiting row loses its orange (the user said "not now"), and the idle voice
+// session never has it.
 function swRowState(s, snoozed, now) {
   if (s.sleeping) {
     const at = s.slept_at ? Date.parse(s.slept_at) : NaN;
     return ['', 'asleep' + (isNaN(at) ? '' : ' ' + swSleepAge((now - at) / 1000)), 'unknown'];
   }
   if (!s.state || s.state === 'unknown') return ['', 'unknown', 'unknown'];
-  return [s.state_emoji || '', s.state, s.waiting ? (snoozed ? 'unknown' : 'wait') : 'busy'];
+  return [s.state_emoji || '', s.state, s.waiting ? (snoozed || voiceIdle(s) ? 'unknown' : 'wait') : 'busy'];
 }
 // swCloseLook is the closing badge's look from its label (swCloseBadgeLabel).
 function swCloseLook(label) {

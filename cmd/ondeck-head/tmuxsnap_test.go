@@ -22,10 +22,10 @@ const snapFixture = "F\ts1\t100\tidle\t1\t\n" +
 	"L\ts2\t200\ts1\t100\t🐻\tbear\n" +
 	"C\tconducting 1796140000\n" +
 	"C\tconducting 1796140000\n" +
-	"P\t%1\t$1\ts1\t0\t@1\tondeck-head\t1\twaiting on s2\ts2\t200\t1\t\t\tforce 1754700000000000000\t/Users/me/proj\n" +
-	"P\t%2\t$1\ts1\t0\t@1\tclaude\t1\twaiting on s2\ts2\t200\t1\t\t\t\t/Users/me/with space\tand tab\n" +
-	"P\t%3\t$1\ts1\t1\t@2\tzsh\t\t\t\t\t\t\t\t\t/tmp\n" +
-	"P\t%4\t$2\ts2\t0\t@3\tclaude\t\t\t\t\t\t\t\t\t/Users/me/other\n" +
+	"P\t%1\t$1\ts1\t0\t@1\tondeck-head\t1\twaiting on s2\ts2\t200\t1\t\t\tforce 1754700000000000000\t1\t/Users/me/proj\n" +
+	"P\t%2\t$1\ts1\t0\t@1\tclaude\t1\twaiting on s2\ts2\t200\t1\t\t\t\t1\t/Users/me/with space\tand tab\n" +
+	"P\t%3\t$1\ts1\t1\t@2\tzsh\t\t\t\t\t\t\t\t\t\t/tmp\n" +
+	"P\t%4\t$2\ts2\t0\t@3\tclaude\t\t\t\t\t\t\t\t\t\t/Users/me/other\n" +
 	"stray line from a value with a newline\n"
 
 func TestParseSnapshotAnswersOneHead(t *testing.T) {
@@ -50,6 +50,9 @@ func TestParseSnapshotAnswersOneHead(t *testing.T) {
 	if hp.endReq != "force 1754700000000000000" {
 		t.Errorf("endReq = %q, want the session's end request", hp.endReq)
 	}
+	if !hp.voice {
+		t.Error("voice = false, want s1's mark")
+	}
 	if len(hp.fleet) != 2 || hp.fleet[1].Name != "s2" || hp.fleet[1].State != "thinking" {
 		t.Errorf("fleet = %+v", hp.fleet)
 	}
@@ -66,6 +69,9 @@ func TestParseSnapshotAnswersOneHead(t *testing.T) {
 	}
 	if child.endReq != "" {
 		t.Errorf("s2's unset endReq = %q, want empty", child.endReq)
+	}
+	if child.voice {
+		t.Error("s2 is not the voice session")
 	}
 	if child.listing != "%4 @3 claude /Users/me/other\n" {
 		t.Errorf("s2 listing = %q", child.listing)
@@ -90,9 +96,9 @@ const snapFixtureGrouped = "F\tg1\t500\tidle\t1\t\n" +
 	"L\tg1\t500\t\t\t\t\n" +
 	"L\tg2\t600\t\t\t\t\n" +
 	"L\tg3\t700\t\t\t\t\n" +
-	"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t\t\t/a\n" +
-	"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t\t\t/a\n" +
-	"P\t%6\t$8\tg3\t0\t@9\tzsh\t\t\t\t\t\t\t\t\t/b\n"
+	"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t\t\t\t/a\n" +
+	"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t\t\t\t/a\n" +
+	"P\t%6\t$8\tg3\t0\t@9\tzsh\t\t\t\t\t\t\t\t\t\t/b\n"
 
 // A pane in a window linked into two sessions answers from the session this
 // head was started in ($TMUX's third field), not whichever row came first.
@@ -121,11 +127,11 @@ func TestForPanePrefersOwnSessionForLinkedPane(t *testing.T) {
 // the other group member's.
 func TestForPaneEndRequestPerGroupedSession(t *testing.T) {
 	fixture := strings.Replace(snapFixtureGrouped,
-		"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t\t\t/a\n",
-		"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t\tend 1754700000000000001\t/a\n", 1)
+		"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t\t\t\t/a\n",
+		"P\t%5\t$5\tg1\t0\t@7\tclaude\t\t\t\t\t\t\t\tend 1754700000000000001\t\t/a\n", 1)
 	fixture = strings.Replace(fixture,
-		"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t\t\t/a\n",
-		"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t\tforce 1754700000000000002\t/a\n", 1)
+		"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t\t\t\t/a\n",
+		"P\t%5\t$6\tg2\t0\t@7\tclaude\t1\tgrouped\tg3\t700\t\t\t\tforce 1754700000000000002\t\t/a\n", 1)
 	if fixture == snapFixtureGrouped {
 		t.Fatal("fixture rows not replaced")
 	}
@@ -485,7 +491,7 @@ func TestDeferMarkFormatHasDeferMarkFields(t *testing.T) {
 // A pane row whose mark carries an event keeps the end request and the path
 // in their own fields.
 func TestParseSnapshotEventMark(t *testing.T) {
-	line := "P\t%1\t$1\ts1\t0\t@1\tclaude\t1\t@beejax-roll clean\t\t\t\tbeejax-roll\t1700000000000\tforce 5\t/p\tq\n"
+	line := "P\t%1\t$1\ts1\t0\t@1\tclaude\t1\t@beejax-roll clean\t\t\t\tbeejax-roll\t1700000000000\tforce 5\t\t/p\tq\n"
 	hp := parseSnapshot(line).forPane("%1", "")
 	if !hp.ok {
 		t.Fatal("forPane not ok")

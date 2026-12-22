@@ -2187,16 +2187,17 @@ func swAccountMetersLine(a swAccountMeters, badge string, width int, now time.Ti
 
 // rowTopicW is the topic column's width for this render. One width for the
 // whole render, so the topic column is a column. The badge's width is
-// reserved whenever ANY session in the fleet is deferred or closing, not just
-// on that session's own row — every row must agree on topicW, so a per-row
-// reserve would shear the grid the same way an unreserved one truncates the
-// badge (see swTopicW). One reserve covers both badges: a row wears at most
-// one, and the wider. View and listWindow both call it, so the row count
-// listWindow budgets (which depends on where blockers fit) matches View.
+// reserved whenever ANY session in the fleet is deferred, closing or the voice
+// conductor, not just on that session's own row — every row must agree on
+// topicW, so a per-row reserve would shear the grid the same way an unreserved
+// one truncates the badge (see swTopicW). One reserve covers all three: a row
+// wears at most one, and the reserve is the widest. View and listWindow both
+// call it, so the row count listWindow budgets (which depends on where
+// blockers fit) matches View.
 func (m swModel) rowTopicW() int {
 	reserve := 0
 	for _, sess := range m.snap.Sessions {
-		if sess.Deferred || sess.Closing != "" {
+		if sess.Deferred || sess.Closing != "" || sess.VoiceConductor {
 			reserve = max(lipgloss.Width(swDeferBadgeText(swSession{})), swCloseBadgeW)
 			break
 		}
@@ -2388,6 +2389,10 @@ func (m swModel) sessionLines(sessions []swSession, i, sel int, cols swRowCols, 
 		badge = swCloseBadgeText(sess.Closing, sess.State)
 	case swGroupDeferred:
 		badge = swDeferBadgeText(sess)
+	default:
+		if sess.VoiceConductor {
+			badge = swVoiceBadgeText()
+		}
 	}
 	if sess.Priority {
 		badge = swPriorityBadgeText() + badge

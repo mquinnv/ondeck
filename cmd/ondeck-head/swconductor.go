@@ -102,10 +102,13 @@ func newConductor() conductor {
 // the conductor never drives them here. The session stays loud on the lobby
 // (badge, blocker, hue) and one keystroke away, so the mark still costs
 // visibility rather than buying it.
+//
+// The voice session is not among them either: it goes idle after every turn
+// of a call, which is never "waiting on you".
 func (s swSnapshot) waitingQueue(snoozed map[string]swSnooze, now time.Time) []swSession {
 	var q []swSession
 	for _, sess := range s.Sessions {
-		if !isWaiting(sess.State) || sess.Deferred {
+		if !isWaiting(sess.State) || sess.Deferred || sess.VoiceConductor {
 			continue
 		}
 		if sn, ok := snoozed[sess.Name]; ok && sn.since.Equal(sess.Since) && now.Sub(sn.at) < swSnoozeTTL {
@@ -221,12 +224,13 @@ func soleSession(s swSnapshot, name string) bool {
 	return len(s.Sessions) == 1 && s.Sessions[0].Name == name
 }
 
-// stayingIn reports whether sess is busy on a turn its human started with a
-// #stay-marked prompt (see staymark.go). Waiting and booting sessions never
-// are: the mark lingers until the next typed prompt, but it only says
-// something about the turn it started.
+// stayingIn reports whether sess is busy on a turn that must not move its
+// human on: one started with a #stay-marked prompt (see staymark.go), or any
+// turn of the voice session, which is the call going on. Waiting and booting
+// sessions never are: the #stay mark lingers until the next typed prompt, but
+// it only says something about the turn it started.
 func stayingIn(sess swSession) bool {
-	return sess.Stay && !isWaiting(sess.State) && !isBooting(sess.State)
+	return (sess.Stay || sess.VoiceConductor) && !isWaiting(sess.State) && !isBooting(sess.State)
 }
 
 // holdingSole reports whether the conductor is sitting on the fleet's only
@@ -279,8 +283,9 @@ func (c *conductor) step(s swSnapshot, now time.Time) (swAction, bool) {
 		if cur != c.escortee {
 			// The user moved themselves with the same client. Snooze the
 			// abandoned session's current episode so the lobby doesn't bounce
-			// them right back.
-			if sess, ok := s.session(c.escortee); ok && isWaiting(sess.State) {
+			// them right back. The voice session is never queued, so there is
+			// nothing to snooze.
+			if sess, ok := s.session(c.escortee); ok && isWaiting(sess.State) && !sess.VoiceConductor {
 				c.snoozed[c.escortee] = swSnooze{since: sess.Since, at: now}
 			}
 			c.escortee = ""
@@ -310,8 +315,8 @@ func (c *conductor) step(s swSnapshot, now time.Time) (swAction, bool) {
 		if ok && isBooting(sess.State) && !deferredHere {
 			return swAction{}, false
 		}
-		// A #stay-marked prompt hands the session to Claude without handing
-		// the human on: they asked to stay for this turn. Hold exactly as for a
+		// A #stay-marked prompt (or a turn in the voice session) hands the
+		// session to Claude without handing the human on. Hold exactly as for a
 		// waiting escortee — the walk-away branch above still parks them if
 		// they leave, and the next unmarked prompt clears the mark and moves
 		// them on through the branch below. A defer still wins.
@@ -384,8 +389,8 @@ func (c *conductor) step(s swSnapshot, now time.Time) (swAction, bool) {
 		if ok && isBooting(sess.State) {
 			break
 		}
-		// Likewise a #stay turn: the user asked not to be moved for it, so
-		// it is not the hand-back edge. Skipping (rather than recording
+		// Likewise a #stay or voice turn: the user is not to be moved for it,
+		// so it is not the hand-back edge. Skipping (rather than recording
 		// not-waiting) keeps the waiting seen before it, so the next unmarked
 		// prompt still latches the hand-back.
 		if ok && stayingIn(sess) {
@@ -409,9 +414,10 @@ func (c *conductor) step(s swSnapshot, now time.Time) (swAction, bool) {
 // is on for the next one in line, as if it had walked to the lobby and the
 // conductor had dispatched it from there, without the stop on the lobby.
 // The session left is snoozed as a walk-away (whether or not the conductor
-// had brought the client there) and is never the destination: with no one
-// else in line the client lands on the lobby. The conductor takes over the
-// client, which is the one the user is driving.
+// had brought the client there; never the voice session, which is not queued)
+// and is never the destination: with no one else in line the client lands on
+// the lobby. The conductor takes over the client, which is the one the user is
+// driving.
 func (c *conductor) next(s swSnapshot, client string, now time.Time) (swAction, bool) {
 	cur, ok := s.Clients[client]
 	if !ok {
@@ -422,7 +428,7 @@ func (c *conductor) next(s swSnapshot, client string, now time.Time) (swAction, 
 	c.clearPaused()
 	var left swSnooze
 	snoozedLeft := false
-	if sess, ok := s.session(cur); ok && cur != s.Lobby && isWaiting(sess.State) {
+	if sess, ok := s.session(cur); ok && cur != s.Lobby && isWaiting(sess.State) && !sess.VoiceConductor {
 		left, snoozedLeft = swSnooze{since: sess.Since, at: now}, true
 		c.snoozed[cur] = left
 	}
@@ -491,7 +497,11 @@ func (c *conductor) statusLine(s swSnapshot, now time.Time) string {
 		return "paused — you navigated away; finish there or return here to resume"
 	case swEscorting:
 		if sess, ok := s.session(c.escortee); ok && stayingIn(sess) {
-			return fmt.Sprintf("staying on %s (#stay) · %d waiting%s", c.escortee, n, suffix)
+			why := ""
+			if sess.Stay {
+				why = " (#stay)"
+			}
+			return fmt.Sprintf("staying on %s%s · %d waiting%s", c.escortee, why, n, suffix)
 		}
 		if c.holdingSole(s) {
 			return "holding — only session in the fleet"
