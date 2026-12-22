@@ -118,19 +118,6 @@ func (c *voiceClient) get(ctx context.Context, path string, into any) error {
 	return nil
 }
 
-// post sends an action and returns its result word; a non-200 is a refusal.
-func (c *voiceClient) post(ctx context.Context, path string, body any) (string, error) {
-	code, data, err := c.do(ctx, http.MethodPost, path, body)
-	if err != nil {
-		return "", err
-	}
-	res := voiceResultOf(code, data)
-	if code != http.StatusOK {
-		return "", voiceRefused(res)
-	}
-	return res, nil
-}
-
 // voiceResultOf is the {"result": ...} word of a response, or a stand-in for one
 // that carried none (a 401 has no JSON body).
 func voiceResultOf(code int, data []byte) string {
@@ -242,11 +229,30 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 	return 0
 }
 
-// act posts and prints the result word, upper-cased: "SENT".
+// voiceUnconfirmed is what act prints for a result where something reached
+// the pane but did not take for certain: not a refusal, since it may well
+// have worked, and not SENT.
+var voiceUnconfirmed = map[string]string{
+	"unverified": "PRESSED, NOT CONFIRMED", // a key went in; what it did is unknown
+	"stuck":      "PRESSED, NOT CONFIRMED", // a key went in; the dialog is still up
+	"typed":      "TYPED, NOT SUBMITTED",   // text sits in the prompt, not sent
+}
+
+// act posts and prints the result word, upper-cased: "SENT". An unconfirmed
+// result prints its voiceUnconfirmed line and succeeds; any other non-200
+// is a refusal.
 func (c *voiceClient) act(ctx context.Context, stdout io.Writer, path string, body any) error {
-	res, err := c.post(ctx, path, body)
+	code, data, err := c.do(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return err
+	}
+	res := voiceResultOf(code, data)
+	if line, ok := voiceUnconfirmed[res]; ok && code == http.StatusConflict {
+		fmt.Fprintln(stdout, line)
+		return nil
+	}
+	if code != http.StatusOK {
+		return voiceRefused(res)
 	}
 	fmt.Fprintln(stdout, strings.ToUpper(res))
 	return nil

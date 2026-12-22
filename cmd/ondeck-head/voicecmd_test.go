@@ -62,6 +62,35 @@ func TestVoiceCmdAnswerAndRefusal(t *testing.T) {
 	}
 }
 
+// Something reached the pane but was not confirmed: not a refusal, but not
+// SENT either. A server error stays a refusal.
+func TestVoiceCmdUnconfirmedOutcomes(t *testing.T) {
+	for _, c := range []struct {
+		code      int
+		result    string
+		exit      int
+		out, errs string
+	}{
+		{409, "unverified", 0, "PRESSED, NOT CONFIRMED\n", ""},
+		{409, "stuck", 0, "PRESSED, NOT CONFIRMED\n", ""},
+		{409, "typed", 0, "TYPED, NOT SUBMITTED\n", ""},
+		{500, "error", 1, "", "ondeck voice: refused (error)\n"},
+		{409, "changed", 1, "", "ondeck voice: refused (changed)\n"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(c.code)
+			w.Write([]byte(`{"result":"` + c.result + `"}`))
+		}))
+		vc := &voiceClient{base: srv.URL, token: "tok", http: srv.Client()}
+		for _, args := range [][]string{{"answer", "a", "ep", "key:1"}, {"say", "a", "ep", "go"}} {
+			if code, out, errs := runVoiceVerb(vc, args[0], args[1:]...); code != c.exit || out != c.out || errs != c.errs {
+				t.Errorf("%s %s: code %d out %q err %q, want %d %q %q", c.result, args[0], code, out, errs, c.exit, c.out, c.errs)
+			}
+		}
+		srv.Close()
+	}
+}
+
 func TestVoiceCmdListAndNext(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
