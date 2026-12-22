@@ -62,10 +62,11 @@ All names, projects, PRs and accounts live in `fleet.mjs`.
 | `lobby.png` | The switchboard: fleet, account meters, preview |
 | `lobby-compact.png` | The same lobby packed to one line a session (`c`) |
 | `session-head.png` | A session window: head, `claude`, shell |
-| `new-session-picker.png` | `n`, `Space` in the lobby with the default account maxed |
-| `reopen-picker.png` | `u`, `Space` in the lobby: recently closed sessions |
-| `lobby-search.png` | The switchboard with a query typed: the matching sessions and actions |
-| `lobby-new-session.png` | The search line morphed into `New session ›`, with the project list under it |
+| `new-session-picker.png` | The New session dialog (`n`, `Space`) with the default account maxed |
+| `reopen-picker.png` | The Reopen dialog (`u`, `Space`): recently closed sessions |
+| `lobby-search.png` | The switchboard filtered by a typed query: the matching sessions, then the matching actions |
+| `lobby-new-session.png` | The New session dialog over the dimmed switchboard, with its project list |
+| `lobby-transfer.png` | The Transfer dialog (`t`, `Enter`) for a session on the maxed account |
 | `web-status.png` | The read-only status page |
 | `remote-desktop.png` | The remote in a desktop browser: the conversation of the session at the head of the queue, with its permission prompt |
 | `remote-phone.png` | The phone remote on that permission prompt, with the header folded to one line |

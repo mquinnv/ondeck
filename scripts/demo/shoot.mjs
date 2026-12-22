@@ -104,6 +104,16 @@ async function waitForOuter(outer, needle, failure, ms = 8000) {
   }
 }
 
+// closeDialog leaves the lobby as it was before an action's dialog opened: the
+// first Escape goes back to the search the action was found with, the second
+// clears it. Apart, or they would read as one Alt+Escape.
+async function closeDialog() {
+  for (let i = 0; i < 2; i++) {
+    tmux('send-keys', '-t', '=switchboard:', 'Escape');
+    await sleep(300);
+  }
+}
+
 const shots = {
   // The lobby: the whole fleet, account meters and the preview of the
   // selected session.
@@ -142,8 +152,8 @@ const shots = {
     await waitForPane('=billing-service:.0', 'topic');
     await shootHTML(browser, windowHTML('billing-service', 'ondeck — billing-service', { fontSize: 12.5 }), 'session-head.png');
   },
-  // The new-session picker, opened by typing n and Space (a morph). The default account (work) is
-  // maxed, so the picker starts on personal.
+  // The new-session dialog, opened by typing n and Space. The default account
+  // (work) is maxed, so it starts on personal.
   async picker(browser) {
     tmux('send-keys', '-t', '=switchboard:', '-l', 'n');
     tmux('send-keys', '-t', '=switchboard:', 'Space');
@@ -152,19 +162,19 @@ const shots = {
       await sleep(300);
       await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'new-session-picker.png');
     } finally {
-      tmux('send-keys', '-t', '=switchboard:', 'Escape');
+      await closeDialog();
     }
   },
-  // The recently closed sessions, opened by typing u and Space (a morph).
+  // The recently closed sessions, in the dialog u and Space open.
   async reopen(browser) {
     tmux('send-keys', '-t', '=switchboard:', '-l', 'u');
     tmux('send-keys', '-t', '=switchboard:', 'Space');
     try {
-      await waitForPane('=switchboard:', 'Reopen a closed session ›');
+      await waitForPane('=switchboard:', '┌ Reopen a closed session');
       await sleep(300);
       await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'reopen-picker.png');
     } finally {
-      tmux('send-keys', '-t', '=switchboard:', 'Escape');
+      await closeDialog();
     }
   },
   // The read-only status page teammates see.
@@ -234,7 +244,7 @@ const shots = {
     await pg.close();
     console.log(`shoot: ${themed('web-new-session.png')}`);
   },
-  // The palette: the lobby's search line, with a query typed. The per-session
+  // The lobby's list filtered by a typed query. The per-session
   // actions act on the row the cursor was on when the first key went in, so
   // the shot starts from the first row.
   async palette(browser) {
@@ -253,20 +263,37 @@ const shots = {
       await sleep(300);
     }
   },
-  // An argument-taking action completed on the search line: n, then Space,
-  // turns the line into "New session ›" and lists the projects the rest of
-  // the line filters.
-  async paletteMorph(browser) {
+  // An action that needs more than its Enter opens a dialog over the dimmed
+  // lobby: n, then Space, opens New session with its project list.
+  async newDialog(browser) {
     await waitForPane('=switchboard:', 'deferred');
     try {
       tmux('send-keys', '-t', '=switchboard:', '-l', 'n');
       await sleep(300);
       tmux('send-keys', '-t', '=switchboard:', 'Space');
-      await waitForPane('=switchboard:', 'New session ›');
+      await waitForPane('=switchboard:', '┌ New session');
       await sleep(500);
       await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby-new-session.png');
     } finally {
-      tmux('send-keys', '-t', '=switchboard:', 'Escape');
+      await closeDialog();
+    }
+  },
+  // The Transfer dialog (t, Enter) on the second row, acme-api-2: a session on
+  // the maxed account (work), with the other account and Codex to move it to.
+  async transfer(browser) {
+    await waitForPane('=switchboard:', 'deferred');
+    tmux('send-keys', '-t', '=switchboard:', 'Down');
+    await sleep(400);
+    try {
+      tmux('send-keys', '-t', '=switchboard:', '-l', 't');
+      await sleep(300);
+      tmux('send-keys', '-t', '=switchboard:', 'Enter');
+      await waitForPane('=switchboard:', '┌ Transfer acme-api-2');
+      await sleep(500);
+      await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby-transfer.png');
+    } finally {
+      await closeDialog();
+      tmux('send-keys', '-t', '=switchboard:', 'Up');
       await sleep(300);
     }
   },
