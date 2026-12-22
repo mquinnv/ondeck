@@ -20,14 +20,14 @@ func TestCodexStates(t *testing.T) {
 
 func TestCodexPicker(t *testing.T) {
 	m := swPickModel(t, labelled(t))
-	m, _ = swPickPress(t, m, swRunes("n"), palEnter, swRunes("api"), tea.KeyMsg{Type: tea.KeyShiftTab})
+	m, _ = swPickPress(t, m, swRunes("n"), palEnter, swRunes("api"), tea.KeyMsg{Type: tea.KeyLeft})
 	if m.newPick.account != codexChoice || m.newPickAccountLine(time.Now()) != "account: ChatGPT" || m.createInput != "api" {
 		t.Fatal("ChatGPT selection failed")
 	}
 	if got := codexLaunchArgs("-my project"); !reflect.DeepEqual(got, []string{"--codex", "-n", "-d", "--", "-my project"}) {
 		t.Fatal(got)
 	}
-	m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyTab})
+	m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyRight})
 	if m.newPick.account != "" || m.createInput != "api" {
 		t.Fatal("lost filter or failed to wrap")
 	}

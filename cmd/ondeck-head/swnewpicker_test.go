@@ -131,7 +131,7 @@ func TestSwNewPickerOpensWithProjects(t *testing.T) {
 		}
 	}
 	// Even a single Claude account can switch to ChatGPT.
-	if !strings.Contains(view, "account: Claude") || !strings.Contains(view, "tab account") {
+	if !strings.Contains(view, "account: Claude") || !strings.Contains(view, "←→ account") {
 		t.Errorf("a single-account picker must show the account line:\n%s", view)
 	}
 }
@@ -195,30 +195,30 @@ func TestSwNewPickerEscCancels(t *testing.T) {
 	}
 }
 
-func TestSwNewPickerTabCyclesAccounts(t *testing.T) {
+func TestSwNewPickerArrowsCycleAccounts(t *testing.T) {
 	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), palEnter)
 	if m.newPick.account != "" {
 		t.Fatalf("picker must start on project default, got %q", m.newPick.account)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: project default") || !strings.Contains(view, "tab account") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: project default") || !strings.Contains(view, "←→ account") {
 		t.Errorf("multi-account picker must show the account line:\n%s", view)
 	}
-	tab, back := tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyShiftTab}
+	right, left := tea.KeyMsg{Type: tea.KeyRight}, tea.KeyMsg{Type: tea.KeyLeft}
 	var seen []string
 	for range 4 {
-		m, _ = swPickPress(t, m, tab)
+		m, _ = swPickPress(t, m, right)
 		seen = append(seen, m.newPick.account)
 	}
 	if want := []string{"home", "work", codexChoice, ""}; !slices.Equal(seen, want) {
-		t.Errorf("tab cycle = %q, want %q", seen, want)
+		t.Errorf("right cycle = %q, want %q", seen, want)
 	}
-	m, _ = swPickPress(t, m, back)
+	m, _ = swPickPress(t, m, left)
 	if m.newPick.account != codexChoice || !strings.Contains(ansi.Strip(m.View()), "account: ChatGPT") {
 		t.Fatal("missing ChatGPT")
 	}
-	m, _ = swPickPress(t, m, back)
+	m, _ = swPickPress(t, m, left)
 	if m.newPick.account != "work" {
-		t.Errorf("shift+tab from project default = %q, want work", m.newPick.account)
+		t.Errorf("left from project default = %q, want work", m.newPick.account)
 	}
 	if view := ansi.Strip(m.View()); !strings.Contains(view, "account: Claude work") {
 		t.Errorf("account line must name the choice:\n%s", view)
@@ -229,10 +229,10 @@ func TestSwNewPickerTabCyclesAccounts(t *testing.T) {
 	}
 }
 
-func TestSwNewPickerTabSingleAccount(t *testing.T) {
-	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), palEnter, tea.KeyMsg{Type: tea.KeyTab})
+func TestSwNewPickerArrowSingleAccount(t *testing.T) {
+	m, _ := swPickPress(t, swPickModel(t, ClaudeConfig{}), swRunes("n"), palEnter, tea.KeyMsg{Type: tea.KeyRight})
 	if m.newPick.account != codexChoice || m.createInput != "" {
-		t.Errorf("tab in a single-account picker must choose ChatGPT: account=%q input=%q", m.newPick.account, m.createInput)
+		t.Errorf("right in a single-account picker must choose ChatGPT: account=%q input=%q", m.newPick.account, m.createInput)
 	}
 }
 
@@ -530,5 +530,41 @@ func TestSwNewPickerScrolledHeading(t *testing.T) {
 	got := ansi.Strip(strings.Join(m.newPickRows(6, 40, time.Now()), "\n"))
 	if !strings.Contains(got, "↑ 16 more") || strings.Contains(got, "↓") {
 		t.Errorf("want 16 hidden above:\n%s", got)
+	}
+}
+
+// Tab completes the highlighted project's name onto the search line, then
+// walks the matches; the list stays put, and the account is not touched.
+func TestSwNewPickerTabCompletesProject(t *testing.T) {
+	tab, back := tea.KeyMsg{Type: tea.KeyTab}, tea.KeyMsg{Type: tea.KeyShiftTab}
+	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), palEnter, swRunes("api"))
+	for i, step := range []struct {
+		key  tea.KeyMsg
+		want string
+	}{{tab, "api-gateway"}, {tab, "zapi"}, {tab, "api-gateway"}, {back, "zapi"}} {
+		m, _ = swPickPress(t, m, step.key)
+		if m.createInput != step.want || len(m.newPick.matches) != 2 || m.newPick.account != "" {
+			t.Fatalf("step %d: input=%q matches=%d account=%q, want %q", i, m.createInput, len(m.newPick.matches), m.newPick.account, step.want)
+		}
+		if view := ansi.Strip(m.View()); !strings.Contains(view, "New session › "+step.want+"▏") {
+			t.Fatalf("step %d: search line does not show the completion:\n%s", i, view)
+		}
+	}
+	_, cmd := swPickPress(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if q, _ := swCaptureLaunch(t, cmd); filepath.Base(q) != "zapi" {
+		t.Errorf("launched %q, want the completed zapi", q)
+	}
+	// Editing the completion filters on what the line shows.
+	m, _ = swPickPress(t, m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.createInput != "zap" || len(m.newPick.matches) != 1 {
+		t.Errorf("backspace after tab: input=%q matches=%d", m.createInput, len(m.newPick.matches))
+	}
+}
+
+// With no match there is nothing to complete: the typed text stays.
+func TestSwNewPickerTabNoMatch(t *testing.T) {
+	m, _ := swPickPress(t, swPickModel(t, swPickAccounts()), swRunes("n"), palEnter, swRunes("~/x"), tea.KeyMsg{Type: tea.KeyTab})
+	if m.createInput != "~/x" || m.newPick.account != "" {
+		t.Errorf("input=%q account=%q", m.createInput, m.newPick.account)
 	}
 }

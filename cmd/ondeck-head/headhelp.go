@@ -31,7 +31,7 @@ var switchboardShortcuts = []string{
 	"Ctrl+R Reload all heads", "Ctrl+C Quit switchboard",
 	"Restore offer: r restore all / s select / x dismiss (+ Enter)",
 	"Restore picker: Space toggle / Enter restore / Esc back",
-	"New-session picker: type to filter / ↑↓ select / Tab Shift+Tab account / Enter create / Esc cancel",
+	"New-session picker: type to filter / Tab complete / ↑↓ select / ←→ account / Enter create / Esc cancel",
 }
 
 // Pack complete shortcut entries across the available width before adding

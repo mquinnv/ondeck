@@ -118,14 +118,20 @@ var swNewMorph = swMorphOps{
 	close:  (*swModel).closeNewPicker,
 	isOpen: func(m swModel) bool { return m.creating },
 	setArg: func(m *swModel, arg string) { m.createInput = arg; m.refilter() },
-	key:    swModel.newPickKey,
-	rows:   swModel.morphNewRows,
+	key: func(m swModel, msg tea.KeyMsg) (swModel, tea.Cmd) {
+		m, cmd := m.newPickKey(msg)
+		if m.creating {
+			m.pal.morph.arg = m.createInput // tab completes it
+		}
+		return m, cmd
+	},
+	rows: swModel.morphNewRows,
 	footer: func(m swModel) string {
 		if m.newPick.accountsFocus {
 			return m.newPickFooter()
 		}
-		// Tab cycles the Claude accounts and ChatGPT even with one account.
-		return "tab account · type to filter · ↑↓ select · enter create · ⌫ back · esc cancel"
+		// ←→ cycle the Claude accounts and ChatGPT even with one account.
+		return "tab complete · ←→ account · ↑↓ select · enter create · ⌫ back · esc cancel"
 	},
 }
 
@@ -269,7 +275,7 @@ func (m *swModel) morphSetArg(arg string) {
 // morphKey is a key while a morph is open. Esc and ctrl+c close it, and ⌫
 // on an empty argument takes it back. Then a morph that edits its argument
 // takes text and ⌫, and every other key is the kind's own (swMorphOps.key):
-// arrows, Enter, and on New, tab through the accounts; a prompt under the
+// arrows, Enter, and on New, tab to complete a project; a prompt under the
 // morph has every key.
 func (m swModel) morphKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	m.pal.err = ""

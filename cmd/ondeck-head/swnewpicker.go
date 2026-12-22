@@ -252,6 +252,23 @@ func (m *swModel) cycleAccount(step int) {
 	m.newPick.account = choices[i]
 }
 
+// completeProject puts the highlighted project's name in the filter; when it
+// is already there, it moves the highlight by step (wrapping) and puts that
+// one in. The matches stay those of the text as typed, so repeated tabs walk
+// them, and enter launches the highlighted one even if another folder has a
+// project of the same name.
+func (m *swModel) completeProject(step int) {
+	p := &m.newPick
+	n := len(p.matches)
+	if n == 0 {
+		return
+	}
+	if m.createInput == p.projects[p.matches[p.cursor]].Name {
+		p.cursor = (p.cursor + step + n) % n
+	}
+	m.createInput = p.projects[p.matches[p.cursor]].Name
+}
+
 // newPickKey is a key while the picker is open.
 func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	p := &m.newPick
@@ -302,8 +319,12 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			p.cursor++
 		}
 	case "tab":
-		m.cycleAccount(1)
+		m.completeProject(1)
 	case "shift+tab":
+		m.completeProject(-1)
+	case "right":
+		m.cycleAccount(1)
+	case "left":
 		m.cycleAccount(-1)
 	case "backspace":
 		if r := []rune(m.createInput); len(r) > 0 {
@@ -563,5 +584,5 @@ func (m swModel) newPickFooter() string {
 	if m.newPick.accountsFocus {
 		return "↑↓ account · enter choose · esc cancel"
 	}
-	return "tab account · type to filter · ↑↓ select · enter create · esc cancel"
+	return "tab complete · ←→ account · ↑↓ select · enter create · esc cancel"
 }

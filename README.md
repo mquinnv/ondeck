@@ -64,9 +64,9 @@ For a few sessions and no setup, Claude Code's own agent view may be enough. For
 
 ### Codex CLI (preview)
 
-In the lobby, run **New session** (type `n` and `Space`) and **Tab** through
+In the lobby, run **New session** (type `n` and `Space`) and press **→** through
 the Claude accounts to **ChatGPT**. Pick a project and press **Enter**.
-**Shift+Tab** cycles backwards. Codex
+**←** cycles backwards. Codex
 uses its own sign-in, model and permission settings. Sign in with ChatGPT
 in Codex if prompted. Use a recent CLI with terminal title status support.
 
@@ -596,7 +596,8 @@ search line becomes `New session › ` and the project picker takes the list are
 phone remote's New picker does (everything under `launch.project_dirs`,
 grouped by folder). Typing filters it (case-insensitive, with the best match's
 folder first and name-prefix matches first in each folder), `↑`/`↓` or
-`Ctrl+P`/`Ctrl+N` move the highlight, and `Enter` runs the equivalent of
+`Ctrl+P`/`Ctrl+N` move the highlight, `Tab` completes the highlighted project's name
+(again for the next match, `Shift+Tab` for the previous), and `Enter` runs the equivalent of
 `ondeck -n` on the highlighted project. If nothing listed matches what you
 typed, `Enter` hands the text to the launcher instead — a project directory,
 zoxide query, or project name, the same thing you'd pass to `ondeck` on
@@ -608,8 +609,8 @@ The picker also shows an **account line**. With one Claude account it reads
 "Claude"; with more it reads "project default" (no `-a`, so the project's
 `claude_account` or `claude.default_account` applies) or a chosen account,
 with its usage-colored badge and current 5h/weekly usage. The last choice is
-**ChatGPT**, which launches Codex instead (see *Codex CLI* above). `Tab`
-cycles forward through these choices, `Shift+Tab` backwards, and a Claude
+**ChatGPT**, which launches Codex instead (see *Codex CLI* above). `→`
+cycles forward through these choices, `←` backwards, and a Claude
 account launch passes `-a <account>`. When the default account is maxed out (its 5h or
 weekly window at 100% and not yet reset), the picker starts on the first other
 account that isn't, and says "(default maxed)". `N` (**New session — choose account**) opens the same picker on
