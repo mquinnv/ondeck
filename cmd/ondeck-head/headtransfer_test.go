@@ -222,6 +222,23 @@ func TestHeadTransferStartFailureShows(t *testing.T) {
 	}
 }
 
+// The transfer's parser reads a leading "-" as a flag, and nobody sees its
+// usage line.
+func TestHeadTransferRefusesDashName(t *testing.T) {
+	calls := headStubTmux(t, "-scratch", nil)
+	m, cmd := headPress(t, headTransferModel(), swRunes("t"), swEnter)
+	next, _ := m.Update(cmd())
+	want := `transfer failed: can't transfer a session whose name starts with "-"`
+	if got := ansi.Strip(next.(model).deferChipText()); got != want {
+		t.Errorf("chip %q, want %q", got, want)
+	}
+	for _, c := range *calls {
+		if c[0] == "run-shell" {
+			t.Errorf("started anyway: %q", c)
+		}
+	}
+}
+
 func TestHeadTransferArgs(t *testing.T) {
 	got := headTransferArgs("/b in/ondeck-head", "it's #1", "acct")
 	want := []string{"run-shell", "-b", `env -u TMUX_PANE '/b in/ondeck-head' transfer 'it'\''s ##1' -a 'acct' >/dev/null 2>&1 || true`}

@@ -82,6 +82,10 @@ func headTransferCmd(selfPane, choice string) tea.Cmd {
 		if err == nil && name == "" {
 			err = errors.New("empty session name")
 		}
+		// The transfer would read it as a flag, and its usage line is discarded.
+		if err == nil && strings.HasPrefix(name, "-") {
+			err = errors.New(`can't transfer a session whose name starts with "-"`)
+		}
 		if err == nil {
 			_, err = transferTmux(headTransferArgs(exe, name, choice)...)
 		}
@@ -99,7 +103,7 @@ func headTransferArgs(exe, session, choice string) []string {
 		target = "-a " + runShellQuote(choice)
 	}
 	line := "env -u TMUX_PANE " + runShellQuote(exe) + " transfer " + runShellQuote(session) + " " + target + " >/dev/null 2>&1 || true"
-	return []string{"run-shell", "-b", strings.ReplaceAll(line, "#", "##")}
+	return []string{"run-shell", "-b", tmuxFormatLiteral(line)}
 }
 
 // runShellQuote quotes s for sh inside a run-shell line whose #s are doubled
