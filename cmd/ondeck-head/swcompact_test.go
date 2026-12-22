@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -50,7 +51,7 @@ func TestSwModelCompactTogglesDetailLines(t *testing.T) {
 }
 
 // Every kind of detail line goes in compact mode: waiting, closing, deferred,
-// asleep, selected or not.
+// asleep, selected or not. A long defer reason stays, cut short, on line 1.
 func TestSwModelCompactDropsEveryDetailLine(t *testing.T) {
 	m := swTestModel()
 	m.compact = true
@@ -72,8 +73,45 @@ func TestSwModelCompactDropsEveryDetailLine(t *testing.T) {
 		t.Errorf("compact list wants %d rows, want one a session plus %d dividers", want, dividers)
 	}
 	view := ansi.Strip(m.View())
-	if strings.Contains(view, "-detail") || strings.Contains(view, "xxxxxxxx") {
+	if strings.Contains(view, "-detail") {
 		t.Errorf("compact mode drew a detail line:\n%s", view)
+	}
+}
+
+// Compact mode has no line 2 for a defer reason too long for line 1 to move
+// to, so line 1 carries what fits of it, cut with an ellipsis: the time leads
+// a timed reason, so it survives. The badge is never what gives way.
+func TestSwModelCompactClipsLongDeferReason(t *testing.T) {
+	reason := "until 1:30 PM · check the patch run " + strings.Repeat("x", 200)
+	badgeEnd := swRowChromeW + swTopicColW + lipgloss.Width(swDeferBadgeText(swSession{Deferred: true}))
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{220, " DEFER  ⧗ until 1:30 PM · check the patch run x"},
+		{badgeEnd + 20, " DEFER  ⧗ until 1:30 PM"},
+		{badgeEnd, " DEFER"},
+	} {
+		m := swTestModel()
+		m.compact = true
+		m.width = tc.width
+		m.snap.Sessions = []swSession{{Name: "admin", State: "Idle", Context: -1, Deferred: true, DeferReason: reason}}
+		row := ""
+		for _, l := range strings.Split(ansi.Strip(m.View()), "\n") {
+			if strings.Contains(l, "admin") {
+				row = strings.TrimRight(l, " ")
+				break
+			}
+		}
+		if !strings.Contains(row, tc.want) {
+			t.Errorf("width %d: row = %q, want it to contain %q", tc.width, row, tc.want)
+		}
+		if clipped := strings.HasSuffix(row, "…"); clipped != (tc.width > badgeEnd) {
+			t.Errorf("width %d: row = %q, ends in an ellipsis = %v", tc.width, row, clipped)
+		}
+		if w := lipgloss.Width(row); w > tc.width {
+			t.Errorf("width %d: row is %d cells", tc.width, w)
+		}
 	}
 }
 
