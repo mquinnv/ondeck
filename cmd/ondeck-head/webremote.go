@@ -631,6 +631,7 @@ type remoteSession struct {
 	Account      string             `json:"account,omitempty"`
 	AccountLabel string             `json:"account_label,omitempty"`
 	Stay         bool               `json:"stay"`
+	Voice        bool               `json:"voice,omitempty"` // the voice conductor's own session
 	Booting      bool               `json:"booting"`
 	SinceUnix    int64              `json:"since_unix"`
 	Depth        int                `json:"depth"`
@@ -746,6 +747,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 
 		Priority:     s.Priority,
 		Stay:         s.Stay,
+		Voice:        s.VoiceConductor,
 		Booting:      s.State == "Starting",
 		Depth:        s.Depth,
 		TreePrefix:   s.TreePrefix,

@@ -9,9 +9,10 @@
 // "return T" from step. Nothing here moves a tmux client.
 //
 // snap is GET /api/remote/queue: {sessions:[{name, waiting, deferred,
-// booting, stay, since_unix, closing, sleeping}], queue:[name...]}, where
-// queue is already the lobby's waitingQueue order (priority, close tier,
-// since, name) with no snoozes applied: waiting and not deferred.
+// booting, stay, voice, since_unix, closing, sleeping}], queue:[name...]},
+// where queue is already the lobby's waitingQueue order (priority, close tier,
+// since, name) with no snoozes applied: waiting, not deferred and not the
+// voice session.
 const WebConductor = (() => {
   'use strict';
 
@@ -57,9 +58,10 @@ const WebConductor = (() => {
   // not bring the view straight back to it: the walk-away snooze, also
   // used by the page's Esc (skip) from a session the user opened by hand,
   // where the conductor is paused and the lobby return snoozes nothing.
-  // Only a waiting episode can be skipped; it reports whether one was.
+  // Only a waiting episode can be skipped, and never the voice session's,
+  // which is not queued; it reports whether one was.
   function snooze(c, sess, nowMs) {
-    if (!sess || !sess.waiting) return false;
+    if (!sess || !sess.waiting || sess.voice) return false;
     c.snoozed.set(sess.name, { since: sess.since_unix, at: nowMs });
     return true;
   }
@@ -119,10 +121,11 @@ const WebConductor = (() => {
     return ss.length === 1 && ss[0].name === name;
   }
 
-  // stayingIn reports whether sess is busy on a #stay-marked turn. Waiting
-  // and booting sessions never are.
+  // stayingIn reports whether sess is busy on a turn that must not move its
+  // human on: a #stay-marked one, or any in the voice session. Waiting and
+  // booting sessions never are.
   function stayingIn(sess) {
-    return !!sess.stay && !sess.waiting && !sess.booting;
+    return !!(sess.stay || sess.voice) && !sess.waiting && !sess.booting;
   }
 
   // holdingSole reports whether the conductor sits on the fleet's only
@@ -164,7 +167,8 @@ const WebConductor = (() => {
         const deferredHere = !!sess && !!sess.deferred;
         // Starting (/clear rotating the id) is not a hand-back.
         if (sess && sess.booting && !deferredHere) return null;
-        // A #stay turn hands the session to Claude without handing the human on.
+        // A #stay or voice turn hands the session to Claude without handing
+        // the human on.
         if (sess && stayingIn(sess) && !deferredHere) return null;
         if (!sess || !sess.waiting || deferredHere) {
           if (q.length > 0) {
@@ -211,8 +215,8 @@ const WebConductor = (() => {
           c.phase = 'parked';
           return LOBBY;
         }
-        // Starting and #stay ticks are no observation at all: skip them so
-        // the waiting seen before still pairs with the next real prompt.
+        // Starting, #stay and voice ticks are no observation at all: skip them
+        // so the waiting seen before still pairs with the next real prompt.
         if (sess && sess.booting) break;
         if (sess && stayingIn(sess)) break;
         if (c.pausedCurWaiting && !curWaiting) c.pausedHandedBack = true;
@@ -252,7 +256,8 @@ const WebConductor = (() => {
       case 'escorting': {
         const sess = session(snap, c.escortee);
         if (sess && stayingIn(sess)) {
-          return `staying on ${c.escortee} (#stay) · ${n} waiting${suffix}`;
+          const why = sess.stay ? ' (#stay)' : '';
+          return `staying on ${c.escortee}${why} · ${n} waiting${suffix}`;
         }
         if (holdingSole(c, snap)) return 'holding — only session in the fleet';
         return `escorting → ${c.escortee} · ${n} waiting${suffix}`;
