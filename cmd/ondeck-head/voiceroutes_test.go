@@ -366,7 +366,7 @@ func TestVoiceSayRefusals(t *testing.T) {
 		f.idlePane(t, "%1", "Done.")
 		_, h, _ := voiceTestHub(t, []swSession{idleSess("a", "%1", remoteT0)}, f)
 		v := getVoice(t, h, "/remote/voice/next")
-		for _, text := range []string{"/clear", "!rm -rf /", "line one\nline two", "go\x1b[2J"} {
+		for _, text := range []string{"/clear", " /clear", "\u00a0/compact", " !rm x", "# remember this", "!rm -rf /", "line one\nline two", "go\x1b[2J"} {
 			rec := serve(h, remoteReq("POST", "/remote/voice/answer", voiceAnswerBody("a", v.Detail.Episode, "", text), remoteTestToken))
 			if rec.Code != 400 || resultOf(t, rec) != "unsafe" {
 				t.Errorf("%q: %d %s", text, rec.Code, rec.Body)

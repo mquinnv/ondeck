@@ -33,11 +33,13 @@ type remoteIO struct {
 }
 
 // unsafeNudgeLabel reports whether a label must not be typed into a prompt:
-// empty, or containing a control, line/paragraph separator or format rune.
-// A suggested reply is model-written text, so it also may not start a slash
-// or bang command.
+// blank, or containing a control, line/paragraph separator or format rune.
+// A suggested reply (and voice's free text) is model-relayed text, so it also
+// may not start a slash, bang or memory (#) command: its first non-space rune
+// decides, since the prompt ignores leading whitespace of any kind.
 func unsafeNudgeLabel(label string, suggested bool) bool {
-	if label == "" {
+	lead := strings.TrimLeftFunc(label, unicode.IsSpace)
+	if lead == "" {
 		return true
 	}
 	for _, r := range label {
@@ -45,7 +47,7 @@ func unsafeNudgeLabel(label string, suggested bool) bool {
 			return true
 		}
 	}
-	if suggested && (label[0] == '!' || label[0] == '/') {
+	if suggested && strings.ContainsRune("/!#", []rune(lead)[0]) {
 		return true
 	}
 	return false
