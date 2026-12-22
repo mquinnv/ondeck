@@ -419,6 +419,7 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			m.undeferNote = note
 		}
 		m.closeNewPicker()
+		m.claimClient()
 		m.createBusy = true
 		m.createErr = ""
 		m.createErrReopen = false

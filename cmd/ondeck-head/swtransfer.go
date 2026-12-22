@@ -226,7 +226,13 @@ func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	if choice == "" {
 		return m, nil
 	}
-	p.running, m.transferClient = true, m.transferFollower()
+	// Before the follower is read: the claim can change the client, and knows
+	// it is on the lobby when the snapshot does not yet.
+	follow := m.claimClient()
+	if follow == "" {
+		follow = m.transferFollower()
+	}
+	p.running, m.transferClient = true, follow
 	m.createBusy, m.transferBusy = true, true
 	m.createErr, m.createErrReopen = "", false
 	if choice == codexChoice {
@@ -236,7 +242,8 @@ func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 }
 
 // transferFollower is the client a transfer started here takes along: the
-// conductor's, while it is on the lobby. One elsewhere did not press the key.
+// conductor's, while the snapshot has it on the lobby. One elsewhere did not
+// press the key.
 func (m swModel) transferFollower() string {
 	if c := m.cond.client; c != "" && m.snap.Lobby != "" && m.snap.Clients[c] == m.snap.Lobby {
 		return c

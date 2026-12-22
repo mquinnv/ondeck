@@ -1146,3 +1146,23 @@ func TestSwTransferFailureAfterUserLeft(t *testing.T) {
 		}
 	}
 }
+
+// The transfer takes along the client it was typed in, also when that one
+// reached the lobby after the last poll, and not the one driven until then.
+func TestSwTransferFollowsTypedClient(t *testing.T) {
+	const typed = "/dev/ttys042"
+	calls := swStubTransfer(t, "transferred api → api (work)", nil)
+	m := swTransferModel(t)
+	m.snap.Lobby = "switchboard"
+	m.snap.Clients = map[string]string{swTransferClient: "switchboard", typed: "cx"}
+	m, _ = swPickPress(t, m, swRunes("t"), swEnter)
+	m.lobbyClientsFn = func() (string, error) { return typed + "\t200\tswitchboard\n", nil }
+	m, cmd := swPickPress(t, palPause(m), swEnter)
+	if cmd == nil || m.transferClient != typed || m.cond.client != typed {
+		t.Fatalf("cmd=%v follows %q, drives %q, want %q", cmd != nil, m.transferClient, m.cond.client, typed)
+	}
+	cmd()
+	if !strings.Contains(fmt.Sprint(*calls), typed) {
+		t.Errorf("transfer calls %v, want %q taken along", *calls, typed)
+	}
+}
