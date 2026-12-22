@@ -778,7 +778,7 @@ func switcherFetch(ctx context.Context, client string) switcherSnapMsg {
 		return switcherSnapMsg{err: err}
 	}
 	paneOut, err := swTmux(ctx, "list-panes", "-a", "-F",
-		"#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}")
+		"#{session_name}\t#{pane_id}\t#{pane_current_command}\t#{window_name}\t#{pane_start_command}")
 	if err != nil {
 		return switcherSnapMsg{err: err}
 	}

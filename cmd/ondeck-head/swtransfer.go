@@ -155,6 +155,7 @@ func (m swModel) transferStatus() string {
 func (m swModel) transferDone(msg swTransferMsg) swModel {
 	m.createBusy, m.transferBusy = false, false
 	if msg.err != nil {
+		// createErrReopen only means "createErr is a complete line, show it as is".
 		m.createErr, m.createErrReopen = msg.err.Error(), true
 		return m
 	}

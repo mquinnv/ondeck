@@ -251,7 +251,7 @@ func forgetBadSwRow(name string) {
 // oddities. Formats (tab-separated):
 //
 //	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{session_path} #{@claudemux_priority} #{@claudemux_end_result}
-//	paneOut:   #{session_name} #{pane_id} #{pane_current_command} #{window_name}
+//	paneOut:   #{session_name} #{pane_id} #{pane_current_command} #{window_name} #{pane_start_command} (the last optional: older fixtures omit it)
 //	clientOut: #{client_name} #{client_session} #{client_last_session}
 func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 	snap := swSnapshot{Clients: map[string]string{}, ClientLast: map[string]string{}}
@@ -264,9 +264,20 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 	shimPanes := map[string]string{}
 	headPanes := map[string]string{}
 	for _, line := range strings.Split(paneOut, "\n") {
-		f := strings.Split(line, "\t")
-		if len(f) != 4 {
+		// The start command is last and may itself hold anything, so it takes
+		// the rest of the line.
+		f := strings.SplitN(line, "\t", 5)
+		if len(f) < 4 {
 			continue
+		}
+		startCmd := ""
+		if len(f) == 5 {
+			startCmd = f[4]
+		}
+		// The Codex head's start command names its agent pane; an npm install
+		// of Codex shows as node, so pane_current_command alone misses it.
+		if m := codexPaneRe.FindStringSubmatch(startCmd); m != nil {
+			codexSessions[f[0]] = true
 		}
 		hasPane[f[0]] = true
 		if isHeadCommand(f[2]) {
@@ -282,7 +293,9 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 		case swClaudeCommand, "codex":
 			if _, ok := claudePanes[f[0]]; !ok {
 				claudePanes[f[0]] = f[1]
-				codexSessions[f[0]] = f[2] == "codex"
+				if f[2] == "codex" {
+					codexSessions[f[0]] = true
+				}
 			}
 		case swClaudeShimCommand:
 			if _, ok := shimPanes[f[0]]; !ok {
