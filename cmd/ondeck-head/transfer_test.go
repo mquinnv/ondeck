@@ -71,6 +71,13 @@ func newXferWorld(t *testing.T) *xferWorld {
 	if err := os.MkdirAll(filepath.Join(root, "b"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Ondeck symlinks every account's projects to one shared folder.
+	if err := os.MkdirAll(filepath.Join(root, "a", "projects"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "a", "projects"), filepath.Join(root, "b", "projects")); err != nil {
+		t.Fatal(err)
+	}
 	ident := `{"oauthAccount":{"accountUuid":"` + xferDstAcct + `","organizationUuid":"` + xferDstOrg + `"}}`
 	if err := os.WriteFile(filepath.Join(root, "b", ".claude.json"), []byte(ident), 0o600); err != nil {
 		t.Fatal(err)
@@ -383,5 +390,27 @@ func TestTransferPromptText(t *testing.T) {
 	want := "You are taking over an agent session that was moved to you. Its transcript is at /x/y.jsonl (Claude Code JSONL). Read it from the end backwards until you understand the task, what was done, and what was in progress. Check git status, the worktree and any open PR. Then continue the work. Tell the user in one line what you're picking up."
 	if got := transferPrompt("/x/y.jsonl"); got != want {
 		t.Fatalf("prompt = %q", got)
+	}
+}
+
+func TestTransferRefusesUnsharedProjects(t *testing.T) {
+	w := newXferWorld(t)
+	link := filepath.Join(w.root, "b", "projects")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(link, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	want := "accounts a and b do not share a projects folder; relink it (ondeck account setup) before transferring"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if len(w.events) != 0 || len(w.launches) != 0 {
+		t.Fatalf("source must be untouched: %q", w.events)
+	}
+	if len(readSessionRecords(w.hb)) != 1 {
+		t.Fatal("source heartbeat must stay")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -179,6 +180,9 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 	if err != nil {
 		return "", "", err
 	}
+	if err := sharedProjects(cfg.Claude, source, target); err != nil {
+		return "", "", err
+	}
 	ident, err := readAccountIdentity(cfg.Claude, target)
 	if err != nil {
 		return "", "", err
@@ -225,6 +229,32 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 		return newName, target, fmt.Errorf("transferred, but relinking dependents failed: %w", err)
 	}
 	return newName, target, nil
+}
+
+// sharedProjects refuses a move between accounts whose projects folders are
+// not the same real directory: the transcript is rewritten in place, so the
+// target must see the very same file.
+func sharedProjects(cc ClaudeConfig, src, dst string) error {
+	real := func(name string) (string, error) {
+		dir, err := cc.ConfigDir(name)
+		if err != nil {
+			return "", err
+		}
+		if dir == "" {
+			home, err := userHomeDirFn()
+			if err != nil {
+				return "", err
+			}
+			dir = filepath.Join(home, ".claude")
+		}
+		return filepath.EvalSymlinks(filepath.Join(dir, "projects"))
+	}
+	a, errA := real(src)
+	b, errB := real(dst)
+	if errA != nil || errB != nil || a != b {
+		return fmt.Errorf("accounts %s and %s do not share a projects folder; relink it (ondeck account setup) before transferring", src, dst)
+	}
+	return nil
 }
 
 // rollbackTransfer brings the source back after a Claude → Claude transfer
