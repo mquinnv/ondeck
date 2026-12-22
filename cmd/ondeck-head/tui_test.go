@@ -223,6 +223,11 @@ func TestShortModel(t *testing.T) {
 	cases := []struct {
 		in, want string
 	}{
+		{"Codex GPT-6.3-Astra medium", "6.3 Astra"},
+		{"Codex GPT-6.3-Astra", "6.3 Astra"},
+		{"Codex GPT-6.3 Astra high", "6.3 Astra"},
+		{"Codex GPT-6 high", "6"},
+		{"Codex", "Codex"},
 		{"claude-opus-4-7", "opus 4.7"},
 		{"claude-opus-4-7[1m]", "opus 4.7 1M"},
 		{"claude-sonnet-4-6", "sonnet 4.6"},

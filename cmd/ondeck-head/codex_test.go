@@ -109,3 +109,13 @@ func TestCodexTerminalKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexSwitchboardModel(t *testing.T) {
+	m := swTestModel()
+	m.snap.Sessions[1].Codex = true
+	m.snap.Sessions[1].Model = "Codex GPT-6.3-Astra medium"
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "6.3 Astra") || !strings.Contains(view, "opus 4.7") || strings.Contains(view, "GPT-") {
+		t.Fatalf("unexpected model labels:\n%s", view)
+	}
+}
