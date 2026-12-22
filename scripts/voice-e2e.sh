@@ -193,12 +193,14 @@ echo "--- voice next"
 printf '%s\n' "$out"
 [ "$(field "$out" SESSION | cut -d' ' -f1)" = delta ] || fail "next skips charlie for delta" "$out"
 [ "$(field "$out" KIND)" = idle ] || fail "delta is idle" "$out"
-grep -q '^DESK charlie: needs the desk: a database migration$' <<<"$out" || fail "charlie reported as desk-only" "$out"
+grep -q '^DESK charlie (charlie): needs the desk: a database migration$' <<<"$out" || fail "charlie reported as desk-only" "$out"
 ok "next: delta, with charlie (prisma migrate) moved to the desk"
 
 prio=$(t show-option -qv -t "=charlie:" @claudemux_priority)
 [ "$prio" = 1 ] || fail "charlie has priority set" "@claudemux_priority=$prio"
-ok "charlie has priority set (leads the desk's queue)"
+mark=$(t show-option -qv -t "=charlie:" @claudemux_voice_desk)
+[ -n "$mark" ] || fail "charlie carries voice's own mark" "@claudemux_voice_desk is unset"
+ok "charlie has priority set (leads the desk's queue), marked as voice's ($mark)"
 cpane=$(t list-panes -t "=charlie:" -F '#{pane_current_command} #{pane_id}' | awk '$1=="claude"{print $2}')
 grep -q 'Do you want to proceed?' <<<"$(t capture-pane -p -t "$cpane")" || fail "charlie's dialog untouched"
 ok "charlie's dialog is still on screen, unanswered"
@@ -222,8 +224,26 @@ ok "delta's pane shows \"$text\""
 out=$(voice next 2>&1) || fail "final next" "$out"
 echo "--- voice next"
 printf '%s\n' "$out"
-grep -q '^NOTHING WAITING' <<<"$out" || fail "nothing left for voice" "$out"
-grep -q '^DESK' <<<"$out" && fail "charlie is reported once, not again" "$out"
-ok "next: nothing waiting for voice; charlie not reported twice"
+grep -q '^NOTHING WAITING, [0-9]* working, 1 at the desk$' <<<"$out" || fail "nothing left for voice, one at the desk" "$out"
+grep -q '^DESK charlie (charlie): needs the desk: a database migration$' <<<"$out" || fail "charlie still listed at the desk" "$out"
+ok "next: nothing waiting for voice; charlie still listed at the desk"
+
+# Charlie is answered at the desk: its waiting episode ends, and voice takes
+# back the priority it set.
+t set-option -t "=charlie:" @claudemux_state Working
+t set-option -t "=charlie:" @claudemux_state_since "$(date +%s)"
+for _ in $(seq 1 30); do
+	out=$(voice next 2>&1) || true
+	if grep -q ', 0 at the desk$' <<<"$out" && [ -z "$(t show-option -qv -t "=charlie:" @claudemux_priority)" ]; then break; fi
+	sleep 0.5
+done
+echo "--- voice next"
+printf '%s\n' "$out"
+grep -q ', 0 at the desk$' <<<"$out" || fail "charlie left the desk" "$out"
+grep -q '^DESK' <<<"$out" && fail "no DESK line once charlie moved on" "$out"
+prio=$(t show-option -qv -t "=charlie:" @claudemux_priority)
+mark=$(t show-option -qv -t "=charlie:" @claudemux_voice_desk)
+[ -z "$prio$mark" ] || fail "voice cleared its priority on charlie" "@claudemux_priority=$prio @claudemux_voice_desk=$mark"
+ok "charlie answered at the desk: off the desk list, voice's priority cleared"
 
 echo "voice-e2e: $pass checks passed"
