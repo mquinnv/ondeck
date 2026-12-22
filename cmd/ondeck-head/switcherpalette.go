@@ -233,9 +233,9 @@ const (
 	// when the arm is already waiting (stayarm.go).
 	swActStay
 	// swActNext asks the lobby to move the client on to the next waiting
-	// session (newRequestNext).
+	// session.
 	swActNext
-	// swActRestart asks the lobby to restart every head (newRequestRestart).
+	// swActRestart asks the lobby to restart every head.
 	swActRestart
 	// The lobby's own former one-letter keys, offered only in the lobby
 	// (swModel.palActions): v, c, ?, q and R.

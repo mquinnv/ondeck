@@ -19,9 +19,8 @@ import (
 //
 // Each action is a key the lobby or the head already has, and goes through
 // the code path that key uses, to whoever owns the state:
-//   - defer, blocker and sleep prompts live in the lobby: a lobby request
-//     (newRequestDefer and kin) opens the prompt there with the session
-//     selected, and the client goes to answer it;
+//   - defer, blocker and sleep prompts live in the lobby: the palette opens
+//     the prompt there (palOpenPrompt) with the session selected;
 //   - wrap-up and end are the head's `x`, which the head must decide (it
 //     knows whether claude is resting, a dialog is open, the gate has
 //     opened): an end request on the session (endRequestOption), the one
