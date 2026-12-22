@@ -46,10 +46,17 @@ type swNewPicker struct {
 	acctCursor    int
 }
 
+// The colon is outside accountNameRE. Never send this picker value to -a.
+const codexChoice = ":codex"
+
 // swNewPickChoices is the account cycle: "" (project default) and then every
 // configured account, in ClaudeConfig.Names order.
 func swNewPickChoices(cc ClaudeConfig) []string {
-	return append([]string{""}, cc.Names()...)
+	choices := []string{""}
+	if cc.Multi() {
+		choices = append(choices, cc.Names()...)
+	}
+	return append(choices, codexChoice)
 }
 
 // swFilterProjects returns the indexes of projects whose name contains query
@@ -232,11 +239,8 @@ func (m *swModel) refilter() {
 }
 
 // cycleAccount moves the account choice by step through swNewPickChoices,
-// wrapping. A no-op in single-account mode, where there is no account line.
+// wrapping between Claude and ChatGPT even with one Claude account.
 func (m *swModel) cycleAccount(step int) {
-	if !m.claude.Multi() {
-		return
-	}
 	choices := swNewPickChoices(m.claude)
 	i := 0
 	for j, c := range choices {
@@ -355,21 +359,27 @@ func (m swModel) accountUsage(name string, now time.Time) string {
 // accountChoiceText renders one account choice: "project default", or the
 // account's colour badge and usage.
 func (m swModel) accountChoiceText(name string, now time.Time) string {
+	if name == codexChoice {
+		return "ChatGPT"
+	}
 	if name == "" {
+		if !m.claude.Multi() {
+			return "Claude"
+		}
 		if m.claude.LeastUsed() {
 			return "auto (least used)"
 		}
 		return "project default"
 	}
-	return accountBadge(m.claude.Label(name), accountColor(m.claude, name)) + swStatusStyle.Render(m.accountUsage(name, now))
+	return "Claude " + accountBadge(m.claude.Label(name), m.usageColor(name, now)) + swStatusStyle.Render(m.accountUsage(name, now))
 }
 
-// newPickAccountLine is the picker's account line, "" in single-account mode.
+// newPickAccountLine shows the selected provider and any Claude usage.
 func (m swModel) newPickAccountLine(now time.Time) string {
-	if !m.claude.Multi() {
-		return ""
-	}
 	line := "account: " + m.accountChoiceText(m.newPick.account, now)
+	if m.newPick.account == codexChoice {
+		return line
+	}
 	switch m.newPick.why {
 	case preselectDefaultMaxed:
 		line += swWaitStyle.Render("  (default maxed)")
@@ -449,6 +459,7 @@ func (m swModel) newPickBox(now time.Time, maxW, maxH int) []string {
 
 	// A filter too long for the box keeps its end, where the typing is.
 	input := "new session: " + m.createInput + "▌"
+
 	if over := ansi.StringWidth(input) - inner; over > 0 {
 		input = ansi.TruncateLeft(input, over+1, "…")
 	}
@@ -552,9 +563,5 @@ func (m swModel) newPickFooter() string {
 	if m.newPick.accountsFocus {
 		return "↑↓ account · enter choose · esc cancel"
 	}
-	s := "type to filter · ↑↓ select · enter create"
-	if m.claude.Multi() {
-		s += " · tab account"
-	}
-	return s + " · esc cancel"
+	return "tab account · type to filter · ↑↓ select · enter create · esc cancel"
 }

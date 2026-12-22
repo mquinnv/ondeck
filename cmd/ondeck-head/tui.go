@@ -285,11 +285,10 @@ type model struct {
 	rateLimitsPath  string
 	claudeConfigDir string // CLAUDE_CONFIG_DIR of this pane's account; "" = ~/.claude
 	usageCachePath  string // ~/.claude/claudemux/usage.json or override
-	// account / accountColor label the meters line with this head's Claude
-	// account. Both are empty unless more than one account is configured, so
-	// single mode renders exactly as before.
-	account      string
-	accountColor string
+	// account labels the meters line with this head's Claude account. Empty
+	// unless more than one account is configured, so single mode renders
+	// exactly as before.
+	account string
 	// accountLabel is the account's display label (Label), drawn in the badge
 	// in place of account, which stays the key everything else uses.
 	accountLabel string
@@ -809,14 +808,13 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 	acct, acctDir := sessionAccountFor(cfg.Claude)
 	multi := cfg.Claude.Multi()
 
-	var badgeAcct, badgeColor, badgeLabel string
+	var badgeAcct, badgeLabel string
 	if multi {
-		badgeAcct, badgeColor, badgeLabel = acct, accountColor(cfg.Claude, acct), cfg.Claude.Label(acct)
+		badgeAcct, badgeLabel = acct, cfg.Claude.Label(acct)
 	}
 
 	m := model{
 		account:      badgeAcct,
-		accountColor: badgeColor,
 		accountLabel: badgeLabel,
 		jsonlPath:    jsonlPath,
 		sessionID:    sessionID,
@@ -1412,10 +1410,10 @@ func (m model) usageMaySpawn(now time.Time) bool {
 // without ever cutting it off from an answer someone else paid for.
 //
 // The per-model rows are its product. As a side effect a successful spawn
-// backfills rateLimitsPath (only when that cache is missing or stale, see
+// backfills rateLimitsPath with the server's figures (see
 // backfillRateLimits), so an account with no live session still gets 5h/wk
-// meters. Every failure mode degrades to no model rows and leaves the
-// 5h/wk gauges as they were.
+// meters and stale statusline figures are corrected. Every failure mode
+// degrades to no model rows and leaves the 5h/wk gauges as they were.
 func usageCmd(cachePath, rateLimitsPath, configDir string, allowSpawn bool) tea.Cmd {
 	return func() tea.Msg {
 		if cachePath == "" {
@@ -1714,7 +1712,7 @@ type dataMsg struct {
 // Idle fires one call with nothing new to summarize. That is acceptable: the
 // account dialog is rare, and canSummarize bounds the call like any other.
 func turnEndedByIdle(kind StateKind) bool {
-	return kind == StateIdle || kind == StateBackground || kind == StateUnsure
+	return kind == StateIdle || kind == StateBackground || kind == StateUnsure || kind == StateLimited
 }
 
 // shouldSummarize reports whether this poll crossed the busy → ended edge,
@@ -3835,12 +3833,16 @@ func renderStateLine(m model, now time.Time) string {
 	return statusbarStyle.Width(m.width).Render(clipLine(" "+left+sep+chips+" ", m.width))
 }
 
-// accountBadge is the account name in its colour plus one space: the badge
+// accountBadge is the account name in its usage colour (accountUsageColor;
+// dim when hex is "", usage unknown) plus one space: the badge
 // the head's meters line and the lobby's meter rows and session rows share,
 // so all of them look alike. "" for no account (single-account mode).
 func accountBadge(name, hex string) string {
 	if name == "" {
 		return ""
+	}
+	if hex == "" {
+		return swStatusStyle.Render(name) + " "
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(hex)).Render(name) + " "
 }
@@ -3857,7 +3859,7 @@ func renderMetersLine(m model, now time.Time) string {
 	if label == "" {
 		label = m.account
 	}
-	badge := accountBadge(label, m.accountColor)
+	badge := accountBadge(label, accountUsageColor(m.rateLimits, m.rateOK, now))
 	if badge != "" {
 		avail = max(1, avail-lipgloss.Width(badge))
 	}

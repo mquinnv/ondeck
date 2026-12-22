@@ -2,12 +2,12 @@ package main
 
 import (
 	"fmt"
-	"hash/fnv"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -21,7 +21,7 @@ var accountNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 // launches on it unset CLAUDE_CONFIG_DIR rather than pointing it there.
 type ClaudeAccount struct {
 	ConfigDir string `yaml:"config_dir"`
-	Color     string `yaml:"color"`
+	Color     string `yaml:"color"` // accepted but unused: badges are coloured by usage (accountUsageColor)
 	// Label is a display-only name (e.g. "A"); the account key never changes.
 	Label string `yaml:"label"`
 }
@@ -313,29 +313,24 @@ func sessionAccount() (name, configDir string) {
 	return sessionAccountFor(loadClaudeConfig())
 }
 
-// accountPalette mirrors the named palette in bin/project-color-resolve.sh
-// (Claude Code's /color set); keep the two in step.
-var accountPalette = []struct{ name, hex string }{
-	{"red", "#ff4d4d"}, {"blue", "#4d79ff"}, {"green", "#4dd24d"}, {"yellow", "#ffd24d"},
-	{"purple", "#b34dff"}, {"orange", "#ff944d"}, {"pink", "#ff4dd2"}, {"cyan", "#4dd2d2"},
-}
-
-// accountColor returns the account's display colour as "#rrggbb": its
-// configured color (a palette name or hex) when valid, otherwise a stable pick
-// from the palette by hashing the account name.
-func accountColor(cfg ClaudeConfig, name string) string {
-	raw := strings.TrimSpace(cfg.Accounts[name].Color)
-	if raw != "" {
-		for _, c := range accountPalette {
-			if raw == c.name {
-				return c.hex
-			}
-		}
-		if h := strings.TrimPrefix(raw, "#"); isHex6(h) {
-			return "#" + strings.ToLower(h)
+// accountUsageColor is the colour an account's badge wears: that of its more
+// alarming account-wide meter (5h or weekly), from the same paceColor the bars
+// use, so the letter always matches a bar beside it. Per-model windows don't
+// count, as they don't for least-used selection: one spent model leaves the
+// account usable. "" (drawn dim) when the usage is unknown.
+func accountUsageColor(rl RateLimits, ok bool, now time.Time) string {
+	if !ok {
+		return ""
+	}
+	week := paceColor(rl.SevenDay.UsedPercent, rl.SevenDay.ResetsAt, weekWindow, now)
+	if fiveHourOff(rl) {
+		return week
+	}
+	five := paceColor(rl.FiveHour.UsedPercent, rl.FiveHour.ResetsAt, fiveHourWindow, now)
+	for _, c := range []string{thresholdColor(100), thresholdColor(70)} {
+		if five == c || week == c {
+			return c
 		}
 	}
-	h := fnv.New32a()
-	h.Write([]byte(name))
-	return accountPalette[h.Sum32()%uint32(len(accountPalette))].hex
+	return thresholdColor(0)
 }

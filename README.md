@@ -5,7 +5,7 @@ ondeck takes you there. When a session needs you, your terminal moves to it. Ans
 and it moves to the next.
 
 Each session runs in its own tmux workspace: Claude, a shell, and a status bar above
-them. One lobby watches them all and keeps the queue. It needs tmux and Claude Code,
+them. One lobby watches them all and keeps the queue. It needs tmux and your chosen CLI,
 on macOS, Linux or Windows through WSL2. [Install](#install) also covers the shell
 installer and building from source.
 
@@ -60,9 +60,40 @@ then the longest waiting. Move yourself and it stops until you return to the lob
   secrets load into the session when it starts, with no `.env` file on disk.
   [More](#1password).
 
-For a few sessions and no setup, Claude Code's own agent view may be enough. For agents
-besides Claude, native Windows, or a phone app with push notifications, other tools
-fit better.
+For a few sessions and no setup, Claude Code's own agent view may be enough. For native Windows or a phone app with push notifications, other tools fit better.
+
+### Codex CLI (preview)
+
+In the lobby, run **New session** (type `n` and `Space`) and **Tab** through
+the Claude accounts to **ChatGPT**. Pick a project and press **Enter**.
+**Shift+Tab** cycles backwards. Codex
+uses its own sign-in, model and permission settings. Sign in with ChatGPT
+in Codex if prompted. Use a recent CLI with terminal title status support.
+
+```bash
+ondeck --codex ~/src/my-project       # open or reattach to my-project-codex
+ondeck --codex -n ~/src/my-project    # another independent session
+ondeck --codex -r THREAD_ID ~/src/my-project
+ondeck --codex --resume ~/src         # browse saved Codex chats across projects
+```
+
+The Codex head reads the status from the pane title once a second. Ready
+puts the session in the waiting queue. Working takes it out. Unknown titles
+stay in Starting. The launcher sets the terminal title for this invocation.
+It can contain the initial prompt until Codex generates a task title. The
+head shows that title locally, model and effort, context used and whichever
+usage limits Codex reports. Handle approvals in the Codex pane.
+
+The head reads the project and Git branch from the pane directory. On
+GitHub feature branches it uses `gh pr view` to check the branch's PR at
+most every two minutes per unchanged branch. Focus the head and press
+**d** to toggle a simple defer, or **Enter** to return to Codex. Use the
+lobby to manage a linked wait.
+
+Use a closed thread ID for resume. Codex does not check for a
+second copy of the same thread. Open an existing worktree directly if you
+need isolation. Claude account meters, automatic worktrees, transcript
+summaries, handoffs and sleep/restore are Claude-only.
 
 ### See every session at a glance
 
@@ -86,20 +117,25 @@ after it, and what it is working on.
 ### Jump anywhere, and undo a close
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/switcher-light.png">
-  <img src="docs/screenshots/switcher.png" alt="The session switcher popup over a session, most recently used first">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lobby-search-light.png">
+  <img src="docs/screenshots/lobby-search.png" alt="The switchboard with def typed into its search line: the matching session and the defer actions">
 </picture>
 
-**Cmd+S** opens a switcher over whatever you're doing, most recently used first,
-each session with its pull request and CI status as in the lobby. It is a command palette:
-type to narrow it to sessions by name, topic or PR number and to actions such as
-**New session**, **Reopen a closed session** or **Open switchboard**, then `Enter`. `Space`
-takes you to the lobby, and `⌫` (delete) goes straight
-back to the session you were just on, for the thought that arrives as the conductor moves you on;
-the session it moved you to keeps its place in line. The conductor holds still while it is open.
-In the lobby, `/` finds a session by name or PR number, `c` packs the list to one line a
-session, and `u` lists the sessions you
-closed in the last 7 days and reopens one on the same conversation.
+**Cmd+S** goes to the switchboard, from whatever you're doing. Its search line is a command
+palette over the whole fleet: type to narrow it to sessions by name, topic or PR number and to
+actions such as **New session**, **Reopen a closed session** or **Defer…**, then `Enter`.
+Press **Cmd+S** again and the highlight moves down a row. `Esc` takes you back to the session you
+came from, for the thought that arrives as the conductor moves you on; the session it moved you to
+keeps its place in line. Actions that take an argument, like `n` for **New session**, complete
+into the search line itself and list their own choices:
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lobby-new-session-light.png">
+  <img src="docs/screenshots/lobby-new-session.png" alt="The switchboard's search line reading New session ›, with the project list below it">
+</picture>
+
+`u` (then `Space`) lists the sessions you closed in the last 7 days and reopens one on the
+same conversation.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/reopen-picker-light.png">
@@ -195,13 +231,13 @@ desk's queue. See [Answering by voice](#answering-by-voice).
 </picture>
 
 Pin each session to an account (say work and personal), or have each new session take the account with the most headroom (see `select` under [Multiple Claude accounts](#multiple-claude-accounts)); see 5-hour and weekly meters
-for every account in the lobby, and start new sessions from the lobby with `n` or from the remote's New picker, whose
+for every account in the lobby, and start new sessions from the lobby by typing `n` (then `Space`) or from the remote's New picker, whose
 Account row offers the same choice. When the default account is at its limit, either
 picker starts on one that is not.
 
 ### Light and dark
 
-The lobby and the switcher follow your terminal's theme, including when the system
+The switchboard follows your terminal's theme, including when the system
 changes it while they are running. The status page and the remote follow the browser,
 with a toggle for auto, light or dark. The screenshots on this page follow your GitHub
 theme. They show an invented demo fleet, made by [`scripts/demo`](scripts/demo/README.md).
@@ -415,83 +451,107 @@ The iTerm2 tab color follows you as you're carried between sessions — each
 session paints its project color, and sessions without one (the lobby included)
 reset the tab to the terminal default.
 
-To **skip** a session you don't want to answer right now, jump back to the lobby:
-**Cmd+S** then `Space` (the switcher's way to the switchboard; typing `switchboard`
-and `Enter` does the same). The skipped session is
-snoozed and the conductor carries you to the next waiting one. A snooze only
+To **skip** a session you don't want to answer right now, jump back to the lobby with **Cmd+S**.
+The skipped session is snoozed and the conductor carries you to the next waiting one. If you
+change your mind, `Esc` (or **Back to** *session*) in the lobby takes you back and releases the snooze:
+that was not a skip. A snooze only
 says "someone else first": the moment every session is busy, deferred, or
 snoozed, all snoozes are released and the conductor carries you back through
 the skipped sessions in the usual order. To stay out of a session, defer it.
 
-**Cmd+S** opens a session switcher popup over whatever you're doing, listing every
-session most-recently-used first, with its pull request beside its name in the lobby's
-glyphs and colours (`#311 ✓`; the number alone until a head has cached its status). The popup is sized to fit the list and centered, drawn in
-your terminal's own colors, light or dark. `ondeck switch` binds it to `prefix + S`, which
-is what Cmd+S sends (see [Keyboard shortcuts](#keyboard-shortcuts-in-your-terminal)), and to
-`M-S` (Alt+Shift+S) as well; either key is left alone if you've bound it yourself, and a
-binding from an older version, including the old `prefix + S` jump to the lobby, is updated.
+### The palette
 
-The popup works like Cmd+K in other apps: every key you type goes into a search, from the
-first one. With nothing typed it lists the sessions; once you type, it shows the matching
-**Sessions** (by name, fuzzily, so `bjxp` finds `beejax-platform`; by topic or last prompt;
+**Cmd+S** goes to the switchboard, from anywhere in tmux. `ondeck switch` binds it to
+`prefix + S`, which is what Cmd+S sends (see [Keyboard shortcuts](#keyboard-shortcuts-in-your-terminal)),
+and to `M-S` (Alt+Shift+S, which Cmd+Shift+S sends) as well; either key is left alone if you've bound it
+yourself, and a binding from an older version (the switcher popup, or the bare jump to the lobby) is
+updated. Pressed inside the switchboard, the key moves the highlight down a row.
+
+The switchboard works like Cmd+K in other apps: every printable key you type goes into a search,
+from the first one. With nothing typed it draws its own list of sessions. Once you type, it shows
+the matching **Sessions** (by name, fuzzily, so `bjxp` finds `beejax-platform`; by topic or last prompt;
 or by PR number, `311` or `#311`) and then the matching **Actions**, with the best match
-highlighted:
+highlighted. The per-session actions act on the row the cursor was on when you started typing
+(the actions name it: `Defer acme-api…`), not on the highlighted row.
 
 | Action | Finds it | Does |
 |---|---|---|
-| Back to *previous* | `back`, `return` | what `⌫` does on an empty search, below |
-| New session | `n`, `new` | the lobby's new-session picker, as its `n` |
-| New session — choose account | `N`, `account` | the same picker on the account list, as `N` |
-| Reopen a closed session | `u`, `reopen`, `undo` | the lobby's reopen picker, as its `u` |
-| Open switchboard | `switchboard`, `lobby` | the lobby, as `Space` |
-| Pause / Resume conducting | `conduct`, `pause` | flips the conductor, as `Space` in the lobby (offered while the lobby runs) |
-| Next waiting session | `next`, `skip` | skips this session (snoozed, as a walk-away) straight to the next one the conductor would pick, or the lobby when no one waits, without stopping at the lobby |
-| Restart all heads | `Ctrl+R`, `restart`, `heads` | the lobby's `Ctrl+R` |
-| Emit @*event* | `emit`, `event`, `@` | `ondeck emit event`, listing every known event (waited-on first) with who it releases; `@name` for a name no one knows yet offers `Emit @name (new)` |
-| Stay here for the next prompt / Cancel stay | `stay`, `#stay` | the next prompt you send here counts as `#stay`, as if you had typed it; the head's chip reads `⏸ #stay next` until then. One-shot, and forgotten after 30 minutes unused |
-| Defer / Undefer this session… | `d`, `defer` | opens the lobby's defer prompt for this session, as its `d` |
-| Defer this session until later today… / until a date and time… | `later today`, `until`, `date` | the same prompt with its time selector open (see **Deferring until a time**) |
-| Sleep this session… | `s`, `sleep` | opens the lobby's sleep prompt, as its `s` (`S`, for a deferred session, edits its blocker too) |
-| Edit this session's blocker… | `D`, `blocker` | the lobby's `D`, offered on a deferred session |
-| This session: first in line / not first | `p`, `first` | the lobby's `p` |
-| Wrap up this session | `x`, `done`, `wrap` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
-| End this session | `x`, `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
-| Wake *sleeper*… | `wake`, the name | the lobby's wake prompt for a sleeping session |
+| Back to *origin* | `back`, `return`, the session's name | what `Esc` does on an empty search: back to the session you came from, below |
+| New session › | `n`, `new`, `create`, `project` | morphs into the new-session project picker |
+| New session — choose account › | `N`, `account` | the same picker, on the account list first |
+| Reopen a closed session › | `u`, `reopen`, `restore`, `undo` | morphs into the list of sessions closed in the last 7 days |
+| Next waiting session | `next`, `skip`, `waiting` | skips (snoozed, as a walk-away) straight to the next session the conductor would pick |
+| Restart all heads | `restart`, `reload`, `heads`; `Ctrl+R` runs it at once | reloads every session head |
+| Emit @*event* › | `emit`, `event`, `@` | morphs into the known events (waited-on first) with who each releases; `@name` for a name no one knows yet offers `Emit @name (new)` |
+| Pause / Resume conducting | `conduct`, `pause`, `standby`, `resume`; `Space` on an empty search | flips the conductor |
+| *Session*: first in line / not first | `p`, `first`, `priority` | the session's place at the front of the queue |
+| Defer / Undefer *session*… › | `d`, `defer`, `block` | morphs into the defer prompt: type the blocker, `Enter` defers |
+| Edit *session*'s blocker… › | `D`, `blocker`, `reason` | the same prompt on a deferred session's blocker |
+| Defer *session* until later today… › / until a date and time… › | `until`, `later`, `date`, `time`, `snooze` | the same prompt with its time selector open (see **Deferring until a time**) |
+| Stay for *session*'s next prompt / Cancel stay | `stay`, `#stay`, `hold`, `keep` | the next prompt you send there counts as `#stay`, as if you had typed it; the head's chip reads `⏸ #stay next` until then. One-shot, and forgotten after 30 minutes unused |
+| Sleep *session*… › | `s`, `sleep`, `park` | morphs into the sleep prompt (`S`, for a deferred session, edits its blocker too) |
+| Wrap up *session* | `x`, `done`, `wrap`, `finish` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
+| End *session* | `x`, `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
+| Wake a sleeper… › | `wake`, `sleeping` | morphs into the list of sleeping sessions |
+| Wake *sleeper*… | `s` (on a sleeper), `wake`, the name | opens the wake prompt for that sleeper: what unblocked it; `Enter` wakes it |
+| Forget a sleeper… › | `forget` | morphs into the list of sleeping sessions to forget |
+| Forget *sleeper*… | `X`, `forget`, the name | asks `forget <name>? enter` on the status line; `Enter` again forgets it |
+| Hide / Show preview | `v`, `preview` | the preview toggle |
+| Compact list / Full list | `c`, `compact`, `list` | the one-line-a-session list |
+| Help | `?`, `help`, `keys` | the shortcut list |
+| Quit switchboard | `q` exactly, or `qu`, `ex`, `exit`… (two or more characters of its words) | quits the switchboard |
+| Restart switchboard | `R` exactly, or `re`, `reload`… (two or more characters of its words) | re-executes the switchboard from disk |
 
-The single letters are the lobby's and status pane's own keys. Typed alone they select that
-action, here and in the `→` list below, ahead of any session name; type a second letter and it is
-a search again. `Ctrl+R` runs at once, as it does in the lobby.
+Quit and Restart switchboard are deliberately hard to hit by accident: a single stray `q` or `r`
+typed into the search doesn't offer them, only the exact letter, or two or more characters that begin one
+of their words. While the reboot restore strip shows (see **After a reboot**), its choices, **Restore all**,
+**Restore…** and **Dismiss restore**, are rows too, answering to `r`, `s` and `x`.
 
-The lobby actions (prompts, next, restart, conduct) are offered only while a lobby is running
-to carry them out; the prompts take you to the lobby with that session selected and its prompt
-open.
+The single letters are the lobby's and status pane's own keys, from before every key was search
+text. Typed alone, a letter selects that action ahead of any session name; type a second letter and
+it is a search again. Letters are case-sensitive here as they were there: `d` defers, `D` edits the
+blocker; `s` sleeps, `S` sleeps and edits the blocker.
+
+**Morphs.** An action that takes an argument doesn't run: it completes on the search line, which
+turns into `New session › ` (or `Reopen a closed session › `, `Defer acme-api… › `, `Wake a sleeper › `
+and so on) and lists that action's own choices below, which the rest of what you type filters. Complete
+an action with `Tab` or `Enter` on its highlighted row, or with `Space`, but only right after the
+highlighted action's key letter or the first word of its label (`n`, `Space`; `new`, `Space`): anywhere
+else `Space` is a plain space in your search. `⌫` on an empty argument takes the completion back,
+`Esc` closes the morph (and the palette), and so does `Ctrl+C`. `Enter` then finishes the action:
+creates the session, reopens the closed one, defers on the blocker you typed.
+
+**Named sleepers.** A sleeping session has no tmux session to switch to, so `Enter` on its row wakes
+it and then takes you there. With one under the cursor, `s`, `Enter` opens its wake prompt (a second `Enter` on an empty
+line wakes it), and `X`, `Enter`, `Enter` forgets it (the second `Enter` answers the confirmation on the status
+line). The bare **Wake a sleeper…** and **Forget a sleeper…** open a filtered list of the sleepers instead.
 
 `→` on a session row (the highlighted one shows a faint `→`) opens that session's own actions in
 place, filtered by typing like the main list; `←` or `Esc` goes back with your search as it was:
-**First in line** / **Not first** (the lobby's `p`), **Defer…** / **Undefer…** and **Edit blocker…**
+**First in line** / **Not first**, **Defer…** / **Undefer…** and **Edit blocker…**
 (`d`, `D`), **Defer until later today…** and **Defer until a date and time…**, **Stay for its next prompt** / **Cancel stay**, **Sleep…** and **Sleep, edit
-blocker…** (`s`, `S`), **Wrap up (/done)** and, when the wrap-up is ready, **End session** (the
+blocker…** (`s`, `S`), **Transfer to another account…** (`t`; a Claude session that is awake), **Wrap up (/done)** and, when the wrap-up is ready, **End session** (the
 status pane's `x`, decided by that session's head), and for a session with a pull request **Open PR
 in browser** and **Copy PR link** (macOS).
 
+`Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Shift+Tab`/`Tab`) move, and
+`Alt+1`–`Alt+9` jump straight to a session row.
+
+**Getting out.** `Esc` clears the search; on an empty one it returns you to the session you came from
+(**Back to** *origin* is the same action). Going back this way is not a walk-away: the session the
+conductor had just brought you to is not snoozed, and keeps its normal place in line for when you
+hand the other one back. If the session you came from has ended or gone to sleep, `Esc` returns you
+to the last session you used instead. `⌫` on an empty search leaves the same way, but only after a
+pause, so holding `⌫` to clear a long search never takes you out of the switchboard. `Space` on an
+empty search toggles the conductor between conducting and standby.
+
 While a deferred session is highlighted, or an action on a deferred or sleeping one, its blocker
-shows under the list (`blocked on: …`).
+shows under the list (`blocked on: …`). A deferred session's `DEFER` (or a handoff's `WAIT`) is drawn
+in the lobby's defer colour.
 
-`Enter` runs the highlighted row, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`, `Tab`/`Shift+Tab`) move,
-`Alt+1`–`Alt+9` jump straight to a session row, and pressing Cmd+S again moves down. `Esc`
-clears the search, and a second `Esc` closes the popup. `Space` on an empty search takes you to
-the lobby, the way to skip a session. `⌫` (the Mac's delete key, or forward-delete) on a popup
-you haven't typed in goes straight back to the previous session, whatever the highlight, and
-the header names it (`⌫ back to acme-api`); once you've typed, it only edits the search.
-Going back this way is not a walk-away: the session the conductor had just brought you to
-is not snoozed, and keeps its normal place in line for when you hand the other one back. In the
-lobby, `⌫` does what `Esc` does. A deferred session's `DEFER` (or a
-handoff's `WAIT`) is drawn in the lobby's defer colour. While the popup is open the lobby's conductor holds still, so
-it won't carry you off to another session mid-pick.
-
-**Reopening a closed session**: press `u` in the lobby. A box like the switcher's lists the
-sessions you closed in the last 7 days, newest first; `Enter` (or `1`–`9`) reopens one,
-resuming its conversation in its project, and `Esc` backs out.
+**Reopening a closed session**: type `u` and `Space` (or `reopen` and `Enter`). The line becomes
+`Reopen a closed session › ` and lists the sessions you closed in the last 7 days, newest first;
+typing filters them, `Enter` reopens one, resuming its conversation in its project, and `Esc` backs out.
 
 ### The lobby's rows and keys
 
@@ -522,7 +582,7 @@ color and render plain too, so a mixed-version fleet degrades one row at a time.
 Below the fleet list, a bordered box previews the selected session's `claude`
 pane — the same thing `tmux choose-tree -Zs` does for the session under the
 cursor, so you can see what's actually happening before you jump to it. It
-follows the selection (`j`/`k` refreshes it immediately, not just on the next
+follows the selection (`↑`/`↓` refreshes it immediately, not just on the next
 poll) and is read-only — nothing about previewing a session touches it. On a
 pane too short to show both the box and the fleet, the box is dropped and the
 lobby renders exactly as it would with no preview at all. The box also closes
@@ -531,8 +591,8 @@ every session matters more than seeing one. `v` reopens it, and it stays open
 until the fleet fits again. After that, the next time the fleet outgrows the
 box, it closes again.
 
-Press `n` to start a **new session** without leaving the lobby: a project
-picker opens in a box centered over the lobby, listing the same projects the
+Type `n` and `Space` (or `new` and `Enter`) to start a **new session** without leaving the lobby: the
+search line becomes `New session › ` and the project picker takes the list area, listing the same projects the
 phone remote's New picker does (everything under `launch.project_dirs`,
 grouped by folder). Typing filters it (case-insensitive, with the best match's
 folder first and name-prefix matches first in each folder), `↑`/`↓` or
@@ -544,14 +604,15 @@ the command line. A leading `~` expands here even though no shell is
 involved. The new session joins the list and you're switched straight to it;
 `Esc` cancels.
 
-With more than one Claude account configured, the picker also shows an
-**account line**: "project default" (no `-a`, so the project's
+The picker also shows an **account line**. With one Claude account it reads
+"Claude"; with more it reads "project default" (no `-a`, so the project's
 `claude_account` or `claude.default_account` applies) or a chosen account,
-with its colour badge and current 5h/weekly usage. `Tab` cycles forward
-through project default and each account, `Shift+Tab` backwards, and the
-launch passes `-a <account>`. When the default account is maxed out (its 5h or
+with its usage-colored badge and current 5h/weekly usage. The last choice is
+**ChatGPT**, which launches Codex instead (see *Codex CLI* above). `Tab`
+cycles forward through these choices, `Shift+Tab` backwards, and a Claude
+account launch passes `-a <account>`. When the default account is maxed out (its 5h or
 weekly window at 100% and not yet reset), the picker starts on the first other
-account that isn't, and says "(default maxed)". `N` opens the same picker on
+account that isn't, and says "(default maxed)". `N` (**New session — choose account**) opens the same picker on
 the account list first: pick one with `↑`/`↓` and `Enter`, then choose the
 project. While the prompt is open (or
 the launch is in flight) the conductor holds off dispatching you, so being
@@ -562,25 +623,31 @@ attaching.
 `Space` also works from any session's status pane — see *Toggling conduct mode*
 below — so you can stop the conductor without coming back here first.
 
-Keys in the lobby: `Space` toggles conducting/standby, `j`/`k` select, `Enter`
-jumps to a session (and pauses conducting), `d` defers the selected
-row. On a deferred row it asks why the session is unblocked instead. `D` edits that row's blocker, `p` puts the selected session first (see
-below), `v` hides or shows the preview box, `c` switches between
-the compact list and the full one, `Esc` (or `⌫`)
-returns to the session you came from (tmux's per-client last session), `n`
-starts a new session (`N` picks its account first), `u` reopens a recently closed one,
-`/` finds a session by name or PR number, `R` restarts the lobby in place (to pick up
-a new binary), `Ctrl+R` restarts every session's status pane and then the lobby, `?`
-lists every key, `q` quits.
+Keys in the lobby: `Space` on an empty search toggles conducting/standby, `↑`/`↓` select, `Enter`
+jumps to a session (and pauses conducting), `→` opens a session's own actions, and `Esc` (or a
+`⌫` after a pause) returns to the session you came from. Every other printable key is search text
+(see [The palette](#the-palette)). The old one-letter keys are now actions, run by typing the
+letter and pressing `Enter`: `d` defers the selected row (on a deferred row it asks why the session
+is unblocked instead), `D` edits that row's blocker, `p` puts the selected session first (see
+below), `v` hides or shows the preview box, `c` switches between the compact list and the full one,
+`n` starts a new session (`N` picks its account first), `u` reopens a recently closed one, `R`
+restarts the lobby in place (to pick up a new binary), `?` lists every key, `q` quits. `Ctrl+R`
+restarts every session's status pane and then the lobby, and `Ctrl+C` quits, with nothing typed first.
+
+**Transfer to another account…** (`t`, `Enter`, or `→` on the session and that row) moves the
+selected Claude session to another account, or to Codex: a target picker opens on the status line
+(`Tab`/`↑`/`↓` cycle, `Esc` cancels), and `Enter` runs `ondeck transfer` for it. It isn't offered
+for a sleeper or a Codex session. See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
 
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;
 otherwise the prompt stays open and says why). `S` does the same with the blocker
 pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
-(relaunched on the same conversation, still deferred) and then jumps to it; `s`
-asks what unblocked it, wakes it, and once its prompt is ready sends the note and
-clears the defer (an empty line wakes it and clears the defer silently); `S` edits
-its blocker without waking it; `X` twice (within five seconds) forgets it, deleting
+(relaunched on the same conversation, still deferred) and then jumps to it; `s`, `Enter`
+opens the wake prompt: it asks what unblocked it, wakes it, and once its prompt is ready sends the note and
+clears the defer (an empty line, a second `Enter`, wakes it and clears the defer silently); `S` edits
+its blocker without waking it; `X`, `Enter`, then `Enter` again on the status line's
+`forget <name>? enter` confirmation forgets it, deleting
 its sleep record, for a sleeper that can no longer wake (its launch directory is
 gone, say). Sessions deferred on a sleeper keep waiting, and follow it when it
 wakes. When a sleeper's blocker finishes, the lobby wakes it on its own; if that
@@ -594,13 +661,10 @@ deferred, or one you just walked away from is still skipped. It lives on the tmu
 session as `@claudemux_priority`, so it survives lobby and head restarts, and the
 phone remote's queue follows it too.
 
-`/` opens a find prompt on the status line. As you type, the selection jumps to
-the session whose name matches best (a prefix first, then the start of a later
-word, then any substring, then the letters in order, so `wbp` finds `webapp`),
-or whose PR number matches (`412` or `#412` exactly, `#41` as a prefix; a bare
-`#` matches every session with a PR), and rows that don't match dim. `↑`/`↓` (or `Tab`) step through the matches,
-`Enter` jumps to the selected one, and `Esc` puts the cursor back where it was.
-The conductor holds off while the prompt is open.
+Finding a session needs no prompt: the search line is always open. Type part of a name (a prefix
+first, then the start of a later word, then any substring, then the letters in order, so `wbp` finds
+`webapp`) or a PR number (`412` or `#412` exactly, `#41` as a prefix), and the matching sessions
+are listed; `↑`/`↓` step through them and `Enter` jumps to the highlighted one.
 
 A session that owns a pull request shows its number (`#123`) right after its
 name. The head collects the PRs named by the `pr-link` records Claude Code
@@ -623,23 +687,22 @@ blocker line under it, and the lobby remembers which list you chose.
 tmux only sees what your terminal sends, so **Cmd+S** needs a one-time mapping on macOS,
 where `⌘` never reaches the terminal program. Map it to send your tmux prefix followed by
 `S` (`\x02S` for the default `C-b` prefix; use `\x01S` for `C-a`), which tmux reads as
-`prefix + S`, the switcher:
+`prefix + S`, the switchboard:
 
-| Terminal | Cmd+S (switcher) |
+| Terminal | Cmd+S (switchboard) |
 |---|---|
 | iTerm2 | Settings → Keys → Key Bindings → `+` → `⌘S` → **Send Hex Codes** `0x02 0x53` |
 | Ghostty | `keybind = super+s=text:\x02S` |
 | WezTerm | `{ key = 's', mods = 'CMD', action = wezterm.action.SendString '\x02S' }` |
 | kitty | `map cmd+s send_text all \x02S` |
 
-If you mapped **Cmd+Shift+S** for an older version, you can drop that mapping: it still opens
-the switcher (as `M-S`), but Cmd+S does everything it did, and Cmd+S then `Space` is the way
-to the lobby.
+If you mapped **Cmd+Shift+S** for an older version, you can drop that mapping: it still goes to
+the switchboard (as `M-S`), but Cmd+S does everything it did.
 
-On **Linux and Windows** (WSL) there is no `⌘` to map, and none is needed: `prefix + S` opens
-the switcher, and most terminals (GNOME Terminal, Konsole, Windows Terminal, and the Linux
+On **Linux and Windows** (WSL) there is no `⌘` to map, and none is needed: `prefix + S` goes to
+the switchboard, and most terminals (GNOME Terminal, Konsole, Windows Terminal, and the Linux
 builds of the ones above) already send `Esc S` for **Alt+Shift+S**, which tmux reads as `M-S`,
-so that opens it in one chord as-is. If your terminal binds Alt+Shift+S to something of its
+so that goes there in one chord as-is. If your terminal binds Alt+Shift+S to something of its
 own, unbind it there.
 On macOS, Option+Shift+S works the same way when the terminal treats Option as Meta
 (iTerm2: Profiles → Keys → Left Option key → Esc+).
@@ -648,8 +711,8 @@ On macOS, Option+Shift+S works the same way when the terminal treats Option as M
 
 **Deferring a session** is different from a snooze: it says this session is waiting on
 something — a review, a build, another person, or another session — and the conductor
-should never carry you into it. Press `d` on the selected row in the
-lobby, or `d` from inside the session's own status pane, to defer or un-defer it. Deferring
+should never carry you into it. Type `d` and `Enter` on the selected row in the
+lobby (the **Defer…** action), or press `d` from inside the session's own status pane, to defer or un-defer it. Deferring
 first asks what the session is blocked on: type the blocker and press `Enter` (an
 empty one still defers), or `Esc` to back out without deferring. `Tab` in that prompt
 completes the name of another session (repeated `Tab` cycles the matches, `Shift+Tab`
@@ -665,7 +728,7 @@ only ever typed into an empty prompt. While the session is on a permission promp
 question, or still starting, `Enter` does nothing and the prompt says why; and if Claude's
 input turns out to hold a draft, nothing is sent, the session stays deferred, and a note
 says so. To change the blocker
-without clearing the defer, press `D` instead — the same prompt, pre-filled with
+without clearing the defer, use `D` (**Edit blocker…**) instead — the same prompt, pre-filled with
 what's recorded now, on the selected row or on your own session; `Enter` saves the
 edit and `Esc` leaves it as it was. A deferred session is out of the queue
 entirely — if it's the only thing waiting, you stay on the lobby rather than
@@ -687,7 +750,7 @@ a `─ deferred ─` rule, so the sessions you can still be carried into stay to
 the top. The session's own status pane shows a
 `◆ defer: <blocker>` chip on its top line. A free-text defer never clears itself — the
 blocker is yours to resolve, not ondeck's to guess at — so it stays set until you
-press `d` again.
+undefer it (`d` in the status pane, or **Undefer…** in the lobby).
 
 A **linked** defer clears itself once its blocker is out of the way: the blocking session
 has closed, or it has been seen working since you linked it and now sits waiting on a
@@ -717,7 +780,7 @@ it as above.
 An agent can also defer its session on something that is not a session:
 `ondeck-head defer --reason "the vendor's reply"` sets the same `wait` mark with no
 link. Like a free-text defer it never clears itself, not even when the session starts a
-turn: the agent runs `ondeck-head defer --clear` when the wait is over, or you press `d`.
+turn: the agent runs `ondeck-head defer --clear` when the wait is over, or you undefer it (`d` in the status pane, **Undefer…** in the lobby).
 It replaces an earlier `--wait-on`, and like every form of the command it leaves a defer
 you set yourself alone. Deferring does not stop Claude, so a timer the agent holds still
 fires. Putting the session to sleep (`s`) does stop Claude, and no timer fires while it is
@@ -753,8 +816,8 @@ later today or `^D` for a day and a time:
     ⧗ until: ‹ Mon Dec 21 ›  9:00 AM  in 1d 18h · reason: ▌
 
 `←`/`→` move the time by 15 minutes and `↑`/`↓` by an hour; on the day they move by a day and
-a week, and `Tab` changes field. Anything you type is the reason. `Enter` defers. The session
-switcher has both as actions. You can also type the blocker yourself, as
+a week, and `Tab` changes field. Anything you type is the reason. `Enter` defers. The palette
+has both as actions. You can also type the blocker yourself, as
 `until 3:30 PM · portal resize`, `until tomorrow 9am` or `until Dec 21 15:00`: the prompt shows
 the time it understood, and text it can't read as a time stays a free-text blocker. A time with
 no day is the next one to come. This also works in the phone remote's blocker field. An agent
@@ -1312,7 +1375,7 @@ For each waiting session it shows:
   since it has no pane: its view shows the summary, the blocker and the last
   prompt, with **Wake** (brings it back, still deferred, without moving the
   desk), **Undefer** (asks what unblocked it, wakes it, types your note once
-  its prompt is empty, and clears the defer: the lobby's `s` on a sleeper)
+  its prompt is empty, and clears the defer: the lobby's wake prompt for a sleeper)
   and **Edit blocker** (rewrites the recorded blocker without waking it: the
   lobby's `S`). On a wide screen `s` is Undefer and `S` Edit blocker there.
   Sending, keys and Defer's clear are refused with "asleep" until it wakes.
@@ -1346,7 +1409,7 @@ Closing the keyboard puts it all back.
 and preview, and a session view with the conversation in a column about 80
 characters wide (the terminal view gets the full width). The browser runs its own conductor
 by the lobby's rules, and the arrival card (`conductor.banner`) announces each move.
-The keys are the lobby's (`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/`, `n`/`N`). In a session view,
+The web switchboard keeps the one-key shortcuts the terminal lobby used to have (`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/` to find, `n`/`N`, `X` twice to forget a sleeper, `T`, `R`); the terminal lobby's search line replaced them there, not here. In a session view,
 `v` switches between the conversation and the terminal, `1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc` dismisses an
 open dialog or else skips, `j`/`k` step through the sessions, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice closes
@@ -1366,7 +1429,7 @@ matches), and resolves the way `ondeck <query>` does on the command line (an
 ondeck command such as `setup` or `version` is refused). A root the picker
 can't read is named there. With more than one Claude account configured, an
 **Account** row under the filter offers "Project default" (no `-a`) or each
-account, in its badge colour with its 5h/weekly usage; it starts on the same
+account, in its usage color with its 5h/weekly usage; it starts on the same
 choice as the lobby's picker, so a maxed default account preselects the first
 other account that isn't, with "(default maxed)" beside it. The choice goes
 with a tapped project and a typed name alike, and the lobby refuses an account
@@ -1742,10 +1805,34 @@ session rooted in the other directory (`ondeck -n -d -w <dir>`), find it with
 when the peer goes idle.
 
 It is installed the same way as the hooks: `hook ensure` writes it to
-`~/.claude/skills/ondeck-handoff/` on every channel, and rewrites it when an upgrade
-changes it. The skill is embedded in `ondeck-head` (source:
+`~/.claude/skills/ondeck-handoff/` on every channel (as it does `ondeck-transfer`), and
+rewrites it when an upgrade changes it. The skill is embedded in `ondeck-head` (source:
 `cmd/ondeck-head/skills/`), so it always matches the launcher flags it documents.
 ondeck owns that directory, and a local edit to it is replaced on the next launch.
+
+## Moving a session to another account or to Codex
+
+When a session's account runs out of usage, carry the conversation to another one:
+
+```bash
+ondeck transfer <session>               # the other Claude account with the most headroom
+ondeck transfer <session> -a <account>  # a specific Claude account
+ondeck transfer <session> --codex       # continue in Codex
+```
+
+The source session is closed and a new one opens on the target with the same conversation.
+It prints `transferred <name> → <newName> (<account|codex>)` on success. If the new Claude
+session doesn't come up within 30 seconds, the source is restored on its original account and
+the command exits 1 with `transfer failed, source restored: …`. A Codex target is started before
+the source is closed, so if it fails the source is untouched (`transfer failed, source untouched: …`).
+Exit 1 *with* the `transferred` line means the target is live and only a later step failed
+(relinking dependents, or typing the Codex takeover prompt, which is printed for you to paste);
+don't rerun it. It refuses to run inside the session being moved, for Codex sources, for a
+session that isn't running, when no other account has headroom (pass `-a` to override), when the
+two accounts don't share a projects folder, and when an interrupted earlier transfer left a
+transcript backup behind. The lobby's **Transfer to another account…** action (`t`, `Enter` on the selected
+session) does the same with a picker, and
+the bundled `ondeck-transfer` skill lets a Claude session run it for you.
 
 ## The statusline command and the account meters
 
@@ -1896,7 +1983,6 @@ onepassword:
 #   accounts:
 #     work:
 #       config_dir: ~/.claude-accounts/work
-#       color: blue            # optional badge color
 #       label: A               # optional display-only name
 #     personal: {}             # no config_dir = ~/.claude
 
@@ -2136,7 +2222,6 @@ claude:
   accounts:
     work:
       config_dir: ~/.claude-accounts/work
-      color: blue          # optional badge color; ondeck picks one if unset
     personal: {}           # no config_dir = the login already in ~/.claude
 ```
 
@@ -2157,6 +2242,8 @@ a committed `claude_account` never blocks a teammate's launch. The account cover
 pane and hooks included). Handoffs resolve the *target* project's account. With more than
 one account configured, sessions show an account badge and the lobby shows a meter row for every configured account,
 idle or not; an account whose meters can't be read yet shows `meters unavailable`.
+The badge takes the color of the account's more alarming 5h or weekly meter (green, yellow
+or red), and is dim while its usage is unknown. An account's old `color:` setting is ignored.
 
 ### Choosing by usage: `select`
 
@@ -2186,7 +2273,7 @@ claude:
   select: least_used
   accounts:
     work:     { config_dir: ~/.claude-accounts/work, label: A }
-    personal: { color: yellow, label: B }
+    personal: { label: B }
 ```
 
 Resuming (`-r <id>`, reboot restore) always uses the account recorded for that session;
@@ -2337,8 +2424,8 @@ come from 1Password too: see [Secrets and secret managers](#secrets-and-secret-m
 ## Appearance: light and dark
 
 There is nothing to set. The lobby asks tmux for its client's theme (`#{client_theme}`) on
-every poll, so it follows a system that switches at sunset without a restart. The switcher
-popup and the conductor's arrival card read it when they open. Where tmux can't tell (an
+every poll, so it follows a system that switches at sunset without a restart. The conductor's
+arrival card reads it when it opens. Where tmux can't tell (an
 older tmux, or a terminal that doesn't report it), ondeck goes by the terminal's
 background as it was at startup. For the web pages, see **Answering from your phone**.
 

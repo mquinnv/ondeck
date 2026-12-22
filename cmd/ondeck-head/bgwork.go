@@ -134,7 +134,16 @@ var bgStillRunningRe = regexp.MustCompile(
 
 // bgNotifications returns the task-notification payloads this event carries,
 // in both delivery forms (see bgCompletions).
+//
+// A queue "remove" is not a delivery: it logs a notification leaving the queue
+// after the session consumed it mid-turn, repeating a payload already seen at
+// its enqueue (all 6059 on this machine, 2026-12-22). It can land after the
+// main thread has resumed the same agent, and counting it then retired the new
+// run and published Idle over a working agent (21 times in those transcripts).
 func bgNotifications(e Event) []string {
+	if e.QueueOp == "remove" {
+		return nil
+	}
 	var out []string
 	for _, text := range []string{e.QueueText, e.UserText} {
 		if strings.HasPrefix(strings.TrimSpace(text), bgNotificationPrefix) {

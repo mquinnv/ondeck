@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -11,7 +12,7 @@ import (
 // keys that used to be commands (n, N, j, k, digits, /) are query text now,
 // so the actions they ran are rows the query finds instead: `n` turns up
 // "New session" at the top. This file is the matching and the actions; the
-// keys and drawing stay in switchertui.go.
+// keys and drawing are the lobby's (swpalettekeys.go, swpaletteview.go).
 
 // Fuzzy-match weights. Every matched rune scores swFuzzyHit; one that starts a
 // word (or follows a lower-to-upper case change) adds swFuzzyWordStart, more
@@ -117,7 +118,58 @@ const (
 	// ahead of any name match, so a session starting with x cannot take `x`
 	// from End. One more letter and it is a search again.
 	swActionKeyScore = 500
+	// swPrefixScore is added to a fuzzy score when the query is a prefix of
+	// the text or of one of its words, so "new" finds New session ahead of
+	// Next waiting session, whose word starts happen to spell n-e-w.
+	swPrefixScore = 200
+	// swWholeWordScore is added on top when the query equals a whole word.
+	swWholeWordScore = 100
 )
+
+// swWords splits text into lower-cased words on space, - _ . / an em dash and an ellipsis or ellipsis.
+func swWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return strings.ContainsRune(" -_./—…", r)
+	})
+}
+
+// swPrefixMatch reports whether the trimmed, case-folded query is a prefix of
+// text or of any word in it.
+func swPrefixMatch(query, text string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(text), q) {
+		return true // a multi-word query such as "new s" prefixes the whole text
+	}
+	for _, w := range swWords(text) {
+		if strings.HasPrefix(w, q) {
+			return true
+		}
+	}
+	return false
+}
+
+// swWholeWordMatch reports whether the trimmed, case-folded query equals a
+// whole word of text.
+func swWholeWordMatch(query, text string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	return q != "" && slices.Contains(swWords(text), q)
+}
+
+// swPrefixBonus is the tier bonus for query against text: swPrefixScore for a
+// prefix, plus swWholeWordScore when the query is a whole word, so "pr" finds
+// "Open PR in browser" ahead of "priority". 0 when query is no prefix.
+func swPrefixBonus(query, text string) int {
+	if !swPrefixMatch(query, text) {
+		return 0
+	}
+	if swWholeWordMatch(query, text) {
+		return swPrefixScore + swWholeWordScore
+	}
+	return swPrefixScore
+}
 
 // switcherSessionScore scores s against query; -1 for no match.
 func switcherSessionScore(s swSession, query string) int {
@@ -130,6 +182,7 @@ func switcherSessionScore(s swSession, query string) int {
 		return swTextScore
 	}
 	if f, ok := swFuzzyScore(query, s.Name); ok {
+		f += swPrefixBonus(query, s.Name)
 		return swNameBase + f
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -180,10 +233,25 @@ const (
 	// when the arm is already waiting (stayarm.go).
 	swActStay
 	// swActNext asks the lobby to move the client on to the next waiting
-	// session (newRequestNext).
+	// session.
 	swActNext
-	// swActRestart asks the lobby to restart every head (newRequestRestart).
+	// swActRestart asks the lobby to restart every head.
 	swActRestart
+	// The lobby's own former one-letter keys, offered only in the lobby
+	// (swModel.palActions): v, c, ?, q and R.
+	swActPreview
+	swActCompact
+	swActHelp
+	swActQuit
+	swActReload
+	// swActForget forgets the sleeper its arg names, after a confirming
+	// Enter (the old X X).
+	swActForget
+	// The reboot restore strip's choices, offered while it shows: its old
+	// r, s and x.
+	swActRestoreAll
+	swActRestorePick
+	swActRestoreDismiss
 )
 
 // switcherAction is one action row: the label it shows and the words the
@@ -203,65 +271,45 @@ type switcherAction struct {
 	// the user already knows work here too. Case counts, as it does there:
 	// d defers, D edits the blocker.
 	keys string
+	// wordOnly rows (Quit, Restart switchboard) are found only by their
+	// exact key or by a query of two or more characters that prefixes one
+	// of their match words: a stray letter must never rank them.
+	wordOnly bool
 }
 
-// actions lists what the palette can do from here, in the order equal
-// matches are shown. Back is offered only when there is a session to go back
-// to. The conduct toggle is offered only while a lobby is live to apply it,
-// and says which way it will flip from the mode that lobby published.
-func (m switcherModel) actions() []switcherAction {
-	var out []switcherAction
-	if t := m.backTarget(); t != "" {
-		// Matched on its verb, not on the target's name: typing a name
-		// already finds that session's own row.
-		out = append(out, switcherAction{kind: swActBack, label: "Back to " + t,
-			match: []string{"Back to previous session", "return"}})
+// switcherNewActions are the actions that start or bring back a session.
+func switcherNewActions() []switcherAction {
+	return []switcherAction{
+		{kind: swActNew, label: "New session", keys: "n", match: []string{"New session", "create", "project"}},
+		{kind: swActNewAccounts, label: "New session — choose account", keys: "N", match: []string{"New session — choose account", "account"}},
+		{kind: swActReopen, label: "Reopen a closed session", keys: "u", match: []string{"Reopen a closed session", "restore", "undo"}},
 	}
-	out = append(out,
-		switcherAction{kind: swActNew, label: "New session", keys: "n", match: []string{"New session", "create", "project"}},
-		switcherAction{kind: swActNewAccounts, label: "New session — choose account", keys: "N", match: []string{"New session — choose account", "account"}},
-		switcherAction{kind: swActReopen, label: "Reopen a closed session", keys: "u", match: []string{"Reopen a closed session", "restore", "undo"}},
-		switcherAction{kind: swActSwitchboard, label: "Open switchboard", match: []string{"Open switchboard", "switchboard", "lobby", "board", "home"}},
-	)
-	if s, ok := m.currentSession(); ok {
-		out = append(out, m.currentActions(s)...)
-	}
-	out = append(out, m.wakeActions()...)
-	if m.lobbyLive() {
+}
+
+// switcherLobbyActions are the actions only a live lobby carries out.
+func switcherLobbyActions() []switcherAction {
+	return []switcherAction{
 		// Not matched on its whole label: "new session" would find it as
 		// readily as New session itself.
-		out = append(out, switcherAction{kind: swActNext, label: "Next waiting session",
-			match: []string{"Next waiting", "skip", "waiting"}})
-		out = append(out, switcherAction{kind: swActRestart, label: "Restart all heads",
-			match: []string{"Restart all heads", "reload", "heads"}})
+		{kind: swActNext, label: "Next waiting session", match: []string{"Next waiting", "skip", "waiting"}},
+		{kind: swActRestart, label: "Restart all heads", match: []string{"Restart all heads", "reload", "heads"}},
 	}
-	if mode, ok := parseConductValue(m.conduct, m.now()); ok {
-		label := "Resume conducting"
-		if conductOn(mode) {
-			label = "Pause conducting"
-		}
-		out = append(out, switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}})
-	}
-	return out
 }
 
-// lobbyLive reports whether a lobby published a fresh heartbeat, so a
-// request only it carries out has someone to carry it out.
-func (m switcherModel) lobbyLive() bool {
-	_, ok := parseConductValue(m.conduct, m.now())
-	return ok
-}
-
-// currentSession is the session the client is on, when it is a listed
-// ondeck session: never the lobby, which is not a row.
-func (m switcherModel) currentSession() (swSession, bool) {
-	return m.session(m.cur)
+// switcherConductAction is the conduct toggle, worded for the way it flips
+// from a mode that is conducting (on) or not.
+func switcherConductAction(on bool) switcherAction {
+	label := "Resume conducting"
+	if on {
+		label = "Pause conducting"
+	}
+	return switcherAction{kind: swActConduct, label: label, match: []string{label, "conduct", "standby", "pause", "resume"}}
 }
 
 // stayAction is the stay toggle for s: armLabel while nothing is armed,
 // "Cancel stay" while an arm waits for its prompt.
-func (m switcherModel) stayAction(s swSession, armLabel string) switcherAction {
-	if m.stayArmed[s.HeadPane] {
+func (c switcherCtx) stayAction(s swSession, armLabel string) switcherAction {
+	if c.stayArmed[s.HeadPane] {
 		return switcherAction{kind: swActStay, label: "Cancel stay", arg: s.Name,
 			match: []string{"Cancel stay", "unstay", "#stay"}}
 	}
@@ -276,9 +324,16 @@ func switcherActionScore(a switcherAction, query string) int {
 	if len(query) == 1 && strings.Contains(a.keys, query) {
 		return swActionKeyScore
 	}
+	if a.wordOnly && len([]rune(strings.TrimSpace(query))) < 2 {
+		return -1
+	}
 	best := -1
 	for _, w := range a.match {
+		if a.wordOnly && !swPrefixMatch(query, w) {
+			continue
+		}
 		if f, ok := swFuzzyScore(query, w); ok {
+			f += swPrefixBonus(query, w)
 			best = max(best, swNameBase+f)
 		}
 	}
@@ -310,47 +365,40 @@ func (it switcherItem) key() string {
 	return "s:" + it.sess.Name
 }
 
-// items is the visible list: with no query, the sessions alone in
-// last-attached order; with one, the matching sessions and then the matching
-// actions, each group best first.
-func (m switcherModel) items() []switcherItem {
-	if m.panel != "" {
-		return m.panelItems()
-	}
+// switcherList is the main list for query: rows, already filtered and in
+// order, then the actions and events query matches, best first. With no
+// query it is the rows alone.
+func switcherList(rows []swSession, query string, actions []switcherAction, events []swEvent) []switcherItem {
 	var out []switcherItem
-	for _, s := range m.rows() {
+	for _, s := range rows {
 		sc := 0
-		if m.query != "" {
-			sc = switcherSessionScore(s, m.query)
+		if query != "" {
+			sc = switcherSessionScore(s, query)
 		}
 		out = append(out, switcherItem{sess: s, score: sc})
 	}
-	if m.query == "" {
+	if query == "" {
 		return out
 	}
 	var acts []switcherItem
-	for _, a := range m.actions() {
-		if sc := switcherActionScore(a, m.query); sc >= 0 {
+	for _, a := range actions {
+		if sc := switcherActionScore(a, query); sc >= 0 {
 			acts = append(acts, switcherItem{act: a, isAction: true, score: sc})
 		}
 	}
-	acts = append(acts, switcherEventItems(m.query, m.events)...)
+	acts = append(acts, switcherEventItems(query, events)...)
 	sort.SliceStable(acts, func(i, j int) bool { return acts[i].score > acts[j].score })
 	return append(out, acts...)
 }
 
-// panelItems is the → panel's list: the panel session's actions, all of
-// them in order with no query, else the matches best first.
-func (m switcherModel) panelItems() []switcherItem {
-	s, ok := m.session(m.panel)
-	if !ok {
-		return nil
-	}
+// switcherPanelList is a → panel's list: the session's actions, all of them
+// in order with no query, else the matches best first.
+func switcherPanelList(actions []switcherAction, query string) []switcherItem {
 	var out []switcherItem
-	for _, a := range m.sessionActions(s) {
+	for _, a := range actions {
 		sc := 0
-		if m.query != "" {
-			if sc = switcherActionScore(a, m.query); sc < 0 {
+		if query != "" {
+			if sc = switcherActionScore(a, query); sc < 0 {
 				continue
 			}
 		}
@@ -375,44 +423,4 @@ func switcherBest(items []switcherItem, current string) int {
 		}
 	}
 	return max(best, 0)
-}
-
-// switcherPrefixKeys turns tmux's prefix and prefix2 options into the key
-// strings bubbletea reports for them, so the popup can recognise the chord
-// Cmd+S sends (prefix, then S) when it arrives inside the popup, where tmux
-// passes it through. Only forms that map cleanly are kept: C-x, M-x and a
-// single character; "None", empty and anything else are dropped.
-func switcherPrefixKeys(prefixes ...string) []string {
-	var out []string
-	for _, p := range prefixes {
-		switch {
-		case p == "" || p == "None":
-		case p == "C-Space" || p == "C-@":
-			out = append(out, "ctrl+@")
-		case strings.HasPrefix(p, "C-") && len([]rune(p)) == 3:
-			out = append(out, "ctrl+"+strings.ToLower(p[2:]))
-		case strings.HasPrefix(p, "M-") && len([]rune(p)) == 3:
-			out = append(out, "alt+"+p[2:])
-		case len([]rune(p)) == 1:
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// switcherGlobalsFormat is appended to the last-attached listing so the
-// popup learns the lobby's published conduct mode and the tmux prefix with no
-// extra tmux call: global options expand the same on every session's line.
-const switcherGlobalsFormat = "\t#{" + conductOption + "}\t#{prefix}\t#{prefix2}"
-
-// parseSwitcherGlobals reads the globals from the first line of the
-// last-attached listing: name, last-attached, conduct value, prefix,
-// prefix2. Empty when the listing is.
-func parseSwitcherGlobals(out string) (conduct string, prefixKeys []string) {
-	line, _, _ := strings.Cut(out, "\n")
-	f := strings.Split(line, "\t")
-	if len(f) < 5 {
-		return "", nil
-	}
-	return f[2], switcherPrefixKeys(f[3], f[4])
 }

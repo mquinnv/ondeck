@@ -17,7 +17,10 @@ import (
 
 // swReopenPicker is the picker's state; nil on the model means closed.
 type swReopenPicker struct {
-	recs   []loadedRecord
+	recs []loadedRecord
+	// query narrows recs to the rows shown (shown), typed on a morph's
+	// search line; "" shows them all. cursor indexes the shown rows.
+	query  string
 	cursor int
 }
 
@@ -30,6 +33,30 @@ func filterLiveClosed(recs []loadedRecord, liveIDs map[string]bool) []loadedReco
 			continue
 		}
 		out = append(out, r)
+	}
+	return out
+}
+
+// shown is the records the query matches, in order: its words each found,
+// case-insensitive, in the session's name, project dir or topic.
+func (p *swReopenPicker) shown() []loadedRecord {
+	words := strings.Fields(strings.ToLower(p.query))
+	if len(words) == 0 {
+		return p.recs
+	}
+	var out []loadedRecord
+	for _, r := range p.recs {
+		hay := strings.ToLower(r.Rec.SessionName + " " + filepath.Base(r.Rec.LaunchDir) + " " + r.Rec.Topic)
+		ok := true
+		for _, w := range words {
+			if !strings.Contains(hay, w) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			out = append(out, r)
+		}
 	}
 	return out
 }
@@ -55,7 +82,7 @@ func (m swModel) reopenKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	case "esc", "u", "q":
 		m.reopen = nil
 	case "j", "down":
-		if p.cursor < len(p.recs)-1 {
+		if p.cursor < len(p.shown())-1 {
 			p.cursor++
 		}
 	case "k", "up":
@@ -71,14 +98,14 @@ func (m swModel) reopenKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 	return m, nil
 }
 
-// reopenAt closes the picker and reopens its i-th record; out of range is a
-// no-op that leaves the picker open.
+// reopenAt closes the picker and reopens its i-th shown record; out of
+// range is a no-op that leaves the picker open.
 func (m swModel) reopenAt(i int) (swModel, tea.Cmd) {
-	p := m.reopen
-	if i < 0 || i >= len(p.recs) {
+	recs := m.reopen.shown()
+	if i < 0 || i >= len(recs) {
 		return m, nil
 	}
-	rec := p.recs[i]
+	rec := recs[i]
 	live := map[string]bool{}
 	for _, s := range m.snap.Sessions {
 		live[s.Name] = true
@@ -95,10 +122,13 @@ func (m swModel) reopenAt(i int) (swModel, tea.Cmd) {
 const swReopenHeader = "Reopen session — enter reopen · esc cancel"
 
 // The picker draws as a box sized to its rows and centered over the lobby,
-// like the switcher's popup (switcherfit.go), rather than taking the screen.
+// over the lobby, rather than taking the screen.
 const (
 	swReopenBoxMinW   = 40
-	swReopenBoxMargin = 4 // columns of lobby left showing, as the switcher's
+	swReopenBoxMargin = 4 // columns of lobby left showing
+	// swReopenBoxHMargin is the height margin: rows are the scarcer axis, and
+	// the view scrolls, so it gives up less of it.
+	swReopenBoxHMargin = 2
 )
 
 // swReopenRowText is row i's plain text: the switcher's digit shortcut, the
@@ -108,7 +138,13 @@ func swReopenRowText(i int, r loadedRecord, now time.Time) string {
 	if i < 9 {
 		num = fmt.Sprintf("%d ", i+1)
 	}
-	l := num + r.Rec.SessionName + "  " + filepath.Base(r.Rec.LaunchDir)
+	return num + swReopenRecText(r, now)
+}
+
+// swReopenRecText is a closed record's text without the digit: the
+// session, its project dir, its topic and how long ago it closed.
+func swReopenRecText(r loadedRecord, now time.Time) string {
+	l := r.Rec.SessionName + "  " + filepath.Base(r.Rec.LaunchDir)
 	if r.Rec.Topic != "" {
 		l += "  " + r.Rec.Topic
 	}

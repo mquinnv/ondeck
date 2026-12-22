@@ -23,7 +23,7 @@ func labelled(t *testing.T) ClaudeConfig {
 
 func TestHeadBadgeShowsLabel(t *testing.T) {
 	now := time.Now()
-	m := model{width: 120, rateOK: true, account: "bespoke", accountLabel: "B", accountColor: "#4d79ff",
+	m := model{width: 120, rateOK: true, account: "bespoke", accountLabel: "B",
 		rateLimits: RateLimits{FiveHour: Window{UsedPercent: 20, ResetsAt: now.Add(5 * time.Hour)}}}
 	plain := ansi.Strip(renderMetersLine(m, now))
 	if !strings.Contains(plain, " B ctx") || strings.Contains(plain, "bespoke") {
@@ -71,7 +71,7 @@ func TestLobbyShowsLabels(t *testing.T) {
 func TestLobbyPickerShowsLabels(t *testing.T) {
 	cc := labelled(t)
 	m := swPickModel(t, cc)
-	if got := ansi.Strip(m.accountChoiceText("bespoke", time.Now())); !strings.HasPrefix(got, "B") || strings.Contains(got, "bespoke") {
+	if got := ansi.Strip(m.accountChoiceText("bespoke", time.Now())); !strings.HasPrefix(got, "Claude B") || strings.Contains(got, "bespoke") {
 		t.Errorf("choice text = %q, want B", got)
 	}
 }

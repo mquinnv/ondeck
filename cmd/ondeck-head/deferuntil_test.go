@@ -156,12 +156,14 @@ func TestUntilPicker(t *testing.T) {
 	}
 }
 
-// The palette's request opens the selector in the lobby, enter closes it, and
-// a reopened prompt is a plain one.
+// The selector opens in the lobby, enter closes it, and a reopened prompt is
+// a plain one.
 func TestLobbyUntilRequest(t *testing.T) {
 	m := swModel{width: 200, height: 40}
 	m.snap.Sessions = []swSession{{Name: "web", HeadPane: "%1", State: "Idle"}}
-	m.applyLobbyRequest(lobbyRequest{kind: newRequestDeferAt, arg: "web"}, time.Now())
+	m.openDeferEdit(m.snap.Sessions[0])
+	m.deferUntil = openUntil(m.deferInput, true, time.Now())
+	m.deferInput = m.deferUntil.text()
 	view := ansi.Strip(m.View())
 	if !strings.Contains(view, "⧗ until: ‹ ") || !strings.Contains(view, "enter defer · ←→ day") {
 		t.Fatalf("selector not shown:\n%s", view)

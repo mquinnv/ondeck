@@ -62,7 +62,18 @@ func swAssertFits(t *testing.T, m swModel, raw string) {
 	}
 }
 
+// swPress is one of the lobby's old one-letter keys. Every letter is search
+// text now, so j and k are the arrows they became, and v and c are their
+// palette actions: the letter, then Enter.
 func swPress(model tea.Model, r rune) (tea.Model, tea.Cmd) {
+	switch r {
+	case 'j':
+		return model.Update(tea.KeyMsg{Type: tea.KeyDown})
+	case 'k':
+		return model.Update(tea.KeyMsg{Type: tea.KeyUp})
+	case 'v', 'c':
+		return swLetter(model, string(r))
+	}
 	return model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 }
 
@@ -101,7 +112,7 @@ func TestSwModelHiddenPreviewCapsAndScrolls(t *testing.T) {
 	if strings.Contains(view, "┌") {
 		t.Errorf("a hidden preview must not draw its box:\n%s", view)
 	}
-	if !strings.Contains(view, "v preview") {
+	if !strings.Contains(view, "type to search") {
 		t.Errorf("the footer must stay on screen:\n%s", view)
 	}
 	swAssertFits(t, m, raw)

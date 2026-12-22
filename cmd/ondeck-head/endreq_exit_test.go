@@ -1489,6 +1489,7 @@ func TestRemoteEndAllowed(t *testing.T) {
 		StateWaiting:    false,
 		StateUnsure:     false,
 		StateBlocked:    false,
+		StateLimited:    false,
 	}
 	// The same walk as TestRemoteForceAllowed: until statePublishValue has
 	// no name for the kind, and at least through StateUnsure.

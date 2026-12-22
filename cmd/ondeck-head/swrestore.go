@@ -373,8 +373,13 @@ func tmuxSessionCreated(ctx context.Context) (map[string]int64, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return parseSessionCreated(string(out)), true
+}
+
+// parseSessionCreated reads "#{session_name}\t#{session_created}" lines.
+func parseSessionCreated(out string) map[string]int64 {
 	created := map[string]int64{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		name, ts, ok := strings.Cut(line, "\t")
 		if !ok {
 			continue
@@ -383,7 +388,7 @@ func tmuxSessionCreated(ctx context.Context) (map[string]int64, bool) {
 			created[name] = v
 		}
 	}
-	return created, true
+	return created
 }
 
 // swRelinkCmd re-stamps handoff parent links and defer links on the
@@ -435,7 +440,7 @@ func swRestoreStripText(o *swRestoreOffer) string {
 	case o.busy:
 		return fmt.Sprintf("⏻ restoring %d/%d…", o.done+1, o.total)
 	case o.total > 0:
-		return fmt.Sprintf("⏻ restored %d/%d · failed: %s · x dismiss",
+		return fmt.Sprintf("⏻ restored %d/%d · failed: %s · x ↵ dismiss",
 			o.total-len(o.failed), o.total, strings.Join(o.failed, ", "))
 	}
 	n := len(o.lost)
@@ -444,7 +449,7 @@ func swRestoreStripText(o *swRestoreOffer) string {
 		noun = "session was"
 	}
 	when := time.Unix(o.newest, 0).Format("Jan 2 15:04")
-	return fmt.Sprintf("⏻ %d %s running before the reboot (%s) · r restore all · s select · x dismiss", n, noun, when)
+	return fmt.Sprintf("⏻ %d %s running before the reboot (%s) · r ↵ restore all · s ↵ select · x ↵ dismiss", n, noun, when)
 }
 
 // swRestorePickerLines renders the checklist, one line per lost session.

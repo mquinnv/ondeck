@@ -1,0 +1,207 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// The lobby's Transfer action (palette row, `t`): move the selected Claude session to another
+// account or to Codex through `ondeck-head transfer` (transfer.go). The
+// picker is one line on the status row — the choices are few and the
+// session is already selected — and the transfer itself runs as a tea.Cmd in
+// a child process, so a transfer that waits out its 30s liveness check never
+// blocks the lobby.
+
+// swTransferTimeout bounds the child: the target's liveness wait is 30s, and
+// a rollback reopen can follow it.
+const swTransferTimeout = 3 * time.Minute
+
+const swTransferCodexRefusal = "Codex sessions can't be transferred yet"
+
+// swTransferPicker is the picker's state; nil on the model means closed.
+type swTransferPicker struct {
+	name    string
+	choices []string
+	cursor  int
+}
+
+// swTransferMsg is one finished transfer: line is the success line
+// ("transferred x → y (acct)"), err the failure. Both set is a partial
+// success: the target is live, and what came after the move failed.
+type swTransferMsg struct {
+	name string
+	line string
+	err  error
+}
+
+// swTransferChoices is the target cycle for a session on account source:
+// every configured account but its own, then Codex.
+func swTransferChoices(cc ClaudeConfig, source string) []string {
+	var choices []string
+	for _, n := range cc.Names() {
+		if n != source {
+			choices = append(choices, n)
+		}
+	}
+	return append(choices, codexChoice)
+}
+
+// swTransferRun runs the transfer and returns its success line, with the
+// error when it failed (see swTransferResult); a var so tests stub it. The
+// child is this binary, so the lobby needs no launcher on its PATH and the
+// transfer's own refusals (caller inside the source, maxed accounts) come
+// back on its stderr.
+var swTransferRun = func(name, account string, codex bool) (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	args := []string{"transfer", name}
+	if codex {
+		args = append(args, "--codex")
+	} else {
+		args = append(args, "-a", account)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), swTransferTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = swLaunchWaitDelay
+	err = cmd.Run()
+	if err != nil && ctx.Err() != nil {
+		return "", errors.New("transfer timed out; check the fleet before retrying")
+	}
+	return swTransferResult(stdout.String(), stderr.String(), err)
+}
+
+// swTransferResult reads a finished `ondeck-head transfer`. Success: the
+// last stdout line. Failure with a "transferred" line on stdout is a partial
+// success: that line, and the first stderr line (the rest is detail such as
+// the Codex prompt) as the error. Plain failure: the last stderr line.
+func swTransferResult(stdout, stderr string, runErr error) (string, error) {
+	if runErr == nil {
+		return swLastLine(stdout), nil
+	}
+	line := ""
+	for _, l := range strings.Split(stdout, "\n") {
+		if s := strings.TrimSpace(l); strings.HasPrefix(s, "transferred ") {
+			line = s
+		}
+	}
+	if line != "" {
+		first := ""
+		for _, l := range strings.Split(stderr, "\n") {
+			if first = strings.TrimSpace(l); first != "" {
+				break
+			}
+		}
+		first = strings.TrimPrefix(first, "ondeck transfer: ")
+		if first == "" {
+			first = runErr.Error()
+		}
+		return line, errors.New(first)
+	}
+	if detail := swLastLine(stderr); detail != "" {
+		return "", errors.New(detail)
+	}
+	return "", runErr
+}
+
+// swTransferCmd runs one transfer off the UI goroutine.
+func swTransferCmd(name, account string, codex bool) tea.Cmd {
+	return func() tea.Msg {
+		line, err := swTransferRun(name, account, codex)
+		return swTransferMsg{name: name, line: line, err: err}
+	}
+}
+
+// openTransferPicker runs the Transfer action (palRun): opens the picker on the selected session,
+// or says why it can't.
+func (m *swModel) openTransferPicker() {
+	if m.sel >= len(m.snap.Sessions) {
+		return
+	}
+	s := m.snap.Sessions[m.sel]
+	if s.Sleeping {
+		return
+	}
+	if s.Codex {
+		m.undeferNote = swTransferCodexRefusal
+		return
+	}
+	m.transfer = &swTransferPicker{name: s.Name, choices: swTransferChoices(m.claude, m.claude.SessionAccount(s.Account))}
+}
+
+// transferKey handles keys while the picker is open.
+func (m swModel) transferKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
+	p := m.transfer
+	n := len(p.choices)
+	switch msg.String() {
+	case "ctrl+c", "esc":
+		m.transfer = nil
+	case "tab", "j", "down":
+		p.cursor = (p.cursor + 1) % n
+	case "shift+tab", "k", "up":
+		p.cursor = (p.cursor - 1 + n) % n
+	case "enter":
+		choice := p.choices[p.cursor]
+		m.transfer = nil
+		m.createBusy, m.transferBusy = true, true
+		m.createErr, m.createErrReopen = "", false
+		if choice == codexChoice {
+			return m, swTransferCmd(p.name, "", true)
+		}
+		return m, swTransferCmd(p.name, choice, false)
+	}
+	return m, nil
+}
+
+// transferStatus is the picker's status line: the session and the targets
+// with the cursor's marked.
+func (m swModel) transferStatus() string {
+	p := m.transfer
+	s := "transfer " + p.name + " →"
+	for i, c := range p.choices {
+		label := c
+		if c == codexChoice {
+			label = "codex"
+		}
+		if i == p.cursor {
+			label = "[" + label + "]"
+		}
+		s += " " + label
+	}
+	return s + "  tab/j/k cycle · enter go · esc cancel"
+}
+
+// transferDone shows a finished transfer on the status row.
+func (m swModel) transferDone(msg swTransferMsg) swModel {
+	m.createBusy, m.transferBusy = false, false
+	if msg.err != nil {
+		// createErrReopen only means "createErr is a complete line, show it as is".
+		m.createErr, m.createErrReopen = msg.err.Error(), true
+		if msg.line != "" {
+			// Partial success: the target is live; say so before the error.
+			moved := strings.TrimPrefix(msg.line, "transferred ")
+			if i := strings.LastIndex(moved, " ("); i > 0 {
+				moved = moved[:i]
+			}
+			m.createErr = moved + " live; " + msg.err.Error()
+		}
+		return m
+	}
+	m.createErr, m.createErrReopen = "", false
+	m.undeferNote = msg.line
+	if msg.line == "" {
+		m.undeferNote = "transferred " + msg.name
+	}
+	return m
+}

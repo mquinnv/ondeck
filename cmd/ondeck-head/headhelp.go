@@ -16,12 +16,19 @@ var headShortcuts = []string{
 	"Esc Cancel armed close", "q/Ctrl+C Quit head (closes pane)",
 }
 
+// switchboardShortcuts is the lobby's help: every printable key is search
+// text, and an action runs by typing its letter (or its name) and Enter.
 var switchboardShortcuts = []string{
-	"j/k/↑↓ Select", "Enter Jump to session", "/ Find session by name or PR #", "Esc/⌫ Back to last session", "Space Conduct/standby",
-	"v Toggle preview", "c Compact / full list", "p First (front of the queue)", "n New session (project picker)", "N New session, choose account first", "u Reopen a closed session", "d Defer (Tab session, @event, ^T/^D time) / undefer and say why", "D Edit blocker",
-	"s Sleep / wake+undefer", "S Sleep, edit blocker", "X Forget a sleeper (twice)",
-	"R Reload switchboard", "Ctrl+R Reload all heads", "? Help", "q/Ctrl+C Quit switchboard",
-	"Restore offer: r restore all / s select / x dismiss",
+	"Type to search sessions and actions", "↑↓ Select", "Enter Jump to session / run action",
+	"→ A session's actions (← back)", "Esc/⌫ Clear the search; when empty, back to last session",
+	"Space Conduct/standby (empty search)", "Alt+1…9 Jump to row",
+	"Letter + Enter runs its action:",
+	"n New session (project picker)", "N New session, choose account first", "u Reopen a closed session",
+	"d Defer (Tab session, @event, ^T/^D time) / undefer and say why", "D Edit blocker", "p First (front of the queue)",
+	"s Sleep / wake+undefer", "S Sleep, edit blocker", "t Transfer to another account or Codex", "x Wrap up / end", "X Forget a sleeper",
+	"v Toggle preview", "c Compact / full list", "R Restart switchboard", "q Quit switchboard", "? Help",
+	"Ctrl+R Reload all heads", "Ctrl+C Quit switchboard",
+	"Restore offer: r restore all / s select / x dismiss (+ Enter)",
 	"Restore picker: Space toggle / Enter restore / Esc back",
 	"New-session picker: type to filter / ↑↓ select / Tab Shift+Tab account / Enter create / Esc cancel",
 }

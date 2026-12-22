@@ -420,11 +420,19 @@ func namedUsed(util, precise *float64) float64 {
 func usageNothingToShow(u PlanUsage) bool { return len(u.Models) == 0 && u.SevenDay == nil }
 
 // backfillRateLimits writes the probe's overall windows into the account's
-// rate-limits cache so an account with no live session still has meters. It
-// writes only when the probe carried a weekly window and the cache is missing
-// or at least usageTTL old (absolute age): a live session's statusline cache
-// is fresher and authoritative and must never be overwritten. An absent 5h
-// window is written as zero. Reports whether it wrote.
+// rate-limits cache, so an account with no live session still has meters and
+// a cache that statuslines have left wrong is put right. It writes whenever
+// the probe carried a weekly window, however fresh the cache: the probe's
+// figure comes from the server at this moment, while a statusline's is
+// whatever its session last saw, which for an idle session can be days old.
+// It is also the only writer that may lower a figure within a window
+// (mergeRateLimitWrite holds those off), which a limit raised mid-week needs.
+// An absent 5h window is written as zero unless the cache holds one still
+// open, and a weekly reset time the probe could not parse keeps the cache's
+// if that is still open.
+// A statusline write landing during the probe's ~2s spawn can be overwritten
+// by the probe's slightly older figure; the next render corrects it
+// (accepted). Reports whether it wrote.
 func backfillRateLimits(path string, u PlanUsage, now time.Time) bool {
 	if path == "" || u.SevenDay == nil {
 		return false
@@ -434,16 +442,17 @@ func backfillRateLimits(path string, u PlanUsage, now time.Time) bool {
 		return false
 	}
 	cur, err := readRateLimits(path)
-	fresh := err == nil && usageStampFresh(cur.UpdatedAt, now)
-	if fresh {
-		return false
-	}
 	var raw rawRateLimitsFile
 	raw.Source = "usage-probe"
 	raw.UpdatedAt = now.Unix()
 	raw.SevenDay.UsedPercentage = u.SevenDay.Used
 	if !u.SevenDay.ResetsAt.IsZero() {
 		raw.SevenDay.ResetsAt = u.SevenDay.ResetsAt.Unix()
+	} else if err == nil && cur.SevenDay.ResetsAt.After(now) {
+		// The probe's weekly reset time did not parse: keep the cache's if
+		// that window is still open, rather than erasing a good one. A past
+		// reset is not kept: readers would treat the probe's figure as spent.
+		raw.SevenDay.ResetsAt = cur.SevenDay.ResetsAt.Unix()
 	}
 	if u.FiveHour != nil {
 		raw.FiveHour.UsedPercentage = u.FiveHour.Used
@@ -460,15 +469,14 @@ func backfillRateLimits(path string, u PlanUsage, now time.Time) bool {
 	if writeJSONAtomic(path, raw) != nil {
 		return false
 	}
-	mirrorLegacyRateLimits(path, raw, now)
+	mirrorLegacyRateLimits(path, raw)
 	return true
 }
 
 // mirrorLegacyRateLimits copies a backfill to the legacy rate-limits.json
 // when path is the default account's file and several accounts exist, as the
-// statusline does (statuslineWritePaths), with the same freshness gate
-// applied to the legacy file.
-func mirrorLegacyRateLimits(path string, raw rawRateLimitsFile, now time.Time) {
+// statusline does (statuslineWritePaths).
+func mirrorLegacyRateLimits(path string, raw rawRateLimitsFile) {
 	cc := loadClaudeConfig()
 	if !cc.Multi() || envCompat("RATE_LIMITS_PATH") != "" {
 		return
@@ -478,9 +486,6 @@ func mirrorLegacyRateLimits(path string, raw rawRateLimitsFile, now time.Time) {
 	}
 	legacy := defaultStatuslineCachePath()
 	if legacy == "" || legacy == path {
-		return
-	}
-	if cur, err := readRateLimits(legacy); err == nil && usageStampFresh(cur.UpdatedAt, now) {
 		return
 	}
 	_ = writeJSONAtomic(legacy, raw)

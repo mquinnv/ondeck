@@ -112,26 +112,28 @@ const shots = {
     // The lobby refreshes its preview only while a client is on it, and a
     // client here would be carried away by the conductor. Moving the
     // selection loads the preview too.
-    tmux('send-keys', '-t', '=switchboard:', 'j');
+    tmux('send-keys', '-t', '=switchboard:', 'Down');
     await sleep(400);
-    tmux('send-keys', '-t', '=switchboard:', 'k');
+    tmux('send-keys', '-t', '=switchboard:', 'Up');
     await waitForPane('=switchboard:', 'Do you want to proceed?');
     await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby.png');
   },
-  // The same lobby packed to one line a session with c. Toggled back after,
+  // The same lobby packed to one line a session (type c, Enter). Toggled back after,
   // so the shots that follow (and the saved setting) see the full list.
   async lobbyCompact(browser) {
     await waitForPane('=switchboard:', 'deferred');
-    tmux('send-keys', '-t', '=switchboard:', 'j');
+    tmux('send-keys', '-t', '=switchboard:', 'Down');
     await sleep(400);
-    tmux('send-keys', '-t', '=switchboard:', 'k');
+    tmux('send-keys', '-t', '=switchboard:', 'Up');
     await waitForPane('=switchboard:', 'Do you want to proceed?');
-    tmux('send-keys', '-t', '=switchboard:', 'c');
+    tmux('send-keys', '-t', '=switchboard:', '-l', 'c');
+    tmux('send-keys', '-t', '=switchboard:', 'Enter');
     try {
       await sleep(800);
       await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby-compact.png');
     } finally {
-      tmux('send-keys', '-t', '=switchboard:', 'c');
+      tmux('send-keys', '-t', '=switchboard:', '-l', 'c');
+      tmux('send-keys', '-t', '=switchboard:', 'Enter');
       await sleep(400);
     }
   },
@@ -140,10 +142,11 @@ const shots = {
     await waitForPane('=billing-service:.0', 'topic');
     await shootHTML(browser, windowHTML('billing-service', 'ondeck — billing-service', { fontSize: 12.5 }), 'session-head.png');
   },
-  // The new-session picker, opened with n. The default account (work) is
+  // The new-session picker, opened by typing n and Space (a morph). The default account (work) is
   // maxed, so the picker starts on personal.
   async picker(browser) {
-    tmux('send-keys', '-t', '=switchboard:', 'n');
+    tmux('send-keys', '-t', '=switchboard:', '-l', 'n');
+    tmux('send-keys', '-t', '=switchboard:', 'Space');
     try {
       await waitForPane('=switchboard:', 'default maxed');
       await sleep(300);
@@ -152,11 +155,12 @@ const shots = {
       tmux('send-keys', '-t', '=switchboard:', 'Escape');
     }
   },
-  // The recently closed sessions, opened with u.
+  // The recently closed sessions, opened by typing u and Space (a morph).
   async reopen(browser) {
-    tmux('send-keys', '-t', '=switchboard:', 'u');
+    tmux('send-keys', '-t', '=switchboard:', '-l', 'u');
+    tmux('send-keys', '-t', '=switchboard:', 'Space');
     try {
-      await waitForPane('=switchboard:', 'closed sessions');
+      await waitForPane('=switchboard:', 'Reopen a closed session ›');
       await sleep(300);
       await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'reopen-picker.png');
     } finally {
@@ -230,38 +234,46 @@ const shots = {
     await pg.close();
     console.log(`shoot: ${themed('web-new-session.png')}`);
   },
-  // The session switcher popup over a session. capture-pane never sees a
-  // popup, so a real client attaches from a pane of a second, outer tmux
-  // server and the shot is that pane. Near the end, because it attaches a client.
-  async switcher(browser) {
-    const [w, h] = tmux('display-message', '-p', '-t', '=billing-service:', '#{window_width} #{window_height}').split(' ').map(Number);
-    const outer = attachOuter('=docs-site', w, h);
+  // The palette: the lobby's search line, with a query typed. The per-session
+  // actions act on the row the cursor was on when the first key went in, so
+  // the shot starts from the first row.
+  async palette(browser) {
+    await waitForPane('=switchboard:', 'deferred');
+    tmux('send-keys', '-t', '=switchboard:', 'Down');
+    await sleep(400);
+    tmux('send-keys', '-t', '=switchboard:', 'Up');
+    await waitForPane('=switchboard:', 'Do you want to proceed?');
     try {
-      const client = await firstClient();
-      // Visit a few sessions so the list has a most-recent-first order.
-      for (const s of ['infra', 'docs-site', 'mobile-app', 'acme-api', 'billing-service']) {
-        tmux('switch-client', '-c', client, '-t', `=${s}`);
-        await sleep(1100);
-      }
-      const inner = tmux('display-message', '-p', '-t', '=billing-service:', '#{socket_path},#{pid},0');
-      execFileSync(path.join(BIN, 'ondeck-head'), ['switcher', '--open', '--client', client, '--theme', THEME], { env: demoEnv({ TMUX: inner }), timeout: 1500, stdio: 'ignore' });
-    } catch (e) {
-      // --open stays up as long as the popup does; the timeout leaves it open.
-      if (e.code !== 'ETIMEDOUT') { outer('kill-server'); throw e; }
-    }
-    try {
-      await waitForOuter(outer, 'Switch session', 'the switcher popup never drew');
-      await sleep(500);
-      const text = outer('capture-pane', '-p', '-e', '-N', '-t', '=client:');
-      await shootHTML(browser, page(rowsToHTML(parse(text, w, h)), { title: 'ondeck — billing-service', fontSize: 12.5 }), 'switcher.png');
+      tmux('send-keys', '-t', '=switchboard:', '-l', 'def');
+      await waitForPane('=switchboard:', 'Defer');
+      await sleep(400);
+      await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby-search.png');
     } finally {
-      outer('kill-server');
+      tmux('send-keys', '-t', '=switchboard:', 'Escape');
+      await sleep(300);
+    }
+  },
+  // An argument-taking action completed on the search line: n, then Space,
+  // turns the line into "New session ›" and lists the projects the rest of
+  // the line filters.
+  async paletteMorph(browser) {
+    await waitForPane('=switchboard:', 'deferred');
+    try {
+      tmux('send-keys', '-t', '=switchboard:', '-l', 'n');
+      await sleep(300);
+      tmux('send-keys', '-t', '=switchboard:', 'Space');
+      await waitForPane('=switchboard:', 'New session ›');
+      await sleep(500);
+      await shootHTML(browser, paneHTML('=switchboard:', 'ondeck — switchboard', 12.5), 'lobby-new-session.png');
+    } finally {
+      tmux('send-keys', '-t', '=switchboard:', 'Escape');
+      await sleep(300);
     }
   },
   // The arrival card. A client that comes to the lobby is the one the
   // conductor drives: it carries it to the head of the queue (acme-api) and
   // shows the scoreboard popup there for two seconds. The popup needs a real
-  // client, attached the same way as for the switcher. Last, because from
+  // client, attached from a second tmux server (attachOuter). Last, because from
   // then on the conductor drives that client.
   async arrival(browser) {
     const [w, h] = tmux('display-message', '-p', '-t', '=acme-api:', '#{window_width} #{window_height}').split(' ').map(Number);

@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 func prioWaiting(name string, since int64) swSession {
@@ -87,9 +85,7 @@ func TestPriorityArgs(t *testing.T) {
 // `v` now owns the preview toggle.
 func TestLobbyPTogglesPriorityAndVTogglesPreview(t *testing.T) {
 	m := swModel{snap: swSnapshot{Sessions: []swSession{{Name: "a", HeadPane: "%1"}, {Name: "b", HeadPane: "%2"}}}, sel: 1}
-	key := func(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}} }
-
-	next, cmd := m.Update(key('p'))
+	next, cmd := swLetter(m, "p")
 	m = next.(swModel)
 	if !m.snap.Sessions[1].Priority || m.snap.Sessions[0].Priority {
 		t.Fatalf("after p: priorities = %v/%v, want false/true", m.snap.Sessions[0].Priority, m.snap.Sessions[1].Priority)
@@ -100,14 +96,14 @@ func TestLobbyPTogglesPriorityAndVTogglesPreview(t *testing.T) {
 	if m.previewHidden {
 		t.Error("p must no longer touch the preview")
 	}
-	next, _ = m.Update(key('p'))
+	next, _ = swLetter(m, "p")
 	m = next.(swModel)
 	if m.snap.Sessions[1].Priority {
 		t.Error("second p must clear the mark")
 	}
 
 	wasOff := m.previewOff()
-	next, _ = m.Update(key('v'))
+	next, _ = swPress(m, 'v')
 	m = next.(swModel)
 	if m.previewOff() == wasOff {
 		t.Error("v must toggle the preview")

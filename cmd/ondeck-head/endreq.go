@@ -277,7 +277,8 @@ func (m model) publishEndResult(at time.Time, verdict endVerdict, reason string)
 // server (handleEnd, over publishedStateKind) and the page (endMode's
 // waiting && !dialog, pinned by TestRemotePageEndButton) all apply: only a
 // claude at rest at its prompt. Unlike force, end never dismisses a dialog,
-// and Error, Background and Unsure are not rest: the polite verb carries no
+// and Error, Background, Unsure and Limited are not rest (Limited is not
+// waiting, which the page's end gate requires): the polite verb carries no
 // authority to override anything.
 func remoteEndAllowed(kind StateKind) bool {
 	return kind == StateIdle
@@ -298,7 +299,7 @@ func remoteEndAllowed(kind StateKind) bool {
 // here (TestRemoteForceAllowed walks every kind).
 func remoteForceAllowed(kind StateKind) bool {
 	switch kind {
-	case StateIdle, StateAwaiting, StateAsking, StateError, StateBackground, StateUnsure:
+	case StateIdle, StateAwaiting, StateAsking, StateError, StateBackground, StateUnsure, StateLimited:
 		return true
 	}
 	return false

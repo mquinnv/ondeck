@@ -62,11 +62,12 @@ All names, projects, PRs and accounts live in `fleet.mjs`.
 | `lobby.png` | The switchboard: fleet, account meters, preview |
 | `lobby-compact.png` | The same lobby packed to one line a session (`c`) |
 | `session-head.png` | A session window: head, `claude`, shell |
-| `new-session-picker.png` | `n` in the lobby with the default account maxed |
-| `reopen-picker.png` | `u` in the lobby: recently closed sessions |
-| `switcher.png` | The switcher popup, through a real client attached from a second tmux server |
+| `new-session-picker.png` | `n`, `Space` in the lobby with the default account maxed |
+| `reopen-picker.png` | `u`, `Space` in the lobby: recently closed sessions |
+| `lobby-search.png` | The switchboard with a query typed: the matching sessions and actions |
+| `lobby-new-session.png` | The search line morphed into `New session ›`, with the project list under it |
 | `web-status.png` | The read-only status page |
 | `remote-desktop.png` | The remote in a desktop browser: the conversation of the session at the head of the queue, with its permission prompt |
 | `remote-phone.png` | The phone remote on that permission prompt, with the header folded to one line |
 | `web-new-session.png` | The remote's new-session picker |
-| `arrival.png` | The arrival card: a client that comes to the lobby is carried to the head of the queue, and the scoreboard popup names where it landed and who is on deck. Attached from a second tmux server, like the switcher. The stand-in head draws nothing, so the shot starts below it |
+| `arrival.png` | The arrival card: a client that comes to the lobby is carried to the head of the queue, and the scoreboard popup names where it landed and who is on deck. Attached from a second tmux server. The stand-in head draws nothing, so the shot starts below it |

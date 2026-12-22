@@ -51,13 +51,22 @@ const (
 	// they have to choose on the dialog itself. (The folder trust dialog is
 	// not this state: it is published as Awaiting — see trust.go.)
 	StateBlocked
+	// StateLimited: the turn ended on Claude Code's usage-limit notice ("You've
+	// hit your weekly limit · resets Dec 23 at 12am") and the limit has not
+	// reset yet. Idle in every way but one: there is nothing for the human to
+	// do here until it resets, so isWaiting does not match it and the
+	// conductor never escorts anyone into it. Since stays the notice's
+	// timestamp; the verdict lapses back to Idle on the first poll past the
+	// reset (see limitedUntil), and the conductor collects the session then.
+	StateLimited
 )
 
 type State struct {
 	Kind     StateKind
 	ToolName string // populated for StateTool / StateAwaiting; the reason for StateBlocked
 	Since    time.Time
-	BgCount  int // outstanding background tasks (StateBackground) or tasks given up on (StateUnsure)
+	BgCount  int       // outstanding background tasks (StateBackground) or tasks given up on (StateUnsure)
+	Until    time.Time // StateLimited: when the usage limit resets
 
 	// Anchored: Since came from an event timestamp (or a launch time), not a
 	// now-fallback. Only an anchored Since is a real episode boundary the
@@ -118,6 +127,13 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 		anchored := !since.IsZero()
 		if !anchored {
 			since = now
+		}
+		if last.UsageLimited {
+			s := bgOverride(State{Kind: StateIdle, Since: since, Anchored: anchored}, bgCount, bgOldest, bgUnsure)
+			if until := limitedUntil(last, since); s.Kind == StateIdle && now.Before(until) {
+				s.Kind, s.Until = StateLimited, until
+			}
+			return s
 		}
 		if last.UserText != "" {
 			idle := State{Kind: StateIdle, Since: since, Anchored: anchored}
@@ -324,6 +340,27 @@ func (s State) Label() string {
 		return "Starting"
 	case StateBlocked:
 		return "Blocked: " + s.ToolName
+	case StateLimited:
+		return "Limited"
 	}
 	return "Unknown"
+}
+
+// usageLimitAPIError is the apiError Claude Code stamps on the synthetic
+// assistant record that stands in for a reply refused for lack of usage.
+const usageLimitAPIError = "usage_limit_reached"
+
+// limitFallback is how long a usage-limit notice that names no reset time
+// keeps its session Limited: the shortest window a limit resets on, so a
+// record missing resetsAt can never hide a session from the conductor for
+// longer than any real limit would.
+const limitFallback = 5 * time.Hour
+
+// limitedUntil is when the usage limit e reports lifts: its resetsAt, or
+// limitFallback after the notice (at) when the record carries none.
+func limitedUntil(e Event, at time.Time) time.Time {
+	if !e.LimitResets.IsZero() {
+		return e.LimitResets
+	}
+	return at.Add(limitFallback)
 }

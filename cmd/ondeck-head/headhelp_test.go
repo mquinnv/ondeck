@@ -65,13 +65,15 @@ func TestWideHeadHelpUsesAllAvailableWidth(t *testing.T) {
 }
 
 func TestSwitchboardQuestionMarkHelp(t *testing.T) {
-	m := swModel{width: 120, height: 18}
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	// `?` is search text; `?` and Enter runs the Help action.
+	m := newSwModel("%0")
+	m.width, m.height = 120, 18
+	updated, cmd := swLetter(m, "?")
 	m = updated.(swModel)
 	if cmd != nil || !strings.Contains(ansi.Strip(m.View()), "Switchboard shortcuts") {
 		t.Fatal("switchboard did not open help")
 	}
-	if text := ansi.Strip(m.View()); !strings.Contains(text, "Ctrl+R Reload all heads") || !strings.Contains(text, "v Toggle preview") {
+	if text := ansi.Strip(m.View()); !strings.Contains(text, "Ctrl+R Reload all heads") || !strings.Contains(text, "v Toggle preview") || !strings.Contains(text, "Type to search sessions and actions") {
 		t.Fatal("help omitted switchboard-specific shortcuts")
 	}
 	keys := []tea.KeyMsg{{Type: tea.KeyCtrlR}, {Type: tea.KeySpace}}
