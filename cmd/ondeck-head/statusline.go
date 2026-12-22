@@ -161,7 +161,9 @@ func rateLimitsPathFor(account string, multi bool) string {
 // 0, which runStatusline writes for a window the payload left out). While the
 // cached window is still open, neither replaces it. A window that genuinely
 // reset always arrives with a later reset time, so it lands at once whatever
-// its figure, and once the cached window has passed its reset anything does.
+// its figure. Once the cached window has passed its reset, an older or absent
+// window lands too (a lower figure for the same reset is still held, which is
+// harmless: a real new window arrives with a later reset).
 //
 // Holding on an equal reset time relies on the probe and the statusline
 // reporting the same whole-second reset, which they do (the probe's RFC3339
@@ -169,9 +171,14 @@ func rateLimitsPathFor(account string, multi bool) string {
 //
 // A genuine drop inside a window (a limit raised mid-week) cannot come through
 // here: the usage probe, which asks the server, corrects the cache in either
-// direction (backfillRateLimits). That correction lasts until the next probe:
-// a session that saw the pre-raise, higher figure can push it back up in
-// between.
+// direction (backfillRateLimits), but the correction is brief. Idle sessions
+// re-render their old figures continually, so the first render from one that
+// saw the pre-raise, higher figure puts it straight back (a higher figure
+// always lands), usually within seconds, and the same-reset hold then keeps
+// busy sessions' correct lower figures out until the next probe. After a
+// mid-week limit raise the meter can therefore show the pre-raise figure most
+// of the time, corrected only briefly at each probe. That is accepted because
+// limit raises are rare.
 func mergeRateLimitWrite(prev *rawRateLimitsFile, in rawRateLimitsFile, now time.Time) (rawRateLimitsFile, bool) {
 	if prev == nil {
 		return in, true

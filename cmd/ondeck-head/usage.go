@@ -428,7 +428,8 @@ func usageNothingToShow(u PlanUsage) bool { return len(u.Models) == 0 && u.Seven
 // It is also the only writer that may lower a figure within a window
 // (mergeRateLimitWrite holds those off), which a limit raised mid-week needs.
 // An absent 5h window is written as zero unless the cache holds one still
-// open, and a weekly reset time the probe could not parse keeps the cache's.
+// open, and a weekly reset time the probe could not parse keeps the cache's
+// if that is still open.
 // A statusline write landing during the probe's ~2s spawn can be overwritten
 // by the probe's slightly older figure; the next render corrects it
 // (accepted). Reports whether it wrote.
@@ -447,9 +448,10 @@ func backfillRateLimits(path string, u PlanUsage, now time.Time) bool {
 	raw.SevenDay.UsedPercentage = u.SevenDay.Used
 	if !u.SevenDay.ResetsAt.IsZero() {
 		raw.SevenDay.ResetsAt = u.SevenDay.ResetsAt.Unix()
-	} else if err == nil && !cur.SevenDay.ResetsAt.IsZero() {
-		// The probe's weekly reset time did not parse: keep the cache's
-		// rather than erasing a good one.
+	} else if err == nil && cur.SevenDay.ResetsAt.After(now) {
+		// The probe's weekly reset time did not parse: keep the cache's if
+		// that window is still open, rather than erasing a good one. A past
+		// reset is not kept: readers would treat the probe's figure as spent.
 		raw.SevenDay.ResetsAt = cur.SevenDay.ResetsAt.Unix()
 	}
 	if u.FiveHour != nil {
