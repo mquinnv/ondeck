@@ -648,7 +648,15 @@ type model struct {
 	// not arm meanwhile, so a second press cannot split a second claude
 	// before the first restart's pane id reaches claudePane.
 	claudeRestartBusy bool
-	// shellSplitSize is how wide `t` opens its shell pane, resolved once at
+	// transferTargets is where `t` can move this session (swTransferChoices),
+	// resolved once at startup; transfer is the open picker, nil when closed.
+	// transferNote / transferNoteAt are the transfer just started or why it
+	// could not be, shown until the next key or teardownNoteTTL.
+	transferTargets []string
+	transfer        *swTransferPicker
+	transferNote    string
+	transferNoteAt  time.Time
+	// shellSplitSize is how wide `!` opens its shell pane, resolved once at
 	// startup (see shellSplitSize). shellSplitNote / shellSplitNoteAt are a
 	// failed split's reason, shown on the chip for teardownNoteTTL.
 	shellSplitSize   string
@@ -847,6 +855,7 @@ func newModel(cfg Config, jsonlPath, sessionID string, followActive bool) model 
 		deferAutoNudge:     cfg.Defer.AutoNudge,
 		deferPresets:       cfg.Defer.Presets,
 		events:             eventReaderFor(eventLogPathFn()),
+		transferTargets:    swTransferChoices(cfg.Claude, acct), // acct, not account: that is "" with one account
 		shellSplitSize:     shellSplitSize("", cfg.Launch.ShellSize),
 		launchLayout:       launchLayoutOf(cfg.Launch.Layout),
 		launchShellSize:    declaredShellSize("", cfg.Launch.ShellSize),
@@ -2013,11 +2022,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.undeferNote = false
 		m.sleepNote = ""
 		m.eventNote, m.eventNoteName = "", ""
+		m.transferNote = ""
 		if m.helpVisible {
 			return m.headHelpKey(msg)
 		}
 		if m.deferPrompting {
 			return m.deferPromptKey(msg)
+		}
+		if m.transfer != nil {
+			return m.headTransferKey(msg.String())
 		}
 		if m.claudeRestartArmed {
 			return m.claudeRestartArmedKey(msg.String())
@@ -2173,6 +2186,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "t":
+			return m.openHeadTransfer(), nil
+		case "!":
 			// Open a shell to the right of claude — the shell-right layout's
 			// pane, on demand: for a no-shell session, a shell that was
 			// closed, or a second one. No-op outside tmux.
@@ -2650,6 +2665,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// say it is gone, and is ignored (see restartGen).
 			m.claudeGone = false
 			m.restartGen++
+		}
+
+	case headTransferMsg:
+		if msg.err != nil {
+			m = m.transferFailed(msg.err)
 		}
 
 	case shellSplitMsg:
@@ -4224,8 +4244,12 @@ func (m model) deferScope() (self string, rows []fleetRow) {
 // deferChipText is the defer chip slot for both statusbar layouts: the
 // blocker prompt while one is being typed, else the chip for the published
 // mark, else the note that a blocker just finished — which explains why an
-// idle session left defer on its own.
+// idle session left defer on its own. The transfer picker and its note borrow
+// the slot: they answer the key just pressed, and the mark returns after.
 func (m model) deferChipText() string {
+	if c := m.headTransferChip(time.Now()); c != "" {
+		return c
+	}
 	if m.deferPrompting && m.deferClearing {
 		text := undeferPromptText(m.deferInput)
 		if why := undeferBlocked(statePublishValue(m.state), m.claudePane); why != "" {

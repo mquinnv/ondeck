@@ -1270,17 +1270,30 @@ account_env_prefix() {
   fi
 }
 
-# The claude command line: <bin> --permission-mode auto[ --model <m>]
+# The claude command line: <bin> --permission-mode <mode>[ --model <m>]
 # [ --resume <id>] -n <session name>[ "/color X"]. --model and --resume take a
 # value, so they come before -n and the prompt argument; the "/color X" prompt
 # must stay the last positional. The caller picks the model (see
 # create_session): launch.model on a fresh launch, the session's own last
 # model on a resume.
+# The mode is auto unless ONDECK_PERMISSION_MODE names another of claude's
+# modes (`ondeck-head voice start` launches its conductor with default, so
+# anything off its allow-list stops on screen). Only auto, default, plan and
+# acceptEdits are accepted; anything else refuses rather than fall back. The
+# mode lands in the recorded command (@claudemux_claude_cmd), so the head's
+# restart and pane recreate keep it.
 # Args: bin, resume id (may be empty), session name, color (may be empty),
 # model (may be empty).
 claude_base_cmd() {
-  local cmd
-  cmd="$(printf '%q' "$1") --permission-mode auto"
+  local cmd mode="${ONDECK_PERMISSION_MODE:-auto}"
+  case "$mode" in
+    auto|default|plan|acceptEdits) ;;
+    *)
+      echo "ondeck: ONDECK_PERMISSION_MODE must be auto, default, plan or acceptEdits" >&2
+      return 1
+      ;;
+  esac
+  cmd="$(printf '%q' "$1") --permission-mode $mode"
   [ -n "$5" ] && cmd+=" --model $(printf '%q' "$5")"
   [ -n "$2" ] && cmd+=" --resume $2"
   cmd+=" -n $(printf '%q' "$3")"

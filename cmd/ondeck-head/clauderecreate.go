@@ -664,7 +664,7 @@ func launchLayoutOf(layout string) launchLayout {
 // shell_size) or config.yml (launch.shell_size) sets, the project first, with
 // bin/ondeck's shell_size_for precedence: "" when neither sets a legal
 // size, so the caller applies its own default (bin/ondeck gives
-// shell-bottom 20%, the rest 30%; `t` uses defaultShellSplitSize). Only the
+// shell-bottom 20%, the rest 30%; `!` uses defaultShellSplitSize). Only the
 // shell size has a project override.
 func declaredShellSize(configPath, launchSize string) string {
 	if size := projectDeclaredShellSize(configPath); legalShellSize.MatchString(size) {
@@ -680,8 +680,8 @@ func declaredShellSize(configPath, launchSize string) string {
 // the shell keeps what the launcher gave it: the complement of a percentage,
 // or what is left of dim (the target's width or height) after an absolute
 // count and the separator. A size it cannot honor falls back to the layout
-// default's complement. In no-shell the shell is one `t` opened, and
-// shape.shellSize is the size `t` used (shellSplitSize, whose default is the
+// default's complement. In no-shell the shell is one `!` opened, and
+// shape.shellSize is the size `!` used (shellSplitSize, whose default is the
 // same 30% as shell-right's), so claude gets that size's complement too.
 func claudeShare(shape headShape, dim int) string {
 	def := 30
@@ -713,16 +713,16 @@ func claudeShare(shape headShape, dim int) string {
 //   - Otherwise another pane took it: the shell, in shell-right and
 //     head-bottom (claude first in the [claude | shell] row), in
 //     shell-bottom ([head, claude, shell], claude not last), and in no-shell
-//     once `t` has split a shell off claude ([head, [claude | shell]]: the
+//     once `!` has split a shell off claude ([head, [claude | shell]]: the
 //     shell takes the whole row). Splitting the head there would halve a
 //     head a few rows tall and leave claude a row or two, so split the
 //     largest other pane instead, with the new pane before it: stacked (-v)
 //     for shell-bottom, side by side (-h) for the rest — the row layouts'
-//     shell and `t`'s both sat right of claude — at claudeShare so the shell
-//     keeps its size. shell-bottom with a `t` shell ([head, [claude | t],
-//     shell]) is the row case too: the `t` shell took claude's row, and it is
+//     shell and `!`'s both sat right of claude — at claudeShare so the shell
+//     keeps its size. shell-bottom with a `!` shell ([head, [claude | !],
+//     shell]) is the row case too: the `!` shell took claude's row, and it is
 //     the largest pane but not the bottom one, so claude goes back left of
-//     it at the complement of `t`'s size rather than stacked above it.
+//     it at the complement of `!`'s size rather than stacked above it.
 //
 // With no other live pane in the window the head is split whatever its
 // height. rows <= 0 (unknown) also splits the head, without the resize.
@@ -751,8 +751,8 @@ func planRecreateSplit(self string, panes []paneGeom, shape headShape) recreateS
 	switch shape.layout {
 	case layoutShellBottom:
 		if !largest.atBottom {
-			// A `t` shell took claude's row; the launcher's shell is still
-			// below it. `t` split at shellSplitSize: the declared size, else
+			// A `!` shell took claude's row; the launcher's shell is still
+			// below it. `!` split at shellSplitSize: the declared size, else
 			// the same 30% default as no-shell's.
 			beside.size = claudeShare(headShape{layout: layoutNoShell, shellSize: shape.shellSize}, largest.width)
 			return beside
@@ -761,7 +761,7 @@ func planRecreateSplit(self string, panes []paneGeom, shape headShape) recreateS
 		return recreateSplit{target: largest.id, before: true, size: claudeShare(shape, largest.height)}
 	case layoutShellRight, layoutHeadBottom, layoutNoShell:
 		// claude sat left of a shell in one row: the launcher's (shell-right;
-		// head-bottom is the same row with the head below it) or the one `t`
+		// head-bottom is the same row with the head below it) or the one `!`
 		// split off it (no-shell).
 		return beside
 	default:

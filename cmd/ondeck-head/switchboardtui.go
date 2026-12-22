@@ -170,6 +170,9 @@ type swSnapshotMsg struct {
 	// Update can merge them (mergeSleepers). Left empty on a listing error.
 	sleepers []sleepRecord
 	liveIDs  map[string]string
+	// transfers are the transfers running now. They survive a listing error:
+	// the records are files, and the clients they name are still waiting.
+	transfers []inFlightTransfer
 	// defers are each live session's defer mark and event, and stayArmed
 	// the head panes with a stay armed: the palette's Emit and stay rows.
 	// Left empty on a listing error.
@@ -433,6 +436,10 @@ type swModel struct {
 	// transferBusy marks the in-flight launch as a transfer (wording only).
 	transfer     *swTransferPicker
 	transferBusy bool
+	// transfers are the transfers running now, whoever started them, as of
+	// the last poll: the conductor leaves the clients they name alone
+	// (transferHolds) and the status row says what is moving.
+	transfers []inFlightTransfer
 	// projectDirs are launch.project_dirs, the roots the picker lists, as
 	// the phone remote's New picker gets them.
 	projectDirs []string
@@ -1015,11 +1022,12 @@ func (m *swModel) previewCmd() tea.Cmd {
 	return swPreviewCmd(pane)
 }
 
-// swSessionListFormat is the lobby's list-sessions -F format: 22
+// swSessionListFormat is the lobby's list-sessions -F format: 24
 // tab-separated fields, in the order buildSwSnapshot reads them (the account
-// 19th, the session path 20th, the priority mark 21st, the end result last). TestSwSessionListFormatMatchesParser ties the
-// two together.
-const swSessionListFormat = "#{session_name}	#{" + statePublishOption + "}	#{" + statePublishSinceOption + "}	#{" + infoContextOption + "}	#{" + infoSummaryOption + "}	#{" + infoPromptOption + "}	#{" + infoModelOption + "}	#{" + infoColorOption + "}	#{" + deferOption + "}	#{" + deferReasonOption + "}	#{" + infoEmojiOption + "}	#{" + stayMarkerOption + "}	#{" + infoDescriptionOption + "}	#{" + closingOption + "}	#{session_created}	#{" + parentOption + "}	#{" + parentCreatedOption + "}	#{" + infoPROption + "}	#{" + accountOption + "}	#{session_path}	#{" + priorityOption + "}	#{" + endResultOption + "}"
+// 19th, the session path 20th, the priority mark 21st, the end result 22nd,
+// the voice conductor mark 23rd, the voice desk mark last).
+// TestSwSessionListFormatMatchesParser ties the two together.
+const swSessionListFormat = "#{session_name}	#{" + statePublishOption + "}	#{" + statePublishSinceOption + "}	#{" + infoContextOption + "}	#{" + infoSummaryOption + "}	#{" + infoPromptOption + "}	#{" + infoModelOption + "}	#{" + infoColorOption + "}	#{" + deferOption + "}	#{" + deferReasonOption + "}	#{" + infoEmojiOption + "}	#{" + stayMarkerOption + "}	#{" + infoDescriptionOption + "}	#{" + closingOption + "}	#{session_created}	#{" + parentOption + "}	#{" + parentCreatedOption + "}	#{" + infoPROption + "}	#{" + accountOption + "}	#{session_path}	#{" + priorityOption + "}	#{" + endResultOption + "}	#{" + voiceConductorOption + "}	#{" + voiceDeskOption + "}"
 
 // swPollCmd reads the fleet off the update loop, in one tmux call that also
 // writes the conduct heartbeat for mode (see lobbypoll.go). A listing that
@@ -1044,13 +1052,21 @@ func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd 
 		// that may still show its session (see swSleepStaleGrace).
 		sleepers := readSleepRecords(sleepDirFn())
 		at := time.Now()
+		// Likewise the transfer records: a transfer switches its clients and
+		// then removes its record, so with one missing here the listing
+		// already shows them where they landed.
+		transfers := readInFlight(transferInFlightDirFn(), at)
 		out, err := swTmux(ctx, lobbyPollArgs(selfPane, conductPublishValue(mode, at))...)
+		// And again after: a transfer names its clients in the record and then
+		// moves them, so one the listing already shows in the lobby may have
+		// been added since the first read.
+		transfers = mergeInFlight(transfers, readInFlight(transferInFlightDirFn(), at))
 		p := parseLobbyPoll(out)
 		// The globals are read ahead of the listings, so a head's toggle
 		// still lands on a poll whose fleet listing fails — see
 		// swSnapshotMsg.conductReq.
 		msg := swSnapshotMsg{at: at, rl: rls, rlErr: rlErrs, conductReq: p.conductReq,
-			theme: p.theme, beat: p.beat, beatMode: mode}
+			theme: p.theme, beat: p.beat, beatMode: mode, transfers: transfers}
 		if !p.listed {
 			if err == nil {
 				err = errors.New("tmux listing incomplete")
@@ -1409,6 +1425,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// own. The poll's batch normally wrote it already (lobbyHeartbeatCmd).
 		pub := lobbyHeartbeatCmd(msg, conductMode(m.standby, m.cond.phase))
 		creditCmd := m.creditRefreshCmd(msg)
+		m.transfers = msg.transfers
 		// Schedule the next tick from here, not from swTickMsg: polls never
 		// overlap, and a slow tmux stretches the interval instead of queueing.
 		if msg.err != nil {
@@ -1469,6 +1486,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.snap = msg.snap
+		m.transferLeft()
 		if m.web != nil {
 			m.web.setSamples(m.pctSamples)
 			m.web.publish(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, msg.at, m.webAccounts()...)
@@ -1536,11 +1554,25 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(swNextTick(),
 				swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
 		}
-		if m.conductorFree(now) {
+		// A client waiting for its session to be transferred is left alone.
+		// Not part of conductorFree, which would turn the request above, the
+		// user's own, into a trip to the lobby.
+		held := m.transferHolds()
+		if m.conductorFree(now) && !held {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
 					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
 			}
+		} else if held {
+			// step() isn't there to replace a client that has gone, and the
+			// lobby's keys need the one that is waiting.
+			m.cond.resolveClient(m.snap)
+			// What the conductor knew was about the old session. The new one,
+			// or a restored source, can come up busy, and an escort or a
+			// hand-back carried over would take the user straight out of it.
+			// Paused with nothing seen makes the landing a first look.
+			m.cond.phase, m.cond.escortee = swPaused, ""
+			m.cond.clearPaused()
 		} else if m.standby {
 			// step() is what keeps the driven client current, and in standby
 			// it never runs. The client can still be replaced meanwhile — the
@@ -2527,7 +2559,9 @@ func (m swModel) View() string {
 	case m.runErr != "":
 		status = swWaitStyle.Render(m.runErr)
 		statusStyled = false
-	case m.createBusy:
+	// The lobby's own transfer falls through to the line that names it, once
+	// a poll has read its record.
+	case m.createBusy && !(m.transferBusy && len(m.transfers) > 0):
 		status = "creating session…"
 		if m.reopenBusy {
 			status = "reopening session…"
@@ -2541,6 +2575,9 @@ func (m swModel) View() string {
 		if m.createErrReopen {
 			status = m.createErr
 		}
+		statusStyle = swStatusStyle
+	case len(m.transfers) > 0:
+		status = m.transfersStatus()
 		statusStyle = swStatusStyle
 	case m.undeferNote != "":
 		status = swDeferStyle.Render(m.undeferNote)

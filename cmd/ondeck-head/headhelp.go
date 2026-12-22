@@ -10,8 +10,9 @@ import (
 var headShortcuts = []string{
 	"R Reload head", "? Help", "u Refresh summary", "r Pin/unpin tab",
 	"s Sleep (defer + shut down)", "S Sleep, edit blocker",
-	"Space Conduct/standby", "d Defer (Tab session, @event, ^T/^D time) / undefer and say why", "D Edit blocker", "t Open shell", "p Parent session",
+	"Space Conduct/standby", "d Defer (Tab session, @event, ^T/^D time) / undefer and say why", "D Edit blocker",
 	"c Restart Claude: c resume / n fresh / Esc cancel",
+	"t Transfer to another account or Codex", "! Open shell", "p Parent session",
 	"x Wrap up; x again when ready closes session", "X Direct close (press twice)",
 	"Esc Cancel armed close", "q/Ctrl+C Quit head (closes pane)",
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"testing"
 )
@@ -61,6 +62,34 @@ func TestClaudeBaseCmdNameRoundTrips(t *testing.T) {
 		}
 		if string(out) != name {
 			t.Errorf("name after -n = %q, want %q", out, name)
+		}
+	}
+}
+
+// ONDECK_PERMISSION_MODE overrides auto with one of claude's own modes; unset
+// keeps auto, and anything else refuses to build a command at all.
+func TestClaudeBaseCmdPermissionMode(t *testing.T) {
+	script := `source <(sed -n '/^claude_base_cmd()/,/^}/p' ` + launcherPath + `); claude_base_cmd /b/claude "" p "" ""`
+	for _, c := range []struct{ mode, want string }{
+		{"", `/b/claude --permission-mode auto -n p`},
+		{"auto", `/b/claude --permission-mode auto -n p`},
+		{"default", `/b/claude --permission-mode default -n p`},
+		{"plan", `/b/claude --permission-mode plan -n p`},
+		{"acceptEdits", `/b/claude --permission-mode acceptEdits -n p`},
+	} {
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = append(os.Environ(), "ONDECK_PERMISSION_MODE="+c.mode)
+		out, err := cmd.Output()
+		if err != nil || string(out) != c.want {
+			t.Errorf("mode %q: %q %v, want %q", c.mode, out, err, c.want)
+		}
+	}
+	for _, bad := range []string{"bypassPermissions", "dontAsk", "auto --dangerously-skip-permissions", "Default"} {
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = append(os.Environ(), "ONDECK_PERMISSION_MODE="+bad)
+		out, err := cmd.Output()
+		if err == nil {
+			t.Errorf("mode %q accepted: %q", bad, out)
 		}
 	}
 }

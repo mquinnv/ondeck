@@ -89,3 +89,30 @@ func TestLobbyBadgesLimited(t *testing.T) {
 		t.Errorf("web badges = %+v, want LIMIT", badges)
 	}
 }
+
+// The notice a transfer carries along was about the account it left.
+func TestTransferredLimitIsIdle(t *testing.T) {
+	ev, ok := parseEvent(limitLifted())
+	if !ok || ev.UsageLimited {
+		t.Fatalf("parseEvent = %+v, %v; want not UsageLimited", ev, ok)
+	}
+	resets := time.Unix(1795198200, 0)
+	if s := classifyState([]Event{ev}, 0, time.Time{}, 0, resets.Add(-time.Minute)); s.Kind != StateIdle {
+		t.Errorf("state = %+v, want Idle", s)
+	}
+}
+
+func TestTransferredThenLimitedAgain(t *testing.T) {
+	old, _ := parseEvent(limitLifted())
+	fresh, ok := parseEvent(strings.Replace(limitRecord, "2026-11-20T17:49:49", "2026-11-20T18:05:00", 1))
+	if !ok {
+		t.Fatal("fresh record did not parse")
+	}
+	if old.UsageLimited {
+		t.Error("the carried notice still reads as a limit")
+	}
+	s := classifyState([]Event{old, fresh}, 0, time.Time{}, 0, fresh.LimitResets.Add(-time.Minute))
+	if s.Kind != StateLimited || !s.Since.Equal(parseTimestamp(fresh.Timestamp)) {
+		t.Errorf("state = %+v, want Limited since the new notice", s)
+	}
+}

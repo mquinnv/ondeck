@@ -31,21 +31,11 @@ var pidAlive = func(pid int) bool {
 const transferPidPoll = 100 * time.Millisecond
 
 // closeForTransfer ends the source session without ever typing into it:
-// clients are switched away, the pane pids noted, the session killed by tmux,
-// the pids waited on (up to waitPids), and the heartbeat archived. It then
-// refuses (errLingeringHeartbeat) if any heartbeat still carries sessionID.
-func closeForTransfer(tmux tmuxRunner, hbDir, closedDir, name, sessionID string, waitPids time.Duration, sleep func(time.Duration)) error {
-	target := "=" + name + ":"
-	if out, err := tmux("list-clients", "-t", target, "-F", "#{client_name}"); err == nil {
-		for _, client := range strings.Fields(out) {
-			for _, args := range rescueSwitches(client) {
-				if _, err := tmux(args...); err == nil {
-					break
-				}
-			}
-		}
-	}
-
+// park moves the clients off it, the pane pids are noted, the session killed
+// by tmux, the pids waited on (up to waitPids), and the heartbeat archived. It
+// then refuses (errLingeringHeartbeat) if any heartbeat still carries sessionID.
+func closeForTransfer(tmux tmuxRunner, hbDir, closedDir, name, sessionID string, waitPids time.Duration, sleep func(time.Duration), park func()) error {
+	park()
 	if err := killTransferSession(tmux, name, waitPids, sleep); err != nil {
 		return err
 	}

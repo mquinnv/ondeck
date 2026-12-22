@@ -9,24 +9,15 @@ import (
 )
 
 type fakeTransferTmux struct {
-	calls   []string
-	clients string
-	panes   string
-	failSw  int // first N switch-client calls fail
+	calls []string
+	panes string
 }
 
 func (f *fakeTransferTmux) run(args ...string) (string, error) {
 	f.calls = append(f.calls, strings.Join(args, " "))
 	switch args[0] {
-	case "list-clients":
-		return f.clients, nil
 	case "list-panes":
 		return f.panes, nil
-	case "switch-client":
-		if f.failSw > 0 {
-			f.failSw--
-			return "", errors.New("no such session")
-		}
 	}
 	return "", nil
 }
@@ -52,14 +43,13 @@ func stubPidAlive(t *testing.T, fn func(int) bool) {
 func TestCloseForTransferOrder(t *testing.T) {
 	hb, closed := transferCloseDirs(t, "src", "sid-1")
 	stubPidAlive(t, func(int) bool { return false })
-	f := &fakeTransferTmux{clients: "c1\n", panes: "111\n222\n", failSw: 1}
-	if err := closeForTransfer(f.run, hb, closed, "src", "sid-1", time.Second, func(time.Duration) {}); err != nil {
+	f := &fakeTransferTmux{panes: "111\n222\n"}
+	park := func() { f.calls = append(f.calls, "park") }
+	if err := closeForTransfer(f.run, hb, closed, "src", "sid-1", time.Second, func(time.Duration) {}, park); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
-		"list-clients -t =src: -F #{client_name}",
-		"switch-client -c c1 -t =" + swLobbySession,
-		"switch-client -c c1 -l",
+		"park",
 		"list-panes -s -t =src: -F #{pane_pid}",
 		"kill-session -t =src",
 	}
@@ -85,7 +75,7 @@ func TestCloseForTransferWaitsForPids(t *testing.T) {
 	err := closeForTransfer(f.run, hb, closed, "src", "sid-1", 5*time.Second, func(time.Duration) {
 		sleeps++
 		closedAtSleep = append(closedAtSleep, len(readSessionRecords(closed)))
-	})
+	}, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +100,7 @@ func TestCloseForTransferRefusesLingeringHeartbeat(t *testing.T) {
 	}
 	stubPidAlive(t, func(int) bool { return false })
 	f := &fakeTransferTmux{}
-	err := closeForTransfer(f.run, hb, closed, "src", "sid-1", time.Second, func(time.Duration) {})
+	err := closeForTransfer(f.run, hb, closed, "src", "sid-1", time.Second, func(time.Duration) {}, func() {})
 	if !errors.Is(err, errLingeringHeartbeat) {
 		t.Fatalf("err = %v, want errLingeringHeartbeat", err)
 	}
@@ -119,8 +109,8 @@ func TestCloseForTransferRefusesLingeringHeartbeat(t *testing.T) {
 func TestCloseForTransferNeverSendsKeys(t *testing.T) {
 	hb, closed := transferCloseDirs(t, "src", "sid-1")
 	stubPidAlive(t, func(int) bool { return false })
-	f := &fakeTransferTmux{clients: "c1\n", panes: "111\n"}
-	if err := closeForTransfer(f.run, hb, closed, "src", "sid-1", time.Second, func(time.Duration) {}); err != nil {
+	f := &fakeTransferTmux{panes: "111\n"}
+	if err := closeForTransfer(f.run, hb, closed, "src", "sid-1", time.Second, func(time.Duration) {}, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range f.calls {

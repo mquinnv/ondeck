@@ -82,6 +82,12 @@ func main() {
 		os.Exit(runAccount(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
+	// `voice` is what a voice-call session runs to work the lobby's
+	// /remote/voice routes (voicecmd.go).
+	if len(os.Args) > 1 && os.Args[1] == "voice" {
+		os.Exit(runVoice(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	// `transfer` moves a live session to another account or to Codex
 	// (transfer.go); bin/ondeck passes `ondeck transfer` through.
 	if len(os.Args) > 1 && os.Args[1] == "transfer" {

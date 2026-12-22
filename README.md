@@ -211,6 +211,18 @@ type into anything.
   <img src="docs/screenshots/web-status.png" alt="The read-only status page a teammate sees">
 </picture>
 
+### Voice conductor
+
+Run the whole fleet from one Claude Code voice call, at the desk or away from it.
+`ondeck-head voice start` opens a session set aside for it; type `/voice call`
+there and it walks the same waiting queue for you. It tells you which session
+needs you and what it's asking, reads your answer back, and relays it once you
+say yes. Then it moves to the next one. Questions, plain Yes or No on a
+permission prompt, and replies to idle sessions go by voice. Migrations,
+deploys, merges and pushes to main wait for the screen, and so does anything
+that grants standing permission. Those sessions move to the front of the
+desk's queue. See [Answering by voice](#answering-by-voice).
+
 ### Several Claude accounts, one fleet
 
 <picture>
@@ -634,10 +646,12 @@ restarts every session's status pane and then the lobby, and `Ctrl+C` quits, wit
 
 **Transfer to another account…** (`t`, `Enter`, or `→` on the session and that row) moves the
 selected Claude session to another account, or to Codex: a dialog lists the
-targets, each account with its usage (`↑`/`↓` select), and `Enter` runs `ondeck transfer`. The dialog
-stays open while it runs, closes when it is done, and shows what went wrong if it fails. `Esc` while it
-runs only hides the dialog; the result then goes to the status line. It isn't offered for a sleeper or
-a Codex session. See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
+targets, each account with its usage (`↑`/`↓` select), and `Enter` runs `ondeck transfer` for it and
+takes you to the new session when it is ready. The dialog stays open while it runs, closes when it is
+done, and shows what went wrong if it fails. `Esc` while it runs only hides the dialog; the result then
+goes to the status line. While any transfer runs, the status line says what is moving, and the
+conductor leaves whoever is waiting for it alone. It isn't offered for a sleeper or a Codex session.
+See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
 
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;
@@ -1161,6 +1175,98 @@ key and no Enter; a reply is typed only into a provably empty prompt. Suggested
 replies are filtered in code before they are offered: nothing with control
 characters, nothing ending in a question mark, nothing starting with `!` or `/`,
 nothing granting standing permission.
+
+### Answering by voice
+
+The voice conductor is a Claude Code session whose only job is the fleet. On a
+voice call it brings up the next session that is waiting on you, tells you in a
+sentence or two what it needs, takes your spoken answer and relays it. Then it
+moves on. It drives the lobby through `/remote/voice/` routes on the glasses'
+server, so it needs the same three things: `web.listen`, `remote.enabled` and
+`ONDECK_REMOTE_TOKEN` (see [Glasses remote](#glasses-remote)), and a running lobby.
+Voice keeps its own place in the queue: skipping a session by voice does not
+move the glasses, and the glasses do not move voice.
+
+Open the conductor with:
+
+```sh
+ondeck-head voice start
+```
+
+It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
+`$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers it
+to itself; the lobby, phone and glasses still show it, so a prompt in the
+conductor itself is visible at the desk. It runs in Claude Code's `default`
+permission mode, not the `auto` mode other sessions launch in (the launcher
+takes `ONDECK_PERMISSION_MODE`), and its settings allow only `ondeck-head voice`
+and the `ondeck-voice` skill. So anything else it tries stops on screen for
+you to approve. The settings also deny `curl`, `wget`, `env`, `printenv`,
+`tmux`, `python`, `node`, `nc`, `cat` and reading your `summary.api_key_file`,
+as a second line. The mode is part of the session's recorded claude command,
+so the head's restart keeps it; a reboot restore does not bring the conductor
+back, so run `voice start` again. If the conductor is already running, the
+command says so. Switch to the session and type `/voice call`. Claude Code has
+no way to start a call for you.
+
+On the call, the conductor leads with the session's name and what it needs, then
+the options as "option one", "option two". Numbers come out the way they are
+said back: PR 1306 is "thirteen oh six". When the queue is empty it says so and
+how many sessions are working. A `watch` running in the background wakes it when
+a new session starts waiting.
+
+What voice may answer:
+
+- **A question** (`AskUserQuestion`, one question, single choice): its options.
+- **A permission prompt** titled `Bash command`, `Edit file` or `Create file`:
+  plain `Yes` or `No`. The "always allow" and "switch to auto mode" rows are not
+  offered by voice at all.
+- **A plan approval**: the rows that do not switch mode.
+- **An idle session**: a spoken reply, up to 1000 characters, typed only into an
+  empty prompt. No slash, bang or `#` commands, even after leading spaces.
+
+What waits for the desk:
+
+- Multi-select and multi-question dialogs, and any other kind of dialog.
+- A permission prompt whose command is a migration (`prisma migrate deploy`,
+  `alembic upgrade`, `rails db:migrate`), a deploy or infrastructure apply (`helm
+  upgrade`, `kubectl apply`, `rollout`, `delete`, `scale` and the other mutating
+  verbs, `fly deploy`, `gh workflow run`, `terraform apply`, `tofu apply`), a
+  merge (`gh pr merge`), or a push to `main` or `master`. Flags before the verb
+  (`kubectl -n prod delete`, `terraform -chdir=infra apply`, `git -C dir push`)
+  don't hide it. A `git push` with no branch named, or only `HEAD`, may land on
+  `main`, so it waits too.
+- A command the screen shows cut off with `…`, or one too long to show whole
+  (its plain `Yes` is not offered, which leaves voice only `No`): what cannot
+  be read is not approved.
+
+Database clients are not on that list. Reads, and writes to dev or production
+databases, go by voice like any other command.
+
+The lobby checks all of this, not the conductor. The voice routes offer only the
+rows above, and refuse anything else with `desk`, whatever the caller sends. A
+session that needs the desk gets its priority mark, so it is first in the queue
+when you are back at the screen. The conductor tells you it needs you at the
+desk and moves on. Voice passes over it until its question changes, and lists
+every session waiting at the desk each time it looks. Once that question is
+answered or changes, voice takes the priority mark back off; a mark you set
+yourself with `p` stays. A pane voice can't read right now is not sent to the
+desk: the conductor says so and skips it.
+
+Before every answer the conductor reads back which session it is going to and
+exactly what it will send, and waits for you to say yes. That one is a rule in
+the `ondeck-voice` skill, not in code: the command cannot tell a confirmation
+from none. The limits above are what the lobby enforces. When an idle session
+asks in prose ("want me to merge thirteen oh six?"), a spoken reply goes like
+any other, and the read-back is the only check.
+
+Each answer carries the session and the question it was meant for. As with the
+glasses, the lobby re-reads the pane first, and if the session has moved on,
+nothing is sent and the conductor re-reads it. It says something was sent only
+once the command says `SENT`. When a key went in but the lobby couldn't confirm
+it took, it says so and asks you to check at the desk.
+
+`scripts/voice-e2e.sh` runs the routes and `ondeck-head voice` against a real
+lobby and four throwaway sessions on a private tmux server, never your own.
 
 ### Answering from your phone
 
@@ -1735,11 +1841,17 @@ the source is closed, so if it fails the source is untouched (`transfer failed, 
 Exit 1 *with* the `transferred` line means the target is live and only a later step failed
 (relinking dependents, or typing the Codex takeover prompt, which is printed for you to paste);
 don't rerun it. It refuses to run inside the session being moved, for Codex sources, for a
-session that isn't running, when no other account has headroom (pass `-a` to override), when the
-two accounts don't share a projects folder, and when an interrupted earlier transfer left a
-transcript backup behind. The lobby's **Transfer to another account…** action (`t`, `Enter` on the selected
-session) does the same with a picker, and
+session that isn't running, while another transfer of it is running, when no other account has
+headroom (pass `-a` to override), when the two accounts don't share a projects folder, and when
+an interrupted earlier transfer left a transcript backup behind. The lobby's **Transfer to another account…** action (`t`, `Enter` on the selected
+session) does the same with a picker, as does `t` in the session's own status pane, and
 the bundled `ondeck-transfer` skill lets a Claude session run it for you.
+
+Anyone watching the session waits in the lobby while it moves (or in a small temporary session
+when no lobby is running) and is switched to the new one when it is ready; for Codex, once the
+takeover prompt was sent. Anyone who goes to another session meanwhile is left alone. If the
+transfer fails, they go back to the source and are shown the error. The session that ran
+`ondeck transfer` stays where it is.
 
 ## The statusline command and the account meters
 
@@ -2537,13 +2649,22 @@ session as soon as `claude` announces it. While a session has no transcript yet
 `n new`. `c` does nothing while a teardown is in flight, and `x`/`X` do nothing
 while a restart is armed; outside tmux `c` does nothing at all.
 
-**Opening a shell.** Press `t` to split a shell off the right of the `claude`
-pane and move the focus into it — the `shell-right` layout's pane, on demand: for
-a `no-shell` session, a shell you closed, or a second one. It starts in `claude`'s
-current directory (a worktree it entered mid-session included) and is as wide as
-the launch shell would be — the project's `shell_size`, else `launch.shell_size`,
-else 30%. It is a plain shell; `shell_command` is not run in it. Outside tmux `t`
-does nothing.
+**Transferring from the status pane.** Press `t` to move this session to another
+account, or to Codex, when its account runs out of usage. The targets take the defer
+chip's place on the top line: `Tab`/`j`/`k` cycle, `Enter` starts the transfer, `Esc`
+cancels. You wait in the lobby while it moves and are taken to the new session when
+it is ready, as with the lobby's own transfer; if it can't be moved, you are shown why (see
+[Moving a session](#moving-a-session-to-another-account-or-to-codex)). `t` does nothing
+outside tmux or while a teardown is in flight, and in a Codex session's status pane it
+only says that Codex sessions can't be transferred yet.
+
+**Opening a shell.** Press `!` (it was `t` before `t` became the transfer key) to split
+a shell off the right of the `claude` pane and move the focus into it — the
+`shell-right` layout's pane, on demand: for a `no-shell` session, a shell you closed, or
+a second one. It starts in `claude`'s current directory (a worktree it entered
+mid-session included) and is as wide as the launch shell would be — the project's
+`shell_size`, else `launch.shell_size`, else 30%. It is a plain shell; `shell_command`
+is not run in it. Outside tmux `!` does nothing.
 
 **Handoff breadcrumbs.** A session another Claude session launched (see
 [The handoff skill](#the-handoff-skill)) shows the whole chain in place of its

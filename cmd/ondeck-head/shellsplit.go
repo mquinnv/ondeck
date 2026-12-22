@@ -11,16 +11,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// defaultShellSplitSize is how wide `t`'s shell pane is when neither the
+// defaultShellSplitSize is how wide `!`'s shell pane is when neither the
 // project nor config.yml says otherwise — the same 30% bin/ondeck gives the
 // shell-right layout's shell, so a pane opened later matches one opened at
 // launch.
 const defaultShellSplitSize = "30%"
 
-// shellSplitMsg reports how a `t` split went, for the chip.
+// shellSplitMsg reports how a `!` split went, for the chip.
 type shellSplitMsg struct{ note string }
 
-// shellSplitSize resolves the width of `t`'s shell pane with bin/ondeck's
+// shellSplitSize resolves the width of `!`'s shell pane with bin/ondeck's
 // shell_size_for precedence: the project's .project.yml shell_size, then
 // launch.shell_size, then the default. An illegal value at either level is
 // skipped rather than handed to tmux, where it would fail the split.
@@ -77,7 +77,7 @@ func splitShellCmd(selfPane, paneDir, lastPane, size string) tea.Cmd {
 		// is working now (a worktree it entered mid-session included) rather
 		// than where the head was launched. Read here rather than passed as
 		// `-c '#{pane_current_path}'`: split-window expands that format
-		// against the ACTIVE pane — the head, since `t` was pressed in it —
+		// against the ACTIVE pane — the head, since `!` was pressed in it —
 		// not against -t.
 		dirCtx, cancelDir := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 		out, _ := exec.CommandContext(dirCtx, "tmux", "display-message", "-p", "-t", pane, "#{pane_current_path}").Output()
