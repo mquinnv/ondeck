@@ -245,7 +245,7 @@ func transferToClaude(cfg Config, d transferDeps, rec sessionRecord, account, js
 	if err := os.RemoveAll(backup); err != nil {
 		warnLogf("transfer: removing backup %s failed: %v", backup, err)
 	}
-	if err := relinkDependents(d.tmux, name, newName); err != nil {
+	if err := restampDependents(d.tmux, sleepDirFn(), name, newName); err != nil {
 		return newName, target, fmt.Errorf("transferred, but relinking dependents failed: %w", err)
 	}
 	return newName, target, nil
@@ -313,8 +313,12 @@ func rollbackTransfer(cfg Config, d transferDeps, rec sessionRecord, targetName 
 			break
 		}
 	}
-	if _, err := reopenClosed(from, cfg.Claude, transferLiveNames(d), d.launch, d.tmux); err != nil {
+	reopened, err := reopenClosed(from, cfg.Claude, transferLiveNames(d), d.launch, d.tmux)
+	if err != nil {
 		problems = append(problems, fmt.Sprintf("reopening the source: %v", err))
+	} else if err := restampDependents(d.tmux, sleepDirFn(), rec.SessionName, reopened); err != nil {
+		// The source is back: its dependents only point at a stale stamp.
+		warnLogf("transfer: relinking %s's dependents after the rollback failed: %v", reopened, err)
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("transfer failed and the source could not be fully restored: %w; %s", cause, strings.Join(problems, "; "))
@@ -364,10 +368,12 @@ func transferToCodex(d transferDeps, rec sessionRecord, jsonl string) (string, e
 	}
 	if err != nil {
 		errs = append(errs, fmt.Errorf("the takeover prompt was not sent (%v); paste it into %s yourself:\n\n%s\n", err, newName, prompt))
-	} else if err := submitCodexPrompt(d, pane, prompt); err != nil {
+	} else if err := submitCodexPrompt(d, newName, pane, prompt); errors.Is(err, errCodexPromptPending) {
 		errs = append(errs, fmt.Errorf("the takeover prompt was not sent (%v): it is typed in %s's input box and needs Enter, or paste it yourself:\n\n%s\n", err, newName, prompt))
+	} else if err != nil {
+		errs = append(errs, fmt.Errorf("the takeover prompt may not have been sent (%v): check %s, and if it is not there, paste it yourself:\n\n%s\n", err, newName, prompt))
 	}
-	if err := relinkDependents(d.tmux, name, newName); err != nil {
+	if err := restampDependents(d.tmux, sleepDirFn(), name, newName); err != nil {
 		errs = append(errs, fmt.Errorf("relinking dependents: %w", err))
 	}
 	return newName, errors.Join(errs...)
@@ -384,11 +390,22 @@ const (
 	codexPendingPrefix = 30
 )
 
-// submitCodexPrompt presses Enter on the prompt already typed into pane and
-// checks it went: while the composer still holds it, Enter again (up to
-// codexSubmitRetries more times), re-checking before every press so a
-// submitted prompt never gets a stray Enter.
-func submitCodexPrompt(d transferDeps, pane, prompt string) error {
+// errCodexPromptPending: the prompt is still in Codex's input box after
+// every Enter. errCodexPromptUnconfirmed: no input box was seen and Codex
+// never left Idle, so whether it went is unknown.
+var (
+	errCodexPromptPending     = errors.New("still in the input box")
+	errCodexPromptUnconfirmed = errors.New("could not confirm it was submitted")
+)
+
+// submitCodexPrompt presses Enter on the prompt already typed into the
+// Codex pane of session name and confirms it went: Codex's published state
+// left Idle/Starting, or its input box is there and empty. While the box
+// still holds the prompt it presses Enter again (up to codexSubmitRetries
+// more times), re-checking before every press so a submitted prompt never
+// gets a stray Enter; with no box in sight it presses nothing and looks
+// again. Anything short of a positive confirmation is an error.
+func submitCodexPrompt(d transferDeps, name, pane, prompt string) error {
 	enter := func() error {
 		_, err := d.tmux("send-keys", "-t", pane, "Enter")
 		return err
@@ -397,39 +414,72 @@ func submitCodexPrompt(d transferDeps, pane, prompt string) error {
 	if err := enter(); err != nil {
 		return fmt.Errorf("pressing Enter: %w", err)
 	}
+	enters := 1
 	for i := 0; ; i++ {
 		d.sleep(codexSubmitDelay)
+		if st, err := d.tmux("show-options", "-t", "="+name+":", "-qv", statePublishOption); err == nil {
+			if st = strings.TrimSpace(st); st != "" && st != "Idle" && st != "Starting" {
+				return nil
+			}
+		}
 		capture, err := d.tmux("capture-pane", "-p", "-t", pane)
 		if err != nil {
 			return fmt.Errorf("could not check it was submitted: %w", err)
 		}
-		if !codexPromptPending(capture, prompt) {
+		box := codexComposer(capture, prompt)
+		if box == composerEmpty {
 			return nil
 		}
 		if i == codexSubmitRetries {
-			return fmt.Errorf("still in the input box after %d Enters", codexSubmitRetries+1)
+			if box == composerPending {
+				return fmt.Errorf("%w after %d Enters", errCodexPromptPending, enters)
+			}
+			return fmt.Errorf("%w: no input box seen and Codex still idle", errCodexPromptUnconfirmed)
 		}
-		if err := enter(); err != nil {
-			return fmt.Errorf("pressing Enter: %w", err)
+		if box == composerPending {
+			if err := enter(); err != nil {
+				return fmt.Errorf("pressing Enter: %w", err)
+			}
+			enters++
 		}
 	}
 }
 
-// codexPromptPending reports whether Codex's composer (the last line that
-// starts with "› ") still begins with the prompt. The last one, because a
-// submitted message may be echoed above with the same marker.
-func codexPromptPending(capture, prompt string) bool {
+// codexMenuItemRe matches the text after a menu's "›" cursor ("› 1. Yes").
+var codexMenuItemRe = regexp.MustCompile(`^\s*[0-9]+\.\s`)
+
+// composerState is what Codex's input box shows.
+type composerState int
+
+const (
+	composerAbsent  composerState = iota // no input box on screen
+	composerEmpty                        // empty, or showing its placeholder
+	composerPending                      // holding the prompt
+)
+
+// codexComposer reads Codex's input box: the last line that starts with
+// "›" (the last, because a submitted message is echoed above it with the
+// same marker). tmux trims trailing spaces, so an empty box is a bare "›".
+// A box whose text does not begin with the prompt is showing Codex's
+// placeholder. A "› 1. Yes" line is a menu's cursor, not the box.
+func codexComposer(capture, prompt string) composerState {
 	head := prompt
 	if r := []rune(prompt); len(r) > codexPendingPrefix {
 		head = string(r[:codexPendingPrefix])
 	}
-	composer, found := "", false
+	box, found := "", false
 	for _, line := range strings.Split(capture, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimLeft(line, " "), "› "); ok {
-			composer, found = rest, true
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "›"); ok && !codexMenuItemRe.MatchString(rest) {
+			box, found = strings.TrimSpace(rest), true
 		}
 	}
-	return found && strings.HasPrefix(composer, head)
+	switch {
+	case !found:
+		return composerAbsent
+	case strings.HasPrefix(box, head):
+		return composerPending
+	}
+	return composerEmpty
 }
 
 // codexTransferArgs launches Codex in cwd as <name>-codex, or, when that

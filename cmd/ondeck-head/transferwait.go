@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -55,19 +56,70 @@ func waitTransferLive(tmux tmuxRunner, name string, timeout time.Duration, now f
 	})
 }
 
-// relinkDependents repoints sessions parented to, or deferred on, oldName at
-// newName. A defer link is stamped with the target's creation time, so the
-// new session's is read and written alongside.
-func relinkDependents(tmux tmuxRunner, oldName, newName string) error {
+// restampDependents repoints everything linked to oldName at newName: the
+// live tmux links of sessions parented to or deferred on it
+// (relinkDependents), and the sleep records in sleepDir of sleepers
+// deferred on or parented to it. Both are stamped with newName's creation
+// time, so a sleeper's watch sees its blocker moved, not closed.
+func restampDependents(tmux tmuxRunner, sleepDir, oldName, newName string) error {
+	out, err := tmux("display-message", "-p", "-t", "="+newName+":", "#{session_created}")
+	if err != nil {
+		return fmt.Errorf("read %s created: %w", newName, err)
+	}
+	created := strings.TrimSpace(out)
+	c, err := strconv.ParseInt(created, 10, 64)
+	if err != nil {
+		return fmt.Errorf("read %s created: %q", newName, created)
+	}
+	var errs []error
+	if err := relinkDependents(tmux, oldName, newName, created); err != nil {
+		errs = append(errs, err)
+	}
+	if err := relinkSleepers(sleepDir, oldName, newName, c); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// relinkSleepers rewrites the sleep records in dir that defer on, or are
+// parented to, oldName to point at newName with creation time created. The
+// old blocker's seen flag does not carry over (as in
+// relinkRestoredSleepRecords).
+func relinkSleepers(dir, oldName, newName string, created int64) error {
+	var errs []error
+	for _, r := range readSleepRecords(dir) {
+		if r.SessionName == oldName || r.SessionName == newName {
+			continue
+		}
+		changed := false
+		if r.DeferOn == oldName {
+			r.DeferOn = newName
+			r.DeferOnCreated = strconv.FormatInt(created, 10)
+			r.DeferOnSeen = false
+			changed = true
+		}
+		if r.Parent == oldName {
+			r.Parent = newName
+			r.ParentCreated = created
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		if err := writeSleepRecord(dir, r); err != nil {
+			errs = append(errs, fmt.Errorf("relink sleeper %s: %w", r.SessionName, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// relinkDependents repoints the live tmux links of sessions parented to, or
+// deferred on, oldName at newName, whose #{session_created} is created.
+func relinkDependents(tmux tmuxRunner, oldName, newName, created string) error {
 	out, err := tmux("list-sessions", "-F", "#{session_name}\t#{"+parentOption+"}\t#{"+deferOnOption+"}")
 	if err != nil {
 		return fmt.Errorf("list sessions: %w", err)
 	}
-	created, err := tmux("display-message", "-p", "-t", "="+newName+":", "#{session_created}")
-	if err != nil {
-		return fmt.Errorf("read %s created: %w", newName, err)
-	}
-	created = strings.TrimSpace(created)
 	var errs []error
 	// Each link is written in one tmux invocation so no head observes a
 	// mismatched pair. The old blocker's seen flag must not carry over.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,14 @@ type xferWorld struct {
 	enters      int
 	callerErr   error
 	clock       time.Time
+
+	sleep        string            // sleep record dir
+	links        map[string]string // "parent\tdeferOn" per session, for list-sessions
+	created      map[string]string // #{session_created} per session
+	killErr      map[string]error  // kill-session failure per session
+	launchLeaves string            // with launchErr: a session the failed launch left running
+	stateAfter   map[string]string // state a session publishes once its prompt is submitted
+	noComposer   bool              // the agent pane shows no input box
 }
 
 func newXferWorld(t *testing.T) *xferWorld {
@@ -64,6 +73,11 @@ func newXferWorld(t *testing.T) *xferWorld {
 		state:       map[string]string{"src": "Idle"},
 		panes:       map[string]string{},
 		titles:      map[string]string{},
+		links:       map[string]string{},
+		created:     map[string]string{"src": "1600000000", "other": "1600000001"},
+		killErr:     map[string]error{},
+		stateAfter:  map[string]string{},
+		sleep:       filepath.Join(root, "sleeping"),
 		clock:       time.Unix(1_700_000_000, 0),
 		submitAfter: 1,
 	}
@@ -105,11 +119,14 @@ func newXferWorld(t *testing.T) *xferWorld {
 		t.Fatal(err)
 	}
 
-	prevHB, prevClosed, prevBackup := heartbeatDirFn, closedDirFn, transferBackupDirFn
+	prevHB, prevClosed, prevBackup, prevSleep := heartbeatDirFn, closedDirFn, transferBackupDirFn, sleepDirFn
 	heartbeatDirFn = func() string { return w.hb }
 	closedDirFn = func() string { return w.closed }
 	transferBackupDirFn = func(id string) string { return filepath.Join(root, "backup", id) }
-	t.Cleanup(func() { heartbeatDirFn, closedDirFn, transferBackupDirFn = prevHB, prevClosed, prevBackup })
+	sleepDirFn = func() string { return w.sleep }
+	t.Cleanup(func() {
+		heartbeatDirFn, closedDirFn, transferBackupDirFn, sleepDirFn = prevHB, prevClosed, prevBackup, prevSleep
+	})
 	stubPidAlive(t, func(int) bool { return false })
 	return w
 }
@@ -132,14 +149,27 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 	case "send-keys":
 		if args[len(args)-1] == "Enter" {
 			w.enters++
+			if len(w.prompts) > 0 && w.enters == w.submitAfter {
+				for n, st := range w.stateAfter {
+					w.state[n] = st
+				}
+			}
 		}
 		return "", nil
 	case "capture-pane":
+		// As tmux captures it: trailing spaces trimmed, so an empty composer
+		// is a bare "›".
+		if w.noComposer {
+			return "Codex\n\n  Working (3s • esc to interrupt)", nil
+		}
 		// The composer holds the typed prompt until enough Enters land.
 		if len(w.prompts) > 0 && w.enters < w.submitAfter {
 			return "Codex\n› earlier message\n\n› " + w.prompts[len(w.prompts)-1] + "\n  tab to queue message", nil
 		}
-		return "› earlier message\n\n› \n", nil
+		if len(w.prompts) > 0 {
+			return "› earlier message\n\n› " + w.prompts[len(w.prompts)-1] + "\n\n›\n", nil
+		}
+		return "› earlier message\n\n›\n", nil
 	case "list-panes":
 		format := args[len(args)-1]
 		switch {
@@ -152,6 +182,9 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 	case "show-options":
 		return w.state[sess], nil
 	case "kill-session":
+		if err := w.killErr[sess]; err != nil {
+			return "", err
+		}
 		delete(w.alive, sess)
 		delete(w.state, sess)
 		return "", nil
@@ -163,9 +196,12 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 	case "list-sessions":
 		var lines []string
 		for n := range w.alive {
-			if strings.Contains(args[len(args)-1], "session_created") {
-				lines = append(lines, n+"\t1700000000")
-			} else {
+			switch {
+			case strings.Contains(args[len(args)-1], "session_created"):
+				lines = append(lines, n+"\t"+w.createdOf(n))
+			case w.links[n] != "":
+				lines = append(lines, n+"\t"+w.links[n])
+			default:
 				lines = append(lines, n+"\t\t")
 			}
 		}
@@ -174,22 +210,38 @@ func (w *xferWorld) tmux(args ...string) (string, error) {
 		if args[len(args)-1] == "#{pane_title}" {
 			return w.titles[sess], nil
 		}
-		return "1700000000", nil
+		return w.createdOf(sess), nil
 	}
 	return "", nil
+}
+
+func (w *xferWorld) createdOf(name string) string {
+	if c, ok := w.created[name]; ok {
+		return c
+	}
+	return "1700000000"
 }
 
 func (w *xferWorld) launch(_ context.Context, args []string) (string, error) {
 	w.events = append(w.events, "launch "+strings.Join(args, " "))
 	w.launches = append(w.launches, args)
-	if w.launchErr != nil {
-		return "", w.launchErr
+	// Every launch makes a session with a creation time of its own.
+	stamp := strconv.Itoa(1_700_000_100 + len(w.launches))
+	if err := w.launchErr; err != nil {
+		// Only the first launch fails: the rollback's reopen goes through.
+		w.launchErr = nil
+		if w.launchLeaves != "" {
+			w.alive[w.launchLeaves] = true
+			w.created[w.launchLeaves] = stamp
+		}
+		return "", err
 	}
 	name := w.launchName
 	if w.onLaunch != nil {
 		name = w.onLaunch(args)
 	}
 	w.alive[name] = true
+	w.created[name] = stamp
 	if _, ok := w.state[name]; !ok {
 		w.state[name] = w.launchState
 	}
@@ -623,15 +675,123 @@ func TestTransferCodexPromptNeverSubmitted(t *testing.T) {
 	}
 }
 
-func TestTransferCodexPromptPending(t *testing.T) {
+func TestTransferCodexComposer(t *testing.T) {
 	p := transferPrompt("/x.jsonl")
-	if !codexPromptPending("hdr\n  › "+p[:40]+"\n", p) {
-		t.Error("typed prompt not seen as pending")
+	cases := []struct {
+		name, capture string
+		want          composerState
+	}{
+		{"typed prompt", "hdr\n  › " + p[:40] + "\n", composerPending},
+		// tmux trims trailing spaces: an empty box captures as a bare "›",
+		// below the echoed message that also starts with "›".
+		{"echo above an empty box", "› " + p + "\n\n›\n", composerEmpty},
+		{"empty box with a trailing space", "› \n", composerEmpty},
+		{"placeholder", "› " + p + "\n\n› Implement {feature}\n", composerEmpty},
+		{"no box", "no composer here", composerAbsent},
+		{"menu cursor only", "Do you trust this folder?\n› 1. Yes, continue\n  2. No, quit\n", composerAbsent},
 	}
-	if codexPromptPending("› "+p+"\n\n› \n", p) {
-		t.Error("echoed message above an empty composer read as pending")
+	for _, c := range cases {
+		if got := codexComposer(c.capture, p); got != c.want {
+			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		}
 	}
-	if codexPromptPending("no composer here", p) {
-		t.Error("no composer line read as pending")
+}
+
+func TestTransferCodexNoComposerIsNotSuccess(t *testing.T) {
+	w := codexWorld(t, 1)
+	w.noComposer = true
+	newName, err := transfer(w.cfg, w.deps(), "src", "", true)
+	if newName != "src-codex" || err == nil {
+		t.Fatalf("transfer = %q, %v; want the live target and an error", newName, err)
 	}
+	if n := w.agentEnters(); n != 1 {
+		t.Fatalf("Enters = %d, want 1: never press Enter with no input box", n)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "may not have been sent") || !strings.Contains(msg, transferPrompt(w.jsonl)) {
+		t.Fatalf("err = %q", msg)
+	}
+}
+
+func TestTransferCodexStateChangeConfirms(t *testing.T) {
+	w := codexWorld(t, 1)
+	w.noComposer = true
+	w.stateAfter["src-codex"] = "Working"
+	if _, err := transfer(w.cfg, w.deps(), "src", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.agentEnters(); n != 1 {
+		t.Fatalf("Enters = %d, want 1", n)
+	}
+}
+
+// addDependents puts a sleeper deferred on and parented to src on disk, and
+// a live session deferred on src in tmux.
+func (w *xferWorld) addDependents() {
+	w.t.Helper()
+	r := sleepRecord{
+		sessionRecord:  sessionRecord{SessionName: "sleeper", SessionID: "99999999-9999-9999-9999-999999999999", DeferOn: "src", Parent: "src", Deferred: true},
+		DeferOnCreated: "1600000000", DeferOnSeen: true, ParentCreated: 1600000000,
+	}
+	if err := writeSleepRecord(w.sleep, r); err != nil {
+		w.t.Fatal(err)
+	}
+	w.alive["dep"] = true
+	w.links["dep"] = "\tsrc"
+}
+
+// checkDependents asserts both dependents now point at newName, stamped
+// with its creation time.
+func (w *xferWorld) checkDependents(newName string) {
+	w.t.Helper()
+	stamp := w.created[newName]
+	if stamp == "" || stamp == "1600000000" {
+		w.t.Fatalf("%s has no fresh creation time: %q", newName, stamp)
+	}
+	r, ok := readSleepRecord(w.sleep, "sleeper")
+	if !ok {
+		w.t.Fatal("sleeper record gone")
+	}
+	if r.DeferOn != newName || r.DeferOnCreated != stamp || r.DeferOnSeen || r.Parent != newName || strconv.FormatInt(r.ParentCreated, 10) != stamp {
+		w.t.Fatalf("sleeper not relinked to %s@%s: %+v", newName, stamp, r)
+	}
+	want := "tmux set-option -t =dep: " + deferOnOption + " " + newName + " ; set-option -t =dep: " + deferOnCreatedOption + " " + stamp
+	for _, e := range w.events {
+		if strings.HasPrefix(e, want) {
+			return
+		}
+	}
+	w.t.Fatalf("live dependent not relinked (want %q): %q", want, w.events)
+}
+
+func TestTransferRelinksDependentsClaude(t *testing.T) {
+	w := newXferWorld(t)
+	w.addDependents()
+	w.launchName, w.launchState = "src", "Idle"
+	if _, err := transfer(w.cfg, w.deps(), "src", "b", false); err != nil {
+		t.Fatal(err)
+	}
+	w.checkDependents("src")
+}
+
+func TestTransferRelinksDependentsCodex(t *testing.T) {
+	w := codexWorld(t, 1)
+	w.addDependents()
+	if _, err := transfer(w.cfg, w.deps(), "src", "", true); err != nil {
+		t.Fatal(err)
+	}
+	w.checkDependents("src-codex")
+}
+
+func TestTransferRollbackRelinksDependents(t *testing.T) {
+	w := newXferWorld(t)
+	w.addDependents()
+	w.launchName, w.launchState = "src", "Starting"
+	_, err := transfer(w.cfg, w.deps(), "src", "b", false)
+	if err == nil || !strings.HasPrefix(err.Error(), "transfer failed, source restored: ") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(w.launches) != 2 {
+		t.Fatalf("want the target and the reopen launched: %q", w.launches)
+	}
+	w.checkDependents("src")
 }

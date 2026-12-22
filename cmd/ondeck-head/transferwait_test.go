@@ -107,7 +107,7 @@ func TestRelinkDependentsUpdatesCreated(t *testing.T) {
 			"s3\tother\tother\n" +
 			"s4\told\told\n",
 	}
-	if err := relinkDependents(f.run, "old", "new"); err != nil {
+	if err := relinkDependents(f.run, "old", "new", "1234"); err != nil {
 		t.Fatal(err)
 	}
 	var sets []string
