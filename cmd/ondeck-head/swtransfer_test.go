@@ -126,3 +126,41 @@ func TestSwHelpMentionsTransfer(t *testing.T) {
 		t.Errorf("switchboardShortcuts lacks the t key: %v", switchboardShortcuts)
 	}
 }
+
+func TestSwTransferResult(t *testing.T) {
+	exit1 := errors.New("exit status 1")
+	cases := []struct {
+		name, stdout, stderr string
+		runErr               error
+		line, err            string
+	}{
+		{"success", "transferred api → api (work)\n", "", nil, "transferred api → api (work)", ""},
+		{"failure", "", "ondeck transfer: transfer failed, source restored: boom\n", exit1, "", "ondeck transfer: transfer failed, source restored: boom"},
+		{"partial", "transferred api → api-codex (codex)\n",
+			"ondeck transfer: the takeover prompt was not sent (x): paste it yourself:\n\nYou are taking over an agent session...\n", exit1,
+			"transferred api → api-codex (codex)", "the takeover prompt was not sent (x): paste it yourself:"},
+		{"no output", "", "", exit1, "", "exit status 1"},
+	}
+	for _, c := range cases {
+		line, err := swTransferResult(c.stdout, c.stderr, c.runErr)
+		gotErr := ""
+		if err != nil {
+			gotErr = err.Error()
+		}
+		if line != c.line || gotErr != c.err {
+			t.Errorf("%s: got %q, %q; want %q, %q", c.name, line, gotErr, c.line, c.err)
+		}
+	}
+}
+
+func TestSwTransferPartialSuccessShowsLiveTarget(t *testing.T) {
+	swStubTransfer(t, "transferred api → api-codex (codex)", errors.New("the takeover prompt was not sent (x): paste it yourself:"))
+	m := swTransferModel(t)
+	m, _ = swPickPress(t, m, swRunes("t"), swRunes("j"))
+	m, cmd := swPickPress(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ := m.Update(cmd())
+	m = next.(swModel)
+	if want := "api → api-codex live; the takeover prompt was not sent (x): paste it yourself:"; !strings.Contains(m.View(), want) {
+		t.Errorf("want %q in view:\n%s", want, m.View())
+	}
+}

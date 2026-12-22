@@ -16,13 +16,21 @@ description: Use when a Claude session is out of usage or wedged and its work sh
    ondeck transfer <session> -a <account>   # a specific Claude account
    ondeck transfer <session> --codex        # continue in Codex
    ```
-3. **Relay the result.** Success prints `transferred <name> → <newName> (<account|codex>)`; tell the user the new session name. On failure the reason is on stderr, exit 1; relay it verbatim. After `transfer failed, source restored: …` the source is live again on its original account.
+3. **Relay the result.** It ends one of three ways:
+   - **Success** (exit 0): stdout is `transferred <name> → <newName> (<account|codex>)`. Tell the user the new session name.
+   - **Partial success** (exit 1 *with* the `transferred …` line on stdout): the target **is live** and the source is closed; only a step after the move failed (relinking dependents, or the Codex takeover prompt, whose full text stderr includes). **Do not retry**: a second run would move the session again. Give the user the new session name and relay the stderr error verbatim (for Codex, with the prompt to paste).
+   - **Failure** (exit 1, no `transferred` line): relay stderr verbatim. `transfer failed, source restored: …` means the source is live again on its original account (Claude → Claude); `transfer failed, source untouched: …` means it was never closed. **`transfer failed and the source could not be fully restored: …` needs the user now**: tell them immediately, with the message, and do nothing else to that session.
 
 ## Refusals (don't work around them)
 
 - Run inside the source session: start from another session.
-- Codex sources: Codex → Claude and Codex → Codex are unsupported.
+- Codex sources (`no ondeck session record for …`): Codex → Claude and Codex → Codex are unsupported.
+- `<name> is not running`: the session is gone; there is nothing to move.
+- `only one Claude account is configured`: there is no other Claude account; `--codex` is the only move.
+- `unknown account "<x>"`: use a configured account name.
+- `session already runs on <account>`: `-a` named the source's own account.
 - No `-a` and no other account has headroom: pick one with `-a`, or wait for a reset.
 - Accounts that don't share a projects folder: the transcript can't be carried over.
+- `a previous transfer of <id> left a backup at <dir>`: an earlier transfer was interrupted; tell the user, who decides whether to restore or remove it.
 
 Never type into the source pane, send it `/exit`, or kill its tmux session by hand. The command does all of that. In the lobby, the key `t` opens the same transfer with a target picker.

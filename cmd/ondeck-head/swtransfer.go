@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -32,7 +33,8 @@ type swTransferPicker struct {
 }
 
 // swTransferMsg is one finished transfer: line is the success line
-// ("transferred x → y (acct)"), err the failure.
+// ("transferred x → y (acct)"), err the failure. Both set is a partial
+// success: the target is live, and what came after the move failed.
 type swTransferMsg struct {
 	name string
 	line string
@@ -51,10 +53,11 @@ func swTransferChoices(cc ClaudeConfig, source string) []string {
 	return append(choices, codexChoice)
 }
 
-// swTransferRun runs the transfer and returns its success line; a var so
-// tests stub it. The child is this binary, so the lobby needs no launcher on
-// its PATH and the transfer's own refusals (caller inside the source,
-// maxed accounts) come back as its last stderr line.
+// swTransferRun runs the transfer and returns its success line, with the
+// error when it failed (see swTransferResult); a var so tests stub it. The
+// child is this binary, so the lobby needs no launcher on its PATH and the
+// transfer's own refusals (caller inside the source, maxed accounts) come
+// back on its stderr.
 var swTransferRun = func(name, account string, codex bool) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -72,16 +75,44 @@ var swTransferRun = func(name, account string, codex bool) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = swLaunchWaitDelay
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return "", errors.New("transfer timed out; check the fleet before retrying")
-		}
-		if detail := swLastLine(stderr.String()); detail != "" {
-			return "", errors.New(detail)
-		}
-		return "", err
+	err = cmd.Run()
+	if err != nil && ctx.Err() != nil {
+		return "", errors.New("transfer timed out; check the fleet before retrying")
 	}
-	return swLastLine(stdout.String()), nil
+	return swTransferResult(stdout.String(), stderr.String(), err)
+}
+
+// swTransferResult reads a finished `ondeck-head transfer`. Success: the
+// last stdout line. Failure with a "transferred" line on stdout is a partial
+// success: that line, and the first stderr line (the rest is detail such as
+// the Codex prompt) as the error. Plain failure: the last stderr line.
+func swTransferResult(stdout, stderr string, runErr error) (string, error) {
+	if runErr == nil {
+		return swLastLine(stdout), nil
+	}
+	line := ""
+	for _, l := range strings.Split(stdout, "\n") {
+		if s := strings.TrimSpace(l); strings.HasPrefix(s, "transferred ") {
+			line = s
+		}
+	}
+	if line != "" {
+		first := ""
+		for _, l := range strings.Split(stderr, "\n") {
+			if first = strings.TrimSpace(l); first != "" {
+				break
+			}
+		}
+		first = strings.TrimPrefix(first, "ondeck transfer: ")
+		if first == "" {
+			first = runErr.Error()
+		}
+		return line, errors.New(first)
+	}
+	if detail := swLastLine(stderr); detail != "" {
+		return "", errors.New(detail)
+	}
+	return "", runErr
 }
 
 // swTransferCmd runs one transfer off the UI goroutine.
@@ -157,6 +188,14 @@ func (m swModel) transferDone(msg swTransferMsg) swModel {
 	if msg.err != nil {
 		// createErrReopen only means "createErr is a complete line, show it as is".
 		m.createErr, m.createErrReopen = msg.err.Error(), true
+		if msg.line != "" {
+			// Partial success: the target is live; say so before the error.
+			moved := strings.TrimPrefix(msg.line, "transferred ")
+			if i := strings.LastIndex(moved, " ("); i > 0 {
+				moved = moved[:i]
+			}
+			m.createErr = moved + " live; " + msg.err.Error()
+		}
 		return m
 	}
 	m.createErr, m.createErrReopen = "", false

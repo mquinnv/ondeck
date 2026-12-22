@@ -1687,11 +1687,16 @@ ondeck transfer <session> --codex       # continue in Codex
 ```
 
 The source session is closed and a new one opens on the target with the same conversation.
-It prints `transferred <name> → <newName> (<account|codex>)` on success. If the new session
-doesn't come up within 30 seconds, the source is restored and the command exits 1 with
-`transfer failed, source restored: …`. It refuses to run inside the session being moved, for
-Codex sources, when no other account has headroom (pass `-a` to override), and when the two
-accounts don't share a projects folder. The lobby's `t` key does the same with a picker, and
+It prints `transferred <name> → <newName> (<account|codex>)` on success. If the new Claude
+session doesn't come up within 30 seconds, the source is restored on its original account and
+the command exits 1 with `transfer failed, source restored: …`. A Codex target is started before
+the source is closed, so if it fails the source is untouched (`transfer failed, source untouched: …`).
+Exit 1 *with* the `transferred` line means the target is live and only a later step failed
+(relinking dependents, or typing the Codex takeover prompt, which is printed for you to paste);
+don't rerun it. It refuses to run inside the session being moved, for Codex sources, for a
+session that isn't running, when no other account has headroom (pass `-a` to override), when the
+two accounts don't share a projects folder, and when an interrupted earlier transfer left a
+transcript backup behind. The lobby's `t` key does the same with a picker, and
 the bundled `ondeck-transfer` skill lets a Claude session run it for you.
 
 ## The statusline command and the account meters
