@@ -205,7 +205,7 @@ func TestPaletteEmptyFleet(t *testing.T) {
 		}
 	}
 	for _, it := range m.palItems() {
-		if !it.isAction || it.act.kind >= swActPriority {
+		if !it.isAction || it.act.kind >= swActPriority || it.act.kind == swActStay {
 			t.Errorf("e: session-targeted row %q listed", it.title())
 		}
 	}
@@ -817,5 +817,33 @@ func TestBackForgetsAnOriginThatEnded(t *testing.T) {
 		if a.kind == swActBack {
 			t.Errorf("Back row %q still offered", a.label)
 		}
+	}
+}
+
+// A Forget's question lapses after sleepForgetWindow: a later Enter is an
+// ordinary Enter (here, waking the selected sleeper), never a forget.
+func TestPaletteForgetExpires(t *testing.T) {
+	calls := recordWakes(t)
+	m := forgetModel(t)
+	now := time.Now()
+	m.clock = func() time.Time { return now }
+	m = palType(m, "X")
+	m, _ = palPress(m, palEnter)
+	if m.forgetAsk != "nap" || !strings.Contains(m.View(), "forget nap? enter") {
+		t.Fatalf("no question asked: forgetAsk=%q", m.forgetAsk)
+	}
+	now = now.Add(sleepForgetWindow + time.Second)
+	if strings.Contains(m.View(), "forget nap?") {
+		t.Error("an expired question is still on the status line")
+	}
+	m, _ = palPress(m, palEnter)
+	if len(readSleepRecords(sleepDirFn())) != 1 {
+		t.Fatal("an expired question must not forget the sleeper")
+	}
+	if _, ok := m.snap.session("nap"); !ok {
+		t.Error("the sleeper's row must stay")
+	}
+	if m.forgetAsk != "" || len(*calls) != 1 {
+		t.Errorf("forgetAsk=%q wakes=%d, want the Enter to fall through to a wake", m.forgetAsk, len(*calls))
 	}
 }

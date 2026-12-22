@@ -544,8 +544,10 @@ type swModel struct {
 	// cannot race the first.
 	sleeping map[string]bool
 	// forgetAsk is the sleeper a Forget row asked about (forgetAskFor), ""
-	// when none: the next Enter forgets it, any other key lets it go.
+	// when none: the next Enter within sleepForgetWindow of forgetAt forgets it,
+	// any other key lets it go, and a later one is an ordinary key.
 	forgetAsk string
+	forgetAt  time.Time
 	// autoWaking names the wakes in flight that the blocker watch started.
 	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
 	// to the record's SleptAt: the watch leaves it alone until a manual wake
@@ -1708,12 +1710,15 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// cancels and goes on to do what it does.
 		m.undeferNote = ""
 		if name := m.forgetAsk; name != "" {
+			live := m.forgetLive()
 			m.forgetAsk = ""
-			switch msg.Type {
-			case tea.KeyEnter:
+			switch {
+			case !live:
+				// Expired: the key is an ordinary one.
+			case msg.Type == tea.KeyEnter:
 				m.forgetConfirmed(name)
 				return m, nil
-			case tea.KeyEsc:
+			case msg.Type == tea.KeyEsc:
 				return m, nil
 			}
 		}
@@ -2522,7 +2527,7 @@ func (m swModel) View() string {
 	}
 	// A Forget's question goes in front of whatever else the line says, a
 	// prompt or an error included, so neither hides the other.
-	if m.forgetAsk != "" {
+	if m.forgetLive() {
 		statusLine = swWaitStyle.Render("forget "+m.forgetAsk+"? enter") + swStatusStyle.Render(" · esc cancel · ") + statusLine
 	}
 	if m.width > 0 {
