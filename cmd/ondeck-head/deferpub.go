@@ -445,6 +445,9 @@ func swDeferBadgeLabel(sess swSession) (label, kind string) {
 	if sess.DeferWait {
 		return "WAIT", "defer"
 	}
+	if _, limited := publishedLimit(sess.State); limited && !sess.Deferred {
+		return "LIMIT", "defer"
+	}
 	return "DEFER", "defer"
 }
 

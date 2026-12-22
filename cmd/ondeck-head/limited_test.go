@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,11 +52,40 @@ func TestClassifyUsageLimited(t *testing.T) {
 func TestWaitingQueueSkipsLimited(t *testing.T) {
 	now := time.Now()
 	s := swSnapshot{Sessions: []swSession{
-		{Name: "wedged", State: "Limited", Since: now.Add(-time.Hour)},
+		{Name: "wedged", State: "Limited:1795198200", Since: now.Add(-time.Hour)},
 		{Name: "idle", State: "Idle", Since: now},
 	}}
 	q := s.waitingQueue(nil, now)
 	if len(q) != 1 || q[0].Name != "idle" {
 		t.Errorf("waitingQueue = %+v, want only idle", q)
+	}
+}
+
+func TestLobbyBadgesLimited(t *testing.T) {
+	resets := time.Now().Add(2 * time.Hour)
+	v := statePublishValue(State{Kind: StateLimited, Until: resets})
+	if got, ok := publishedLimit(v); !ok || got.Unix() != resets.Unix() {
+		t.Fatalf("publishedLimit(%q) = %v, %v", v, got, ok)
+	}
+	sess := swSession{Name: "wedged", State: v}
+	if g := swGroupOf(sess); g != swGroupDeferred {
+		t.Errorf("swGroupOf = %v, want the deferred group", g)
+	}
+	if label, _ := swDeferBadgeLabel(sess); label != "LIMIT" {
+		t.Errorf("badge = %q, want LIMIT", label)
+	}
+	if b := swBlocker(sess); !waitsByItself(b) || !strings.HasSuffix(b, "· usage limit") {
+		t.Errorf("swBlocker = %q, want a timed until … · usage limit", b)
+	}
+	// A deferred session keeps its own badge and blocker.
+	sess.Deferred, sess.DeferReason = true, "waiting on Ana"
+	if label, _ := swDeferBadgeLabel(sess); label != "DEFER" {
+		t.Errorf("deferred badge = %q, want DEFER", label)
+	}
+	if b := swBlocker(sess); b != "waiting on Ana" {
+		t.Errorf("deferred blocker = %q", b)
+	}
+	if badges := swBadges(swSession{State: v}); len(badges) != 1 || badges[0].T != "LIMIT" {
+		t.Errorf("web badges = %+v, want LIMIT", badges)
 	}
 }

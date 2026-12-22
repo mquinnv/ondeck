@@ -2024,8 +2024,8 @@ func swDetailParts(sess swSession, reasonInline bool) []swDetailPart {
 	// The blocker is in the defer hue, loud like the badge it explains, but
 	// with no ◆: a second ◆ one line down read as another deferred session
 	// nested under this one.
-	if sess.Deferred && !reasonInline {
-		if reason := blockerText(sess.DeferReason); reason != "" {
+	if _, limited := publishedLimit(sess.State); (sess.Deferred || limited) && !reasonInline {
+		if reason := blockerText(swBlocker(sess)); reason != "" {
 			parts = append(parts, swDetailPart{reason, swDetailBlocker})
 		}
 	}
@@ -2257,7 +2257,7 @@ func swInlineReason(sess swSession, width, topicW int) string {
 	if width <= 0 || swGroupOf(sess) != swGroupDeferred {
 		return ""
 	}
-	reason := blockerText(sess.DeferReason)
+	reason := blockerText(swBlocker(sess))
 	if reason == "" {
 		return ""
 	}

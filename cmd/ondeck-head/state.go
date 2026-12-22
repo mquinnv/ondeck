@@ -65,7 +65,8 @@ type State struct {
 	Kind     StateKind
 	ToolName string // populated for StateTool / StateAwaiting; the reason for StateBlocked
 	Since    time.Time
-	BgCount  int // outstanding background tasks (StateBackground) or tasks given up on (StateUnsure)
+	BgCount  int       // outstanding background tasks (StateBackground) or tasks given up on (StateUnsure)
+	Until    time.Time // StateLimited: when the usage limit resets
 
 	// Anchored: Since came from an event timestamp (or a launch time), not a
 	// now-fallback. Only an anchored Since is a real episode boundary the
@@ -129,8 +130,8 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 		}
 		if last.UsageLimited {
 			s := bgOverride(State{Kind: StateIdle, Since: since, Anchored: anchored}, bgCount, bgOldest, bgUnsure)
-			if s.Kind == StateIdle && now.Before(limitedUntil(last, since)) {
-				s.Kind = StateLimited
+			if until := limitedUntil(last, since); s.Kind == StateIdle && now.Before(until) {
+				s.Kind, s.Until = StateLimited, until
 			}
 			return s
 		}

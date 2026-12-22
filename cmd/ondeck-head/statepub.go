@@ -52,8 +52,9 @@ func statePublishValue(s State) string {
 		return blockedPublishPrefix + s.ToolName
 	case StateLimited:
 		// Deliberately NOT in isWaiting's set: nothing the human does
-		// unwedges it before the limit resets — see StateLimited.
-		return "Limited"
+		// unwedges it before the limit resets — see StateLimited. The reset
+		// rides along so the lobby can say when (publishedLimit).
+		return limitedPublishPrefix + strconv.FormatInt(s.Until.Unix(), 10)
 	}
 	return ""
 }
@@ -63,6 +64,23 @@ func statePublishValue(s State) string {
 // publishedStateKind reads it back, and publishedBlocked (blocked.go) must
 // split on the same prefix for the round trip to hold.
 const blockedPublishPrefix = "Blocked:"
+
+// limitedPublishPrefix leads StateLimited's published value; the reset
+// follows it as Unix seconds ("Limited:1795198200").
+const limitedPublishPrefix = "Limited:"
+
+// publishedLimit reports whether a published state is StateLimited, and when
+// its limit resets (zero when the value carries no readable time).
+func publishedLimit(state string) (resets time.Time, ok bool) {
+	rest, ok := strings.CutPrefix(state, limitedPublishPrefix)
+	if !ok {
+		return time.Time{}, false
+	}
+	if at, err := strconv.ParseInt(rest, 10, 64); err == nil && at > 0 {
+		resets = time.Unix(at, 0)
+	}
+	return resets, true
+}
 
 // publishedStateKind is statePublishValue's inverse, for the lobby: it sees
 // only the published string, but draws the same action emoji the head does.
@@ -86,8 +104,6 @@ func publishedStateKind(v string) (StateKind, bool) {
 		return StateAsking, true
 	case "Starting":
 		return StateWaiting, true
-	case "Limited":
-		return StateLimited, true
 	}
 	switch {
 	case strings.HasPrefix(v, "Tool:"):
@@ -98,6 +114,8 @@ func publishedStateKind(v string) (StateKind, bool) {
 		return StateUnsure, true
 	case strings.HasPrefix(v, blockedPublishPrefix):
 		return StateBlocked, true
+	case strings.HasPrefix(v, limitedPublishPrefix):
+		return StateLimited, true
 	}
 	return StateIdle, false
 }
