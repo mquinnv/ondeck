@@ -21,7 +21,7 @@ const out = {};
 	// renderEmpty's count of who is working.
 	busyRule := jsLine(t, page, "IS_BUSY")
 	src += busyRule + "\n" + jsLine(t, page, "SW_GROUP_CLOSING") + "\n"
-	for _, f := range []string{"voiceIdle", "stateClass", "swRowState", "statusGroups", "nextWaiting", "nextBar"} {
+	for _, f := range []string{"voiceIdle", "stateClass", "stateWord", "swRowState", "statusGroups", "nextWaiting", "nextBar"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	got := runPageHarness(t, src+`

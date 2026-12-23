@@ -110,7 +110,7 @@ func boardSource(t *testing.T) string {
 	src += page[i:i+strings.Index(page[i:], ";\n")+2] + "\n"
 	i = strings.Index(page, "\nconst SW = {")
 	src += page[i:i+strings.Index(page[i:], "};\n")+3] + "\n"
-	for _, f := range []string{"swShown", "swDividerAt", "swDuration", "swSleepAge", "swThreshold", "swCtxBar", "swCell", "swRowState", "swCloseLook", "swRow",
+	for _, f := range []string{"swShown", "swDividerAt", "swDuration", "swSleepAge", "swThreshold", "swCtxBar", "swCell", "stateWord", "swRowState", "swCloseLook", "swRow",
 		"swActRow", "swItem", "swIdent", "swPrCell", "swPrWidth", "swStateCell", "swBuild", "swMarkSel", "swShowSel", "swPickSel", "swMode", "swPreviewed", "swSelect", "swBack", "swKey", "renderSwitchboard", "fillKept",
 		"palItems", "palKey", "palAt", "palStep", "palQuery", "palMove", "palRun", "palDo", "palHolds", "stepOf", "typeInto", "focusConfirm", "heldEnter", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
 		"draftHolds", "backToQueue", "skipSession", "toggleConduct", "setConduct", "confirmSheet", "forgetSleeper", "endMode"} {

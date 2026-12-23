@@ -503,6 +503,29 @@ func TestStatusLineShowsDeferredCount(t *testing.T) {
 	}
 }
 
+// A usage-limited session is listed with the deferred rows, so it counts with
+// them, once, unless it is closing.
+func TestStatusLineCountsLimitedAsDeferred(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	limited := swSession{Name: "l", State: "Limited:1798491148"}
+	both, closing := limited, limited
+	both.Deferred = true
+	closing.Closing = "ready"
+	for _, tc := range []struct {
+		sess swSession
+		want string
+	}{
+		{limited, "conducting · 1 waiting · 1 deferred"},
+		{both, "conducting · 1 waiting · 1 deferred"},
+		{closing, "conducting · 1 waiting · 1 closing"},
+	} {
+		c := newConductor()
+		if got := c.statusLine(snapAt("switchboard", waiting("a", 100), tc.sess), now); got != tc.want {
+			t.Errorf("statusLine = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestStatusLineOmitsZeroDeferred(t *testing.T) {
 	now := time.Unix(1_754_700_000, 0)
 	c := newConductor()

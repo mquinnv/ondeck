@@ -1978,19 +1978,22 @@ function stateClass(s) {
   return 'busy';
 }
 function swatch(color) { const d = el('div', 'swatch'); if (color) d.style.background = color; return d; }
+// stateWord is a session's published state in words. A usage-limited one
+// ("Limited:<unix reset>", limitedPublishPrefix) says when it lifts, or just
+// "Limited" when the reset is not known; every other state passes through.
+function stateWord(s) {
+  const st = s.state || '';
+  const lim = /^Limited:(\d*)$/.exec(st);
+  if (!lim) return st;
+  if (!Number(lim[1])) return 'Limited';
+  const at = new Date(Number(lim[1]) * 1000);
+  const today = at.toDateString() === new Date().toDateString();
+  return 'Limited · until ' + at.toLocaleString([], today ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+}
 function stateText(s) {
   // A sleeper: SLEEP and how long, as the lobby row says it.
   if (s.sleeping) return 'SLEEP' + (s.slept_at ? ' · ' + ago(s.slept_at) : '');
-  // A usage-limited state ("Limited:<unix reset>", limitedPublishPrefix) in
-  // words; every other state passes through.
-  let st = s.state || '';
-  const lim = /^Limited:(\d+)$/.exec(st);
-  if (lim) {
-    const at = new Date(Number(lim[1]) * 1000);
-    const today = at.toDateString() === new Date().toDateString();
-    st = 'Limited · until ' + at.toLocaleString([], today ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-  }
-  return (s.state_emoji ? s.state_emoji + ' ' : '') + st;
+  return (s.state_emoji ? s.state_emoji + ' ' : '') + stateWord(s);
 }
 
 function render() {
@@ -2100,7 +2103,7 @@ function renderHead(s) {
   name.textContent = name.title = ds ? (ds.emoji ? ds.emoji + ' ' : '') + ds.name : 'ondeck';
   st.className = 'pill ' + (ds ? stateClass(ds) : 'hidden');
   // In words only: its colour says the rest, and the name needs the room.
-  st.textContent = ds ? (ds.sleeping ? stateText(ds) : ds.state) : '';
+  st.textContent = ds ? (ds.sleeping ? stateText(ds) : stateWord(ds)) : '';
   st.title = ds ? stateText(ds) : '';
   // Beside a session there is room for the number only, but never a number
   // that may be old.
@@ -4175,7 +4178,7 @@ function swRowState(s, snoozed, now) {
     return ['', 'asleep' + (isNaN(at) ? '' : ' ' + swSleepAge((now - at) / 1000)), 'unknown'];
   }
   if (!s.state || s.state === 'unknown') return ['', 'unknown', 'unknown'];
-  return [s.state_emoji || '', s.state, s.waiting ? (snoozed || voiceIdle(s) ? 'unknown' : 'wait') : 'busy'];
+  return [s.state_emoji || '', stateWord(s), s.waiting ? (snoozed || voiceIdle(s) ? 'unknown' : 'wait') : 'busy'];
 }
 // swCloseLook is the closing badge's look from its label (swCloseBadgeLabel).
 function swCloseLook(label) {

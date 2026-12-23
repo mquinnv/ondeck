@@ -38,7 +38,7 @@ func headSource(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := fakeDOM + headHarness
 	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "foldHead", "aboutLine", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
-		"familyLine", "prChip", "stateText", "voiceIdle", "stateClass", "swatch", "ago", "blockerGlyph"} {
+		"familyLine", "prChip", "stateWord", "stateText", "voiceIdle", "stateClass", "swatch", "ago", "blockerGlyph"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsLine(t, page, "PR_CHECKS") + "\n" + jsLine(t, page, "FIT") + "\n" + jsBlock(t, page, "const store = {") + jsLine(t, page, "HEAD_KEY") + "\n" +
