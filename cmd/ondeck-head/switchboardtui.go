@@ -418,7 +418,7 @@ type swModel struct {
 	// cursor.
 	scroll int
 	// New-session picker (`n`/`N`, swnewpicker.go): creating means the
-	// picker is open and the status line is its filter, where every
+	// picker's dialog is open with its filter as the input, where every
 	// printable key is a literal character of createInput. newPick is the
 	// picker's listing, highlight and account choice. createBusy marks a
 	// launch in flight (one at a time); createErr keeps the last failed
@@ -440,6 +440,11 @@ type swModel struct {
 	// transferBusy marks the in-flight launch as a transfer (wording only).
 	transfer     *swTransferPicker
 	transferBusy bool
+	// transferClient is the client the lobby's last transfer was told to take
+	// along, "" for none and once it has been seen to leave or to stay after
+	// transferEnded, when that transfer's result came (transferLeft).
+	transferClient string
+	transferEnded  time.Time
 	// transfers are the transfers running now, whoever started them, as of
 	// the last poll: the conductor leaves the clients they name alone
 	// (transferHolds) and the status row says what is moving.
@@ -448,9 +453,11 @@ type swModel struct {
 	// the phone remote's New picker gets them.
 	projectDirs []string
 	// Defer input mode (`d` on a row that isn't deferred, or `D` on any row):
-	// the status line collects the blocker, like creating does a query. The
-	// target and name are captured at the keypress, not re-read from the
-	// selection on enter — a poll can reorder the list while the user types.
+	// a dialog collects the blocker, like creating does a query. The
+	// name is captured at the keypress, not re-read from the selection on
+	// enter — a poll can reorder the list while the user types. The pane is
+	// looked up by it on enter: a session slept and woken meanwhile has a new
+	// one.
 	// deferEditing marks the `D`-on-a-deferred-row case, where the prompt
 	// starts pre-filled and is wording-wise an edit rather than a new defer;
 	// deferEditValue is that row's mark value ("1" or "wait"), "" for a new
@@ -460,7 +467,6 @@ type swModel struct {
 	deferring      bool
 	deferInput     string
 	deferUntil     untilPicker // the time selector over the prompt, when open
-	deferTarget    string
 	deferName      string
 	deferEditing   bool
 	deferEditValue string
@@ -493,8 +499,24 @@ type swModel struct {
 	// an undefer sends text, see undeferHold.
 	undeferHoldUntil time.Time
 	// undeferNote says an undefer's message could not be delivered and the
-	// session is still deferred. Shown on the status line until the next key.
+	// session is still deferred. Shown on the status line until the next key
+	// that is not a dialog's and finds it on screen (statusCovered).
 	undeferNote string
+	// undeferUnsent is, by session, what the user typed in an Undefer dialog
+	// that could not be sent: that session's next one starts with it, until it
+	// is sent or the defer goes. A lobby restart drops it: it can last for
+	// days, too long to hold one for.
+	undeferUnsent map[string]string
+	// runErr is why the last palette run failed (palErrMsg), or a transfer
+	// whose dialog is gone. It arrives late, when an unrelated dialog may be
+	// open, so it is the status line's and never a dialog's, and is kept as
+	// undeferNote is; a transfer's that nobody saw in its dialog (runErrUnread)
+	// stays until esc or enter, as it may land mid-word. runErrOver is the
+	// undeferNote it arrived over, so the status line can put the newer first.
+	// Set by setRunErr.
+	runErr       string
+	runErrUnread bool
+	runErrOver   string
 	// events reads the named-event log for the blocker prompt's completion
 	// and new-event note; nil when the log's path is unknown.
 	events *eventLogReader
@@ -559,11 +581,6 @@ type swModel struct {
 	// sleptMsg or sleepFailedMsg, so a second sleep of the same session
 	// cannot race the first.
 	sleeping map[string]bool
-	// forgetAsk is the sleeper a Forget row asked about (forgetAskFor), ""
-	// when none: the next Enter within sleepForgetWindow of forgetAt forgets it,
-	// any other key lets it go, and a later one is an ordinary key.
-	forgetAsk string
-	forgetAt  time.Time
 	// autoWaking names the wakes in flight that the blocker watch started.
 	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
 	// to the record's SleptAt: the watch leaves it alone until a manual wake
@@ -599,6 +616,13 @@ type swModel struct {
 	// last ⌫, for the quiet gap a ⌫ on an empty query needs to leave.
 	clock   func() time.Time
 	palBSAt time.Time
+	// enterAt is the last Enter, zero once another key has followed it, and
+	// enterQuiet whether the one being handled came swEnterGap or more after
+	// it.
+	enterAt    time.Time
+	enterQuiet bool
+	// underlay marks the lobby drawn below a dialog (underDialog).
+	underlay bool
 	// lobbyClientsFn lists tmux's clients for claimClient. Only the running
 	// lobby has one (swLobbyClients); nil, as in tests, claims nothing.
 	lobbyClientsFn func() (string, error)
@@ -904,7 +928,7 @@ func (m swModel) webSnapshot() swSnapshot {
 // first launch, so a re-exec mid-restore would drop the rest of the queue
 // silently (the rescan finds nothing left to offer, and no failure is ever
 // shown); picking is held too, so a rebuild mid-decision doesn't discard the
-// user's checklist.
+// user's checklist. So is a failure nobody has read yet (runErrUnread).
 //
 // The conductor's own state no longer does. It used to: this waited for
 // swParked with no live snoozes, because discarding conductor.snoozed would
@@ -918,7 +942,7 @@ func (m swModel) webSnapshot() swSnapshot {
 // carries it too.
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
-	return !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring &&
+	return !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring && !m.runErrUnread &&
 		m.launchBinOK && swBinChanged(m.launchBin, now)
 }
 
@@ -1369,14 +1393,9 @@ func swNextTick() tea.Cmd {
 
 func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
-	// A prompt or picker opened by any path lets a pending Forget go: the
-	// next Enter belongs to it.
 	sm, ok := next.(swModel)
 	if !ok {
 		return next, cmd
-	}
-	if sm.forgetAsk != "" && sm.modalOpen() {
-		sm.forgetAsk = ""
 	}
 	// A morph goes with the picker under it, however that closed: a launch,
 	// or anything else that shut it.
@@ -1384,12 +1403,6 @@ func (m swModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		sm.palClear()
 	}
 	return sm, cmd
-}
-
-// modalOpen reports whether a prompt, picker or the help has the keys.
-func (m swModel) modalOpen() bool {
-	return m.helpVisible || m.creating || m.reopen != nil || m.transfer != nil || m.deferring ||
-		(m.restore != nil && m.restore.picking)
 }
 
 func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -1497,6 +1510,13 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.snap = msg.snap
+		m.transferLeft(msg.at)
+		// An unsent note is about the defer it was typed for.
+		for name := range m.undeferUnsent {
+			if s, ok := m.snap.session(name); !ok || !s.Deferred {
+				delete(m.undeferUnsent, name)
+			}
+		}
 		if m.web != nil {
 			m.web.setSamples(m.pctSamples)
 			m.web.publish(m.webSnapshot(), m.rateLimits, m.rateOK, m.modelWindows, msg.at, m.webAccounts()...)
@@ -1599,6 +1619,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(swNextTick(), pv, pub, restoreScan, creditCmd, wakes)
 	case swRestoreScanMsg:
 		m.restore = msg.offer
+		if m.pal.active() {
+			m.palReselect() // its choices are rows
+		}
 		return m, nil
 	case swRestoreStepMsg:
 		o := m.restore
@@ -1626,6 +1649,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		restored := o.restored
 		if len(o.failed) == 0 {
 			m.restore = nil
+		}
+		if m.pal.active() {
+			m.palReselect()
 		}
 		if len(restored) > 0 {
 			return m, swRelinkCmd(restored)
@@ -1732,6 +1758,12 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !msg.sent {
 			m.undeferNote = msg.name + " " + undeferNotSent
 			m.undeferHoldUntil = time.Time{}
+			if msg.text != "" {
+				if m.undeferUnsent == nil {
+					m.undeferUnsent = map[string]string{}
+				}
+				m.undeferUnsent[msg.name] = msg.text
+			}
 			return m, nil
 		}
 		// Sent: restart the hold from now. A slow tmux can take longer than
@@ -1757,32 +1789,36 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case palErrMsg:
-		m.pal.err = msg.err.Error()
+		m.setRunErr(msg.err.Error(), false)
 		return m, nil
 
 	case tea.KeyMsg:
-		// Any key acknowledges the undefer note, and answers a Forget's
-		// question: Enter forgets, Esc only cancels, and any other key
-		// cancels and goes on to do what it does.
-		m.undeferNote = ""
-		if name := m.forgetAsk; name != "" {
-			live := m.forgetLive()
-			m.forgetAsk = ""
-			switch {
-			case !live:
-				// Expired: the key is an ordinary one.
-			case msg.Type == tea.KeyEnter:
-				m.forgetConfirmed(name)
-				return m, nil
-			case msg.Type == tea.KeyEsc:
-				return m, nil
+		// Any key acknowledges what the status line said, but one in a dialog:
+		// that arrived behind it, and is kept until the dialog closes. So is
+		// what anything else hides (statusCovered).
+		if _, open := m.dialogOps(); !open && !m.statusCovered() {
+			m.undeferNote, m.runErrOver = "", ""
+			if !m.runErrUnread || msg.Type == tea.KeyEsc || msg.Type == tea.KeyEnter {
+				m.runErr, m.runErrUnread = "", false
 			}
+		}
+		if msg.Type == tea.KeyEnter {
+			m.stampEnter()
+		} else {
+			// The next Enter is not this one held or bounced.
+			m.enterAt = time.Time{}
+		}
+		// Here, as the morph keeps some keys from the picker.
+		if msg.Type != tea.KeyEnter || msg.Alt {
+			m.newPick.maxedAsk, m.newPick.askAccount = false, ""
 		}
 		if m.helpVisible {
 			return m.switchboardHelpKey(msg)
 		}
 		if m.pal.morph != nil {
-			return m.morphKey(msg)
+			next, cmd := m.morphKey(msg)
+			cmd = next.previewFollow(m, cmd)
+			return next, cmd
 		}
 		if m.creating {
 			return m.newPickKey(msg)
@@ -1819,20 +1855,34 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// r, s and x (palRestoreActions).
 		}
 		next, cmd := m.paletteKey(msg)
-		// A palette highlight moving onto another session moves the preview
-		// with it (previewSel).
-		if next.selectedPane() != m.selectedPane() {
-			cmd = tea.Batch(cmd, next.previewCmd())
-		}
+		cmd = next.previewFollow(m, cmd)
 		return next, cmd
 	}
 	return m, nil
 }
 
-// deferKey is a key while the defer, blocker, sleep or wake prompt is open,
-// whichever path opened it: the lobby's prompt keys, and a morph's
-// (swmorph.go), which hands it every key but esc, ctrl+c and the ⌫ that
-// takes the completion back.
+// setRunErr puts text on the status line. unread keeps it there until esc or
+// enter, not just the next key. One still unread is kept behind it.
+func (m *swModel) setRunErr(text string, unread bool) {
+	if m.runErrUnread {
+		text += " · " + m.runErr
+	}
+	m.runErr, m.runErrUnread = text, unread || m.runErrUnread
+	m.runErrOver = m.undeferNote
+}
+
+// previewFollow is cmd, with a capture when a key moved the preview onto
+// another session than was's (previewSel).
+func (m *swModel) previewFollow(was swModel, cmd tea.Cmd) tea.Cmd {
+	if m.selectedPane() == was.selectedPane() {
+		return cmd
+	}
+	return tea.Batch(cmd, m.previewCmd())
+}
+
+// deferKey is a key while the defer, blocker, sleep or wake prompt is open.
+// A morph (swmorph.go) hands it every key but esc, ctrl+c and the ⌫ that
+// goes back.
 func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "ctrl+c":
@@ -1848,10 +1898,20 @@ func (m swModel) deferKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case m.deferSleeperEdit:
 			return m.sleeperEditEnter()
 		}
+		// Gone or put to sleep while the prompt was open: say so and keep
+		// the text, rather than write to a pane that is not there.
+		sess, ok := m.snap.session(m.deferName)
+		if !ok {
+			m.pal.err = m.deferName + " is gone"
+			return m, nil
+		} else if sess.Sleeping {
+			m.pal.err = m.deferName + " is already asleep"
+			return m, nil
+		}
 		// An empty blocker still defers: the reason is a note, not a
 		// gate. Clearing an edited blocker back to empty is therefore
 		// a real outcome, not a cancel — esc is the way to keep it.
-		target, input, editValue := m.deferTarget, m.deferInput, m.deferEditValue
+		target, input, editValue := swDeferTarget(sess), m.deferInput, m.deferEditValue
 		name := m.deferName
 		m.closeDeferPrompt()
 		rows := fleetFromSnapshot(m.snap.Sessions)
@@ -1902,6 +1962,9 @@ func swSessionRows(sess swSession, reasonInline bool) int {
 const (
 	swDividerLabel        = "─ deferred "
 	swClosingDividerLabel = "─ closing "
+	// swActionsDividerLabel is the filtered list's, above its actions
+	// (swfilter.go).
+	swActionsDividerLabel = "── actions "
 )
 
 // swDividerAt is the label of the divider drawn above row i, "" when there is
@@ -1941,7 +2004,7 @@ func swDividerAt(sessions []swSession, i int) string {
 }
 
 // swDividerLine renders a boundary: a labelled rule spanning the pane, in the
-// hue its group's badge already uses.
+// hue its group's badge already uses; the actions, no group, in none.
 func swDividerLine(label string, width int) string {
 	body := " " + label
 	if pad := width - lipgloss.Width(body); pad > 0 {
@@ -1949,6 +2012,9 @@ func swDividerLine(label string, width int) string {
 	}
 	if label == swClosingDividerLabel {
 		return swCloseStyle.Render(body)
+	}
+	if label == swActionsDividerLabel {
+		return swStatusStyle.Render(body)
 	}
 	return swDeferStyle.Render(body)
 }
@@ -2121,16 +2187,17 @@ func swAccountMetersLine(a swAccountMeters, badge string, width int, now time.Ti
 
 // rowTopicW is the topic column's width for this render. One width for the
 // whole render, so the topic column is a column. The badge's width is
-// reserved whenever ANY session in the fleet is deferred or closing, not just
-// on that session's own row — every row must agree on topicW, so a per-row
-// reserve would shear the grid the same way an unreserved one truncates the
-// badge (see swTopicW). One reserve covers both badges: a row wears at most
-// one, and the wider. View and listWindow both call it, so the row count
-// listWindow budgets (which depends on where blockers fit) matches View.
+// reserved whenever ANY session in the fleet is deferred, closing or the voice
+// conductor, not just on that session's own row — every row must agree on
+// topicW, so a per-row reserve would shear the grid the same way an unreserved
+// one truncates the badge (see swTopicW). One reserve covers all three: a row
+// wears at most one, and the reserve is the widest. View and listWindow both
+// call it, so the row count listWindow budgets (which depends on where
+// blockers fit) matches View.
 func (m swModel) rowTopicW() int {
 	reserve := 0
 	for _, sess := range m.snap.Sessions {
-		if sess.Deferred || sess.Closing != "" {
+		if sess.Deferred || sess.Closing != "" || sess.VoiceConductor {
 			reserve = max(lipgloss.Width(swDeferBadgeText(swSession{})), swCloseBadgeW)
 			break
 		}
@@ -2255,32 +2322,190 @@ func swInlineReason(sess swSession, width, topicW int, compact bool) string {
 	return ""
 }
 
-func (m swModel) View() string {
-	if (m.reopen != nil || m.creating) && !m.helpVisible && m.pal.morph == nil {
-		// The pickers float over the lobby as a fitted box instead of taking
-		// the screen. Opened by a
-		// morph, they are the search line and the list instead.
-		under := m
-		under.reopen = nil
-		under.creating = false
-		maxH := 0
-		if m.height > 0 {
-			maxH = m.height - swReopenBoxHMargin
-		}
-		maxW := 0
-		if m.width > 0 {
-			maxW = m.width - swReopenBoxMargin
-		}
-		var box []string
-		if m.reopen != nil {
-			box = swReopenBox(m.reopen, time.Now(), maxW, maxH)
-		} else {
-			box = m.newPickBox(time.Now(), maxW, maxH)
-		}
-		return swOverlayCenter(under.View(), box, m.width, m.height)
+// swRowCols is the width of each column that depends on the fleet. It is
+// taken over the whole fleet whatever rows are drawn, so nothing shifts
+// sideways as a query hides some.
+type swRowCols struct{ topicW, prW, acctW int }
+
+// rowCols is this render's swRowCols.
+func (m swModel) rowCols() swRowCols {
+	return swRowCols{topicW: m.rowTopicW(), prW: m.rowPRW(), acctW: m.rowAcctW()}
+}
+
+// sessionLines draws row i of sessions, the whole fleet or the part of it a
+// query matches: the divider above it if a group starts there, the row, and
+// its detail line. sel is the highlighted row, -1 for none. Its line count
+// is what sessionRows budgets.
+func (m swModel) sessionLines(sessions []swSession, i, sel int, cols swRowCols, now time.Time) (lines []string) {
+	sess := sessions[i]
+	// The rule goes above a group's first row even when the window
+	// opens on it — scrolled to the bottom of a long fleet, that is the
+	// one place the boundary still needs saying.
+	if label := swDividerAt(sessions, i); label != "" {
+		lines = append(lines, m.dividerLine(label))
 	}
+	gutter := swGutter(sess)
+	state, style := swRowState(sess, now, m.cond.isSnoozed(sess, now))
+	age := ""
+	if !sess.Since.IsZero() {
+		age = formatDuration(now.Sub(sess.Since))
+	}
+	// Unset context (-1, pre-publish head or unparseable) renders a blank
+	// cell rather than a misleading "-1%" — and a blank of the same width,
+	// so one contextless session doesn't shift the rows under it.
+	ctx := ""
+	if sess.Context >= 0 {
+		pct := float64(sess.Context)
+		ctx = renderBar(swCtxBarW, pct, thresholdColor(pct)) + fmt.Sprintf(" %3d%%", sess.Context)
+	}
+	// Unset model (pre-publish head) renders a blank cell of the same
+	// width, like context, so the grid holds on every row.
+	modelTxt := ""
+	if sess.Model != "" {
+		modelTxt = shortModel(sess.Model)
+	}
+	// The name cell is padded before styling so the selection highlight
+	// covers the whole column, not just the name's own runes. Truncated
+	// by display width (not rune count) for the same reason as swCell: a
+	// CJK name clipped to swNameColW runes still overruns the column in
+	// cells.
+	// A child's tree prefix is dim and drawn ahead of the emoji, so a
+	// child steps right at the row's left edge, not only inside the name
+	// column; its width still comes out of the name column, so the name
+	// shrinks by the prefix's width and the grid holds.
+	prefix, nameW := swFitTreePrefix(sess.TreePrefix)
+	nameStyle := swNameStyle(sess.Color, i == sel)
+	name := nameStyle.Render(swPad(ansi.Truncate(sess.Name, nameW, "…"), nameW))
+	// The badge names the group the row is listed in (swGroupOf), so a
+	// session that is both closing and deferred wears the closing badge.
+	badge := ""
+	switch swGroupOf(sess) {
+	case swGroupClosing:
+		badge = swCloseBadgeText(sess.Closing, sess.State)
+	case swGroupDeferred:
+		badge = swDeferBadgeText(sess)
+	default:
+		if sess.VoiceConductor {
+			badge = swVoiceBadgeText()
+		}
+	}
+	if sess.Priority {
+		badge = swPriorityBadgeText() + badge
+	}
+	// The blocker rides after the badge when the whole of it fits there,
+	// and moves to line 2 when it does not (compact: is cut to fit).
+	inline := swInlineReason(sess, m.width-cols.prW-cols.acctW, cols.topicW, m.compact)
+	if inline != "" {
+		badge += " " + swDeferStyle.Render(inline)
+	}
+	prCell := ""
+	if cols.prW > 0 {
+		prCell = " " + swPRCell(sess, cols.prW-1)
+	}
+	// The account badge follows the PR: one more thing that says which
+	// session this is, drawn like the head's (accountBadge) less its
+	// trailing space, which the column's own padding replaces.
+	if cols.acctW > 0 {
+		acct := m.rowAccount(sess)
+		cell := ""
+		if acct != "" {
+			cell = strings.TrimSuffix(accountBadge(m.claude.Label(acct), m.usageColor(acct, now)), " ")
+		}
+		prCell += " " + swPad(cell, cols.acctW-1)
+	}
+	// The PR sits right after the name: it identifies the session as much
+	// as the name does, and there the topic column yields the room for it
+	// (rowTopicW) instead of clipLine cutting it off the right edge.
+	line := fmt.Sprintf(" %s %s%s %s%s %s %s%s  %s %s%s", gutter, swStatusStyle.Render(prefix), emojiCell(sess.Emoji), name,
+		prCell,
+		swCell(sess.Topic, cols.topicW, swTopicStyle, false),
+		swCell(state, swStateColW, style, false),
+		swCell(age, swAgeColW, swUnknownStyle, true),
+		swPad(ctx, swCtxColW),
+		swCell(modelTxt, swModelColW, swUnknownStyle, false),
+		badge)
+	if m.width > 0 {
+		line = clipLine(line, m.width)
+	}
+	if i == sel {
+		line = swHighlightRow(line, m.width)
+	}
+	lines = append(lines, line)
+
+	// Line 2: defer blocker · summary · prompt, whichever are set;
+	// omitted entirely when none are (see swDetailLine), and always in
+	// compact mode (listRows counts one line a session there).
+	if detail := swDetailLine(sess, inline != ""); detail != "" && !m.compact {
+		// Same width guard as line 1: a rune count is not a cell count,
+		// and an unclipped line here wraps in the terminal and shifts
+		// every row below it, destroying the column grid.
+		// It opens with the gutter bar, so a family's block has no gaps,
+		// then the tree's bars continuing down under the glyphs they
+		// extend (clipped by the same leading cells line 1's prefix
+		// lost), and its text starts in this row's name column, so it
+		// reads as this row's continuation and never as a child.
+		dprefix := ansi.TruncateLeft(sess.DetailPrefix, lipgloss.Width(sess.TreePrefix)-lipgloss.Width(prefix), "")
+		lead := swPad(swStatusStyle.Render(dprefix), lipgloss.Width(prefix)+emojiCellW+1)
+		line2 := " " + gutter + " " + lead + detail
+		if m.width > 0 {
+			line2 = clipLine(line2, m.width)
+		}
+		if i == sel {
+			line2 = swHighlightRow(line2, m.width)
+		}
+		lines = append(lines, line2)
+	}
+	return lines
+}
+
+// dividerLine is a divider clipped to the pane.
+func (m swModel) dividerLine(label string) string {
+	rule := swDividerLine(label, m.width)
+	if m.width > 0 {
+		rule = clipLine(rule, m.width)
+	}
+	return rule
+}
+
+// moreLine is the list's overflow line (swMoreText) as drawn.
+func (m swModel) moreLine(more string) string {
+	// Same width guard as every other line here: this text is short, but
+	// consistency is cheaper to maintain than a special case.
+	line := "    " + swStatusStyle.Render(more)
+	if m.width > 0 {
+		line = clipLine(line, m.width)
+	}
+	return line
+}
+
+// statusCovered reports whether, with no dialog open, runErr and undeferNote
+// are off screen: View returns before the status line for the help and the
+// restore checklist, and a refusal (pal.err) takes the line. Keep it in step
+// with View.
+func (m swModel) statusCovered() bool {
+	return m.helpVisible || (m.restore != nil && m.restore.picking) || m.pal.err != ""
+}
+
+// withUndeferNote is status, already styled, sharing the line with
+// undeferNote when there is one. The newer goes first, as a narrow pane cuts
+// the end off: noteNewer says that is the note.
+func (m swModel) withUndeferNote(status string, noteNewer bool) string {
+	if m.undeferNote == "" {
+		return status
+	}
+	note, sep := swDeferStyle.Render(m.undeferNote), swStatusStyle.Render(" · ")
+	if noteNewer {
+		return note + sep + status
+	}
+	return status + sep + note
+}
+
+func (m swModel) View() string {
 	if m.helpVisible {
 		return renderShortcutHelp("Switchboard shortcuts", switchboardShortcuts, m.width, m.height, m.helpOffset)
+	}
+	if box := m.dialogBox(); box != nil {
+		return swOverlayCenter(swDimmed(m.underDialog().View()), box, m.width, m.height)
 	}
 	now := time.Now()
 	var b strings.Builder
@@ -2337,152 +2562,29 @@ func (m swModel) View() string {
 		}
 		b.WriteString(strip + "\n")
 	}
-	b.WriteString("\n")
-	if len(m.snap.Sessions) == 0 && !m.pal.active() {
+	b.WriteString(m.searchLine(m.width) + "\n")
+	if len(m.snap.Sessions) == 0 && !m.filtering() {
 		b.WriteString(swUnknownStyle.Render("no ondeck sessions") + "\n")
 	}
 
 	lay, start, end := m.listWindow()
-	if m.pal.active() {
-		// The palette's rows take the list area; the lobby's are not drawn.
+	if m.filtering() {
+		// The filtered list takes the list area; the window over the whole
+		// fleet below is empty.
 		_, want := m.listRows()
 		_, limit := m.listLimit(want)
-		for _, l := range m.paletteRows(m.palWidth(), limit) {
+		for _, l := range m.filterLines(limit, now) {
 			b.WriteString(l + "\n")
 		}
 	}
-	topicW := m.rowTopicW()
-	prW := m.rowPRW()
-	acctW := m.rowAcctW()
-
+	cols := m.rowCols()
 	for i := start; i < end; i++ {
-		sess := m.snap.Sessions[i]
-		// The rule goes above a group's first row even when the window
-		// opens on it — scrolled to the bottom of a long fleet, that is the
-		// one place the boundary still needs saying.
-		if label := swDividerAt(m.snap.Sessions, i); label != "" {
-			rule := swDividerLine(label, m.width)
-			if m.width > 0 {
-				rule = clipLine(rule, m.width)
-			}
-			b.WriteString(rule + "\n")
-		}
-		gutter := swGutter(sess)
-		state, style := swRowState(sess, now, m.cond.isSnoozed(sess, now))
-		age := ""
-		if !sess.Since.IsZero() {
-			age = formatDuration(now.Sub(sess.Since))
-		}
-		// Unset context (-1, pre-publish head or unparseable) renders a blank
-		// cell rather than a misleading "-1%" — and a blank of the same width,
-		// so one contextless session doesn't shift the rows under it.
-		ctx := ""
-		if sess.Context >= 0 {
-			pct := float64(sess.Context)
-			ctx = renderBar(swCtxBarW, pct, thresholdColor(pct)) + fmt.Sprintf(" %3d%%", sess.Context)
-		}
-		// Unset model (pre-publish head) renders a blank cell of the same
-		// width, like context, so the grid holds on every row.
-		modelTxt := ""
-		if sess.Model != "" {
-			modelTxt = shortModel(sess.Model)
-		}
-		// The name cell is padded before styling so the selection highlight
-		// covers the whole column, not just the name's own runes. Truncated
-		// by display width (not rune count) for the same reason as swCell: a
-		// CJK name clipped to swNameColW runes still overruns the column in
-		// cells.
-		// A child's tree prefix is dim and drawn ahead of the emoji, so a
-		// child steps right at the row's left edge, not only inside the name
-		// column; its width still comes out of the name column, so the name
-		// shrinks by the prefix's width and the grid holds.
-		prefix, nameW := swFitTreePrefix(sess.TreePrefix)
-		nameStyle := swNameStyle(sess.Color, i == m.sel)
-		name := nameStyle.Render(swPad(ansi.Truncate(sess.Name, nameW, "…"), nameW))
-		// The badge names the group the row is listed in (swGroupOf), so a
-		// session that is both closing and deferred wears the closing badge.
-		badge := ""
-		switch swGroupOf(sess) {
-		case swGroupClosing:
-			badge = swCloseBadgeText(sess.Closing, sess.State)
-		case swGroupDeferred:
-			badge = swDeferBadgeText(sess)
-		}
-		if sess.Priority {
-			badge = swPriorityBadgeText() + badge
-		}
-		// The blocker rides after the badge when the whole of it fits there,
-		// and moves to line 2 when it does not (compact: is cut to fit).
-		inline := swInlineReason(sess, m.width-prW-acctW, topicW, m.compact)
-		if inline != "" {
-			badge += " " + swDeferStyle.Render(inline)
-		}
-		prCell := ""
-		if prW > 0 {
-			prCell = " " + swPRCell(sess, prW-1)
-		}
-		// The account badge follows the PR: one more thing that says which
-		// session this is, drawn like the head's (accountBadge) less its
-		// trailing space, which the column's own padding replaces.
-		if acctW > 0 {
-			acct := m.rowAccount(sess)
-			cell := ""
-			if acct != "" {
-				cell = strings.TrimSuffix(accountBadge(m.claude.Label(acct), m.usageColor(acct, now)), " ")
-			}
-			prCell += " " + swPad(cell, acctW-1)
-		}
-		// The PR sits right after the name: it identifies the session as much
-		// as the name does, and there the topic column yields the room for it
-		// (rowTopicW) instead of clipLine cutting it off the right edge.
-		line := fmt.Sprintf(" %s %s%s %s%s %s %s%s  %s %s%s", gutter, swStatusStyle.Render(prefix), emojiCell(sess.Emoji), name,
-			prCell,
-			swCell(sess.Topic, topicW, swTopicStyle, false),
-			swCell(state, swStateColW, style, false),
-			swCell(age, swAgeColW, swUnknownStyle, true),
-			swPad(ctx, swCtxColW),
-			swCell(modelTxt, swModelColW, swUnknownStyle, false),
-			badge)
-		if m.width > 0 {
-			line = clipLine(line, m.width)
-		}
-		if i == m.sel {
-			line = swHighlightRow(line, m.width)
-		}
-		b.WriteString(line + "\n")
-
-		// Line 2: defer blocker · summary · prompt, whichever are set;
-		// omitted entirely when none are (see swDetailLine), and always in
-		// compact mode (listRows counts one line a session there).
-		if detail := swDetailLine(sess, inline != ""); detail != "" && !m.compact {
-			// Same width guard as line 1: a rune count is not a cell count,
-			// and an unclipped line here wraps in the terminal and shifts
-			// every row below it, destroying the column grid.
-			// It opens with the gutter bar, so a family's block has no gaps,
-			// then the tree's bars continuing down under the glyphs they
-			// extend (clipped by the same leading cells line 1's prefix
-			// lost), and its text starts in this row's name column, so it
-			// reads as this row's continuation and never as a child.
-			dprefix := ansi.TruncateLeft(sess.DetailPrefix, lipgloss.Width(sess.TreePrefix)-lipgloss.Width(prefix), "")
-			lead := swPad(swStatusStyle.Render(dprefix), lipgloss.Width(prefix)+emojiCellW+1)
-			line2 := " " + gutter + " " + lead + detail
-			if m.width > 0 {
-				line2 = clipLine(line2, m.width)
-			}
-			if i == m.sel {
-				line2 = swHighlightRow(line2, m.width)
-			}
-			b.WriteString(line2 + "\n")
+		for _, l := range m.sessionLines(m.snap.Sessions, i, m.sel, cols, now) {
+			b.WriteString(l + "\n")
 		}
 	}
-	if more := swMoreText(start, len(m.snap.Sessions)-end); more != "" && !m.pal.active() {
-		// Same width guard as every other line here: this text is short, but
-		// consistency is cheaper to maintain than a special case.
-		moreLine := fmt.Sprintf("    %s", swStatusStyle.Render(more))
-		if m.width > 0 {
-			moreLine = clipLine(moreLine, m.width)
-		}
-		b.WriteString(moreLine + "\n")
+	if more := swMoreText(start, len(m.snap.Sessions)-end); more != "" && !m.filtering() {
+		b.WriteString(m.moreLine(more) + "\n")
 	}
 
 	if ps := m.previewSel(); lay.Show && ps >= 0 && ps < len(m.snap.Sessions) {
@@ -2528,7 +2630,7 @@ func (m swModel) View() string {
 	}
 	// The status texts below borrow the status line rather than adding one,
 	// so the layout (and computePreviewLayout's accounting of it) never
-	// shifts. (The new-session picker draws its own, above.)
+	// shifts.
 	statusStyled := true
 	// Tinted to match the title badge — conducting green, standby orange — so
 	// both ends of the screen agree about the mode. The create texts keep the
@@ -2541,32 +2643,12 @@ func (m swModel) View() string {
 		statusStyle = swStatusStandbyStyle
 	}
 	switch {
-	case m.pal.active():
-		status = m.paletteStatus(m.width)
-		statusStyled = false
-	case m.deferring && m.deferWaking:
-		status = swDeferStyle.Render("wake "+m.deferName+" ") + undeferPromptText(m.deferInput)
-		statusStyled = false
-	case m.deferring && m.deferClearing:
-		status = swDeferStyle.Render("undefer "+m.deferName+" ") + undeferPromptText(m.deferInput)
-		statusStyled = false
-	case m.deferring && m.deferSleeping:
-		status = swDeferStyle.Render("sleep "+m.deferName+" ") + m.blockerPromptTail("◆ sleep: ", "▌")
-		statusStyled = false
-	case m.deferring:
-		verb := "defer "
-		if m.deferEditing {
-			verb = "blocker "
-		}
-		status = swDeferStyle.Render(verb+m.deferName+" ") + m.blockerPromptTail("◆ blocker: ", "▌")
-		statusStyled = false
-	// After the prompts: a run's error must not cover a prompt it opened.
 	case m.pal.err != "":
 		status = swWaitStyle.Render(m.pal.err)
 		statusStyled = false
-	case m.transfer != nil:
-		status = m.transfer.line()
-		statusStyle = swStatusStyle
+	case m.runErr != "":
+		status = m.withUndeferNote(swWaitStyle.Render(m.runErr), m.undeferNote != m.runErrOver)
+		statusStyled = false
 	// The lobby's own transfer falls through to the line that names it, once
 	// a poll has read its record.
 	case m.createBusy && !(m.transferBusy && len(m.transfers) > 0):
@@ -2577,16 +2659,20 @@ func (m swModel) View() string {
 		if m.transferBusy {
 			status = "transferring session…"
 		}
-		statusStyle = swStatusStyle
+		// Work still going on: a note beside it is taken as the newer.
+		status = m.withUndeferNote(swStatusStyle.Render(status), true)
+		statusStyled = false
 	case m.createErr != "":
 		status = "create failed: " + m.createErr
 		if m.createErrReopen {
 			status = m.createErr
 		}
-		statusStyle = swStatusStyle
+		// No key clears this one, so a note beside it is taken as the newer.
+		status = m.withUndeferNote(swStatusStyle.Render(status), true)
+		statusStyled = false
 	case len(m.transfers) > 0:
-		status = m.transfersStatus()
-		statusStyle = swStatusStyle
+		status = m.withUndeferNote(swStatusStyle.Render(m.transfersStatus()), true)
+		statusStyled = false
 	case m.undeferNote != "":
 		status = swDeferStyle.Render(m.undeferNote)
 		statusStyled = false
@@ -2594,11 +2680,6 @@ func (m swModel) View() string {
 	statusLine := status
 	if statusStyled {
 		statusLine = statusStyle.Render(status)
-	}
-	// A Forget's question goes in front of whatever else the line says, a
-	// prompt or an error included, so neither hides the other.
-	if m.forgetLive() {
-		statusLine = swWaitStyle.Render("forget "+m.forgetAsk+"? enter") + swStatusStyle.Render(" · esc cancel · ") + statusLine
 	}
 	if m.width > 0 {
 		statusLine = clipLine(statusLine, m.width)
@@ -2614,17 +2695,8 @@ func (m swModel) View() string {
 	// Cosmetic footer, but clipped for the same reason as the rows above it:
 	// consistency, and a narrow pane shouldn't wrap it either.
 	footerText := "type to search sessions and actions · ↑↓ select · enter jump · → actions · esc back · space conduct/standby · ^R restart all"
-	if m.pal.active() {
+	if m.filtering() {
 		footerText = "↑↓ select · enter run · → actions · esc clear"
-		if m.pal.panel != "" {
-			footerText = "↑↓ select · enter run · ← back"
-		}
-		if m.pal.morph != nil {
-			footerText = m.morphFooter()
-		}
-	}
-	if m.deferring && m.pal.morph == nil {
-		footerText = m.deferFooter()
 	}
 	footer := swStatusStyle.Render(footerText)
 	if m.width > 0 {
@@ -2632,58 +2704,6 @@ func (m swModel) View() string {
 	}
 	b.WriteString(footer)
 	return b.String()
-}
-
-// blockerPromptTail is the blocker or sleep prompt's line after its prefix:
-// label, the input and cursor, then the prompt's hints (that it links, the
-// time it waits for, on an empty line how to complete it), or the time
-// selector in their place; and why a sleep was refused. The lobby's prompt
-// and its morph (morphDeferStatus) each put their own prefix before it.
-func (m swModel) blockerPromptTail(label, cursor string) string {
-	var s string
-	if m.deferUntil.open {
-		s = m.deferUntil.view(time.Now())
-	} else {
-		_, link, ev := deferSubmit(m.deferInput, m.deferName, fleetFromSnapshot(m.snap.Sessions), time.Now())
-		s = withPresetHints(label+m.deferInput+cursor+promptHints(m.deferInput, link.set() || ev.set()), m.deferInput, m.deferPresets)
-	}
-	if m.sleepRefused != "" {
-		s += swDeferStyle.Render(" · can't sleep: " + m.sleepRefused)
-	}
-	return s
-}
-
-// deferFooter is the footer's key legend while a defer, blocker, sleep or
-// wake prompt is open.
-func (m swModel) deferFooter() string {
-	footerText := "enter defer · tab session · esc cancel"
-	if m.deferEditing {
-		footerText = "enter save · tab session · esc cancel"
-	}
-	if m.deferClearing {
-		footerText = "enter undefer · esc cancel"
-		if sess, ok := m.snap.session(m.deferName); ok {
-			if why := undeferBlocked(sess.State, sess.ClaudePane); why != "" {
-				footerText = "can't send: " + why + " · enter on an empty line undefers silently · esc cancel"
-			}
-		}
-	}
-	// A sleeper has no pane yet: the note waits for it (pendingWake).
-	if m.deferWaking {
-		footerText = "enter wake + undefer · an empty line wakes and undefers silently · esc cancel"
-	}
-	if m.deferSleeping {
-		footerText = "enter sleep · tab session · esc cancel"
-	}
-	if !m.deferClearing {
-		if m.deferUntil.open {
-			verb, _, _ := strings.Cut(footerText, " · ")
-			footerText = verb + " · " + m.deferUntil.footer()
-		} else {
-			footerText += " · ^T until later today · ^D until a date/time"
-		}
-	}
-	return footerText
 }
 
 // listWindow is the one place a render's list geometry is decided: the preview
@@ -2695,11 +2715,14 @@ func (m swModel) deferFooter() string {
 // box is drawn. Before, a hidden or crowded-out box left the list uncapped, and
 // a large fleet simply ran off the bottom of the pane with the status and
 // footer lines, where no key could reach it.
+//
+// Under a dialog it is the lobby below that is laid out.
 func (m swModel) listWindow() (lay swLayout, start, end int) {
+	m = m.underDialog()
 	rows, want := m.listRows()
 	lay, limit := m.listLimit(want)
-	if m.pal.active() {
-		// The palette's rows have the list area, windowed by paletteRows;
+	if m.filtering() {
+		// The filtered list has the list area, windowed by filterLines;
 		// the lobby's scroll is kept for when its list comes back.
 		return lay, m.scroll, m.scroll
 	}
@@ -2772,15 +2795,23 @@ func (m swModel) previewOff() bool {
 }
 
 // listRows is each session's row count in the list, its divider included, and
-// their total: what the fleet needs to render whole. While the palette is
-// active its lines are the list (paletteWant), and there are no session rows.
+// their total: what the fleet needs to render whole. While a query is typed
+// the total is what the filtered list needs (filterWant), and the lobby's own
+// list has no rows. Under a dialog it is the list below that counts.
 func (m swModel) listRows() (rows []int, want int) {
-	if m.pal.active() {
-		return nil, m.paletteWant(m.palWidth())
+	m = m.underDialog()
+	if m.filtering() {
+		return nil, m.filterWant()
 	}
+	return m.sessionRows(m.snap.Sessions)
+}
+
+// sessionRows is the lines each of sessions takes, as sessionLines draws
+// them, and their total.
+func (m swModel) sessionRows(sessions []swSession) (rows []int, want int) {
 	topicW := m.rowTopicW()
-	rows = make([]int, len(m.snap.Sessions))
-	for i, sess := range m.snap.Sessions {
+	rows = make([]int, len(sessions))
+	for i, sess := range sessions {
 		rows[i] = 1
 		if !m.compact {
 			rows[i] = swSessionRows(sess, swInlineReason(sess, m.width-m.rowIdentW(), topicW, m.compact) != "")
@@ -2788,7 +2819,7 @@ func (m swModel) listRows() (rows []int, want int) {
 		// A divider rides on the row it sits above, so it is budgeted
 		// wherever that row is: View draws it whenever that row is drawn, and
 		// an unbudgeted line here would push the bottom of the pane off.
-		if swDividerAt(m.snap.Sessions, i) != "" {
+		if swDividerAt(sessions, i) != "" {
 			rows[i]++
 		}
 		want += rows[i]
@@ -2799,10 +2830,11 @@ func (m swModel) listRows() (rows []int, want int) {
 // followSelection re-derives the scroll offset after anything that can move
 // the selection or change the list's room: a key, a poll, a resize, a toggle.
 // It also drops a p-pin once the fleet fits beside the box again, so the next
-// time the fleet outgrows it the box closes on its own once more.
+// time the fleet outgrows it the box closes on its own once more. The whole
+// fleet counts, also while a query shows less of it.
 func (m *swModel) followSelection() {
 	if m.previewPinned {
-		if _, want := m.listRows(); !m.previewCrowds(want) {
+		if _, want := m.sessionRows(m.snap.Sessions); !m.previewCrowds(want) {
 			m.previewPinned = false
 		}
 	}
@@ -2960,28 +2992,42 @@ func (m *swModel) closeDeferPrompt() {
 }
 
 // undeferEnter is enter in the undefer prompt. A blank line clears the defer
-// and says nothing. With text, the session is looked up by name — the row may
-// have moved or gone while the user typed — and told why; if it cannot take
-// typed text right now the prompt stays open with its input, since typing into
-// a permission prompt would answer it.
+// and says nothing; with text, the session is told why. Either way it is
+// looked up by name, as the row may have moved while the user typed: gone or
+// asleep, it has no pane to write to, and the prompt stays open and says so.
+// It also stays, with its input, when the session cannot take typed text right
+// now, since typing into a permission prompt would answer it.
 func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
-	target := m.deferTarget
-	if strings.TrimSpace(m.deferInput) == "" {
-		m.closeDeferPrompt()
-		return m, setDeferCmd(target, false, "")
-	}
+	input := m.deferInput
 	sess, ok := m.snap.session(m.deferName)
 	if !ok {
-		m.closeDeferPrompt()
+		m.pal.err = m.deferName + " is gone"
 		return m, nil
+	} else if sess.Sleeping {
+		m.pal.err = m.deferName + " is already asleep"
+		return m, nil
+	}
+	target := swDeferTarget(sess)
+	if strings.TrimSpace(input) == "" {
+		delete(m.undeferUnsent, sess.Name)
+		m.closeDeferPrompt()
+		return m, setDeferCmd(target, false, "")
 	}
 	if undeferBlocked(sess.State, sess.ClaudePane) != "" {
 		return m, nil
 	}
-	msg := undeferMessage(m.deferWas, m.deferInput)
+	delete(m.undeferUnsent, sess.Name) // a send that fails stores it again
+	send := swUndeferCmd(target, sess.ClaudePane, sess.Name, undeferMessage(m.deferWas, input))
 	m.closeDeferPrompt()
 	m.undeferHoldUntil = time.Now().Add(undeferHold)
-	return m, undeferCmd(target, sess.ClaudePane, sess.Name, msg)
+	return m, func() tea.Msg {
+		msg := send()
+		if done, ok := msg.(undeferDoneMsg); ok && !done.sent {
+			done.text = input
+			return done
+		}
+		return msg
+	}
 }
 
 // undeferHold is how long the conductor sits out after an undefer that sends
@@ -2994,7 +3040,6 @@ func (m swModel) undeferEnter() (tea.Model, tea.Cmd) {
 // intended behaviour.
 const undeferHold = 3 * time.Second
 
-// undeferHeld reports whether an undefer's hold is still live at now.
 // openDeferPrompt is `d` on sess, and the switcher's Defer…/Undefer…. Both
 // directions ask first: deferring for the blocker, clearing for what
 // unblocked it (so the session can be told).
@@ -3007,10 +3052,10 @@ func (m *swModel) openDeferPrompt(sess swSession) {
 	m.deferWas = ""
 	if sess.Deferred {
 		m.deferWas = sess.DeferReason
+		m.deferInput = m.undeferUnsent[sess.Name]
 	}
 	m.deferEditValue = ""
 	m.deferComplete.reset()
-	m.deferTarget = swDeferTarget(sess)
 	m.deferName = sess.Name
 }
 
@@ -3036,7 +3081,6 @@ func (m *swModel) openDeferEdit(sess swSession) {
 			m.deferEditValue = deferWaitValue
 		}
 	}
-	m.deferTarget = swDeferTarget(sess)
 	m.deferName = sess.Name
 }
 
@@ -3079,6 +3123,7 @@ func (m *swModel) applyNextRequest(now time.Time) (swAction, bool) {
 	return m.cond.next(m.snap, client, now)
 }
 
+// undeferHeld reports whether an undefer's hold is still live at now.
 func (m swModel) undeferHeld(now time.Time) bool {
 	return now.Before(m.undeferHoldUntil)
 }

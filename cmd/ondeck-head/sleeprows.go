@@ -131,7 +131,7 @@ func swLiveSessionIDs(sessions []swSession, pmDir string) map[string]string {
 
 // swRowState is a row's state cell text and style: the published state, or
 // for a sleeper `asleep <age>`. snoozed dims a waiting row (the user said
-// "not now").
+// "not now"), as is the idle voice session.
 func swRowState(sess swSession, now time.Time, snoozed bool) (string, lipgloss.Style) {
 	if sess.Sleeping {
 		text := "asleep"
@@ -143,6 +143,8 @@ func swRowState(sess swSession, now time.Time, snoozed bool) (string, lipgloss.S
 	state, style := swStateText(sess.State), swBusyStyle
 	switch {
 	case sess.State == "":
+		style = swUnknownStyle
+	case voiceIdle(sess):
 		style = swUnknownStyle
 	case isWaiting(sess.State) && snoozed:
 		// Snoozed: still waiting, but the user said "not now", so it

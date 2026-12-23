@@ -315,6 +315,9 @@ type model struct {
 	// the human here (a #stay prompt, a "Chat about this" answer or a `!`
 	// command) — see turnStays in staymark.go. Published with the state.
 	turnStays bool
+	// voice is this session's voiceConductorOption mark, polled: it is set
+	// just after launch, so startup is too early to read it.
+	voice bool
 	// stayArm is the switcher's armed stay for this head (stayarm.go), as
 	// the last poll read it and settleStayArm moved it on.
 	stayArm stayArm
@@ -1673,6 +1676,7 @@ func applyHeadPoll(hp headPoll, msg *dataMsg) {
 	msg.conductRaw = hp.conduct
 	msg.deferMark, msg.deferMarkOK = hp.mark, true
 	msg.endRequest = hp.endReq
+	msg.voice = hp.voice
 	msg.sessionName, msg.lineage, msg.lineageOK = hp.sessionName, hp.lineage, true
 	msg.fleet, msg.fleetOK = hp.fleet, true
 }
@@ -1694,6 +1698,7 @@ type dataMsg struct {
 	conductMissed bool
 	deferMark     deferMark   // this session's defer, valid when deferMarkOK
 	deferMarkOK   bool        // the mark read succeeded; false keeps the last mark
+	voice         bool        // this session's voice mark, valid when deferMarkOK
 	endRequest    string      // this session's raw end request, "" when none; only set when the self row was found
 	fleet         []fleetRow  // every session, for judging a defer's blocker
 	fleetOK       bool        // the listing succeeded; false is never "blocker gone"
@@ -2379,7 +2384,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.conductRaw = msg.conductRaw
 		}
 		if msg.deferMarkOK {
-			m.deferMark = msg.deferMark
+			m.deferMark, m.voice = msg.deferMark, msg.voice
 		}
 		m.fleet, m.fleetOK = msg.fleet, msg.fleetOK
 		m.asleep = msg.asleep
@@ -3422,7 +3427,7 @@ func renderStatusbar(m model, now time.Time, chip string) string {
 	if c := m.statusChip(now); c != "" {
 		leftParts = append(leftParts, c)
 	}
-	if c := conductChipFor(m.conductRawFor(now), now, m.stayingTurn(), m.stayArm.waiting(now)); c != "" {
+	if c := m.headConductChip(now); c != "" {
 		leftParts = append(leftParts, c)
 	}
 	if c := m.deferChipText(); c != "" {
@@ -3807,7 +3812,7 @@ func renderStateLine(m model, now time.Time) string {
 	if c := m.statusChip(now); c != "" {
 		parts = append(parts, c)
 	}
-	if c := conductChipFor(m.conductRawFor(now), now, m.stayingTurn(), m.stayArm.waiting(now)); c != "" {
+	if c := m.headConductChip(now); c != "" {
 		parts = append(parts, c)
 	}
 	if c := m.deferChipText(); c != "" {
@@ -3934,7 +3939,7 @@ func thresholdColor(pct float64) string {
 // shortModel renders a model id as "<family> <major>.<minor>" with an
 // optional " 1M" suffix for the [1m] context variant. Examples:
 //
-//	Codex GPT-6.3-Astra medium → "6.3 Astra"
+//	Codex GPT-6.3-Astra medium → "6.3 astra"
 //	claude-opus-4-7        → "opus 4.7"
 //	claude-opus-4-7[1m]    → "opus 4.7 1M"
 //	claude-haiku-4-5-20251 → "haiku 4.5"
@@ -3952,7 +3957,7 @@ func shortModel(m string) string {
 				name = name[:i]
 			}
 		}
-		return strings.ReplaceAll(name, "-", " ")
+		return strings.ToLower(strings.ReplaceAll(name, "-", " "))
 	}
 	suffix := ""
 	if strings.HasSuffix(m, "[1m]") {

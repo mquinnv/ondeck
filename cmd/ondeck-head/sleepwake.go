@@ -334,7 +334,9 @@ func wakeCmd(r sleepRecord, cfg ClaudeConfig, then wakeThen, note string) tea.Cm
 		if p := relinkWakeChildren(name, oldCreated, newCreated, rows); p != "" {
 			problems = append(problems, p)
 		}
-		removeSleepRecord(sleepDirFn(), name)
+		if err := removeSleepRecord(sleepDirFn(), name); err != nil {
+			problems = append(problems, "sleep record not removed: "+err.Error())
+		}
 		if len(problems) > 0 {
 			woke.err, woke.live = errors.New("woke, but "+strings.Join(problems, "; ")), true
 		}

@@ -1,13 +1,16 @@
 package main
 
+import "slices"
+
 // The lobby's palette: whatever the user types in the lobby narrows one list
 // of sessions and actions, the way the Cmd+S popup's does (switcherpalette.go
-// matches and ranks for both). With nothing typed the lobby draws its own
-// list; with a query, the palette's list takes its place.
+// matches and ranks for both). With nothing typed the lobby draws its whole
+// list; with a query, the rows it matches and the matching actions below
+// them (swfilter.go).
 //
 // The per-session actions act on the row the cursor was on when the query
-// went from empty to typed (swPalette.target), not on the highlight: once
-// the user types, the highlight is on an action row.
+// went from empty to typed (swPalette.target), not on the highlight: typing
+// moves the highlight to the best match, which is often another session.
 
 // swPalette is the palette's state on the lobby model.
 type swPalette struct {
@@ -25,14 +28,17 @@ type swPalette struct {
 	panel      string
 	savedQuery string
 	savedKey   string
-	morph      *swMorph
-	// err is the last failed run's reason, shown on the status line until
-	// the next key, as the popup's errLine was.
+	// morph is the action whose dialog is open over the search or the →
+	// list, which keep their query and highlight.
+	morph *swMorph
+	// err is why the last key was refused, shown until the next: in the
+	// open dialog, else on the status line, as the popup's errLine was. A
+	// run that fails later is swModel.runErr.
 	err string
 }
 
-// active reports whether the palette, not the lobby's own list, has the
-// list area.
+// active reports whether the palette is in use: a query typed, or a → list
+// or a morph's dialog open.
 func (p swPalette) active() bool { return p.query != "" || p.panel != "" || p.morph != nil }
 
 // palCtx is the lobby's switcherCtx: the lobby is live by definition.
@@ -84,9 +90,9 @@ func (m swModel) palActions() []switcherAction {
 	if ok && s.Sleeping {
 		out = append(out, switcherAct(s, swActSleepEdit, "S", "Edit "+s.Name+"'s sleep blocker…", "reason", "sleeping"))
 	}
-	// The bare Wake and Forget morph over the sleepers (swmorph.go); each
-	// sleeper's own rows run at once. The bare ones lead, so "wake" and
-	// "forget" find them first and a space completes them.
+	// The bare Wake and Forget list the sleepers (swmorph.go); each
+	// sleeper's own rows go straight to it. The bare ones lead, so "wake"
+	// and "forget" find them first and a space opens them.
 	if len(c.sleepers) > 0 {
 		out = append(out, switcherAction{kind: swActWake, label: "Wake a sleeper…", match: []string{"Wake a sleeper", "sleeping"}})
 	}
@@ -100,7 +106,7 @@ func (m swModel) palActions() []switcherAction {
 		out = append(out, switcherAction{kind: swActForget, label: "Forget a sleeper…", match: []string{"Forget a sleeper", "forget"}})
 	}
 	out = append(out, m.palForgetActions(s, ok)...)
-	// Emit's morph lists the known events (swmorph.go); a query naming one
+	// Emit's dialog lists the known events (swmorph.go); a query naming one
 	// ("@deploy") still finds its own row (palItems).
 	out = append(out, switcherAction{kind: swActEmit, label: "Emit @event…", match: []string{"Emit @event", "emit", "event"}})
 	out = append(out, switcherLobbyActions()...)
@@ -110,7 +116,7 @@ func (m swModel) palActions() []switcherAction {
 
 // palForgetActions is one Forget row per sleeper, answering to X: the
 // target's first when it is a sleeper, so X on a sleeper's row asks about
-// that one. Forgetting asks again on the status line (swModel.forgetAsk).
+// that one (swForgetMorph).
 func (m swModel) palForgetActions(target swSession, ok bool) []switcherAction {
 	var out []switcherAction
 	for _, n := range m.palCtx().sleepers {
@@ -170,7 +176,7 @@ func (m swModel) palRestoreActions() []switcherAction {
 
 // palItems is the palette's list: the → panel's when one is open, else the
 // matching sessions in lobby order and then the matching actions. Nil with
-// no query, when the lobby draws its own list.
+// no query, when the lobby draws its whole list.
 func (m swModel) palItems() []switcherItem {
 	if m.pal.panel != "" {
 		s, ok := m.palSession(m.pal.panel)
@@ -188,12 +194,12 @@ func (m swModel) palItems() []switcherItem {
 		return nil
 	}
 	// Event rows only once the query names one ("@dep", "em dep"): a bare
-	// "emit" or "@" finds the Emit action, whose morph lists them all.
+	// "emit" or "@" finds the Emit action, whose dialog lists them all.
 	var events []swEvent
 	if rest, ok := switcherEventQuery(m.pal.query); ok && rest != "" {
 		events = m.palEvents()
 	}
-	return switcherList(switcherFilter(m.snap.Sessions, m.pal.query), m.pal.query, m.palActions(), events)
+	return switcherList(swFilteredFleet(m.snap.Sessions, m.pal.query), m.pal.query, m.palActions(), events)
 }
 
 // palEvents is the known events and their waiters: the live defers the poll
@@ -241,11 +247,20 @@ func (m *swModel) palHome() {
 }
 
 // palReselect keeps the highlight on its row across a snapshot, or falls
-// back to the best match when the row is gone. A panel whose session is
-// gone closes, back to the main list as it was.
+// back to the best match when the row is gone; so does an open morph's. A
+// panel whose session is gone closes, back to the main list as it was, and
+// says so, but not while it is being transferred, nor in a dialog opened from
+// it: that says so itself on Enter, and has notes of its own (dialogNote).
 func (m *swModel) palReselect() {
+	if m.pal.morph != nil {
+		m.morphReselect()
+	}
 	if m.pal.panel != "" {
 		if _, ok := m.palSession(m.pal.panel); !ok {
+			moving := slices.ContainsFunc(m.transfers, func(t inFlightTransfer) bool { return t.Source == m.pal.panel })
+			if m.pal.morph == nil && !moving {
+				m.pal.err = m.pal.panel + " is gone"
+			}
 			m.pal.panel, m.pal.query, m.pal.selKey = "", m.pal.savedQuery, m.pal.savedKey
 			if m.pal.query == "" {
 				m.pal.target = ""

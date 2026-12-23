@@ -196,6 +196,7 @@ func TestWebRemoteKeyboardLeaves(t *testing.T) {
 	for _, f := range []string{"fitView", "settleView", "renderChecking", "renderSetup", "renderEmpty", "renderSleeper", "renderSwitchboard"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
+	src += jsLine(t, page, "IS_BUSY") + "\n"
 	got := runPageHarness(t, string(webConvoJS)+src+kbWindow+`
 const CV = { card: null }, SCR = { card: null, pre: null }, swShown = () => WIDE.matches;
 const setComposerHeight = () => {}, convoScrolled = () => {}, apiBanner = () => {}, nextBar = () => {}, swPickSel = () => {}, swMode = () => 'standby', swRenderPreview = () => {}, pollPreview = () => {};

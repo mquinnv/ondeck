@@ -12,7 +12,8 @@ import (
 // keys that used to be commands (n, N, j, k, digits, /) are query text now,
 // so the actions they ran are rows the query finds instead: `n` turns up
 // "New session" at the top. This file is the matching and the actions; the
-// keys and drawing are the lobby's (swpalettekeys.go, swpaletteview.go).
+// keys are the lobby's (swpalettekeys.go), and so is the drawing
+// (swfilter.go, and swdialog.go for the dialogs).
 
 // Fuzzy-match weights. Every matched rune scores swFuzzyHit; one that starts a
 // word (or follows a lower-to-upper case change) adds swFuzzyWordStart, more

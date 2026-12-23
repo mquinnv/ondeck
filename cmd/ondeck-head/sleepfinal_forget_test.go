@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -21,20 +23,71 @@ func forgetModel(t *testing.T) swModel {
 	return m
 }
 
-// Forget asks first (TestPaletteForgetConfirms); a sleeper whose wake began
+// Forget asks first (TestDialogForgetConfirm); a sleeper whose wake began
 // meanwhile is left to the wake.
 func TestLobbyForgetLeavesAWakingSleeper(t *testing.T) {
 	m := forgetModel(t)
 	next, _ := swLetter(m, "X")
-	m = next.(swModel)
+	m = palPause(next.(swModel))
 	m.waking = map[string]bool{"nap": true}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(swModel)
 	if len(readSleepRecords(sleepDirFn())) != 1 {
 		t.Fatal("a waking sleeper must not be forgotten")
 	}
-	if m.undeferNote != "nap is waking" {
+	if l := dialogLines(m); palLineOf(l, "nap is waking") < 0 {
+		t.Errorf("the dialog does not say why:\n%s", strings.Join(l, "\n"))
+	}
+	// Asked while the wake is on, it is not even a question.
+	m, _ = palPress(m, palEsc, palEnter)
+	if dialogLines(m) != nil || !strings.Contains(m.View(), "nap is waking") {
+		t.Errorf("want the reason on the status line:\n%s", m.View())
+	}
+}
+
+// A record that cannot be deleted would be listed again at the next poll, so
+// the dialog stays and says so rather than "forgot".
+func TestLobbyForgetKeepsASleeperItCannotDelete(t *testing.T) {
+	m := forgetModel(t)
+	path := sessionRecordFile(sleepDirFn(), "nap")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := swLetter(m, "X")
+	m = palPause(next.(swModel))
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(swModel)
+	if l := dialogLines(m); palLineOf(l, "could not forget nap") < 0 {
+		t.Errorf("the dialog does not say why:\n%s", strings.Join(l, "\n"))
+	}
+	if s, ok := m.snap.session("nap"); !ok || !s.Sleeping {
+		t.Error("the row must stay")
+	}
+	if _, ok := m.sleepers["nap"]; !ok {
+		t.Error("the record must stay")
+	}
+	if strings.Contains(m.undeferNote, "forgot") {
 		t.Errorf("note = %q", m.undeferNote)
+	}
+}
+
+// The row above the cursor goes: the cursor stays on its session.
+func TestLobbyForgetAboveKeepsTheCursor(t *testing.T) {
+	m := forgetModel(t)
+	first, last := testSleepRecord("first", "sid-2"), testSleepRecord("last", "sid-3")
+	if err := writeSleepRecord(sleepDirFn(), first); err != nil {
+		t.Fatal(err)
+	}
+	m.snap.Sessions = []swSession{sleeperSession(first), m.snap.Sessions[m.sel], sleeperSession(last)}
+	m.sel = 1
+	if err := m.forgetSleeper("first"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.snap.Sessions[m.sel].Name; got != "nap" {
+		t.Errorf("cursor on %q, want nap", got)
 	}
 }
 

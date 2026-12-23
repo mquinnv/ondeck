@@ -32,11 +32,8 @@ func TestMorphTabCompletesNew(t *testing.T) {
 		t.Fatalf("morph=%+v creating=%v", m.pal.morph, m.creating)
 	}
 	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "New session › ▏") {
-		t.Errorf("status line missing the morph:\n%s", v)
-	}
-	if strings.Contains(v, "┌ new session") {
-		t.Errorf("a morph draws no overlay box:\n%s", v)
+	if !strings.Contains(v, "┌ New session ─") {
+		t.Errorf("no dialog:\n%s", v)
 	}
 	if !strings.Contains(v, "acme") {
 		t.Errorf("the picker's rows are the list:\n%s", v)
@@ -105,7 +102,7 @@ func TestMorphArgFiltersProjects(t *testing.T) {
 	if m.pal.morph == nil || m.pal.morph.arg != "acm" || m.createInput != "acm" {
 		t.Fatalf("morph=%+v createInput=%q", m.pal.morph, m.createInput)
 	}
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "New session › acm▏") || strings.Contains(v, "zapi") {
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "› acm▌") || strings.Contains(v, "zapi") {
 		t.Errorf("view:\n%s", v)
 	}
 	m, cmd := palPress(m, palEnter)
@@ -137,7 +134,7 @@ func TestMorphNewFallsBackToQuery(t *testing.T) {
 	}
 }
 
-func TestMorphBackspaceUncompletes(t *testing.T) {
+func TestMorphBackspaceGoesBack(t *testing.T) {
 	m := palType(morphModel(t), "new ")
 	m, _ = palPress(m, palBS)
 	if m.pal.morph != nil || m.creating || m.pal.query != "new" {
@@ -151,11 +148,12 @@ func TestMorphBackspaceUncompletes(t *testing.T) {
 	}
 }
 
-func TestMorphEscClosesAll(t *testing.T) {
+// Esc drops the argument and gives the search back.
+func TestMorphEscGoesBack(t *testing.T) {
 	m := palType(morphModel(t), "new ac")
 	m.pal.err = "old"
 	m, _ = palPress(m, palEsc)
-	if m.pal.active() || m.creating || m.pal.err != "" {
+	if m.pal.morph != nil || m.pal.query != "new" || m.creating || m.pal.err != "" {
 		t.Fatalf("pal=%+v creating=%v", m.pal, m.creating)
 	}
 }
@@ -171,8 +169,8 @@ func TestMorphReopen(t *testing.T) {
 		t.Errorf("reopen filter = %q", m.reopen.query)
 	}
 	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "Reopen a closed session › bra▏") || !strings.Contains(v, "bravo") ||
-		strings.Contains(v, "alpha") || strings.Contains(v, "┌ closed sessions") {
+	if !strings.Contains(v, "┌ Reopen a closed session ─") || !strings.Contains(v, "› bra▌") ||
+		!strings.Contains(v, "bravo") || strings.Contains(v, "alpha") {
 		t.Errorf("view:\n%s", v)
 	}
 	m, cmd := palPress(m, palEnter)
@@ -210,12 +208,11 @@ func TestMorphHoldsConductorAndRestart(t *testing.T) {
 	}
 }
 
-// A picker opened by another path (a head's request) still floats as a box
-// and keeps its own keys.
-func TestPickerWithoutMorphKeepsBox(t *testing.T) {
+// A picker opened without a morph draws the same dialog and has its own keys.
+func TestPickerWithoutMorph(t *testing.T) {
 	m := morphModel(t)
 	m.openNewPicker(false, time.Now())
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "┌ new session") {
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "┌ New session") {
 		t.Errorf("no box:\n%s", v)
 	}
 	m, _ = palPress(m, swRunes("acm"))
@@ -224,12 +221,12 @@ func TestPickerWithoutMorphKeepsBox(t *testing.T) {
 	}
 }
 
-// A run's error stays visible on the morph's status line.
-func TestMorphStatusKeepsError(t *testing.T) {
+// An error shows in the open dialog.
+func TestMorphShowsError(t *testing.T) {
 	m := palType(morphModel(t), "new ")
 	m.pal.err = "boom"
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "New session › ▏") || !strings.Contains(v, "boom") {
-		t.Errorf("view:\n%s", v)
+	if l := dialogLines(m); palLineOf(l, "boom") != 2 || strings.Count(m.View(), "boom") != 1 {
+		t.Errorf("want the error once, under the input:\n%s", ansi.Strip(m.View()))
 	}
 }
 
@@ -258,7 +255,7 @@ var palCtrlC = tea.KeyMsg{Type: tea.KeyCtrlC}
 // and fail silently.
 func TestMorphKindsComplete(t *testing.T) {
 	want := []switcherActionKind{swActNew, swActNewAccounts, swActReopen, swActEmit, swActWake,
-		swActDefer, swActDeferEdit, swActDeferToday, swActDeferAt, swActSleep, swActSleepEdit, swActForget}
+		swActDefer, swActDeferEdit, swActDeferToday, swActDeferAt, swActSleep, swActSleepEdit, swActForget, swActTransfer}
 	for _, k := range want {
 		if !swMorphs(k) {
 			t.Errorf("kind %v does not morph", k)
@@ -269,7 +266,8 @@ func TestMorphKindsComplete(t *testing.T) {
 	}
 	for k, ops := range swMorphTable {
 		if ops.open == nil || ops.close == nil || ops.isOpen == nil || ops.key == nil ||
-			ops.rows == nil || ops.footer == nil || (ops.setArg == nil) == (ops.argOf == nil) {
+			ops.dialog.title == nil || (ops.dialog.input == nil) != (k == swActTransfer) || ops.dialog.rows == nil || ops.dialog.footer == nil ||
+			(ops.setArg == nil) == (ops.argOf == nil) {
 			t.Errorf("kind %v: incomplete ops %+v", k, ops)
 		}
 	}
@@ -288,8 +286,8 @@ func TestMorphDeferTypesBlocker(t *testing.T) {
 		t.Fatalf("input %q arg %q", m.deferInput, m.pal.morph.arg)
 	}
 	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "Defer remix-3 › waiting on CI▏") {
-		t.Errorf("status line:\n%s", v)
+	if !strings.Contains(v, "┌ Defer remix-3 ─") || !strings.Contains(v, "› waiting on CI▌") {
+		t.Errorf("dialog:\n%s", v)
 	}
 	if !m.pal.active() || m.conductorFree(time.Now()) {
 		t.Error("a defer morph keeps the palette active and the conductor held")
@@ -308,14 +306,13 @@ func TestMorphDeferTypesBlocker(t *testing.T) {
 // argument; its error stays visible.
 func TestMorphDeferListsCompletions(t *testing.T) {
 	m := palType(deferMorphModel(t), "d ")
-	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "phenix-2") {
-		t.Errorf("completions missing:\n%s", v)
+	if l := dialogLines(m); palLineOf(l, "phenix-2") < 0 {
+		t.Errorf("completions missing:\n%s", strings.Join(l, "\n"))
 	}
 	m = palType(m, "zz")
 	m.pal.err = "boom"
-	if v := ansi.Strip(m.View()); strings.Contains(v, "phenix-2") || !strings.Contains(v, "boom") {
-		t.Errorf("filtered list or error:\n%s", v)
+	if l := dialogLines(m); palLineOf(l, "phenix-2") >= 0 || palLineOf(l, "boom") < 0 {
+		t.Errorf("filtered list or error:\n%s", strings.Join(l, "\n"))
 	}
 }
 
@@ -330,7 +327,7 @@ func TestMorphEditBlockerPrefills(t *testing.T) {
 	if m.pal.morph.arg != "waiting on Ana" || m.deferInput != "waiting on Ana" || !m.deferEditing {
 		t.Fatalf("arg %q input %q editing %v", m.pal.morph.arg, m.deferInput, m.deferEditing)
 	}
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "Edit remix-3's blocker › waiting on Ana▏") {
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "┌ Edit remix-3's blocker ─") || !strings.Contains(v, "› waiting on Ana▌") {
 		t.Errorf("view:\n%s", v)
 	}
 }
@@ -382,17 +379,15 @@ func TestMorphWakeFilters(t *testing.T) {
 	if m.pal.morph == nil || m.pal.morph.act.kind != swActWake {
 		t.Fatalf("morph=%+v query=%q", m.pal.morph, m.pal.query)
 	}
-	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "alpha") || !strings.Contains(v, "bravo") {
-		t.Errorf("all sleepers listed:\n%s", v)
+	if l := dialogLines(m); palLineOf(l, "alpha") < 0 || palLineOf(l, "bravo") < 0 {
+		t.Errorf("all sleepers listed:\n%s", strings.Join(l, "\n"))
 	}
 	m = palType(m, "bra")
-	v = ansi.Strip(m.View())
-	if strings.Contains(v, "alpha") || !strings.Contains(v, "▸ bravo") {
-		t.Errorf("filtered:\n%s", v)
+	if l := dialogLines(m); palLineOf(l, "alpha") >= 0 || palLineOf(l, "▸ bravo") < 0 {
+		t.Errorf("filtered:\n%s", strings.Join(l, "\n"))
 	}
 	m, _ = palPress(m, palEnter)
-	if m.pal.morph != nil || !m.deferring || !m.deferWaking || m.deferName != "bravo" {
+	if m.pal.morph == nil || m.pal.morph.act.arg != "bravo" || !m.deferring || !m.deferWaking || m.deferName != "bravo" {
 		t.Fatalf("morph=%+v deferring=%v waking=%v name=%q", m.pal.morph, m.deferring, m.deferWaking, m.deferName)
 	}
 }
@@ -408,21 +403,20 @@ func TestMorphForgetConfirms(t *testing.T) {
 		t.Errorf("sleepers missing:\n%s", v)
 	}
 	m, _ = palPress(m, palEnter)
-	if m.forgetAsk != "nap" || m.pal.active() {
-		t.Fatalf("forgetAsk=%q pal=%+v", m.forgetAsk, m.pal)
+	if m.pal.morph == nil || m.pal.morph.act.arg != "nap" || len(readSleepRecords(sleepDirFn())) != 1 {
+		t.Fatalf("morph=%+v", m.pal.morph)
 	}
-	if !strings.Contains(m.View(), "forget nap? enter") {
+	if !strings.Contains(m.View(), "┌ Forget nap ─") {
 		t.Fatalf("no confirmation:\n%s", m.View())
 	}
-	m, _ = palPress(m, palEnter)
+	m, _ = palPress(palPause(m), palEnter)
 	if len(readSleepRecords(sleepDirFn())) != 0 {
 		t.Fatal("the confirming Enter must forget")
 	}
 }
 
-// ⌫ on an empty argument gives back what was typed to complete: the key
-// letter or the word, as typed.
-func TestMorphUncompleteRestoresTyped(t *testing.T) {
+// ⌫ on an empty argument gives back the search the morph was opened from.
+func TestMorphBackRestoresSearch(t *testing.T) {
 	for _, typed := range []string{"N", "n", "new", "d", "defer", "u"} {
 		m := palType(deferMorphModel(t), typed+" ")
 		if m.pal.morph == nil {
@@ -445,7 +439,7 @@ func TestMorphUncompleteRestoresTyped(t *testing.T) {
 	}
 }
 
-// Ctrl+C in a morph closes it as Esc does; it does not quit the lobby.
+// Ctrl+C in a morph closes it and the search; it does not quit the lobby.
 func TestMorphCtrlCCloses(t *testing.T) {
 	for _, typed := range []string{"u ", "d ", "new ", "wake ", "emit "} {
 		m := palType(deferMorphModel(t), typed)
@@ -464,15 +458,17 @@ func TestMorphCtrlCCloses(t *testing.T) {
 	}
 }
 
-// A defer prompt opened without the palette draws as it always has: its own status line and footer, no palette.
-func TestDeferPromptWithoutMorphUnchanged(t *testing.T) {
+// A defer prompt opened without the palette draws the same dialog, the
+// search line below it left empty and without its cursor.
+func TestDeferPromptWithoutMorph(t *testing.T) {
 	m := deferMorphModel(t)
 	m.openDeferPrompt(m.snap.Sessions[0])
 	if !m.deferring || m.pal.active() {
 		t.Fatalf("deferring=%v pal=%+v", m.deferring, m.pal)
 	}
 	v := ansi.Strip(m.View())
-	if !strings.Contains(v, "defer remix-3 ") || !strings.Contains(v, "enter defer") || strings.Contains(v, "›") {
+	if !strings.Contains(v, "┌ Defer remix-3 ─") || !strings.Contains(v, "enter defer") ||
+		!strings.Contains(v, "›  search sessions") || strings.Count(v, "▌") != 1 {
 		t.Errorf("view:\n%s", v)
 	}
 	m = palType(m, "CI")
@@ -482,7 +478,7 @@ func TestDeferPromptWithoutMorphUnchanged(t *testing.T) {
 }
 
 // A Wake or Forget row that names its sleeper has nothing to pick: Enter
-// runs it, as an event row emits. Only the bare actions morph.
+// opens that sleeper's own dialog. An event's row emits at once.
 func TestMorphNamedSleeperRowsSkipPick(t *testing.T) {
 	m := palType(deferMorphModel(t), "wake bravo")
 	if m.pal.morph == nil || m.pal.morph.act.arg != "" {
@@ -493,7 +489,7 @@ func TestMorphNamedSleeperRowsSkipPick(t *testing.T) {
 		t.Fatalf("selected %q", got)
 	}
 	m, _ = palPress(m, palEnter)
-	if m.pal.morph != nil || !m.deferWaking || m.deferName != "bravo" {
+	if m.pal.morph == nil || !m.deferWaking || m.deferName != "bravo" {
 		t.Fatalf("named wake: morph=%+v waking=%v name=%q", m.pal.morph, m.deferWaking, m.deferName)
 	}
 	f := palType(forgetModel(t), "X")
@@ -501,23 +497,19 @@ func TestMorphNamedSleeperRowsSkipPick(t *testing.T) {
 		t.Fatalf("X selects %q", got)
 	}
 	f, _ = palPress(f, palEnter)
-	if f.pal.morph != nil || f.forgetAsk != "nap" {
-		t.Fatalf("named forget: morph=%+v ask=%q", f.pal.morph, f.forgetAsk)
+	if f.pal.morph == nil || f.pal.morph.act.arg != "nap" {
+		t.Fatalf("named forget: morph=%+v", f.pal.morph)
 	}
-	for _, it := range []switcherItem{
-		{isAction: true, act: switcherAction{kind: swActWake, arg: "nap"}},
-		{isAction: true, act: switcherAction{kind: swActForget, arg: "nap"}},
-		{isAction: true, act: switcherAction{kind: swActEmit, arg: "deploy"}},
-	} {
-		if palMorphable(it) {
-			t.Errorf("%v with arg %q morphs", it.act.kind, it.act.arg)
+	for kind, want := range map[switcherActionKind]bool{swActWake: true, swActForget: true, swActEmit: false} {
+		if got := palMorphable(switcherItem{isAction: true, act: switcherAction{kind: kind, arg: "nap"}}); got != want {
+			t.Errorf("%v with an arg morphs = %v, want %v", kind, got, want)
 		}
 	}
 }
 
 // A morph completed in a → panel goes back to that panel, with what was
 // typed there, and ← then gives the main list its saved query.
-func TestMorphUncompleteInPanel(t *testing.T) {
+func TestMorphBackInPanel(t *testing.T) {
 	m := palType(deferMorphModel(t), "remix")
 	if got := palSelected(m); got != "remix-3" {
 		t.Fatalf("selected %q", got)
@@ -538,5 +530,119 @@ func TestMorphUncompleteInPanel(t *testing.T) {
 	m, _ = palPress(m, palLeft)
 	if m.pal.panel != "" || m.pal.query != "remix" {
 		t.Errorf("after ←: panel=%q query=%q", m.pal.panel, m.pal.query)
+	}
+}
+
+// emitMorphModel is Emit's dialog over the events the polls list, with the
+// names emitted.
+func emitMorphModel(t *testing.T, events ...string) (swModel, *[]string) {
+	t.Helper()
+	var got []string
+	m := deferMorphModel(t)
+	m.emitFn = func(name string) error { got = append(got, name); return nil }
+	m.palDefers = emitWaits(events...)
+	return palType(m, "emit "), &got
+}
+
+func emitWaits(events ...string) []liveDefer {
+	var out []liveDefer
+	for _, e := range events {
+		out = append(out, liveDefer{name: "w-" + e, mark: "1", event: e})
+	}
+	return out
+}
+
+// pressEmit is Enter, running what it returns.
+func pressEmit(m swModel) swModel {
+	m, cmd := palPress(m, palEnter)
+	if cmd != nil {
+		cmd()
+	}
+	return m
+}
+
+// The highlight stays on its event while others come and go; when the event
+// itself goes, Enter runs nothing until the new highlight has been seen.
+func TestMorphEmitHighlightFollowsEvent(t *testing.T) {
+	m, got := emitMorphModel(t, "deploy", "zeta")
+	m.palDefers = emitWaits("beta", "deploy", "zeta")
+	m = dialogPoll(m, m.snap.Sessions...)
+	if l := dialogLines(m); palLineOf(l, "▸ Emit @deploy") < 0 {
+		t.Errorf("highlight moved:\n%s", strings.Join(l, "\n"))
+	}
+	if pressEmit(m); !reflect.DeepEqual(*got, []string{"deploy"}) {
+		t.Errorf("emitted %v, want deploy", *got)
+	}
+
+	*got = nil
+	m.palDefers = emitWaits("beta", "zeta")
+	m = dialogPoll(m, m.snap.Sessions...)
+	if l := dialogLines(m); palLineOf(l, "▸ Emit @beta") < 0 {
+		t.Errorf("no fallback:\n%s", strings.Join(l, "\n"))
+	}
+	m = pressEmit(m)
+	if l := dialogLines(m); len(*got) != 0 || palLineOf(l, "▸ Emit @beta") < 0 || palLineOf(l, "@deploy is gone") < 0 {
+		t.Fatalf("emitted %v; want the dialog to say deploy went:\n%s", *got, strings.Join(l, "\n"))
+	}
+	if pressEmit(m); !reflect.DeepEqual(*got, []string{"beta"}) {
+		t.Errorf("emitted %v, want beta on the next enter", *got)
+	}
+}
+
+// The event log is read live, so it can move the list between polls.
+func TestMorphEmitHighlightFollowsLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	log := func(name string) {
+		if err := appendEvent(path, name, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log("deploy")
+	var got []string
+	m := deferMorphModel(t)
+	m.events = newEventLogReader(path)
+	m.emitFn = func(name string) error { got = append(got, name); return nil }
+	m = palType(m, "emit ")
+	log("beta")
+	if l := dialogLines(m); palLineOf(l, "▸ Emit @deploy") < 0 || palLineOf(l, "  Emit @beta") < 0 {
+		t.Errorf("highlight moved:\n%s", strings.Join(l, "\n"))
+	}
+	if pressEmit(m); !reflect.DeepEqual(got, []string{"deploy"}) {
+		t.Errorf("emitted %v, want deploy", got)
+	}
+
+	// A new name that becomes known is still the one highlighted.
+	got = nil
+	m = palType(m, "gamma")
+	log("gamma")
+	if pressEmit(m); !reflect.DeepEqual(got, []string{"gamma"}) {
+		t.Errorf("emitted %v, want gamma", got)
+	}
+}
+
+// So with the Wake and Forget lists and their sleepers.
+func TestMorphSleeperHighlightFollows(t *testing.T) {
+	nap := func(name string) swSession { return swSession{Name: name, Sleeping: true, Context: -1} }
+	for _, verb := range []string{"wake", "forget"} {
+		m := deferMorphModel(t)
+		m.snap.Sessions = []swSession{nap("bravo"), nap("delta")}
+		m = palType(m, verb+" ")
+		grown := dialogPoll(m, nap("alpha"), nap("bravo"), nap("delta"))
+		if l := dialogLines(grown); palLineOf(l, "▸ bravo") < 0 {
+			t.Errorf("%s: highlight moved:\n%s", verb, strings.Join(l, "\n"))
+		}
+		if grown, _ = palPress(grown, palEnter); grown.pal.morph.act.arg != "bravo" {
+			t.Errorf("%s: opened %q, want bravo", verb, grown.pal.morph.act.arg)
+		}
+
+		gone := dialogPoll(m, nap("alpha"), nap("delta"))
+		gone, _ = palPress(gone, palEnter)
+		if l := dialogLines(gone); gone.pal.morph.act.arg != "" || palLineOf(l, "▸ alpha") < 0 || palLineOf(l, "bravo is no longer asleep") < 0 {
+			t.Errorf("%s: want the list, saying bravo went:\n%s", verb, strings.Join(l, "\n"))
+			continue
+		}
+		if gone, _ = palPress(gone, palEnter); gone.pal.morph.act.arg != "alpha" {
+			t.Errorf("%s: opened %q, want alpha on the next enter", verb, gone.pal.morph.act.arg)
+		}
 	}
 }

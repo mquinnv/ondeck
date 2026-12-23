@@ -23,7 +23,7 @@ var switchboardShortcuts = []string{
 	"Type to search sessions and actions", "↑↓ Select", "Enter Jump to session / run action",
 	"→ A session's actions (← back)", "Esc/⌫ Clear the search; when empty, back to last session",
 	"Space Conduct/standby (empty search)", "Alt+1…9 Jump to row",
-	"Letter + Enter runs its action:",
+	"Letter + Enter runs its action, or opens its dialog:",
 	"n New session (project picker)", "N New session, choose account first", "u Reopen a closed session",
 	"d Defer (Tab session, @event, ^T/^D time) / undefer and say why", "D Edit blocker", "p First (front of the queue)",
 	"s Sleep / wake+undefer", "S Sleep, edit blocker", "t Transfer to another account or Codex", "x Wrap up / end", "X Forget a sleeper",
@@ -31,7 +31,8 @@ var switchboardShortcuts = []string{
 	"Ctrl+R Reload all heads", "Ctrl+C Quit switchboard",
 	"Restore offer: r restore all / s select / x dismiss (+ Enter)",
 	"Restore picker: Space toggle / Enter restore / Esc back",
-	"New-session picker: type to filter / Tab complete / ↑↓ select / ←→ account / Enter create / Esc cancel",
+	"In a dialog: ↑↓ select (blocker prompt: Tab completes) / Enter confirm / Esc back a step / Ctrl+C close",
+	"New session: type to filter / Tab complete / ←→ account (skips maxed) / Enter create",
 }
 
 // Pack complete shortcut entries across the available width before adding

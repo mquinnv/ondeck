@@ -98,6 +98,7 @@ func TestLobbyForegroundsReadOnLightTerminal(t *testing.T) {
 		{"swCloseStyle", swCloseStyle, "204"},
 		{"swDeferStyle", swDeferStyle, "45"},
 		{"swPreviewBorderStyle", swPreviewBorderStyle, "241"},
+		{"swDialogStyle", swDialogStyle, "39"},
 		{"prOpenStyle", prOpenStyle, "71"},
 		{"prDraftStyle", prDraftStyle, "245"},
 		{"prMergedStyle", prMergedStyle, "141"},

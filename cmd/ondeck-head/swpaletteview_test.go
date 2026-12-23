@@ -26,31 +26,23 @@ func palLineOf(lines []string, s string) int {
 	return -1
 }
 
-// With a query the list area is the palette's: sessions first, then
-// actions, each group under its label, the highlighted session ending in a
-// faint →.
+// With a query the list area is the sessions it matches, as the lobby's own
+// rows, then the matching actions under their divider.
 func TestPaletteViewShowsSessionsThenActions(t *testing.T) {
 	m := palTestModel("api", "remix", "web")
 	m.width = 100
 	m = palType(m, "re")
 	lines := palViewLines(m)
-	remix := palLineOf(lines, "remix")
+	remix := palLineOf(lines, " remix ")
 	reopen := palLineOf(lines, "Reopen a closed session")
 	if remix < 0 || reopen < 0 || remix > reopen {
 		t.Fatalf("remix at %d, Reopen at %d, want both, remix first:\n%s", remix, reopen, strings.Join(lines, "\n"))
 	}
-	if s := palLineOf(lines, "Sessions"); s < 0 || s > remix {
-		t.Errorf("Sessions label at %d, want above remix (%d)", s, remix)
+	if a := palLineOf(lines, "── actions"); a != remix+1 {
+		t.Errorf("actions divider at %d, want right under remix (%d), the one match:\n%s", a, remix, strings.Join(lines, "\n"))
 	}
-	if a := palLineOf(lines, "Actions"); a < remix || a > reopen {
-		t.Errorf("Actions label at %d, want between remix (%d) and Reopen (%d)", a, remix, reopen)
-	}
-	if !strings.HasSuffix(strings.TrimRight(lines[remix], " "), "→") {
-		t.Errorf("highlighted remix row %q does not end in →", lines[remix])
-	}
-	// The lobby's own rows are gone: remix is the one session row.
-	if s, a := palLineOf(lines, "Sessions"), palLineOf(lines, "Actions"); a-s != 2 {
-		t.Errorf("Sessions at %d, Actions at %d, want remix alone between:\n%s", s, a, strings.Join(lines, "\n"))
+	if s := palLineOf(lines, "› re▌"); s != remix-1 {
+		t.Errorf("search line at %d, want right above remix (%d)", s, remix)
 	}
 	// The header stays.
 	if !strings.Contains(lines[0], "ondeck switchboard") {
@@ -73,34 +65,40 @@ func TestPaletteViewEmptyQueryIsLobby(t *testing.T) {
 	}
 }
 
-// The status line shows the query with its cursor, a panel's session before
-// it, and a failed run's error after it, inside w.
-func TestPaletteStatusShowsQuery(t *testing.T) {
+// The search line shows the query with its cursor, inside w, and keeps the
+// query under a dialog, which takes the cursor; a failed run's error is on the
+// status line, and nothing matching is said in the list.
+func TestPaletteSearchLineShowsQuery(t *testing.T) {
 	m := palTestModel("api", "remix", "web")
 	m = palType(m, "re")
-	if got := ansi.Strip(m.paletteStatus(100)); !strings.HasPrefix(got, "› re▌") {
-		t.Errorf("status %q, want the query and cursor", got)
+	if got := ansi.Strip(m.searchLine(100)); got != "› re▌" {
+		t.Errorf("search line %q, want the query and cursor", got)
 	}
 	m = palType(m, "zzz")
-	if got := ansi.Strip(m.paletteStatus(100)); !strings.Contains(got, "no match") {
-		t.Errorf("status %q, want no match", got)
+	if l := palViewLines(m); palLineOf(l, "no matches") != palLineOf(l, "› rezzz▌")+1 {
+		t.Errorf("want no matches under the search line:\n%s", strings.Join(l, "\n"))
 	}
 	m.pal.err = "no client to switch"
-	if got := ansi.Strip(m.paletteStatus(100)); !strings.Contains(got, "no client to switch") {
-		t.Errorf("status %q, want the error", got)
+	if l := palViewLines(m); palLineOf(l, "no client to switch") != len(l)-2 {
+		t.Errorf("want the error on the status line:\n%s", strings.Join(l, "\n"))
 	}
-	if w := lipgloss.Width(m.paletteStatus(8)); w > 8 {
-		t.Errorf("status %d wide, want at most 8", w)
+	if w := lipgloss.Width(m.searchLine(8)); w > 8 {
+		t.Errorf("search line %d wide, want at most 8", w)
 	}
 	m = palTestModel("api", "remix", "web")
 	m = palType(m, "remix")
 	m, _ = palPress(m, palRight)
-	if got := ansi.Strip(m.paletteStatus(100)); !strings.HasPrefix(got, "remix › ▌") {
-		t.Errorf("panel status %q, want remix › ▌", got)
+	if l := palViewLines(m); palLineOf(l, "› remix") != 1 || strings.Contains(l[1], "▌") {
+		t.Errorf("want the query, without a cursor, under the title:\n%s", strings.Join(l, "\n"))
 	}
-	// The status line is drawn in the View.
-	if l := palViewLines(m); palLineOf(l, "remix › ▌") < 0 {
-		t.Errorf("View lacks the panel's status line:\n%s", strings.Join(l, "\n"))
+	m = palTestModel("api", "remix", "web")
+	m = palType(m, "d ci")
+	if m.pal.morph == nil || !m.deferring {
+		t.Fatal("d and a space opened no defer morph")
+	}
+	l := palViewLines(m)
+	if palLineOf(l, "› d") != 1 || strings.Contains(l[1], "▌") || palLineOf(dialogLines(m), "› ci▌") != 1 {
+		t.Errorf("want the query under the title and the argument in the dialog:\n%s", strings.Join(l, "\n"))
 	}
 }
 
@@ -129,16 +127,19 @@ func TestPalettePreviewFollowsHighlight(t *testing.T) {
 	}
 }
 
-// What the highlighted session is blocked on shows under the rows.
+// What a session is blocked on shows on its row, as in the lobby, whichever
+// row is highlighted.
 func TestPaletteViewShowsBlocker(t *testing.T) {
 	m := palTestModel("api", "remix", "web")
 	m.snap.Sessions[1].Deferred = true
 	m.snap.Sessions[1].DeferReason = "waiting on ci"
 	m = palType(m, "remix")
-	lines := palViewLines(m)
-	b, r := palLineOf(lines, "blocked on: waiting on ci"), palLineOf(lines, "remix")
-	if b < 0 || b < r {
-		t.Errorf("blocker at %d, remix at %d, want the blocker under it:\n%s", b, r, strings.Join(lines, "\n"))
+	for range m.palItems() {
+		lines := palViewLines(m)
+		if r := palLineOf(lines, " remix "); r < 0 || !strings.Contains(lines[r+1], "waiting on ci") {
+			t.Fatalf("remix's row lacks its blocker:\n%s", strings.Join(lines, "\n"))
+		}
+		m, _ = palPress(m, palDown)
 	}
 }
 

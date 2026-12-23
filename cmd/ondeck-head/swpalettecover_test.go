@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,68 +153,61 @@ func TestBackForgetsAnOriginThatSleeps(t *testing.T) {
 	}
 }
 
-// palPRLines draws every session row through the palette's own column layout.
-func palPRLines(rows []swSession, w int) ([]string, switcherCols) {
-	m := palTestModel()
-	m.snap.Sessions = rows
-	now := time.Now()
-	cols := m.columns(now, w)
-	var out []string
-	for i, s := range rows {
-		out = append(out, ansi.Strip(m.renderRow(i, s, false, now, w, cols)))
-	}
-	return out, cols
-}
-
-// The PR column lines up down the rows, after the name, as in the lobby.
+// The PR column lines up down the filtered rows, and stands where it does
+// with the whole fleet listed, however wide the PRs a query hides.
 func TestPalettePRColumnAligned(t *testing.T) {
-	rows := swPRRows()
-	lines, cols := palPRLines(rows, 100)
-	if cols.prW == 0 {
-		t.Fatal("no PR column at width 100")
-	}
-	prCol := -1
-	for i, l := range lines {
-		if rows[i].PRNumber == 0 {
-			continue
-		}
-		c := strings.Index(l, fmt.Sprintf("#%d", rows[i].PRNumber))
-		if c < 0 {
-			t.Errorf("row %q lacks its PR: %q", rows[i].Name, l)
-			continue
-		}
-		if prCol < 0 {
-			prCol = c
-		} else if c != prCol {
-			t.Errorf("PR at column %d, want %d: %q", c, prCol, l)
-		}
-	}
-	if prCol < 0 {
-		t.Fatal("no PR found")
-	}
-}
-
-// Narrow rows drop the column whole, fleet-wide, before cutting a name; and
-// no PRs, no column.
-func TestPalettePRColumnYieldsWhenNarrow(t *testing.T) {
-	for _, w := range []int{200, 120, 80, 60, 45, 40} {
-		rows := swPRRows()
-		lines, cols := palPRLines(rows, w)
-		for i, l := range lines {
-			has := rows[i].PRNumber != 0 && strings.Contains(l, fmt.Sprintf("#%d", rows[i].PRNumber))
-			if rows[i].PRNumber != 0 && has != (cols.prW > 0) {
-				t.Errorf("width %d: row %q PR shown %v with prW %d", w, rows[i].Name, has, cols.prW)
+	m := palTestModel()
+	m.snap.Sessions = swPRRows()
+	m.width, m.height = 120, 40
+	// column is where each listed session's PR starts, checked to be one.
+	column := func(m swModel, names ...string) int {
+		t.Helper()
+		lines, col := palViewLines(m), -1
+		for _, s := range m.snap.Sessions {
+			if s.PRNumber == 0 || !slices.Contains(names, s.Name) {
+				continue
+			}
+			row := palLineOf(lines, " "+s.Name+" ")
+			if row < 0 {
+				t.Fatalf("no row for %q:\n%s", s.Name, strings.Join(lines, "\n"))
+			}
+			before, _, ok := strings.Cut(lines[row], fmt.Sprintf("#%d", s.PRNumber))
+			if !ok {
+				t.Fatalf("row %q lacks its PR: %q", s.Name, lines[row])
+			}
+			if c := ansi.StringWidth(before); col < 0 {
+				col = c
+			} else if c != col {
+				t.Errorf("PR at column %d, want %d: %q", c, col, lines[row])
 			}
 		}
+		return col
 	}
-	if _, cols := palPRLines(swPRRows(), 40); cols.prW != 0 {
-		t.Errorf("width 40: prW %d, want the column dropped", cols.prW)
+	whole := column(m, "billing-service", "api", "docs", "web", "fresh")
+	if got := column(palType(m, "e"), "billing-service", "web", "fresh"); got != whole {
+		t.Errorf("filtered PR column %d, want the lobby's %d", got, whole)
 	}
-	if _, cols := palPRLines(swPRRows(), 200); cols.prW == 0 {
-		t.Error("width 200: the column is dropped")
+}
+
+// A filtered row keeps its PR and its name at any width the lobby's does,
+// and a fleet with no PRs has no column.
+func TestPalettePRColumnWhenNarrow(t *testing.T) {
+	for _, w := range []int{200, 120, 80, 60, 45, 40} {
+		m := palTestModel()
+		m.snap.Sessions = swPRRows()
+		m.width, m.height = w, 40
+		row := func(m swModel) string {
+			lines := palViewLines(m)
+			return strings.TrimRight(lines[palLineOf(lines, " billing-service ")], " ")
+		}
+		want := row(m)
+		if got := row(palType(m, "311")); got != want || !strings.Contains(got, "#311") {
+			t.Errorf("width %d: row %q, want the lobby's %q with its PR", w, got, want)
+		}
 	}
-	plain := swRows("c", "a-much-longer-name", "b")
-	if lines, cols := palPRLines(plain, 100); cols != (switcherCols{}) {
-		t.Errorf("no PRs: cols %+v, want none (%q)", cols, lines)
+	m := palTestModel("c", "a-much-longer-name", "b")
+	m = palType(m, "a-m")
+	if v := ansi.Strip(m.View()); m.rowCols().prW != 0 || strings.Contains(v, "#") {
+		t.Errorf("no PRs: prW %d:\n%s", m.rowCols().prW, v)
 	}
 }

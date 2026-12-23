@@ -1090,3 +1090,95 @@ func TestConductorUnsnooze(t *testing.T) {
 		t.Error("api's snooze went too")
 	}
 }
+
+func voiceSess(s swSession) swSession {
+	s.VoiceConductor = true
+	return s
+}
+
+// The voice session goes idle after every turn of a call. That is never
+// "waiting on you", whatever its state, FIRST mark or closing phase.
+func TestWaitingQueueLeavesOutVoice(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	first := waiting("first", 50)
+	first.Priority = true
+	s := snapAt("switchboard",
+		voiceSess(waiting("idle", 50)),
+		voiceSess(swSession{Name: "asking", State: "Asking", Since: time.Unix(50, 0)}),
+		voiceSess(swSession{Name: "awaiting", State: "Awaiting", Since: time.Unix(50, 0)}),
+		voiceSess(first),
+		voiceSess(closingWaiting("ready", "ready", "Idle", 50)),
+		waiting("a", 100))
+	q := s.waitingQueue(nil, now)
+	if len(q) != 1 || q[0].Name != "a" {
+		t.Errorf("queue = %v, want just a", q)
+	}
+	if !toRemoteSession(voiceSess(waiting("v", 1)), 0).Voice {
+		t.Error("the page's session must carry the voice mark")
+	}
+}
+
+func TestConductorNeverDispatchesToVoice(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	c := newConductor()
+	if act, ok := c.step(snapAt("switchboard", voiceSess(waiting("v", 1))), now); ok {
+		t.Fatalf("dispatched to %s", act.Target)
+	}
+	// With a skipped, the release still dispatches a, never voice.
+	c.snoozed["a"] = swSnooze{since: time.Unix(100, 0), at: now}
+	act, ok := c.step(snapAt("switchboard", voiceSess(waiting("v", 1)), waiting("a", 100)), now)
+	if !ok || act.Target != "a" {
+		t.Errorf("act = %+v ok = %v, want a", act, ok)
+	}
+}
+
+// A turn of the call in the voice session is not a hand-back, but a defer
+// pressed there still moves the user on.
+func TestPausedVoiceTurnIsNoHandBack(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	c := newConductor()
+	idle := voiceSess(waiting("v", 50))
+	pauseAt(&c, "v", idle)
+	for i, v := range []swSession{idle, voiceSess(busy("v")), voiceSess(busy("v"))} {
+		if act, ok := c.step(snapAt("v", v, waiting("a", 100)), now.Add(time.Duration(i)*time.Second)); ok {
+			t.Fatalf("tick %d dispatched to %s", i, act.Target)
+		}
+	}
+	held := voiceSess(deferredWaiting("v", 50))
+	act, ok := c.step(snapAt("v", held, waiting("a", 100)), now.Add(3*time.Second))
+	if !ok || act.Target != "a" {
+		t.Errorf("act = %+v ok = %v, want a", act, ok)
+	}
+}
+
+// A session marked as voice while the conductor holds it is held for its
+// turns too, without claiming a #stay, and leaving it snoozes nothing.
+func TestEscortedVoiceTurnIsNoHandBack(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	c := newConductor()
+	c.step(snapAt("switchboard", waiting("v", 50)), now)
+	s := snapAt("v", voiceSess(busy("v")), waiting("a", 100))
+	if act, ok := c.step(s, now); ok {
+		t.Fatalf("dispatched to %s", act.Target)
+	}
+	if got, want := c.statusLine(s, now), "staying on v · 1 waiting"; got != want {
+		t.Errorf("statusLine = %q, want %q", got, want)
+	}
+	c.step(snapAt("switchboard", voiceSess(waiting("v", 200)), waiting("a", 100)), now)
+	if len(c.snoozed) != 0 {
+		t.Errorf("snoozed = %v", c.snoozed)
+	}
+}
+
+func TestNextFromVoiceLeavesNoSnooze(t *testing.T) {
+	now := time.Unix(1_754_700_000, 0)
+	c := newConductor()
+	s := snapAt("v", voiceSess(waiting("v", 50)), waiting("a", 100))
+	act, ok := c.next(s, "/dev/ttys001", now)
+	if !ok || act.Target != "a" {
+		t.Errorf("act = %+v ok = %v, want a", act, ok)
+	}
+	if len(c.snoozed) != 0 {
+		t.Errorf("snoozed = %v", c.snoozed)
+	}
+}

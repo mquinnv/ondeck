@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,14 +37,13 @@ func recentClosed(name, id string, ago time.Duration) sessionRecord {
 
 func TestReopenPickerListsNewestFirst(t *testing.T) {
 	m := reopenModel(t, recentClosed("old", "i1", 2*time.Hour), recentClosed("new", "i2", time.Minute))
-	// As a head's request opens it: a box, digits on its rows.
 	m.openReopenPicker(time.Now())
 	if m.reopen == nil || len(m.reopen.recs) != 2 || m.reopen.recs[0].Rec.SessionName != "new" {
 		t.Fatalf("picker = %+v", m.reopen)
 	}
-	v := m.View()
-	if !strings.Contains(v, "1 new") || !strings.Contains(v, "closed sessions") {
-		t.Errorf("view:\n%s", v)
+	l := dialogLines(m)
+	if n, o := palLineOf(l, "▸ new"), palLineOf(l, "  old"); n < 0 || o != n+1 {
+		t.Errorf("view:\n%s", m.View())
 	}
 }
 
@@ -117,6 +117,39 @@ func TestReopenPickerEnterLaunches(t *testing.T) {
 	}
 }
 
+// Enter reopens the highlighted record, not the first: after moving to it, and
+// after filtering to it.
+func TestReopenPickerLaunchesTheHighlighted(t *testing.T) {
+	const first, second = "11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"
+	for name, keys := range map[string][]tea.KeyMsg{
+		"down":   {{Type: tea.KeyDown}},
+		"filter": {swRunes("bravo")},
+	} {
+		a, b := recentClosed("alpha", first, time.Minute), recentClosed("bravo", second, time.Hour)
+		a.LaunchDir, b.LaunchDir = t.TempDir(), t.TempDir()
+		m := reopenModel(t, a, b)
+		var got []string
+		orig := swReopenLaunch
+		t.Cleanup(func() { swReopenLaunch = orig })
+		swReopenLaunch = func(_ context.Context, args []string) (string, error) {
+			got = args
+			return "bravo", nil
+		}
+		m, _ = swPickPress(t, m, swRunes("u"), palEnter)
+		m, _ = swPickPress(t, m, keys...)
+		_, cmd := swPickPress(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil {
+			t.Fatalf("%s: enter returned no cmd", name)
+		}
+		if msg, ok := cmd().(swReopenMsg); !ok || msg.err != nil {
+			t.Fatalf("%s: msg = %+v", name, msg)
+		}
+		if !slices.Contains(got, second) || !slices.Contains(got, b.LaunchDir) {
+			t.Errorf("%s: launched %q, want bravo's session %s", name, got, second)
+		}
+	}
+}
+
 func TestAutoRestartHeldWhileReopenOpen(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "bin")
 	if err := os.WriteFile(p, []byte("v1"), 0o755); err != nil {
@@ -156,31 +189,14 @@ func TestSwModelReopenStatusWording(t *testing.T) {
 	}
 }
 
-func TestReopenPickerDigitLaunches(t *testing.T) {
-	r := recentClosed("a", "11111111-2222-3333-4444-555555555555", time.Minute)
-	r.LaunchDir = t.TempDir()
-	m := reopenModel(t, r)
-	orig := swReopenLaunch
-	t.Cleanup(func() { swReopenLaunch = orig })
-	swReopenLaunch = func(context.Context, []string) (string, error) { return "a2", nil }
-	m.openReopenPicker(time.Now()) // a head's request: the digits are the picker's
-	if m2, cmd := swPickPress(t, m, swRunes("2")); m2.reopen == nil || cmd != nil {
-		t.Fatal("2 past the end must leave the picker open")
-	}
-	m, cmd := swPickPress(t, m, swRunes("1"))
-	if m.reopen != nil || !m.reopenBusy || cmd == nil {
-		t.Fatalf("reopen=%v busy=%v cmd=%v", m.reopen, m.reopenBusy, cmd)
-	}
-}
-
 func TestReopenBoxFitsAndCenters(t *testing.T) {
 	m := reopenModel(t, recentClosed("api", "i1", time.Minute))
 	m.width, m.height = 120, 30
-	m.openReopenPicker(time.Now()) // a head's request: a morph draws no box
+	m.openReopenPicker(time.Now())
 	lines := strings.Split(ansi.Strip(m.View()), "\n")
 	top := -1
 	for i, l := range lines {
-		if strings.Contains(l, "┌ closed sessions") {
+		if strings.Contains(l, "┌ Reopen a closed session") {
 			top = i
 			break
 		}
@@ -191,13 +207,24 @@ func TestReopenBoxFitsAndCenters(t *testing.T) {
 	l := lines[top]
 	x := strings.Index(l, "┌")
 	w := ansi.StringWidth(strings.TrimRight(l[x:], " "))
-	if w >= 100 || w < swReopenBoxMinW {
-		t.Errorf("box width %d, want fitted", w)
+	if w != swDialogMaxInner+swDialogFrameW {
+		t.Errorf("box width %d, want %d", w, swDialogMaxInner+swDialogFrameW)
 	}
 	if left := ansi.StringWidth(l[:x]); left < (120-w)/2-1 || left > (120-w)/2+1 {
 		t.Errorf("box at column %d, want centered for width %d", left, w)
 	}
 	if top < 5 || top > 20 {
 		t.Errorf("box top at row %d, want mid-screen", top)
+	}
+}
+
+// The reopened session goes to the window Enter was pressed in.
+func TestReopenClaimsTypedClient(t *testing.T) {
+	m := reopenModel(t, recentClosed("alpha", "11111111-2222-3333-4444-555555555555", time.Minute))
+	m.snap.Lobby, m.cond.client = "switchboard", "/dev/ttys000"
+	m.lobbyClientsFn = func() (string, error) { return "/dev/ttys042\t200\tswitchboard\n", nil }
+	m, _ = swPickPress(t, m, swRunes("u"), palEnter, palEnter)
+	if !m.reopenBusy || m.cond.client != "/dev/ttys042" {
+		t.Errorf("busy=%v client=%q", m.reopenBusy, m.cond.client)
 	}
 }

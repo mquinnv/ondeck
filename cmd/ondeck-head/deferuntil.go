@@ -281,9 +281,9 @@ func (p untilPicker) text() string {
 	return joinUntil(p.at.Format("Mon Jan 2 3:04 PM"), p.reason)
 }
 
-// view is the picker as the prompt line shows it, the field the arrows move
+// when is the picker's time and how far off it is, the field the arrows move
 // in ‹ ›.
-func (p untilPicker) view(now time.Time) string {
+func (p untilPicker) when(now time.Time) string {
 	field := func(s string, on bool) string {
 		if on {
 			return "‹ " + s + " ›"
@@ -294,8 +294,12 @@ func (p untilPicker) view(now time.Time) string {
 	if p.dated {
 		when = "until: " + field(p.at.Format("Mon Jan 2"), p.onDay) + "  "
 	}
-	return "⧗ " + when + field(p.at.Format("3:04 PM"), !p.onDay) + "  " + untilIn(p.at, now) +
-		" · reason: " + p.reason + "▌"
+	return "⧗ " + when + field(p.at.Format("3:04 PM"), !p.onDay) + "  " + untilIn(p.at, now)
+}
+
+// view is the picker as the session head's prompt line shows it.
+func (p untilPicker) view(now time.Time) string {
+	return p.when(now) + " · reason: " + p.reason + "▌"
 }
 
 // or is the picker's line while it is open, else the plain prompt's.
@@ -372,13 +376,13 @@ func withPresetHints(text, input string, presets []DeferPreset) string {
 
 const untilFooterHint = "←→ 15 min · ↑↓ hour"
 
-// footer is the key help while the picker is open.
-func (p untilPicker) footer() string {
+// arrowKeys is the key help for setting the picker's time.
+func (p untilPicker) arrowKeys() string {
 	switch {
 	case p.onDay:
-		return "←→ day · ↑↓ week · tab time · type a reason · esc cancel"
+		return "←→ day · ↑↓ week · tab time"
 	case p.dated:
-		return untilFooterHint + " · tab day · type a reason · esc cancel"
+		return untilFooterHint + " · tab day"
 	}
-	return untilFooterHint + " · ^D another day · type a reason · esc cancel"
+	return untilFooterHint + " · ^D another day"
 }

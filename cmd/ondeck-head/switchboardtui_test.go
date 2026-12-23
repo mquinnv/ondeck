@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -724,13 +726,12 @@ func TestSwModelNKeyOpensCreatePrompt(t *testing.T) {
 	if !m.creating {
 		t.Fatal("n must open the create prompt")
 	}
-	// n and Enter complete New session on the search line (a morph).
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "New session › ") {
+	if !strings.Contains(view, "┌ New session ─") {
 		t.Errorf("view must show the create prompt:\n%s", view)
 	}
-	if !strings.Contains(view, "esc cancel") {
-		t.Errorf("footer must switch to the input-mode keys:\n%s", view)
+	if !strings.Contains(view, "enter create · esc back") {
+		t.Errorf("the dialog must show the input-mode keys:\n%s", view)
 	}
 }
 
@@ -879,6 +880,19 @@ func TestSwModelCreateFailureShownOnStatusLine(t *testing.T) {
 	}
 }
 
+// A create failure stays until the next attempt, so later notes share its line.
+func TestSwModelCreateFailureKeepsLaterNote(t *testing.T) {
+	next, _ := swTestModel().Update(swCreateMsg{err: errors.New("nope")})
+	next, _ = next.Update(sleepFailedMsg{name: "web", err: errors.New("boom")})
+	m := next.(swModel)
+	if got, want := swStatusText(m), "sleep web failed: boom · create failed: nope"; got != want {
+		t.Errorf("status %q, want %q", got, want)
+	}
+	if got, want := swStatusText(palType(m, "z")), "create failed: nope"; got != want {
+		t.Errorf("after a key: status %q, want %q", got, want)
+	}
+}
+
 func TestSwModelCreateBusyStatusLine(t *testing.T) {
 	m := swTestModel()
 	m.createBusy = true
@@ -1008,6 +1022,7 @@ func TestSwitchboardShouldAutoRestart(t *testing.T) {
 		func(m *swModel) { m.fleetRestarting = true },
 		func(m *swModel) { m.restore = &swRestoreOffer{busy: true} },
 		func(m *swModel) { m.restore = &swRestoreOffer{picking: true} },
+		func(m *swModel) { m.setRunErr("boom", true) },
 	} {
 		mm := newSwModel("%1")
 		mm.launchBin, mm.launchBinOK = stamp, true
@@ -1356,8 +1371,8 @@ func TestSwModelDeferKeyPromptsThenDefers(t *testing.T) {
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("CI")})
 	m = next.(swModel)
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Defer web › CI▏") {
-		t.Errorf("status line missing the prompt:\n%s", view)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "┌ Defer web ─") || !strings.Contains(view, "› CI▌") {
+		t.Errorf("no dialog with the prompt:\n%s", view)
 	}
 	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil {
@@ -1369,8 +1384,8 @@ func TestSwModelDeferKeyPromptsThenDefers(t *testing.T) {
 }
 
 // D on a deferred row re-opens the blocker prompt pre-filled with the
-// recorded reason instead of clearing the defer, and the status line and
-// footer say "blocker"/"save" rather than "defer".
+// recorded reason instead of clearing the defer, and the dialog says
+// "blocker"/"save" rather than "defer".
 func TestSwModelShiftDEditsBlocker(t *testing.T) {
 	m := swTestModel()
 	m.sel = 1
@@ -1388,10 +1403,10 @@ func TestSwModelShiftDEditsBlocker(t *testing.T) {
 		t.Errorf("deferInput = %q, want the recorded blocker pre-filled", m.deferInput)
 	}
 	view := ansi.Strip(m.View())
-	if !strings.Contains(view, "Edit web's blocker › Ana's review▏") {
-		t.Errorf("status line missing the edit prompt:\n%s", view)
+	if !strings.Contains(view, "┌ Edit web's blocker ─") || !strings.Contains(view, "› Ana's review▌") {
+		t.Errorf("no dialog with the edit prompt:\n%s", view)
 	}
-	if !strings.Contains(view, "enter save · tab session · esc cancel") {
+	if !strings.Contains(view, "enter save · esc back · tab session") {
 		t.Errorf("footer missing the edit wording:\n%s", view)
 	}
 	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -1414,7 +1429,7 @@ func TestSwModelShiftDOnUndeferredIsAnEmptyPrompt(t *testing.T) {
 	if !m.deferring || m.deferEditing || m.deferInput != "" {
 		t.Fatalf("deferring = %v editing = %v input = %q, want an empty defer prompt", m.deferring, m.deferEditing, m.deferInput)
 	}
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "enter defer · tab session · esc cancel") {
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "enter defer · esc back · tab session") {
 		t.Errorf("footer must keep the defer wording:\n%s", view)
 	}
 }
@@ -1502,7 +1517,7 @@ func TestUndeferBlockedHoldsInput(t *testing.T) {
 		t.Fatalf("cmd=%v deferring=%v input=%q, want the prompt held with its input", cmd != nil, got.deferring, got.deferInput)
 	}
 	if view := ansi.Strip(got.View()); !strings.Contains(view, "can't send: on a permission prompt") {
-		t.Errorf("footer missing the reason:\n%s", view)
+		t.Errorf("dialog missing the reason:\n%s", view)
 	}
 }
 
@@ -1530,8 +1545,8 @@ func TestUndeferSessionGone(t *testing.T) {
 	m := swKeyRunes(swOpenUndefer(t, "Idle"), "ok")
 	m.snap.Sessions = []swSession{m.snap.Sessions[0], m.snap.Sessions[2]}
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if got := next.(swModel); got.deferring || got.deferClearing || cmd != nil {
-		t.Errorf("deferring=%v clearing=%v cmd=%v, want a closed prompt and no command", got.deferring, got.deferClearing, cmd != nil)
+	if got := next.(swModel); !got.deferring || got.deferInput != "ok" || got.pal.err == "" || cmd != nil {
+		t.Errorf("deferring=%v input=%q err=%q cmd=%v, want the prompt kept with its text, saying why", got.deferring, got.deferInput, got.pal.err, cmd != nil)
 	}
 }
 
@@ -1603,7 +1618,7 @@ func TestDeferEditKeyResetsUndeferState(t *testing.T) {
 
 func TestUndeferViewPrompt(t *testing.T) {
 	view := ansi.Strip(swOpenUndefer(t, "Idle").View())
-	for _, want := range []string{"Undefer web › ▏", "enter undefer · esc cancel"} {
+	for _, want := range []string{"┌ Undefer web ─", "› ▌", "enter undefer · esc back"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -2368,6 +2383,49 @@ func TestUndeferNotSentNote(t *testing.T) {
 	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	if next.(swModel).undeferNote != "" {
 		t.Error("a key must acknowledge the note")
+	}
+}
+
+// What could not be sent is in that session's Undefer dialog until Enter there
+// sends it or clears the defer, and goes with the defer it was typed for.
+func TestUndeferUnsentTextComesBack(t *testing.T) {
+	old := swUndeferCmd
+	swUndeferCmd = func(_, _, name, _ string) tea.Cmd {
+		return func() tea.Msg { return undeferDoneMsg{name: name} }
+	}
+	t.Cleanup(func() { swUndeferCmd = old })
+	m, cmd := palPress(swKeyRunes(swOpenUndefer(t, "Idle"), "ok"), palEnter)
+	if cmd == nil {
+		t.Fatal("enter sent nothing")
+	}
+	next, _ := m.Update(cmd())
+	m = next.(swModel)
+
+	snap := m.snap
+	snap.Sessions = slices.Clone(snap.Sessions)
+	snap.Sessions[1].Deferred = false
+	cleared := m
+	cleared.undeferUnsent = maps.Clone(m.undeferUnsent)
+	next, _ = cleared.Update(swSnapshotMsg{snap: snap, at: time.Now()})
+	if got := next.(swModel).undeferUnsent; len(got) != 0 {
+		t.Errorf("kept %v for a defer that is gone", got)
+	}
+
+	for i := range 2 { // esc keeps it
+		opened, _ := swLetter(m, "d")
+		if m = opened.(swModel); !m.deferClearing || m.deferInput != "ok" {
+			t.Errorf("undefer %d: clearing %v input %q, want ok", i+1, m.deferClearing, m.deferInput)
+		}
+		m, _ = palPress(m, palEsc, palEsc)
+	}
+	for name, keys := range map[string][]tea.KeyMsg{"send": {palEnter}, "silent clear": {palBS, palBS, palEnter}} {
+		used := m
+		used.undeferUnsent = maps.Clone(m.undeferUnsent)
+		opened, _ := swLetter(used, "d")
+		used, cmd := palPress(opened.(swModel), keys...)
+		if cmd == nil || used.deferring || len(used.undeferUnsent) != 0 {
+			t.Errorf("%s: cmd %v open %v kept %v", name, cmd != nil, used.deferring, used.undeferUnsent)
+		}
 	}
 }
 

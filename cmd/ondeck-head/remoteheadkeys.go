@@ -79,7 +79,12 @@ func (r *webRemote) handleForget(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "awake", s.Name+" is awake; only a sleeper can be forgotten")
 		return
 	}
-	removeSleepRecord(sleepDirFn(), s.Name)
+	// A record left on disk is listed again at the next poll.
+	if err := removeSleepRecord(sleepDirFn(), s.Name); err != nil {
+		teardownLogf("remote: forget %s failed: %v", s.Name, err)
+		remoteError(w, http.StatusInternalServerError, "forget", "could not forget "+s.Name+": "+err.Error())
+		return
+	}
 	teardownLogf("remote: forgot sleeper %s", s.Name)
 	remoteJSON(w, remoteOK{OK: true})
 }

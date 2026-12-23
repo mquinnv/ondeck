@@ -241,7 +241,8 @@ type webSession struct {
 	State       string `json:"state"`
 	StateEmoji  string `json:"state_emoji,omitempty"`
 	StateRaw    string `json:"state_raw"`
-	Waiting     bool   `json:"waiting"`
+	Waiting     bool   `json:"waiting"` // false for the idle voice session
+	Voice       bool   `json:"voice,omitempty"`
 	Since       string `json:"since,omitempty"`
 	ContextPct  *int   `json:"context_pct,omitempty"`
 	CtxColor    string `json:"context_color,omitempty"`
@@ -361,7 +362,8 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 			Description: s.Description,
 			State:       webFleetStateWord(s.State),
 			StateRaw:    s.State,
-			Waiting:     isWaiting(s.State),
+			Waiting:     isWaiting(s.State) && !voiceIdle(s),
+			Voice:       s.VoiceConductor,
 			Since:       webTime(s.Since),
 			Model:       webModelName(s.Model),
 			PR:          swPRText(s),

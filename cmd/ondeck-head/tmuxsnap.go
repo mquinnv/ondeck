@@ -100,7 +100,7 @@ const (
 // request and lose its tail.
 func snapPaneFormat() string {
 	return snapTagPane + "#{pane_id}\t#{session_id}\t#{session_name}\t#{pane_dead}\t#{window_id}\t#{pane_current_command}\t" +
-		deferMarkFormat() + "\t" + snapEndRequestFormat + "\t#{pane_current_path}"
+		deferMarkFormat() + "\t" + snapEndRequestFormat + "\t#{" + voiceConductorOption + "}\t#{pane_current_path}"
 }
 
 // snapEndRequestFormat reads endRequestOption with every tab replaced by '_'
@@ -137,6 +137,7 @@ type snapPane struct {
 	id, sessionID, sessionName, dead, windowID, command, path string
 	mark                                                      deferMark
 	endReq                                                    string
+	voice                                                     bool // voiceConductorOption
 }
 
 // parsedSnapshot splits a snapshot's output into its sections. fleet and
@@ -171,20 +172,21 @@ func parseSnapshot(out string) parsedSnapshot {
 			}
 		case strings.HasPrefix(line, snapTagPane):
 			// id, session_id, session_name, dead, window, command, the
-			// deferMarkFields defer fields, end request, path: the path keeps
-			// any tabs of its own. The end request never holds a tab (tmux
-			// replaced them, see snapEndRequestFormat), so it cannot shift
-			// the path.
+			// deferMarkFields defer fields, end request, voice mark, path: the
+			// path keeps any tabs of its own. The end request never holds a tab
+			// (tmux replaced them, see snapEndRequestFormat), so it cannot
+			// shift the path.
 			const markEnd = snapPaneLead + deferMarkFields
-			f := strings.SplitN(strings.TrimPrefix(line, snapTagPane), "\t", markEnd+2)
-			if len(f) < markEnd+2 || f[0] == "" {
+			f := strings.SplitN(strings.TrimPrefix(line, snapTagPane), "\t", markEnd+3)
+			if len(f) < markEnd+3 || f[0] == "" {
 				continue
 			}
 			p.panes = append(p.panes, snapPane{
 				id: f[0], sessionID: f[1], sessionName: f[2], dead: f[3], windowID: f[4], command: f[5],
 				mark:   parseDeferMark(strings.Join(f[snapPaneLead:markEnd], "\t")),
 				endReq: f[markEnd],
-				path:   f[markEnd+1],
+				voice:  f[markEnd+1] == "1",
+				path:   f[markEnd+2],
 			})
 		}
 	}
@@ -254,6 +256,7 @@ type headPoll struct {
 	conduct     string
 	mark        deferMark
 	endReq      string // this session's raw @claudemux_end_request, "" when unset
+	voice       bool   // this is the voice conductor's session
 	sessionName string
 	lineage     []crumb
 	fleet       []fleetRow
@@ -272,6 +275,7 @@ func (p parsedSnapshot) forPane(selfPane, preferSession string) headPoll {
 		conduct:     p.conduct,
 		mark:        me.mark,
 		endReq:      me.endReq,
+		voice:       me.voice,
 		sessionName: me.sessionName,
 		lineage:     parseLineage(p.lineage, me.sessionName),
 		fleet:       parseFleet(p.fleet),

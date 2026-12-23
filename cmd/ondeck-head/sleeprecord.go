@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,11 +102,14 @@ func readSleepRecords(dir string) []sleepRecord {
 }
 
 // removeSleepRecord deletes a sleeper's record. Missing is fine.
-func removeSleepRecord(dir, name string) {
+func removeSleepRecord(dir, name string) error {
 	if dir == "" || name == "" {
-		return
+		return nil
 	}
-	_ = os.Remove(sessionRecordFile(dir, name))
+	if err := os.Remove(sessionRecordFile(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // readSleepRecord loads name's record from dir. ok is false when it is
@@ -128,7 +133,11 @@ func removeSleepRecordIfSame(dir string, r sleepRecord) {
 	if !ok || cur.SessionID != r.SessionID || cur.SleptAt != r.SleptAt {
 		return
 	}
-	removeSleepRecord(dir, r.SessionName)
+	if err := removeSleepRecord(dir, r.SessionName); err != nil {
+		// Not warnLogf: the reconcile runs again at every poll, and would fill
+		// the warning log. A wake that leaves its record says so itself.
+		teardownLogf("sleep record for %s not removed: %v", r.SessionName, err)
+	}
 }
 
 // sleepingNames is the set of session names that are asleep.

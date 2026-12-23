@@ -137,7 +137,7 @@ func TestLobbySleepInFlightGuard(t *testing.T) {
 	if !m.sleeping["api"] {
 		t.Fatal("a sleep in flight must be guarded")
 	}
-	// Again from the keys: refused with a note.
+	// Again from the keys: refused in the dialog.
 	next, _ = swLetter(m, "s")
 	next, cmd2 := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd2 != nil {
@@ -146,8 +146,8 @@ func TestLobbySleepInFlightGuard(t *testing.T) {
 	if len(slept) != 0 {
 		t.Fatalf("slept = %v before any cmd ran", slept)
 	}
-	if !strings.Contains(next.(swModel).undeferNote, "already going to sleep") {
-		t.Errorf("note = %q", next.(swModel).undeferNote)
+	if l := dialogLines(next.(swModel)); palLineOf(l, "already going to sleep") < 0 {
+		t.Errorf("dialog = %q", l)
 	}
 	// Again from the phone: refused.
 	done := make(chan error, 1)
@@ -168,5 +168,29 @@ func TestLobbySleepInFlightGuard(t *testing.T) {
 	after, _ = m.Update(sleepFailedMsg{name: "api", err: errors.New("boom")})
 	if after.(swModel).sleeping["api"] {
 		t.Error("sleepFailedMsg must clear the guard")
+	}
+}
+
+// A later Enter's reason replaces the busy refusal of an earlier one.
+func TestLobbySleepEnterDropsAStaleRefusal(t *testing.T) {
+	for want, change := range map[string]func(m *swModel){
+		"api is gone":           func(m *swModel) { m.snap.Sessions = m.snap.Sessions[1:] },
+		"api is already asleep": func(m *swModel) { m.snap.Sessions[0].Sleeping = true },
+	} {
+		m := swTestModel()
+		m.sel = 0 // api
+		m.snap.Sessions[0].State = "Thinking"
+		next, _ := swLetter(m, "s")
+		next, _ = next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = next.(swModel)
+		if l := dialogLines(m); palLineOf(l, "can't sleep: busy") < 0 {
+			t.Fatalf("want the busy refusal first:\n%s", strings.Join(l, "\n"))
+		}
+		change(&m)
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		l := dialogLines(next.(swModel))
+		if palLineOf(l, want) < 0 || palLineOf(l, "can't sleep") >= 0 {
+			t.Errorf("want %q alone:\n%s", want, strings.Join(l, "\n"))
+		}
 	}
 }

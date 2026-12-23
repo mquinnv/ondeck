@@ -14,30 +14,34 @@ import (
 // on an empty query, ctrl+r and ctrl+c.
 
 // palErrMsg carries a palette run's failure back to the lobby, which shows
-// it as the popup showed its errLine.
+// it on the status line (swModel.runErr).
 type palErrMsg struct{ err error }
 
 // paletteKey handles one key in the lobby proper.
 func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
-	m.pal.err = "" // a failed run is old news once the user acts again
+	m.pal.err = "" // a refusal is old news once the user acts again
 	if msg.Type == tea.KeyRunes && !msg.Alt && string(msg.Runes) == " " {
 		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: msg.Runes}
 	}
 	k := msg.String()
 	// ⌫ on an empty query leaves (or closes a panel) only after a quiet
 	// gap: a held ⌫ autorepeats every ~30ms, and the repeat that empties
-	// the query must not be followed by one that leaves. Every ⌫ restamps,
-	// the ones that edit and the ones swallowed alike.
+	// the query must not be followed by one that leaves.
 	bsQuiet := true
 	if msg.Type == tea.KeyBackspace || msg.Type == tea.KeyDelete {
-		now := m.palNow()
-		bsQuiet = m.palBSAt.IsZero() || now.Sub(m.palBSAt) >= palBackspaceGap
-		m.palBSAt = now
+		bsQuiet = m.palBackspaceQuiet()
 	}
 	switch msg.Type {
 	case tea.KeyCtrlC:
+		if m.pal.panel != "" {
+			m.pal = swPalette{}
+			return m, nil
+		}
 		return m, tea.Quit
 	case tea.KeyCtrlR:
+		if m.pal.panel != "" {
+			return m, nil // the fleet is restarted from the lobby only
+		}
 		cmd := m.restartFleet()
 		return m, cmd
 	}
@@ -81,7 +85,7 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		return m, nil
 	case tea.KeyEnter:
 		if it, ok := m.palHighlighted(); ok {
-			// An action that takes an argument completes into a morph
+			// An action that takes an argument opens its dialog
 			// (swmorph.go) rather than running.
 			if palMorphable(it) {
 				m.palComplete(it.act)
@@ -110,7 +114,7 @@ func (m swModel) paletteKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		return m, nil
 	case tea.KeySpace:
 		// Space after the highlighted action's key or the first word of
-		// its label completes it; anywhere else it is text.
+		// its label opens its dialog; anywhere else it is text.
 		if it, ok := m.palHighlighted(); ok && palMorphable(it) && swSpaceCompletes(m.pal.query, it.act) {
 			m.palComplete(it.act)
 			return m, nil
@@ -197,6 +201,28 @@ func (m swModel) lobbyKey(msg tea.KeyMsg, bsQuiet bool) (swModel, tea.Cmd) {
 // empty query leaves: longer than any autorepeat interval, shorter than a
 // deliberate second press.
 const palBackspaceGap = 300 * time.Millisecond
+
+// palBackspaceQuiet reports whether this ⌫ comes after a quiet gap. Every ⌫
+// restamps, the ones that edit and the ones swallowed alike.
+func (m *swModel) palBackspaceQuiet() bool {
+	now := m.palNow()
+	quiet := m.palBSAt.IsZero() || now.Sub(m.palBSAt) >= palBackspaceGap
+	m.palBSAt = now
+	return quiet
+}
+
+// swEnterGap is how long Enter must have been quiet before one confirms what
+// can't be taken back: Forget, Transfer and a launch on a maxed account. A
+// held Enter's first repeat can come 500 ms after the press.
+const swEnterGap = 600 * time.Millisecond
+
+// stampEnter notes an Enter, whatever comes of it, and whether it came after
+// a quiet gap (enterQuiet).
+func (m *swModel) stampEnter() {
+	now := m.palNow()
+	m.enterQuiet = m.enterAt.IsZero() || now.Sub(m.enterAt) >= swEnterGap
+	m.enterAt = now
+}
 
 // palNow is the lobby's clock for the palette (the clock seam, else
 // time.Now).
@@ -292,9 +318,9 @@ func (m *swModel) palClear() {
 
 // palRun runs a palette row: a session is switched to (a sleeper woken
 // first), an action carried out here in the lobby. The palette clears
-// either way. Actions that take an argument complete into a morph instead
+// either way. Actions that take an argument open a dialog instead
 // (palMorphable, swmorph.go), which runs them itself; of those only the
-// rows that already name theirs (an event, a sleeper) come here.
+// rows that already name their event come here.
 func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	m.palClear()
 	if !it.isAction {
@@ -340,9 +366,6 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		}
 		name := a.arg
 		return m, palCmd(func() error { return fn(name) })
-	case swActWake:
-		m.palOpenPrompt(a)
-		return m, nil
 	case swActPreview:
 		cmd := m.togglePreview()
 		return m, cmd
@@ -359,9 +382,6 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		// runSwitchboard re-exec the binary from disk.
 		m.restart = true
 		return m, tea.Quit
-	case swActForget:
-		m.forgetAskFor(a.arg)
-		return m, nil
 	case swActRestoreAll, swActRestorePick, swActRestoreDismiss:
 		cmd := m.palRestore(a.kind)
 		return m, cmd
@@ -379,15 +399,6 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		}
 		arm := !m.stayArmed[s.HeadPane]
 		return m, palCmd(func() error { return fn(s.HeadPane, s.Name, arm) })
-	case swActTransfer:
-		// The lobby's old `t`: one launch at a time, as for New session.
-		if m.createBusy {
-			m.pal.err = "a launch is in flight"
-			return m, nil
-		}
-		m.palSelect(s.Name)
-		m.openTransferPicker()
-		return m, nil
 	case swActPriority:
 		// The row flips at once rather than on the next poll, so the badge
 		// and the queue track the run. A sleeper has no tmux session to
@@ -452,7 +463,7 @@ func (m *swModel) palRestore(kind switcherActionKind) tea.Cmd {
 	return nil
 }
 
-// palOpenPrompt opens the defer, blocker or sleep prompt a names, on its
+// palOpenPrompt opens the defer, blocker, sleep or wake prompt a names, on its
 // session, with the lobby's cursor moved to that row as the key would have
 // had it. A defer asked of a sleeper, which has no tmux session to mark, is
 // dropped.

@@ -78,7 +78,8 @@ type swSession struct {
 	// here before any other waiter. See prioritypub.go.
 	Priority bool
 	// VoiceConductor mirrors @claudemux_voice: this is the voice conductor's
-	// own session, which the voice cursor never offers (see voicecursor.go).
+	// own session, which the voice cursor never offers (see voicecursor.go)
+	// and the conductor never drives to or away from (see swconductor.go).
 	VoiceConductor bool
 	// VoiceDesk mirrors @claudemux_voice_desk: voice set this session's
 	// priority mark because only the desk can answer it, in the waiting

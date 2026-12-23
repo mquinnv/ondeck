@@ -625,12 +625,13 @@ type remoteSession struct {
 	// episode key. Booting is a head that has not published yet. Badges
 	// are the row's right-hand tags, in the terminal's order (swBadges):
 	// each a text ("FIRST", "WAIT", "CONFIRM", "SLEEP", ...) and a kind
-	// first|defer|close|sleep. Detail is the second line's parts, from
+	// first|defer|close|sleep|voice. Detail is the second line's parts, from
 	// swDetailParts.
 	Priority     bool               `json:"priority"`
 	Account      string             `json:"account,omitempty"`
 	AccountLabel string             `json:"account_label,omitempty"`
 	Stay         bool               `json:"stay"`
+	Voice        bool               `json:"voice,omitempty"` // the voice conductor's own session
 	Booting      bool               `json:"booting"`
 	SinceUnix    int64              `json:"since_unix"`
 	Depth        int                `json:"depth"`
@@ -649,7 +650,7 @@ type remoteDetailPart struct {
 }
 
 // remoteBadge is one tag of a row's right-hand badge run: its label and kind
-// (first|defer|close|sleep).
+// (first|defer|close|sleep|voice).
 type remoteBadge struct {
 	T string `json:"t"`
 	K string `json:"k"`
@@ -657,7 +658,8 @@ type remoteBadge struct {
 
 // swBadges are the tags a session's row wears on the right, in the order the
 // terminal draws them: FIRST for a prioritized session, then its group's
-// badge (closing, else deferred/sleeping). Never nil.
+// badge (closing, else deferred/sleeping), else VOICE for the voice conductor.
+// Never nil.
 func swBadges(sess swSession) []remoteBadge {
 	out := []remoteBadge{}
 	if sess.Priority {
@@ -670,6 +672,10 @@ func swBadges(sess swSession) []remoteBadge {
 	case swGroupDeferred:
 		label, kind := swDeferBadgeLabel(sess)
 		out = append(out, remoteBadge{label, kind})
+	default:
+		if sess.VoiceConductor {
+			out = append(out, remoteBadge{"VOICE", "voice"})
+		}
 	}
 	return out
 }
@@ -741,6 +747,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 
 		Priority:     s.Priority,
 		Stay:         s.Stay,
+		Voice:        s.VoiceConductor,
 		Booting:      s.State == "Starting",
 		Depth:        s.Depth,
 		TreePrefix:   s.TreePrefix,

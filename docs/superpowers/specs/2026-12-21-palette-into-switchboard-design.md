@@ -2,6 +2,8 @@
 
 Date: 2026-12-21
 
+Revised by `2026-12-22-switchboard-filter-and-dialogs-design.md`.
+
 ## Intent
 
 Today there are two ways to get around: the full-screen switchboard (the lobby,

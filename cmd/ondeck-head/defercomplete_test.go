@@ -371,8 +371,8 @@ func TestLobbyDeferPromptTabCompletes(t *testing.T) {
 		t.Fatalf("tab cycle = %v, want %v (child first, web itself never)", seen, want)
 	}
 	m, _ = m.Update(keyTab)
-	if view := ansi.Strip(m.View()); !strings.Contains(view, "Defer web › api▏ ↳ links") {
-		t.Errorf("status line missing the link marker:\n%s", view)
+	if view := ansi.Strip(m.View()); !strings.Contains(view, "› api▌") || !strings.Contains(view, "↳ links") {
+		t.Errorf("dialog missing the link marker:\n%s", view)
 	}
 	_, cmd := m.Update(keyEnter)
 	want := deferLinkedArgs("web:", deferOnValue, "api", deferLink{"api", "100"})

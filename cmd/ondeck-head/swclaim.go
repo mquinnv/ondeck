@@ -46,19 +46,22 @@ func typedLobbyClient(out, lobby, current string) string {
 //
 // The escort and the origin were the other client's, so they go; its session
 // is not snoozed, as nobody walked away from it.
-func (m *swModel) claimClient() {
+//
+// It returns the client tmux says was typed in, "" when tmux does not say.
+func (m *swModel) claimClient() string {
 	if m.lobbyClientsFn == nil || m.snap.Lobby == "" {
-		return
+		return ""
 	}
 	out, err := m.lobbyClientsFn()
 	if err != nil {
-		return
+		return ""
 	}
 	c := typedLobbyClient(out, m.snap.Lobby, m.cond.client)
 	if c == "" || c == m.cond.client {
-		return
+		return c
 	}
 	m.cond.client, m.cond.phase, m.cond.escortee = c, swParked, ""
 	m.cond.clearPaused()
 	m.arrivedFrom = ""
+	return c
 }

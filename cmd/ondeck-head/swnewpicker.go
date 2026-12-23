@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -9,20 +10,23 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The lobby's new-session picker (`n`, `N`). It used to be a bare text
-// prompt: type a path or zoxide query, enter. Now it lists the same projects
-// the phone remote's New picker does (listRemoteProjects over
-// launch.project_dirs), filters them as you type, and, when more than one
-// Claude account is configured, lets you choose which account the session
+// The lobby's new-session picker (`n`, `N`), drawn as a dialog
+// (swNewMorph). It used to be a bare text prompt: type a path or zoxide
+// query, enter. Now it lists the same projects the phone remote's New picker
+// does (listRemoteProjects over launch.project_dirs), filters them as you
+// type, and, when more than one Claude account is configured, lets you choose which account the session
 // runs on — the reason it exists: with the default account at its usage
 // limit, the only way to start a session on another one used to be a shell.
+// It does not start one on a maxed account by accident: ←→ skip those,
+// launching on one takes a second Enter, and every launch is logged
+// (launchLogf) with what the picker knew.
 //
 // m.creating still means "the picker is open" and m.createInput is still the
-// typed text (now the filter), so every gate that holds the conductor, the
-// poll-driven restart and the preview off while the prompt is open keeps
-// working unchanged. When the filter matches no project, enter falls back to
-// the old behaviour and hands the typed text to the launcher as a query, so
-// a path, a project outside the roots or a zoxide query still works.
+// typed text (now the filter), so every gate that holds off the conductor and
+// the poll-driven restart while the prompt is open keeps working unchanged.
+// When the filter matches no project, enter falls back to the old behaviour
+// and hands the typed text to the launcher as a query, so a path,
+// a project outside the roots or a zoxide query still works.
 
 // swNewPicker is the picker's own state; the zero value is a closed picker.
 type swNewPicker struct {
@@ -38,8 +42,21 @@ type swNewPicker struct {
 	// claude.default_account exactly as on the command line.
 	account string
 	// why records, at open, why account was preselected (the default was
-	// maxed, or it is the least used). It drives the note after the account.
-	why preselectWhy
+	// maxed, or it is the least used). It drives the note after the account,
+	// shown while the choice is still preselected, the one made at open.
+	why         preselectWhy
+	preselected string
+	// source is how account was chosen, for the launch log: "preselect",
+	// "arrows" or "list" (`N`).
+	source string
+	// maxedAsk is set by an Enter that would launch on a maxed account,
+	// askAccount: the dialog says so, and the next Enter launches, if it
+	// comes swEnterGap or more after the last one (enterQuiet). Any other
+	// key withdraws it (update).
+	maxedAsk   bool
+	askAccount string
+	// openMeters is meterSummary when the picker opened, for the launch log.
+	openMeters string
 	// accountsFocus is `N`'s first step: the account list has the keys
 	// until enter picks one. acctCursor indexes swNewPickChoices.
 	accountsFocus bool
@@ -191,13 +208,63 @@ func preselectAccount(cc ClaudeConfig, meter func(name string) acctMeter) (accou
 
 // swPreselectAccount is preselectAccount over the lobby's own meters.
 func (m *swModel) swPreselectAccount(now time.Time) (account string, why preselectWhy) {
-	return preselectAccount(m.claude, func(n string) acctMeter {
+	return preselectAccount(m.claude, m.acctMeters(now))
+}
+
+// acctMeters is the lobby's own meters as account ranking reads them.
+func (m *swModel) acctMeters(now time.Time) func(name string) acctMeter {
+	return func(n string) acctMeter {
 		a := m.meters(n)
 		if a == nil {
 			return acctMeter{}
 		}
 		return acctMeterOf(a.rateLimits, a.rateOK, now)
-	})
+	}
+}
+
+// resolvePick is the account a launch of choice in dir would run on, by the
+// launcher's rules (resolveAccount), and whether it is maxed. With dir ""
+// (not known, or not worth reading its project file for) the project default
+// is the configured one. note is the launcher's complaint about a project
+// account it cannot use, "" when it has none.
+func (m swModel) resolvePick(choice, dir string, now time.Time) (account string, maxed bool, note string) {
+	if choice == codexChoice {
+		return choice, false, ""
+	}
+	meter := m.acctMeters(now)
+	account = choice
+	if account == "" && m.claude.LeastUsed() {
+		account = leastUsedAccount(m.claude, meter)
+	}
+	if account == "" && dir != "" {
+		var said strings.Builder
+		account = projectAccountFor(m.claude, dir, &said)
+		note = strings.TrimSpace(strings.TrimPrefix(said.String(), "ondeck: "))
+	}
+	if account == "" {
+		account = m.claude.Default()
+	}
+	return account, meter(account).State == acctMaxed, note
+}
+
+// meterSummary is every account's state and its 5h and weekly used percent,
+// as account ranking counts them, for the launch log.
+func (m swModel) meterSummary(now time.Time) string {
+	var out []string
+	for _, n := range m.claude.Names() {
+		state := "free"
+		switch m.acctMeters(now)(n).State {
+		case acctUnknown:
+			out = append(out, n+":unknown")
+			continue
+		case acctMaxed:
+			state = "maxed"
+		}
+		rl := m.meters(n).rateLimits
+		out = append(out, fmt.Sprintf("%s:%s 5h=%d wk=%d", n, state,
+			acctWindowPct(rl.FiveHour, now), acctWindowPct(rl.SevenDay, now)))
+	}
+	return strings.Join(out, ", ")
 }
 
 // openNewPicker opens the picker: `n` with accountsFirst false, `N` with it
@@ -210,6 +277,8 @@ func (m *swModel) openNewPicker(accountsFirst bool, now time.Time) {
 	m.createErrReopen = false
 	p := swNewPicker{projects: listRemoteProjects(m.projectDirs)}
 	p.account, p.why = m.swPreselectAccount(now)
+	p.preselected, p.source = p.account, "preselect"
+	p.openMeters = m.meterSummary(now)
 	if accountsFirst && m.claude.Multi() {
 		p.accountsFocus = true
 		// Start on the preselection, so enter alone takes the suggestion.
@@ -239,8 +308,12 @@ func (m *swModel) refilter() {
 }
 
 // cycleAccount moves the account choice by step through swNewPickChoices,
-// wrapping between Claude and ChatGPT even with one Claude account.
+// wrapping between Claude and ChatGPT even with one Claude account. With
+// more it skips the maxed ones, and "" when that comes to one (a project's
+// own claude_account is not read here, only at Enter). ChatGPT never is, so
+// with every account maxed it ends there.
 func (m *swModel) cycleAccount(step int) {
+	now := time.Now()
 	choices := swNewPickChoices(m.claude)
 	i := 0
 	for j, c := range choices {
@@ -248,8 +321,13 @@ func (m *swModel) cycleAccount(step int) {
 			i = j
 		}
 	}
-	i = (i + step + len(choices)) % len(choices)
-	m.newPick.account = choices[i]
+	for range choices {
+		i = (i + step + len(choices)) % len(choices)
+		if _, maxed, _ := m.resolvePick(choices[i], "", now); !maxed || !m.claude.Multi() {
+			m.newPick.account, m.newPick.source = choices[i], "arrows"
+			return
+		}
+	}
 }
 
 // completeProject puts the highlighted project's name in the filter; when it
@@ -286,26 +364,61 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 			p.acctCursor = (p.acctCursor + 1) % n
 		case "enter":
 			p.account = swNewPickChoices(m.claude)[p.acctCursor]
+			p.source = "list"
 			p.accountsFocus = false
 		}
 		return m, nil
 	}
 	switch key {
 	case "enter":
-		target := ""
+		if p.maxedAsk && !m.enterQuiet {
+			// A double tap or a held Enter is not an answer to a warning
+			// nobody has read yet.
+			return m, nil
+		}
+		target, dir := "", ""
 		if len(p.matches) > 0 {
 			target = p.projects[p.matches[p.cursor]].Path
+			dir = target
 		} else {
 			// Nothing listed matches: the old prompt's behaviour, the typed
 			// text resolved by the launcher (a path, a zoxide query, a
 			// project outside the roots).
 			target = strings.TrimSpace(m.createInput)
+			d := expandTilde(target)
+			if st, err := os.Stat(d); err == nil && st.IsDir() {
+				dir = d
+			}
 		}
-		account := p.account
-		m.closeNewPicker()
 		if target == "" {
+			m.closeNewPicker()
 			return m, nil
 		}
+		now := time.Now()
+		account := p.account
+		resolved, maxed, note := m.resolvePick(account, dir, now)
+		// A yes is to the account it was asked about: the automatic choice
+		// can move to another maxed one in between.
+		if maxed && (!p.maxedAsk || p.askAccount != resolved) {
+			p.maxedAsk, p.askAccount = true, resolved
+			return m, nil
+		}
+		logged := resolved
+		switch {
+		case account != "":
+		case m.claude.LeastUsed():
+			// Named, so the launcher cannot pick another than the one
+			// checked here.
+			account = resolved
+		case m.claude.Multi() && dir == "":
+			// The launcher finds the project, and the account it names.
+			logged = "(launcher)"
+		}
+		m.logLaunch(target, logged, note, maxed, now)
+		if note != "" {
+			m.undeferNote = note
+		}
+		m.closeNewPicker()
 		m.claimClient()
 		m.createBusy = true
 		m.createErr = ""
@@ -347,6 +460,30 @@ func (m swModel) newPickKey(msg tea.KeyMsg) (swModel, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// logLaunch writes the launch log's line for the launch the open picker is
+// about to make on target. resolved is the account it runs on, "(launcher)"
+// when only the launcher can tell; note is resolvePick's, why resolved is not
+// the account the project names; confirmed is whether a maxed warning was
+// answered.
+func (m swModel) logLaunch(target, resolved, note string, confirmed bool, now time.Time) {
+	p := m.newPick
+	// Parentheses are outside accountNameRE, so "" cannot read as a name.
+	chosen := func(account string) string {
+		switch {
+		case account != "":
+			return account
+		case m.claude.LeastUsed():
+			return "(auto)"
+		}
+		return "(default)"
+	}
+	if note != "" {
+		note = fmt.Sprintf(" note=%q", note)
+	}
+	launchLogf("account=%s resolved=%s source=%s preselected=%s confirmed=%t target=%q open=[%s] launch=[%s]%s",
+		chosen(p.account), resolved, p.source, chosen(p.preselected), confirmed, target, p.openMeters, m.meterSummary(now), note)
 }
 
 // swWindowPct is a window's used percent as the picker shows it: 0 once the
@@ -396,10 +533,11 @@ func (m swModel) accountChoiceText(name string, now time.Time) string {
 	return "Claude " + accountBadge(m.claude.Label(name), m.usageColor(name, now)) + swStatusStyle.Render(m.accountUsage(name, now))
 }
 
-// newPickAccountLine shows the selected provider and any Claude usage.
+// newPickAccountLine shows the selected provider and any Claude usage, and
+// beside the preselected account why it was.
 func (m swModel) newPickAccountLine(now time.Time) string {
 	line := "account: " + m.accountChoiceText(m.newPick.account, now)
-	if m.newPick.account == codexChoice {
+	if m.newPick.account != m.newPick.preselected {
 		return line
 	}
 	switch m.newPick.why {
@@ -445,75 +583,9 @@ func swPickList(projects []remoteProject, matches []int, cursor int) (list []swP
 	return list, at
 }
 
-const swNoProjectsText = "no projects under launch.project_dirs — type a path, project name or zoxide query"
+const swNoProjectsText = "no projects under launch.project_dirs: type a path or zoxide query"
 
-// newPickBox renders the picker as a bordered box no wider than maxW and no
-// taller than maxH (0 = unbounded), for View to center over the lobby: the
-// filter, the account line (multi-account), the projects under their folder
-// headings (or the account choices while `N` has the focus there), and the
-// key legend. It is sized to the whole listing rather than the current
-// matches, so it holds still while you type.
-func (m swModel) newPickBox(now time.Time, maxW, maxH int) []string {
-	p := m.newPick
-	multi := m.claude.Multi()
-	choices := swNewPickChoices(m.claude)
-	footer := m.newPickFooter()
-
-	inner := ansi.StringWidth(footer)
-	for _, pr := range p.projects {
-		inner = max(inner, 2+ansi.StringWidth(pr.Name), 4+ansi.StringWidth(pr.Group))
-	}
-	if len(p.projects) == 0 {
-		inner = max(inner, ansi.StringWidth(swNoProjectsText))
-	}
-	if multi {
-		for _, c := range choices {
-			alt := m
-			alt.newPick.account = c
-			inner = max(inner, ansi.StringWidth(alt.newPickAccountLine(now)))
-		}
-	}
-	// One column of slack each side, like the reopen picker's box.
-	inner += 2
-	if maxW > 0 {
-		inner = max(min(inner, maxW-2), 1)
-	}
-
-	// A filter too long for the box keeps its end, where the typing is.
-	input := "new session: " + m.createInput + "▌"
-
-	if over := ansi.StringWidth(input) - inner; over > 0 {
-		input = ansi.TruncateLeft(input, over+1, "…")
-	}
-	body := []string{input}
-	if l := m.newPickAccountLine(now); l != "" {
-		body = append(body, l)
-	}
-
-	every := make([]int, len(p.projects))
-	for i := range every {
-		every[i] = i
-	}
-	full, _ := swPickList(p.projects, swGroupMatches(p.projects, every), 0)
-	rows := max(len(full), 1)
-	if multi {
-		rows = max(rows, len(choices))
-	}
-	if maxH > 0 {
-		// Besides the list: the borders, the body so far, a blank, the footer.
-		rows = max(min(rows, maxH-2-len(body)-2), 1)
-	}
-
-	list := m.newPickRows(rows, inner, now)
-	for len(list) < rows {
-		list = append(list, "")
-	}
-	body = append(body, list...)
-	body = append(body, "", swFaint.Render(footer))
-	return swBoxFrame(" new session ", body, inner)
-}
-
-// newPickRows is the box's list, at most rows lines: the account choices
+// newPickRows is the picker's list, at most rows lines: the account choices
 // while they have the focus, else the matching projects or why there are none.
 func (m swModel) newPickRows(rows, inner int, now time.Time) []string {
 	p := m.newPick
@@ -580,10 +652,11 @@ func (m swModel) newPickRows(rows, inner int, now time.Time) []string {
 	return lines
 }
 
-// newPickFooter is the footer's key legend while the picker is open.
+// newPickFooter is the key hints while the picker is open. ←→ cycle the
+// Claude accounts and ChatGPT even with one account.
 func (m swModel) newPickFooter() string {
 	if m.newPick.accountsFocus {
-		return "↑↓ account · enter choose · esc cancel"
+		return "enter choose · esc back · ↑↓ account"
 	}
-	return "tab complete · ←→ account · ↑↓ select · enter create · esc cancel"
+	return "enter create · esc back · ↑↓ select · tab complete · ←→ account"
 }
