@@ -47,7 +47,23 @@ func TestPromptDraft(t *testing.T) {
 		{"command with its menu", testCapture(t, "prompt_exit_typed.txt"), "/exit", true},
 		{"two rows", boxScreen("❯\u00a0first", "  second"), "first\nsecond", true},
 		{"indent and blank rows kept", boxScreen("❯\u00a0if x {", "", "    go()", "  }", ""), "if x {\n\n  go()\n}\n", true},
-		{"wrapped suggestion", boxScreen("❯\u00a0\x1b[2mmerge both of", "  them\x1b[0m"), "", true},
+		// As tmux captures them.
+		{"wrapped suggestion", boxScreen("❯\u00a0\x1b[2mmerge both and install", "\x1b[0m  \x1b[2mthem now\x1b[0m"), "", true},
+		{"wrapped suggestion, one style", boxScreen("❯\u00a0\x1b[2mmerge both and install", "  them now\x1b[0m"), "", true},
+		{"wrapped grey suggestion", boxScreen("❯\u00a0\x1b[38;5;246mmerge both", "\x1b[39m  \x1b[38;5;246mthem\x1b[39m"), "", true},
+		{"dim run in a draft", boxScreen("❯\u00a0\x1b[2mmerge\x1b[0m both and", "\x1b[0m  \x1b[2mthem now\x1b[0m"), "merge both and\nthem now", true},
+		{"typed row under a dim one", boxScreen("❯\u00a0\x1b[2mmerge both", "\x1b[0m  them now"), "merge both\nthem now", true},
+		{"dim row under a typed one", boxScreen("❯\u00a0merge both", "  \x1b[2mthem now\x1b[0m"), "merge both\nthem now", true},
+		{"dim ended by 22", boxScreen("❯\u00a0\x1b[2mmerge", "  \x1b[22mthem"), "merge\nthem", true},
+		{"another colour", boxScreen("❯\u00a0\x1b[38;5;153mmerge", "  them\x1b[39m"), "merge\nthem", true},
+		{"a colour with a 2 in it", boxScreen("❯\u00a0\x1b[38;2;2;2;2mmerge\x1b[39m"), "merge", true},
+		// More rows than claude shows: it scrolls them and says so on a rule.
+		{"tall, cursor at the end", testCapture(t, "prompt_tall_end.txt"), "", false},
+		{"tall, cursor in the middle", testCapture(t, "prompt_tall_mid.txt"), "", false},
+		{"tall, cursor at the top", testCapture(t, "prompt_tall_top.txt"), "", false},
+		{"tall, below an old rule and prompt", boxRule + "\n❯ old prompt\n\n" + testCapture(t, "prompt_tall_end.txt"), "", false},
+		{"tall, a full-width mark", boxScreen("❯\u00a0one", "  two") + boxRule + " ↓ 15 more ─\n", "", false},
+		{"tall, in a named session", "─── ↑ 7 more ────────── web ─\n  two\n" + boxRule + "\n" + boxFooter, "", false},
 		{"dim start, typed end", boxScreen("❯\u00a0\x1b[2mmerge\x1b[0m both"), "merge both", true},
 		{"dialog", testCapture(t, "prompt_asking.txt"), "", false},
 		{"permission", testCapture(t, "dialog_permit_bash_ansi.txt"), "", false},
@@ -228,6 +244,10 @@ func TestVoiceClearRefusals(t *testing.T) {
 	// A draft in vim normal mode: the keys would be commands.
 	b.screen = strings.Replace(boxScreen("❯\u00a0text"), "-- INSERT --", "", 1)
 	refused("unreadable", "web")
+	for _, tall := range []string{"prompt_tall_top.txt", "prompt_tall_mid.txt", "prompt_tall_end.txt"} {
+		b.screen = boxRule + "\n❯ old prompt\n\n" + testCapture(t, tall)
+		refused("unreadable", "web")
+	}
 	b.screen = "$ "
 	refused("unreadable", "web")
 	for _, screen := range []string{"prompt_bare.txt", "prompt_empty.txt", "prompt_suggestion_grey.txt"} {
@@ -300,8 +320,38 @@ func TestVoiceClearRun(t *testing.T) {
 				if saved != text || !strings.HasSuffix(name, "-web.txt") || !strings.Contains(r.Note, filepath.Join(dir, name)) {
 					t.Errorf("copy %s %q, note %q", name, saved, r.Note)
 				}
+				if strings.Contains(r.Note, "wrapped") != (len(c.rows) > 1) {
+					t.Errorf("%d rows, note %q", len(c.rows), r.Note)
+				}
 			}
 		})
+	}
+}
+
+// Clearing one's own words must not leave them in the log.
+func TestVoiceRunLogText(t *testing.T) {
+	_, h, _, _, _ := clearHub(t, "my secret", "[Image #1]")
+	_, lines := proposeID(t, h, "clear", "web")
+	want := "TARGET web (web), window 0 (main), pane %3 running claude; DRAFT 2 lines"
+	if got := voiceRunLogText(voiceProposal{Kind: "clear", Lines: lines}); got != want {
+		t.Errorf("clear: %q", got)
+	}
+	if got := voiceRunLogText(voiceProposal{Kind: "tmux", Lines: []string{"a", "b", "WARN c"}}); got != "a; b; WARN c" {
+		t.Errorf("tmux: %q", got)
+	}
+}
+
+// A clear that worked is confirmed though a long suggestion takes its place.
+func TestVoiceClearThenSuggestion(t *testing.T) {
+	_, h, _, b, _ := clearHub(t, "text")
+	b.after = func(string) {
+		if b.rows[0] == "" {
+			b.screen = boxScreen("❯\u00a0\x1b[2mmerge both and install", "\x1b[0m  \x1b[2mthem now\x1b[0m")
+		}
+	}
+	id, _ := proposeID(t, h, "clear", "web")
+	if _, r := runVoiceID(h, id); r.Result != "cleared" {
+		t.Errorf("%+v", r)
 	}
 }
 
@@ -387,6 +437,9 @@ func TestVoiceClearNotConfirmed(t *testing.T) {
 		{"a dialog comes up", "could not be read", []string{"a", "b"}, 1, func(b *fakeBox) {
 			b.after = func(string) { b.screen = testCapture(t, "dialog_permit_bash_ansi.txt") }
 		}},
+		{"the box starts to scroll", "could not be read", []string{"a", "b"}, 1, func(b *fakeBox) {
+			b.after = func(string) { b.screen = boxRule + "\n❯ old prompt\n\n" + testCapture(t, "prompt_tall_end.txt") }
+		}},
 		{"he types", "changed by itself", []string{"a", "b"}, 1, func(b *fakeBox) {
 			b.after = func(string) { b.rows[0] = "new words" }
 		}},
@@ -426,7 +479,7 @@ func TestVoiceClearNoDownWithoutText(t *testing.T) {
 	_, h, _, b, _ := clearHub(t, "a", "", "")
 	b.r, b.c = 0, 0
 	id, _ := proposeID(t, h, "clear", "web")
-	if _, r := runVoiceID(h, id); r.Result != "not confirmed" {
+	if _, r := runVoiceID(h, id); r.Result != "not confirmed" || !strings.Contains(r.Note, "only blank lines are left") {
 		t.Errorf("%+v", r)
 	}
 	for _, k := range b.keys {

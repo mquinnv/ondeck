@@ -859,6 +859,10 @@ func TestRemoteExitPromptNoteFixtures(t *testing.T) {
 		"prompt_suggestion.txt":      {"", ""},
 		"prompt_suggestion_grey.txt": {"", ""},
 		"prompt_trydraft.txt":        {"", ""},
+		// Scrolled: the rule with the "more" mark is not taken for a rule.
+		"prompt_tall_end.txt": {unrecognised, unrecognised},
+		"prompt_tall_mid.txt": {unrecognised, unrecognised},
+		"prompt_tall_top.txt": {unrecognised, unrecognised},
 	}
 	files, err := filepath.Glob("testdata/prompt_*.txt")
 	if err != nil || len(files) == 0 {

@@ -17,9 +17,10 @@ import (
 // `voice propose clear NAME`: the unsent text in a session's prompt, read out
 // and, after a yes, saved and cleared.
 //
-// Only C-k, C-u and Down are ever sent. Claude Code's C-u clears back to the
-// start of the line and, pressed again, goes on across lines; C-k clears to
-// the line's end. Escape and C-c would clear faster, but can also rewind,
+// Only C-k, C-u and Down are ever sent. In Claude Code (seen on 2.1.357, in
+// vim's insert mode) C-u and C-k clear the cursor's row of the screen, back to
+// its start and on to its end, also when the row is part of a longer line;
+// C-u pressed again at the start goes on to the row above. Escape and C-c would clear faster, but can also rewind,
 // interrupt or exit. The box is read before every key, so none goes to a
 // dialog that came up meanwhile, or to words he has typed since.
 
@@ -36,11 +37,17 @@ const (
 // may have wrapped inside one.
 var voicePasteRe = regexp.MustCompile(`\[(?:Pastedtext|Image|\.\.\.Truncatedtext)`)
 
+// promptMoreRe finds the mark claude puts on a rule of the box when the draft
+// has more rows than it shows: "─── ↑ 15 more ───" on the top one, with "↓" on
+// the bottom one. isRuleLine does not take such a line for a rule.
+var promptMoreRe = regexp.MustCompile(`^\s*─+ (?:.* )?[↑↓] \d+ more (?:.* )?─+\s*$`)
+
 // promptDraft is the unsent text in claude's input box in a capture-pane -e
 // (raw, escapes kept): every row of the box, without the "❯" and the two
 // columns claude indents the rows below it by, joined by newlines. Ghost text
 // is "". A line claude wrapped reads as two: the screen does not tell. ok is
-// false when a dialog is up or there is no such box.
+// false when a dialog is up, there is no such box, or it shows only part of
+// the draft.
 func promptDraft(raw string) (text string, ok bool) {
 	if plain := stripLines(raw); accountDialogUp(plain) || remoteDialogUp(plain) {
 		return "", false
@@ -48,6 +55,13 @@ func promptDraft(raw string) (text string, ok bool) {
 	rawLines, top, bottom := promptBoxBounds(raw)
 	if top < 0 || bottom-top < 2 {
 		return "", false
+	}
+	// A marked rule is not one of the two found, so they may be an older rule
+	// and the box's other one. The mark is then between or below them.
+	for _, l := range rawLines[top:] {
+		if promptMoreRe.MatchString(ansi.Strip(l)) {
+			return "", false
+		}
 	}
 	box := rawLines[top+1 : bottom]
 	rows := make([]string, len(box))
@@ -68,11 +82,83 @@ func promptDraft(raw string) (text string, ok bool) {
 		}
 		rows[i] = row
 	}
-	// As one row, since a long suggestion wraps too.
-	if ghostOnly(strings.Join(box, " "), rawLines[bottom+1:]) {
+	if ghostRows(box, rawLines[bottom+1:]) {
 		return "", true
 	}
 	return strings.Join(rows, "\n"), true
+}
+
+var sgrRe = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
+
+// ghostRows is ghostOnly for a box of any height, since a long suggestion
+// wraps: whether every character after the "❯" is dim or in the footer's muted
+// colour. tmux sets a style again on each row or lets it run on from the last,
+// so the style is followed from row to row.
+func ghostRows(box, footer []string) bool {
+	muted := strings.TrimSuffix(strings.TrimPrefix(footerMuted(footer), "\x1b["), "m")
+	dim, colour, some := false, "", false
+	for i, row := range box {
+		at := 0
+		// ghost takes the text up to the next style, and reports whether it
+		// may be ghost text.
+		ghost := func(end int) bool {
+			text := ansi.Strip(row[at:end])
+			if i == 0 && !some {
+				text = strings.Replace(text, "❯", "", 1)
+			}
+			if strings.TrimSpace(text) == "" {
+				return true
+			}
+			some = true
+			return dim || muted != "" && colour == muted
+		}
+		for _, m := range sgrRe.FindAllStringSubmatchIndex(row, -1) {
+			if !ghost(m[0]) {
+				return false
+			}
+			at = m[1]
+			dim, colour = sgrApply(row[m[2]:m[3]], dim, colour)
+		}
+		if !ghost(len(row)) {
+			return false
+		}
+	}
+	return some
+}
+
+// sgrApply is the dim flag and the text colour, as its parameters, after an
+// SGR escape with these parameters.
+func sgrApply(params string, dim bool, colour string) (bool, string) {
+	p := strings.Split(params, ";")
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case "", "0":
+			dim, colour = false, ""
+		case "2":
+			dim = true
+		case "22":
+			dim = false
+		case "39":
+			colour = ""
+		case "38", "48", "58": // a colour of 256, or of red, green and blue
+			end := i + 1
+			if end < len(p) && p[end] == "5" {
+				end += 2
+			} else {
+				end += 4
+			}
+			end = min(end, len(p))
+			if p[i] == "38" {
+				colour = strings.Join(p[i:end], ";")
+			}
+			i = end - 1
+		default:
+			if n := len(p[i]); n == 2 && (p[i][0] == '3' || p[i][0] == '9') {
+				colour = p[i]
+			}
+		}
+	}
+	return dim, colour
 }
 
 // readVoiceDraft reads the unsent text of the session with exactly this name,
@@ -215,6 +301,9 @@ func (h *remoteHub) runVoiceClear(ctx context.Context, name string, was voiceTar
 		case refused != "":
 			return ended("not confirmed", "the prompt could not be read any more")
 		case text == "":
+			if strings.Contains(draft, "\n") {
+				return ended("cleared", "wrapped lines are saved as separate lines")
+			}
 			return ended("cleared", "")
 		case !cutFrom(last, text):
 			return ended("not confirmed", "the text changed by itself, so the rest was left")
@@ -254,13 +343,15 @@ func (h *remoteHub) runVoiceClear(ctx context.Context, name string, was voiceTar
 			return *end
 		}
 	}
+	if strings.TrimSpace(last) == "" {
+		return *ended("not confirmed", "only blank lines are left in the prompt")
+	}
 	return *ended("not confirmed", "text is still in the prompt")
 }
 
 // cutFrom reports whether now is was with at most one stretch taken out,
-// which is all that a C-k and a C-u can do. Anything else is someone typing,
-// or text that was out of view and so never read back. Whitespace does not
-// count: the box wraps anew as it shrinks.
+// which is all that a C-k and a C-u can do. Anything else is someone typing.
+// Whitespace does not count: the box wraps anew as it shrinks.
 func cutFrom(was, now string) bool {
 	a, b := []rune(strings.Join(strings.Fields(was), "")), []rune(strings.Join(strings.Fields(now), ""))
 	if len(b) > len(a) {

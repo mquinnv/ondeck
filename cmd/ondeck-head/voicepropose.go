@@ -230,9 +230,19 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), voiceRunBudget)
 	defer cancel()
 	// Logged before as well: the action may end the lobby.
-	what := strings.Join(p.Lines, "; ")
+	what := voiceRunLogText(p)
 	teardownLogf("remote: voice run %s (%s) starting: %s", p.ID, p.Kind, what)
 	res := p.run(ctx)
 	teardownLogf("remote: voice run %s (%s): %s %s: %s", p.ID, p.Kind, res.Result, res.Note, what)
 	writeVoiceRun(w, res)
+}
+
+// voiceRunLogText is what the log says of p: what was read back, but of a
+// clear only the target and the number of rows, never his words.
+func voiceRunLogText(p voiceProposal) string {
+	lines := p.Lines
+	if p.Kind == "clear" {
+		lines = lines[:min(len(lines), 2)]
+	}
+	return strings.Join(lines, "; ")
 }
