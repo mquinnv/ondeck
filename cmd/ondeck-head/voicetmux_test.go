@@ -120,7 +120,7 @@ func (f *fakeVoiceTmux) call(_ context.Context, args ...string) (voiceTmuxOut, e
 		return missing, nil
 	case "show-options":
 		if len(args) == 2 && args[1] == "-s" {
-			return voiceTmuxOut{Out: "buffer-limit 50\ncommand-alias[0] split-pane=split-window\nescape-time 10\nuser-keys\n@mine 1\n"}, nil
+			return voiceTmuxOut{Out: "buffer-limit 50\ncommand-alias[0] split-pane=split-window\nescape-time 10\nprefix-timeout 0\nuser-keys\n@mine 1\n"}, nil
 		}
 	case "list-clients":
 		if len(args) == 3 && args[1] == "-F" {
@@ -523,6 +523,8 @@ func TestVoiceTmuxWideWarning(t *testing.T) {
 		{[]string{"set-window-option", "-t", "web:0", "escape-t", "9"}, []string{wide}},
 		{[]string{"set-window-option", "-t", "web:0", "mode-keys", "vi"}, nil},
 		{[]string{"set-option", "-t", "web", "status", "off"}, nil},
+		{[]string{"set-option", "-t", "web", "prefix", "C-a"}, nil}, // not short for prefix-timeout
+		{[]string{"set-option", "-t", "web", "prefix-", "9"}, []string{wide}},
 		{[]string{"set-option", "-t", "web", "@mine", "5"}, nil},
 		{[]string{"set-option", "-p", "-t", "web", "@x", "5"}, nil},
 		{[]string{"show-options", "-t", "web", "escape-time"}, nil},
@@ -590,7 +592,8 @@ func TestVoiceTmuxUnknownScreen(t *testing.T) {
 		{"dialog in a session still starting", dialog, "Starting", send, keys + "..."},
 		{"dialog, nothing typed", dialog, idleS, []string{"kill-session", "-t", "web"}, "web shows something other than an empty prompt: ..."},
 		{"dialog, typed into another pane", dialog, idleS, []string{"send-keys", "-t", "%6", "ls"}, ""},
-		{"working", dialog, "Thinking", send, ""},
+		{"dialog, its state still working", dialog, "Thinking", send, keys + "..."},
+		{"working", "* Thinking (3s · esc to interrupt)\n", "Thinking", send, ""},
 		{"blank", "", idleS, send, "web shows something other than an empty prompt, and keys may go to it."},
 		{"part of a draft", readFixture(t, "prompt_tall_mid.txt"), idleS, send, keys + "..."},
 		{"part of a draft, session ended", readFixture(t, "prompt_tall_mid.txt"), idleS, []string{"kill-session", "-t", "web"}, "web shows something other than an empty prompt: ..."},
@@ -633,7 +636,7 @@ func TestVoiceTmuxUnknownScreenChanged(t *testing.T) {
 		{"it came up", "Idle", idleScreen("") + "  -- INSERT --\n", dialog, "changed"},
 		{"it went", "Idle", dialog, idleScreen("") + "  -- INSERT --\n", "changed"},
 		{"vim's normal mode was entered", "Idle", idleScreen("") + "  -- INSERT --\n", idleScreen(""), "changed"},
-		{"a spinner while it works", "Thinking", "* Thinking (3s)\n", "+ Thinking (4s)\n", "done"},
+		{"a spinner while it works", "Thinking", "* Thinking (3s · esc to interrupt)\n", "+ Thinking (4s · esc to interrupt)\n", "done"},
 		{"it came up while working", "Thinking", idleScreen("") + "  -- INSERT --\n", dialog, "changed"},
 	} {
 		sess := idleSess("web", "%3", remoteT0)

@@ -364,7 +364,9 @@ func (h *remoteHub) setsServerOption(ctx context.Context, c voiceTmuxCmd) bool {
 		return false
 	}
 	name := c.args[c.first]
-	if name == "" || name[0] == '@' {
+	// prefix is a session's own option, and the one whose full name begins a
+	// server option's (prefix-timeout). tmux takes a full name first.
+	if name == "" || name[0] == '@' || name == "prefix" {
 		return false
 	}
 	if strings.Contains(name, "#") {
@@ -965,8 +967,9 @@ func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warn
 				parts = append(parts, prompt)
 				warns = append(warns, fmt.Sprintf("The prompt of %s is in vim's normal mode, so typed text would run as vim commands.", name))
 			}
-		// Starting is no work: a dialog can come up before the first prompt.
-		case d.Note == noteWorking && !isBooting(sess.State):
+		// The state alone can be behind: a dialog that fires no hook leaves it
+		// at work. Starting is no work: one can come up before the first prompt.
+		case d.Note == noteWorking && !isBooting(sess.State) && claudeWorkingUp(in.Capture):
 			parts = append(parts, "not a prompt")
 		default:
 			tail := voiceScreenTail(in.Capture)
