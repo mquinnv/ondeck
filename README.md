@@ -1262,8 +1262,12 @@ voice:
 
 `voice start` then opens it there and writes nothing: the `CLAUDE.md` and
 `.claude/settings.json` are the project's. It refuses to start if the settings
-lack any permission, denial or hook that ondeck gives its own folder, and names
-what is missing. They may add more. The memory file and cleared prompts stay in
+lack any permission, denial or hook that ondeck gives its own folder, or if the
+`CLAUDE.md` is missing or empty, and names what is missing. The `CLAUDE.md` must
+tell the session to use the `ondeck-voice` skill; ondeck does not check that. The
+settings may add more, but a broad allow such as `Bash` takes away the on-screen
+approval for everything else. Don't name the folder `voice`: a session opened
+there by hand would take the conductor's name. The memory file and cleared prompts stay in
 the state folder. Install a version that knows `voice` before you set it:
 an unknown key stops ondeck from starting.
 
@@ -1414,7 +1418,7 @@ digits), US social security numbers, things shaped like passwords, PINs, tokens
 or API keys, and text over 300 characters. It cannot recognise a name. The skill
 tells the conductor not to save customer details, but that is a rule, not code.
 
-`voice start` rewrites `.claude/settings.json` in the conductor's folder. It
+Without `voice.dir`, `voice start` rewrites `.claude/settings.json` in the conductor's folder. It
 leaves `.claude/settings.local.json` alone, so put your own settings for that
 folder there.
 
