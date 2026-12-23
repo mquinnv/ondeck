@@ -41,7 +41,7 @@
 - Produces:
   - `swSession.DeferEvent string`: the event the defer waits on, `""` for none
   - `swGroupUpcoming swGroup`, declared between `swGroupClosing` and `swGroupDeferred`
-  - `swReturnAt(sess swSession) (time.Time, bool)`: `false` unless `swGroupOf(sess) == swGroupDeferred`; a deferred session uses `untilEventTime(sess.DeferEvent)`, otherwise a non-zero `publishedLimit` reset; local time
+  - `swReturnAt(sess swSession) (time.Time, bool)`: `false` unless `swGroupOf(sess) == swGroupDeferred`; a deferred session has only `untilEventTime(sess.DeferEvent)` (its limit resetting does not release it); one that is not deferred uses a non-zero `publishedLimit` reset; local time
   - `swListGroup(sess swSession) swGroup`: `swGroupUpcoming` when `swReturnAt` is ok, else `swGroupOf(sess)`
   - `swAttachDeferEvents(snap swSnapshot, defers []liveDefer) swSnapshot`: sets `DeferEvent` by session name and arranges the families again
   - `swUpcomingDividerLabel = "─ upcoming "`
@@ -50,7 +50,7 @@
 
 | Test | Input | Assert |
 |---|---|---|
-| `TestReturnAt` | deferred + time event; deferred + `pr-merged` event; deferred, no event, reason `until 3:30 PM`; not deferred + time event; closing + deferred + time event; `Limited:<unix>`; `Limited:0`; deferred, no event, `Limited:<unix>` | ok only for the first and the sixth, with the exact time |
+| `TestReturnAt` | deferred + time event; deferred + `pr-merged` event; deferred, no event, reason `until 3:30 PM`; not deferred + time event; closing + deferred + time event; `Limited:<unix>`; `Limited:0`; deferred (no event, or `pr-merged`) + `Limited:<unix>`; not deferred + leftover time event + `Limited:<unix>` | ok only for the first, the sixth and the last, with the exact time (the last gives the reset) |
 | `TestArrangeUpcomingSoonestFirst` | in order: `later` (+5h), `free` (untimed defer), `live`, `soon` (+1h), `closing` | names `live, closing, soon, later, free` |
 | `TestArrangeUpcomingFamily` | deferred parent (untimed) with a child at +2h, plus a lone defer at +3h; then the same with the parent not deferred | parent, child, lone, all `swGroupUpcoming`; then parent and child `swGroupActive` |
 | `TestUpcomingSleeperSortsWithLive` | live defer at +3h through `swAttachDeferEvents`, then `mergeSleepersAt` with a record whose `DeferEvent` is +1h | the sleeper is first; both `swGroupUpcoming` |
