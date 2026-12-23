@@ -153,7 +153,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose new PROJECT 'BRIEF' | run ID | brief ID | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -176,7 +176,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1, "brief": 1}
+	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1, "cancel": 0, "brief": 1}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
@@ -250,6 +250,8 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 		err = c.propose(ctx, stdout, a[0], a[1:])
 	case "run":
 		return c.runProposal(ctx, stdout, stderr, voiceRunPath, a[0])
+	case "cancel":
+		err = c.act(ctx, stdout, "/remote/voice/cancel", nil)
 	case "brief":
 		return c.runProposal(ctx, stdout, stderr, voiceBriefPath, a[0])
 	case "look":

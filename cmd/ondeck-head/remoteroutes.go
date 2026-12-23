@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -73,7 +74,8 @@ type remoteHub struct {
 	// spokeFn reports whether the user said anything on the call, or typed
 	// anything to the conductor, after a time (voiceyes.go).
 	spokeFn func(after time.Time) (bool, error)
-	tmuxFn  voiceTmuxFn // runs what voice proposes and looks at (voicetmux.go)
+	tmuxFn  voiceTmuxFn  // runs what voice proposes and looks at (voicetmux.go)
+	acts    atomic.Int32 // voice runs and briefs in flight (voiceActing)
 
 	// For a new session by voice (voicenew.go). projectDirs are
 	// launch.project_dirs, as webRemote has them. launchMu is the phone
@@ -216,6 +218,7 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/release", h.serveVoiceRelease)
 	mux.HandleFunc("POST /remote/voice/propose", h.serveVoicePropose)
 	mux.HandleFunc("POST /remote/voice/run", h.serveVoiceRun)
+	mux.HandleFunc("POST /remote/voice/cancel", h.serveVoiceCancel)
 	mux.HandleFunc("POST /remote/voice/brief", h.serveVoiceBrief)
 	mux.HandleFunc("POST /remote/voice/look", h.serveVoiceLook)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -513,6 +516,12 @@ func (h *remoteHub) serveAnswer(w http.ResponseWriter, r *http.Request) {
 	sess, ok := h.lookup(req.Session)
 	if !ok || sess.ClaudePane == "" {
 		writeRemoteJSON(w, http.StatusNotFound, remoteResult{"gone"})
+		return
+	}
+	if sess.VoiceConductor && !strings.HasPrefix(req.Option, "key:") {
+		// A reply is typed, and what is typed to the conductor counts as his
+		// yes to whatever it has proposed (voiceyes.go).
+		writeRemoteJSON(w, http.StatusConflict, remoteResult{"unsafe"})
 		return
 	}
 	if refused := h.claimAnswer(sess); refused != "" {

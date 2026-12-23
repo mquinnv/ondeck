@@ -340,7 +340,7 @@ func TestVoiceRunLogText(t *testing.T) {
 	if got := voiceRunLogText(voiceProposal{Kind: "clear", Lines: lines}); got != want {
 		t.Errorf("clear: %q", got)
 	}
-	if got := voiceRunLogText(voiceProposal{Kind: "tmux", Lines: []string{"a", "b", "WARN c"}}); got != "a; b; WARN c" {
+	if got := voiceRunLogText(voiceProposal{Kind: "tmux", Lines: []string{"TARGET web", "COMMAND tmux x", "WARN The prompt of web already holds unsent text: secret"}}); got != "TARGET web; COMMAND tmux x" {
 		t.Errorf("tmux: %q", got)
 	}
 }

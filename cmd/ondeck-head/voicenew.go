@@ -420,6 +420,7 @@ func (h *remoteHub) serveVoiceBrief(w http.ResponseWriter, r *http.Request) {
 		writeVoiceRun(w, voiceRunResult{Result: refused})
 		return
 	}
+	defer h.beginVoiceAct()()
 	keep := false
 	defer func() { h.briefs.release(req.ID, keep) }()
 	allowVoiceTime(w, voiceRunClientTimeout)
