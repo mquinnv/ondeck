@@ -56,7 +56,8 @@ type voiceDraft struct {
 // voiceProposalKinds maps `propose KIND` to what builds it. A kind changes
 // nothing itself, and returns a refusal word when it will not propose.
 var voiceProposalKinds = map[string]func(h *remoteHub, ctx context.Context, args []string) (voiceDraft, string){
-	"tmux": (*remoteHub).proposeTmux,
+	"tmux":  (*remoteHub).proposeTmux,
+	"clear": (*remoteHub).proposeClear,
 }
 
 // voiceProposals holds the one proposal that may be run. The zero value is

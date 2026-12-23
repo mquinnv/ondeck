@@ -50,6 +50,7 @@ func TestVoiceCmdRunAndLook(t *testing.T) {
 		{"run", 200, `{"result":"failed","note":"exit status 1: no\nDONE","output":"a"}`, 1, "FAILED: exit status 1: noDONE\n| a\n", ""},
 		{"run", 200, `{"result":"started","output":"a"}`, 0, "STARTED, NOT FINISHED\n| a\n", ""},
 		{"run", 200, `{"result":"cleared","note":"a copy is kept"}`, 0, "CLEARED: a copy is kept\n", ""},
+		{"run", 200, `{"result":"not confirmed","note":"text is still there"}`, 0, "NOT CONFIRMED: text is still there\n", ""},
 		{"run", 409, `{"result":"no_yes","note":"","output":""}`, 1, "", "ondeck voice: refused (no_yes)\n"},
 		{"run", 404, `{"result":"gone"}`, 1, "", "ondeck voice: refused (gone)\n"},
 		{"run", 200, `nonsense`, 1, "", "ondeck voice: the lobby sent something unreadable\n"},
@@ -104,9 +105,9 @@ func TestVoiceCmdRunNoAnswer(t *testing.T) {
 }
 
 func TestVoiceCmdProposeUsage(t *testing.T) {
-	for _, args := range [][]string{{"propose"}, {"propose", "tmux"}, {"run"}, {"run", "a", "b"}, {"look"}} {
+	for _, args := range [][]string{{"propose"}, {"propose", "tmux"}, {"propose", "clear"}, {"propose", "clear", "a", "b"}, {"run"}, {"run", "a", "b"}, {"look"}} {
 		var out, errb strings.Builder
-		if code := runVoice(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "propose tmux ARGS...") {
+		if code := runVoice(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "propose tmux ARGS... | propose clear NAME") {
 			t.Errorf("%q: %d %q", args, code, errb.String())
 		}
 	}
