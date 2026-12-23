@@ -38,9 +38,10 @@ const (
 )
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
-// model. mu guards cursor, voice, busy, pending, answered and deferFn. suggest and
-// texts carry their own locks. gather, rio, suggestFn and voiceDeskFn are set
-// once at construction (tests replace them before serving).
+// model. mu guards cursor, voice, busy, pending, answered, deferFn and
+// screenFn. suggest, texts and proposals carry their own locks. gather, rio,
+// suggestFn, voiceDeskFn, spokeFn and tmuxFn are set once at construction
+// (tests replace them before serving).
 type remoteHub struct {
 	fleet *webFleet
 	cfg   RemoteConfig
@@ -56,6 +57,7 @@ type remoteHub struct {
 	pending  map[string]bool      // suggestion generations in flight, by remoteSuggestKey
 	answered map[string]time.Time // session name -> the Since it was last answered in
 	deferFn  func(swSession, string) error
+	screenFn func(session, client string, release bool) voiceScreenResult // voicescreen.go
 
 	suggest   suggestCache
 	texts     remoteTextCache
@@ -66,6 +68,12 @@ type remoteHub struct {
 	// voiceDeskOption at its Since, which voice uses to put a desk-only
 	// session first in the desk's queue, or clears both (off).
 	voiceDeskFn func(swSession, bool) error
+
+	proposals voiceProposals // voicepropose.go; has its own lock
+	// spokeFn reports whether the user said anything on the call, or typed
+	// anything to the conductor, after a time (voiceyes.go).
+	spokeFn func(after time.Time) (bool, error)
+	tmuxFn  voiceTmuxFn // runs what voice proposes and looks at (voicetmux.go)
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
@@ -87,7 +95,9 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		texts:       remoteTextCache{read: lastAssistantText},
 		rio:         liveRemoteIO,
 		voiceDeskFn: setVoiceDesk,
+		tmuxFn:      voiceTmuxOn(),
 	}
+	h.spokeFn = h.conductorSpokeAfter
 	h.gather = func(s swSession) (remoteInputs, error) { return gatherRemote(s, h.texts.get) }
 	if sum != nil {
 		h.suggestFn = func(last string) ([]string, error) {
@@ -187,6 +197,11 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/answer", h.serveVoiceAnswer)
 	mux.HandleFunc("POST /remote/voice/skip", h.serveVoiceSkip)
 	mux.HandleFunc("POST /remote/voice/defer", h.serveVoiceDefer)
+	mux.HandleFunc("POST /remote/voice/screen", h.serveVoiceScreen)
+	mux.HandleFunc("POST /remote/voice/release", h.serveVoiceRelease)
+	mux.HandleFunc("POST /remote/voice/propose", h.serveVoicePropose)
+	mux.HandleFunc("POST /remote/voice/run", h.serveVoiceRun)
+	mux.HandleFunc("POST /remote/voice/look", h.serveVoiceLook)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
 		hd.Set("Access-Control-Allow-Origin", "*")
@@ -237,7 +252,12 @@ func writeRemoteJSON(w http.ResponseWriter, code int, v any) {
 // decodeRemoteBody reads one JSON object into v: size-limited, unknown fields
 // refused, nothing after it. It writes the error response itself.
 func decodeRemoteBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, remoteBodyMax))
+	return decodeRemoteBodyMax(w, r, v, remoteBodyMax)
+}
+
+// decodeRemoteBodyMax is decodeRemoteBody for a body of up to limit bytes.
+func decodeRemoteBodyMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	if err == nil {
@@ -263,6 +283,13 @@ func (w *webFleet) remoteSnapshot() ([]swSession, time.Time) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return append([]swSession(nil), w.raw...), w.taken
+}
+
+// lobbySession is the name of the session the lobby runs in, "" if unknown.
+func (w *webFleet) lobbySession() string {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.snap.Lobby
 }
 
 func (h *remoteHub) lookup(name string) (swSession, bool) {

@@ -74,6 +74,8 @@ type conductor struct {
 	// a session the user deliberately walked into knowing it was deferred.
 	// Only the first means "take me on".
 	pausedCurDeferred bool
+	// hold keeps the terminal on a session, by voice (swhold.go).
+	hold swHold
 }
 
 func newConductor() conductor {
@@ -424,6 +426,10 @@ func (c *conductor) next(s swSnapshot, client string, now time.Time) (swAction, 
 		return swAction{}, false
 	}
 	c.pruneSnoozes(s, now)
+	if client == c.hold.client {
+		// He asked to be moved on, which is letting go of it.
+		c.hold = swHold{}
+	}
 	c.client = client
 	c.clearPaused()
 	var left swSnooze
@@ -494,6 +500,9 @@ func (c *conductor) statusLine(s swSnapshot, now time.Time) string {
 	}
 	if d > 0 {
 		suffix += fmt.Sprintf(" · %d deferred", d)
+	}
+	if c.hold.session != "" {
+		return fmt.Sprintf("held by voice on %s · %d waiting%s", c.hold.session, n, suffix)
 	}
 	switch c.phase {
 	case swPaused:
