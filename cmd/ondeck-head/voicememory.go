@@ -63,7 +63,8 @@ func (m *voiceMemory) load() ([]voiceMemoryEntry, error) {
 		return nil, err
 	}
 	var entries []voiceMemoryEntry
-	if json.Unmarshal(data, &entries) != nil {
+	// A bare null parses too, but the store never writes one.
+	if json.Unmarshal(data, &entries) != nil || entries == nil {
 		// The cause is left out: it can quote what is in the file.
 		return nil, fmt.Errorf("%s can't be parsed", m.path)
 	}
@@ -71,6 +72,9 @@ func (m *voiceMemory) load() ([]voiceMemoryEntry, error) {
 }
 
 func (m *voiceMemory) save(entries []voiceMemoryEntry) error {
+	if entries == nil {
+		entries = []voiceMemoryEntry{} // load takes null for damage
+	}
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
@@ -130,6 +134,9 @@ func (m *voiceMemory) add(e voiceMemoryEntry, now time.Time) (voiceMemoryEntry, 
 
 // finish closes an open entry as done or cancelled.
 func (m *voiceMemory) finish(id, state string, now time.Time) (bool, error) {
+	if state != "done" && state != "cancelled" {
+		return false, fmt.Errorf("an entry can't be finished as %q", state)
+	}
 	return m.update(now, func(entries []voiceMemoryEntry) ([]voiceMemoryEntry, bool) {
 		i := slices.IndexFunc(entries, func(e voiceMemoryEntry) bool { return e.ID == id && e.State == "open" })
 		if i < 0 {
@@ -155,12 +162,19 @@ func (m *voiceMemory) forget(id string, now time.Time) (bool, error) {
 // skill has to forbid that.
 var (
 	voiceMemoryEmail = regexp.MustCompile(`[^\s@]+@[^\s@]+\.\pL{2,}`)
-	// Dates and clock times are taken out before looking for a phone number,
-	// so that their digits are not counted towards one.
-	voiceMemoryWhen   = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}(:\d{2})?`)
+	// Whole dates and clock times are taken out before looking for a phone
+	// number, so that their digits are not counted towards one. Only plausible
+	// ones: a dialled 0044-20-79... must not pass for a date.
+	voiceMemoryWhen = regexp.MustCompile(`\b(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?Z?)?\b` +
+		`|\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b`)
+	// Numbers introduced as pull requests or issues, however many in a row.
+	voiceMemoryRefs   = regexp.MustCompile(`(?i)(?:\bPRs?|#)[\s\p{Zs}#]*\d{1,5}\b(?:[\s\p{Zs}\p{Pd}.()\[\],#]+\d{1,5}\b)*`)
+	voiceMemoryDigits = regexp.MustCompile(`\d+`)
 	voiceMemoryPhone  = regexp.MustCompile(`\d(?:[\s\p{Zs}\p{Pd}.()\[\]]*\d){9,}`)
-	voiceMemorySecret = regexp.MustCompile(`(?i:password|passwd|secret|token|api[ _-]?key)(?:\s*[:=]|\s+(?i:is)\s)\s*\S` +
-		`|\b(?:sk-|ghp_|gho_|github_pat_|xoxb-|xoxp-|AKIA)[A-Za-z0-9_-]`)
+	// A key prefix needs a long tail, and "is" a value with a digit, so that
+	// sk-learn and an expired token can be spoken of.
+	voiceMemorySecret = regexp.MustCompile(`(?i:passwords?|passwd|secrets?|tokens?|api[ _-]?keys?)(?:\s*[:=]\s*\S|\s+(?i:is)\s+\S*\d)` +
+		`|\b(?:sk-|ghp_|gho_|github_pat_|xoxb-|xoxp-|AKIA)[A-Za-z0-9_-]{8,}`)
 )
 
 // voiceMemoryRefusal says why an entry may not be stored, or "" if it may.
@@ -180,18 +194,44 @@ func voiceMemoryRefusal(kind, text, limits string) string {
 		}
 	}
 	for _, s := range fields {
-		if voiceMemoryEmail.MatchString(s) || voiceMemorySecret.MatchString(s) ||
-			voiceMemoryPhone.MatchString(voiceMemoryWhen.ReplaceAllString(s, "|")) {
+		if voiceMemoryEmail.MatchString(s) || voiceMemorySecret.MatchString(s) || voiceMemoryHasPhone(s) {
 			return "private"
 		}
 	}
 	return ""
 }
 
-// voiceMemoryBreaks reports a character that could end a line or drive a
-// terminal.
+// voiceMemoryHasPhone looks for ten digits or more in a row.
+func voiceMemoryHasPhone(s string) bool {
+	s = voiceMemoryWhen.ReplaceAllString(s, "|")
+	s = voiceMemoryRefs.ReplaceAllStringFunc(s, func(run string) string {
+		if voiceMemoryPhoneShape(voiceMemoryDigits.FindAllString(run, -1)) {
+			return run
+		}
+		return "|"
+	})
+	return voiceMemoryPhone.MatchString(s)
+}
+
+// voiceMemoryPhoneShape keeps a phone number from hiding behind "PR" or "#":
+// a group that starts with 0 is no reference, and neither is 3-3-4.
+func voiceMemoryPhoneShape(groups []string) bool {
+	for i, g := range groups {
+		if g[0] == '0' || i >= 2 && len(groups[i-2]) == 3 && len(groups[i-1]) == 3 && len(g) == 4 {
+			return true
+		}
+	}
+	return false
+}
+
+// voiceMemoryBreaks reports a character that could end a line, drive a
+// terminal or reorder what is shown.
 func voiceMemoryBreaks(r rune) bool {
-	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || voiceMemoryBidi(r)
+}
+
+func voiceMemoryBidi(r rune) bool {
+	return r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069'
 }
 
 // renderVoiceMemory lists what is still open, one entry to a line.
@@ -245,6 +285,9 @@ func voiceMemoryLine(e voiceMemoryEntry, now time.Time) string {
 		line += " [limits: " + e.Limits + "]"
 	}
 	return strings.Map(func(r rune) rune {
+		if voiceMemoryBidi(r) {
+			return -1
+		}
 		if voiceMemoryBreaks(r) {
 			return ' '
 		}
