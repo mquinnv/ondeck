@@ -171,6 +171,8 @@ type voiceTmuxCmd struct {
 	set     map[byte]bool
 	targets []voiceTargetArg // in the order given
 	lastAt  int              // switch-client: which of args holds -l
+	first   int              // which of args is the first that is no flag, len(args) if none
+	window  string           // new-window: the name of -n
 }
 
 // voiceTargetArg is a target the command names: args[at] is its value. With
@@ -188,10 +190,15 @@ type voiceTargetArg struct {
 // flag, or "--", ends them. A target is held to more: its flag stands alone
 // and is given once, so there is no doubt what is named.
 func parseVoiceTmux(s voiceTmuxSpec, args []string) (voiceTmuxCmd, string) {
-	c := voiceTmuxCmd{voiceTmuxSpec: s, args: args, set: map[byte]bool{}}
+	c := voiceTmuxCmd{voiceTmuxSpec: s, args: args, set: map[byte]bool{}, first: len(args)}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--" || len(a) < 2 || a[0] != '-' {
+		if a == "--" {
+			c.first = i + 1
+			break
+		}
+		if len(a) < 2 || a[0] != '-' {
+			c.first = i
 			break
 		}
 		for j := 1; j < len(a); j++ {
@@ -215,6 +222,9 @@ func parseVoiceTmux(s voiceTmuxSpec, args []string) (voiceTmuxCmd, string) {
 			}
 			c.set[f] = true
 			if j+1 < len(a) {
+				if f == 'n' {
+					c.window = a[j+1:]
+				}
 				break // the rest of a is the value
 			}
 			if strings.IndexByte(voiceOptionalVal[s.name], f) >= 0 && (i+1 == len(args) || strings.HasPrefix(args[i+1], "-")) {
@@ -222,6 +232,9 @@ func parseVoiceTmux(s voiceTmuxSpec, args []string) (voiceTmuxCmd, string) {
 			}
 			if i++; i == len(args) {
 				return c, "bad request"
+			}
+			if f == 'n' {
+				c.window = args[i]
 			}
 			if typ != "" {
 				c.targets = append(c.targets, voiceTargetArg{flag: f, typ: typ, at: i})
@@ -250,13 +263,12 @@ func (c voiceTmuxCmd) any(flags string) bool {
 
 // ignoresTarget reports whether tmux would take the command and pass over a
 // target it names, which would then be read out and not be what it acts on.
-// Said without that target, the command does the same.
+// Said without that target, the command does the same. The commands with a
+// scope are checkVoiceScope's.
 func (c voiceTmuxCmd) ignoresTarget() bool {
 	switch c.name {
-	case "set-option":
-		return c.set['t'] && c.any("gs")
-	case "set-window-option", "set-environment", "set-hook", "show-options", "show-window-options", "show-environment", "show-hooks":
-		return c.set['t'] && c.any("g") || c.name == "show-options" && c.set['t'] && c.set['s']
+	case "show-environment":
+		return c.set['t'] && c.set['g']
 	case "swap-pane":
 		return c.set['s'] && c.any("UD")
 	case "move-window":
@@ -267,6 +279,71 @@ func (c voiceTmuxCmd) ignoresTarget() bool {
 		return c.set['t'] && c.set['K'] // the keys go to the terminal of -c
 	}
 	return false
+}
+
+// voiceScoped are the commands that act on one session, window or pane unless
+// a flag widens them.
+var voiceScoped = map[string]bool{
+	"set-option": true, "set-window-option": true, "set-environment": true, "set-hook": true,
+	"show-options": true, "show-window-options": true, "show-hooks": true,
+}
+
+// checkVoiceScope holds a scoped command to naming its target. -g widens it to
+// every session, and then tmux passes over a -t; but not beside -p, which
+// still means one pane, -R, which runs a hook there, -F, which fills a format
+// in from there, or -U, which reaches into its window. -s widens it only for
+// a server option: any other is set on the current session all the same.
+func (h *remoteHub) checkVoiceScope(ctx context.Context, c voiceTmuxCmd) string {
+	if !voiceScoped[c.name] {
+		return ""
+	}
+	wide := !c.any("pFUR")
+	switch {
+	case wide && c.set['g'] && c.set['t']:
+		return "bad request"
+	case c.set['t'], wide && c.set['g']:
+		return ""
+	case !wide || !c.set['s']:
+		return "no_target"
+	}
+	if c.first >= len(c.args) {
+		if c.name == "show-options" {
+			return "" // lists the server's options
+		}
+		return "no_target"
+	}
+	server, err := h.isServerOption(ctx, c.args[c.first])
+	switch {
+	case err != nil:
+		teardownLogf("remote: voice listing server options: %v", err)
+		return "error"
+	case !server:
+		return "no_target"
+	}
+	return ""
+}
+
+// isServerOption reports whether tmux keeps the option name, written in full,
+// for the whole server when it is given with -s. A user option (@x) it does.
+func (h *remoteHub) isServerOption(ctx context.Context, name string) (bool, error) {
+	if !voiceOptionName.MatchString(name) {
+		return false, nil
+	}
+	if name[0] == '@' {
+		return true, nil
+	}
+	out, err := h.tmuxFn(ctx, "show-options", "-s")
+	if err != nil {
+		return false, err
+	}
+	name, _, _ = strings.Cut(name, "[")
+	for _, l := range strings.Split(out.Out, "\n") {
+		listed, _, _ := strings.Cut(l, " ")
+		if listed, _, _ = strings.Cut(listed, "["); listed == name {
+			return out.Exit == 0, nil
+		}
+	}
+	return false, nil
 }
 
 // switchTarget settles where a switch-client goes. tmux ignores -t beside -l,
@@ -298,22 +375,19 @@ func (c voiceTmuxCmd) switchTarget() (voiceTmuxCmd, string) {
 // here because its usage lists a -t that tmux then refuses.
 var voiceNoTargetNeeded = map[string]bool{
 	"run-shell": true, "if-shell": true, "display-message": true, "new-session": true, "source-file": true,
-	"set-environment": true, "set-hook": true, "bind-key": true, "server-access": true,
+	"bind-key": true, "server-access": true,
 }
 
 // namesTarget reports whether the command names everything it acts on. What
 // it left out tmux would fill in with the current pane or client, which is
 // the lobby's or whichever was used last, and nobody would have read it back.
+// checkVoiceScope does the same for the commands with a scope.
 func (c voiceTmuxCmd) namesTarget() bool {
-	if c.targetType('t') == "" || c.set['t'] || voiceNoTargetNeeded[c.name] ||
+	if c.targetType('t') == "" || c.set['t'] || voiceNoTargetNeeded[c.name] || voiceScoped[c.name] ||
 		strings.HasPrefix(c.name, "list-") || strings.HasPrefix(c.name, "show-") {
 		return c.namesSource()
 	}
 	switch c.name {
-	case "set-option":
-		return c.set['g'] || c.set['s']
-	case "set-window-option":
-		return c.set['g']
 	case "detach-client":
 		return c.set['s'] // every client of a session
 	case "send-keys":
@@ -423,6 +497,13 @@ const (
 	useSession                       // only the session, whatever else is named
 )
 
+// selects reports whether the command may go to a window that is there rather
+// than make one: new-window -S with a name. Given a session it looks for the
+// name; given a window that exists it goes to that, and -k does nothing.
+func (c voiceTmuxCmd) selects() bool {
+	return c.name == "new-window" && c.set['S'] && c.window != ""
+}
+
 // use is how the command reads target a.
 func (c voiceTmuxCmd) use(a voiceTargetArg) voiceTargetUse {
 	if a.flag != 't' {
@@ -433,7 +514,7 @@ func (c voiceTmuxCmd) use(a voiceTargetArg) voiceTargetUse {
 		switch {
 		case c.name == "move-window" && c.set['r']:
 			return useSession
-		case c.any("ab"):
+		case c.any("ab") && !c.selects():
 			return useBeside
 		}
 		return usePlace
@@ -683,13 +764,21 @@ func (h *remoteHub) proposeTmux(ctx context.Context, args []string) (voiceDraft,
 	if !c.namesTarget() {
 		return voiceDraft{}, "no_target"
 	}
+	if refused := h.checkVoiceScope(ctx, c); refused != "" {
+		return voiceDraft{}, refused
+	}
 	targets, warns, refused := h.readVoiceTargets(ctx, c)
 	if refused != "" {
 		return voiceDraft{}, refused
 	}
 	var lines []string
 	for i, t := range targets {
-		lines = append(lines, t.line(c.role(i)))
+		line := t.line(c.role(i))
+		if t.index == voiceNextFree && c.selects() {
+			name := stripControls(t.session)
+			line = fmt.Sprintf("TARGET %s (%s), window %s if it exists, else a new one", name, spokenName(name), voiceOneLine(c.window, voiceWindowMax))
+		}
+		lines = append(lines, line)
 	}
 	command := "COMMAND tmux " + c.name
 	for _, a := range c.args {
@@ -841,7 +930,7 @@ func (c voiceTmuxCmd) ends() bool {
 	case "kill-session":
 		return !c.set['C'] // -C only clears alerts
 	case "respawn-pane", "respawn-window", "unlink-window", "new-window", "move-window", "link-window":
-		return c.set['k']
+		return c.set['k'] && !c.selects()
 	}
 	return false
 }
@@ -1080,11 +1169,13 @@ func parseVoiceLook(args []string) (voiceTmuxCmd, string) {
 		return voiceTmuxCmd{}, "needs_yes"
 	}
 	c := voiceTmuxCmd{voiceTmuxSpec: voiceTmuxSpec{name: args[0]}, args: append([]string{}, args[1:]...), set: map[byte]bool{}}
+	c.first = len(c.args)
 	for i := 0; i < len(c.args); i++ {
 		a := c.args[i]
 		if len(a) != 2 || a[0] != '-' {
 			// The name of one option, last.
 			if c.name == "show-options" && i == len(c.args)-1 && !strings.HasPrefix(a, "-") && voiceOptionName.MatchString(a) {
+				c.first = i
 				break
 			}
 			return c, "needs_yes"
@@ -1132,6 +1223,10 @@ func (h *remoteHub) serveVoiceLook(w http.ResponseWriter, r *http.Request) {
 	allowVoiceTime(w, 2*voiceProposeBudget)
 	ctx, cancel := context.WithTimeout(r.Context(), voiceProposeBudget)
 	defer cancel()
+	if refused := h.checkVoiceScope(ctx, c); refused != "" {
+		writeVoiceRun(w, voiceRunResult{Result: refused})
+		return
+	}
 	targets, refused := h.resolveVoiceTargets(ctx, c)
 	if refused != "" {
 		writeVoiceRun(w, voiceRunResult{Result: refused})

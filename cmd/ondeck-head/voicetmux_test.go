@@ -53,6 +53,9 @@ var voiceTestUsage = map[string]string{
 	"has-session":     "[-t target-session]",
 	"show-options":    "[-AgHpqsvw] [-F format] [-t target-pane] [option]",
 	"capture-pane":    "[-aCeFHIJLMNpPqRT] [-b buffer-name] [-E end-line] [-S start-line] [-t target-pane]",
+	"set-hook":        "[-agpERTuw] [-B name:what:format] [-t target-pane] [hook] [command]",
+	"set-environment": "[-Fhgru] [-t target-session] variable [value]",
+	"show-hooks":      "[-Bgpw] [-F format] [-t target-pane] [hook]",
 	"load-buffer":     "[-b buffer-name] [-t target-client] path",
 	"wait-for":        "[-L|-S|-U] channel", // as older versions write it
 	"display-popup":   "[-BCEkN] [-b border-lines] [-c target-client] [-d start-directory] [-e environment] [-h height] [-s style] [-S border-style] [-t target-pane] [-T title] [-w width] [-x position] [-y position] [shell-command [argument ...]]",
@@ -99,6 +102,10 @@ func (f *fakeVoiceTmux) call(_ context.Context, args ...string) (voiceTmuxOut, e
 			}
 		}
 		return missing, nil
+	case "show-options":
+		if len(args) == 2 && args[1] == "-s" {
+			return voiceTmuxOut{Out: "command-alias[0] split-pane=split-window\nescape-time 10\nuser-keys\n@mine 1\n"}, nil
+		}
 	case "list-clients":
 		if len(args) == 3 && args[1] == "-F" {
 			return voiceTmuxOut{Out: strings.Join(f.clients, "\n") + "\n"}, nil
@@ -192,6 +199,19 @@ func TestVoiceTmuxProposeAndRun(t *testing.T) {
 			[]string{"resize-pane", "-D", "5", "-t", "$3:@3.%3"}},
 		{[]string{"set", "-g", "mouse", "on"}, []string{"COMMAND tmux set-option -g mouse on"}, []string{"set-option", "-g", "mouse", "on"}},
 		{[]string{"set-option", "-s", "escape-time", "0"}, []string{"COMMAND tmux set-option -s escape-time 0"}, []string{"set-option", "-s", "escape-time", "0"}},
+		{[]string{"set-option", "-s", "user-keys[3]", "x"}, []string{"COMMAND tmux set-option -s 'user-keys[3]' x"}, []string{"set-option", "-s", "user-keys[3]", "x"}},
+		{[]string{"set-option", "-s", "--", "@new", "x"}, []string{"COMMAND tmux set-option -s -- @new x"}, []string{"set-option", "-s", "--", "@new", "x"}},
+		{[]string{"set-option", "-gs", "status-left", "x"}, []string{"COMMAND tmux set-option -gs status-left x"}, []string{"set-option", "-gs", "status-left", "x"}},
+		{[]string{"set-hook", "-g", "alert-bell", "x"}, []string{"COMMAND tmux set-hook -g alert-bell x"}, []string{"set-hook", "-g", "alert-bell", "x"}},
+		{[]string{"new-window", "-S", "-k", "-n", "logs", "-t", "web"}, []string{
+			"TARGET web (web), window logs if it exists, else a new one", "COMMAND tmux new-window -S -k -n logs -t web"},
+			[]string{"new-window", "-S", "-k", "-n", "logs", "-t", "$3:"}},
+		{[]string{"new-window", "-S", "-a", "-nlogs", "-t", "web"}, []string{
+			"TARGET web (web), window logs if it exists, else a new one", "COMMAND tmux new-window -S -a -nlogs -t web"},
+			[]string{"new-window", "-S", "-a", "-nlogs", "-t", "$3:"}},
+		{[]string{"new-window", "-S", "-t", "web"}, []string{
+			"TARGET web (web), a new window at the next free index", "COMMAND tmux new-window -S -t web"},
+			[]string{"new-window", "-S", "-t", "$3:"}},
 		{[]string{"run-shell", "echo a\necho $HOME"}, []string{`COMMAND tmux run-shell $'echo a\necho $HOME'`}, []string{"run-shell", "echo a\necho $HOME"}},
 		{[]string{"display-message", `a\;`}, []string{`COMMAND tmux display-message 'a\;'`}, []string{"display-message", `a\;`}},
 		{[]string{"new-session", "-d", "-s", "fresh"}, []string{"COMMAND tmux new-session -d -s fresh"}, []string{"new-session", "-d", "-s", "fresh"}},
@@ -297,7 +317,26 @@ func TestVoiceTmuxRefusals(t *testing.T) {
 		{"bad request", []string{"move-window", "-r", "-s", "web", "-t", "web"}},
 		{"bad request", []string{"swap-pane", "-D", "-s", "web", "-t", "api-2"}},
 		{"bad request", []string{"set-option", "-g", "-t", "web", "mouse", "on"}},
-		{"bad request", []string{"set-option", "-s", "-t", "web", "escape-time", "0"}},
+		{"bad request", []string{"set-option", "-gs", "-t", "web", "escape-time", "0"}},
+		{"bad request", []string{"set-hook", "-g", "-t", "web", "alert-bell", "x"}},
+		{"bad request", []string{"set-hook", "-gw", "-t", "web", "window-resized", "x"}},
+		{"bad request", []string{"set-environment", "-g", "-t", "web", "A", "1"}},
+		{"bad request", []string{"show-hooks", "-g", "-t", "web", "alert-bell"}},
+		// Without a target these act on the lobby's own session or pane.
+		{"no_target", []string{"set-option", "-s", "status-left", "x"}},
+		{"no_target", []string{"set-option", "-s", "escape", "0"}}, // not a whole name
+		{"no_target", []string{"set-option", "-s"}},
+		{"no_target", []string{"set-option", "-g", "-p", "@p", "x"}},
+		{"no_target", []string{"set-option", "-gF", "@p", "#{pane_id}"}},
+		{"no_target", []string{"set-option", "-gU", "@p"}},
+		{"no_target", []string{"set-hook", "alert-bell", "x"}},
+		{"no_target", []string{"set-hook", "-R", "alert-bell"}},
+		{"no_target", []string{"set-hook", "-gR", "alert-bell"}},
+		{"no_target", []string{"set-environment", "A", "1"}},
+		{"no_target", []string{"set-environment", "-gF", "A", "#{pane_id}"}},
+		{"no_target", []string{"show-options", "status-left"}},
+		{"no_target", []string{"show-options", "-s", "status-left"}},
+		{"no_target", []string{"show-hooks", "-g", "-p", "pane-died"}},
 		{"bad request", []string{"send-keys", "-K", "-c", "/dev/ttys001", "-t", "web", "x"}},
 		{"bad request", []string{"detach-client", "-s", "web", "-t", "/dev/ttys001"}},
 		{"no_target", []string{"send-keys", "-K", "x"}},
@@ -410,6 +449,31 @@ func TestVoiceTmuxChanged(t *testing.T) {
 	}
 }
 
+// Commands with a scope flag that still act on, or read from, their target.
+func TestVoiceTmuxScopedTargets(t *testing.T) {
+	for _, args := range [][]string{
+		{"set-hook", "-g", "-R", "-t", "web", "alert-bell"},
+		{"set-hook", "-g", "-p", "-t", "web", "pane-died", "x"},
+		{"set-option", "-s", "-t", "web", "status-left", "x"},
+		{"set-option", "-s", "-t", "web", "escape-time", "1"},
+		{"show-options", "-s", "-t", "web", "status-left"},
+		{"show-options", "-g", "-p", "-t", "web", "@p"},
+		{"set-option", "-g", "-p", "-t", "web", "@p", "x"},
+		{"set-option", "-gF", "-t", "web", "@p", "x"},
+		{"set-option", "-gU", "-t", "web", "@p"},
+		{"set-environment", "-gF", "-t", "web", "A", "x"},
+	} {
+		_, h, ft, _ := tmuxHub(t)
+		id, lines := proposeID(t, h, "tmux", args...)
+		if !strings.HasPrefix(lines[0], "TARGET web (web),") {
+			t.Errorf("%q: lines %q", args, lines)
+		}
+		if _, r := runVoiceID(h, id); r.Result != "done" || len(ft.ran()) != 1 {
+			t.Errorf("%q: %+v ran %q", args, r, ft.ran())
+		}
+	}
+}
+
 func voiceWarns(lines []string) []string {
 	var out []string
 	for _, l := range lines {
@@ -456,6 +520,7 @@ func TestVoiceTmuxWarnings(t *testing.T) {
 			[]string{"web is not finished (running Bash), and this ends it."}},
 		{"working, a new window beside its own", working("web", "%3"), nil, []string{"new-window", "-k", "-a", "-t", "web:0"},
 			[]string{"web is not finished (running Bash), and this can end it."}},
+		{"working, its own window selected", working("web", "%3"), nil, []string{"new-window", "-S", "-k", "-n", "x", "-t", "web:0"}, nil},
 		{"working, a new window", working("web", "%3"), nil, []string{"new-window", "-k", "-t", "web"}, nil},
 		{"working, its pane not known", working("web", ""), nil, []string{"kill-window", "-t", "web:0"},
 			[]string{"web is not finished (running Bash), and this can end it."}},
@@ -495,6 +560,8 @@ func TestVoiceLook(t *testing.T) {
 		{[]string{"has-session", "-t", "web"}, []string{"has-session", "-t", "$3"}, ""},
 		{[]string{"show-options", "-g", "-v", "mouse"}, []string{"show-options", "-g", "-v", "mouse"}, ""},
 		{[]string{"show-options", "-t", "web", "@claudemux_state"}, []string{"show-options", "-t", "$3:@3.%3", "@claudemux_state"}, ""},
+		{[]string{"show-options", "-s", "-t", "web", "status-left"}, []string{"show-options", "-s", "-t", "$3:@3.%3", "status-left"}, ""},
+		{[]string{"show-options", "-s", "-v", "escape-time"}, []string{"show-options", "-s", "-v", "escape-time"}, ""},
 		{[]string{"show-options", "-g", "update-environment[2]"}, []string{"show-options", "-g", "update-environment[2]"}, ""},
 		{[]string{"capture-pane", "-p", "-J", "-S", "-50", "-E", "-", "-t", "web"}, []string{"capture-pane", "-p", "-J", "-S", "-50", "-E", "-", "-t", "$3:@3.%3"}, ""},
 
@@ -521,6 +588,10 @@ func TestVoiceLook(t *testing.T) {
 		{[]string{"capture-pane", "-p", "-b", "x", "-t", "web"}, nil, "needs_yes"},
 		{[]string{"kill-server"}, nil, "needs_yes"},
 		{[]string{"-L", "x"}, nil, "needs_yes"},
+		{[]string{"show-options", "status-left"}, nil, "no_target"},
+		{[]string{"show-options", "-s", "status-left"}, nil, "no_target"},
+		{[]string{"show-options", "-g", "-p", "@p"}, nil, "no_target"},
+		{[]string{"show-options", "-g", "-t", "web", "mouse"}, nil, "bad request"},
 		{[]string{"list-sessions", ";", "kill-server"}, nil, "several"},
 		{[]string{"show-options", "-g", "mouse;", "kill-server"}, nil, "several"},
 		{[]string{"capture-pane", "-p"}, nil, "no_target"},
@@ -668,16 +739,6 @@ func TestVoiceTmuxReal(t *testing.T) {
 	}
 	run(voiceRunResult{Result: "done"}, "wait-for", "-S", "ondeck-test")
 
-	// What is read out is the window that goes.
-	tm("new-session", "-d", "-s", "win", "-n", "a", "sleep 600")
-	tm("new-window", "-d", "-t", "=win:2", "-n", "b", "sleep 600")
-	tm("new-window", "-d", "-t", "=win:5", "-n", "c", "sleep 600")
-	windows := func(want string) {
-		t.Helper()
-		if got := strings.ReplaceAll(tm("list-windows", "-t", "=win:", "-F", "#{window_index}#{window_name}"), "\n", " "); got != want {
-			t.Errorf("windows %q, want %q", got, want)
-		}
-	}
 	reads := func(want string, args ...string) {
 		t.Helper()
 		id, lines := proposeID(t, h, "tmux", args...)
@@ -686,6 +747,30 @@ func TestVoiceTmuxReal(t *testing.T) {
 		}
 		if _, r := runVoiceID(h, id); r.Result != "done" {
 			t.Errorf("%q: %+v", args, r)
+		}
+	}
+	// tmux passes over these scope flags and changes its current session or
+	// pane, so without a target they are not taken.
+	refused("no_target", "set-option", "-s", "status-left", "x")
+	refused("no_target", "set-option", "-g", "-p", "@p", "x")
+	reads("TARGET web (web),", "set-option", "-s", "-t", "web", "status-left", "x")
+	if got := tm("show-options", "-v", "-t", "=web:", "status-left"); got != "x" {
+		t.Errorf("web's status-left is %q", got)
+	}
+	run(voiceRunResult{Result: "done"}, "set-option", "-s", "escape-time", "7")
+	run(voiceRunResult{Result: "done"}, "set-option", "-s", "@mine", "7")
+	if got := tm("show-options", "-sv", "escape-time") + tm("show-options", "-sv", "@mine"); got != "77" {
+		t.Errorf("server options %q", got)
+	}
+
+	// What is read out is the window that goes.
+	tm("new-session", "-d", "-s", "win", "-n", "a", "sleep 600")
+	tm("new-window", "-d", "-t", "=win:2", "-n", "b", "sleep 600")
+	tm("new-window", "-d", "-t", "=win:5", "-n", "c", "sleep 600")
+	windows := func(want string) {
+		t.Helper()
+		if got := strings.ReplaceAll(tm("list-windows", "-t", "=win:", "-F", "#{window_index}#{window_name}"), "\n", " "); got != want {
+			t.Errorf("windows %q, want %q", got, want)
 		}
 	}
 	reads("TARGET win (win), window 2 (b),", "new-window", "-d", "-k", "-n", "B", "-t", "win:02", "sleep 600")
@@ -697,6 +782,9 @@ func TestVoiceTmuxReal(t *testing.T) {
 	windows("0a 2B 3after 5C")
 	refused("gone", "move-window", "-d", "-a", "-s", "win:3", "-t", "win:7")
 	reads("TARGET win (win), a new window at the next free index", "new-window", "-d", "-k", "-n", "free", "-t", "win", "sleep 600")
+	windows("0a 1free 2B 3after 5C")
+	reads("TARGET win (win), window free if it exists, else a new one", "new-window", "-S", "-k", "-n", "free", "-t", "win", "sleep 600")
+	reads("TARGET win (win), window 0 (a),", "new-window", "-S", "-k", "-n", "x", "-t", "win:0", "sleep 600")
 	windows("0a 1free 2B 3after 5C")
 	// One window at two indexes: the one named, not the first.
 	tm("link-window", "-d", "-s", "=win:1", "-t", "=win:8")
