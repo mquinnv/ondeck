@@ -26,6 +26,8 @@ $('headBtns').append($('listBtn'), $('headMore'));
 $('actions').append($('viewBtn'));
 const shown = n => !n.hidden && !n.classList.contains('hidden');
 const measureHead = () => {};
+let headResized = () => {};
+class ResizeObserver { constructor(f) { headResized = f; } observe() {} }
 const out = {};
 `
 
@@ -35,38 +37,45 @@ func headSource(t *testing.T) string {
 	t.Helper()
 	page := string(webRemoteHTML)
 	src := fakeDOM + headHarness
-	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "foldHead", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
+	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "foldHead", "aboutLine", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
 		"familyLine", "prChip", "stateWord", "stateText", "voiceIdle", "stateClass", "swatch", "ago", "blockerGlyph"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
-	return src + jsLine(t, page, "PR_CHECKS") + "\n" + jsLine(t, page, "FIT") + "\n" + jsBlock(t, page, "const store = {") + jsBlock(t, page, "const HEAD_KEYS = {") +
+	return src + jsLine(t, page, "PR_CHECKS") + "\n" + jsLine(t, page, "FIT") + "\n" + jsBlock(t, page, "const store = {") + jsLine(t, page, "HEAD_KEY") + "\n" +
 		jsBlock(t, page, "const HEAD = {") + `
-const load = () => { HEAD.open = { phone: storedHead('phone'), wide: storedHead('wide') }; };
+const load = () => { HEAD.open = storedHead(); };
 const both = () => [false, true].map(w => { WIDE.matches = w; const o = headOpen(); WIDE.matches = false; return o; });
 `
 }
 
-// Folded or open is kept for a phone and a wide window apart, and anything
-// but a choice in the store, or no store, is the default.
+// Folded or open is kept for the phone, and anything but a choice in the
+// store, or no store, is folded. A wide screen's head does not fold: what is
+// stored for either, or was by an older page, changes nothing there.
 func TestWebRemoteHeadChoice(t *testing.T) {
 	got := runPageHarness(t, headSource(t)+`
 load(); out.fresh = both();
-setHeadOpen(true); out.phoneOpened = both(); out.kept = { ...kept };
-WIDE.matches = true; setHeadOpen(false); WIDE.matches = false;
-out.wideFolded = both(); load(); out.reloaded = both();
-out.keptBoth = { ...kept };
-kept = { 'ondeck.remote.head.phone': 'true', 'ondeck.remote.head.wide': '' }; load(); out.junk = both();
+setHeadOpen(true); out.opened = both(); out.kept = { ...kept }; load(); out.reloaded = both();
+setHeadOpen(false); out.folded = both(); out.keptFolded = { ...kept };
+kept = { 'ondeck.remote.head.phone': 'true' }; load(); out.junk = both();
 broken = true; load(); out.broken = both();
 // What cannot be kept still holds until the page goes.
 setHeadOpen(true); renderHead(row); out.brokenOpened = [both(), shown($('headExtra'))];
+broken = false;
+// The wide head is the same whatever is stored, and none of it is an expander.
+const wideHead = store => { kept = store; load(); WIDE.matches = true; renderHead(row); const top = svTop(row, document.createDocumentFragment());
+  const l = [top.textContent, top.all(n => n === $('headMore')).length, shown($('headExtra'))]; WIDE.matches = false; return l; };
+const plain = wideHead({});
+out.wide = [plain.slice(1), ...['folded', 'open'].map(v => JSON.stringify(wideHead({ 'ondeck.remote.head.wide': v, 'ondeck.remote.head.phone': v })) === JSON.stringify(plain))];
+kept = { 'ondeck.remote.head.phone': 'open' }; load(); renderHead(row); out.phoneAfter = [shown($('headExtra')), $('headMore').parentNode === $('headBtns'), { ...kept }];
 console.log(JSON.stringify(out));
 `)
-	phone, wide := "ondeck.remote.head.phone", "ondeck.remote.head.wide"
+	phone := "ondeck.remote.head.phone"
+	folded, open := []any{false, false}, []any{true, false}
 	wantHarness(t, got, map[string]any{
-		"fresh": []any{false, true}, "phoneOpened": []any{true, true}, "kept": map[string]any{phone: "open"},
-		"wideFolded": []any{true, false}, "reloaded": []any{true, false},
-		"keptBoth": map[string]any{phone: "open", wide: "folded"},
-		"junk":     []any{false, true}, "broken": []any{false, true}, "brokenOpened": []any{[]any{true, true}, true},
+		"fresh": folded, "opened": open, "kept": map[string]any{phone: "open"}, "reloaded": open,
+		"folded": folded, "keptFolded": map[string]any{phone: "folded"},
+		"junk": folded, "broken": folded, "brokenOpened": []any{open, true},
+		"wide": []any{[]any{0.0, false}, true, true}, "phoneAfter": []any{true, true, map[string]any{phone: "open"}},
 	})
 }
 
@@ -116,8 +125,47 @@ console.log(JSON.stringify(out));
 	})
 }
 
+// The phone's second line says what the open session is about: the first of
+// its topic, activity, last prompt and project that says anything, folded or
+// not, keyboard up or not.
+func TestWebRemoteHeadAbout(t *testing.T) {
+	got := runPageHarness(t, headSource(t)+`
+const sub = $('headSub');
+const look = s => { renderHead(s); return shown(sub) ? sub.textContent : null; };
+load();
+out.topic = [look(row), sub.title];
+const noTopic = { ...row, topic: '' }, noWork = { ...noTopic, summary: '' }, noPrompt = { ...noWork, prompt: '' };
+out.order = [noTopic, noWork, noPrompt, { ...noPrompt, description: '' }].map(look);
+out.blank = look({ ...row, topic: '  \n' });
+out.folded = look({ ...noWork, prompt: ' a\n\nb ' });
+// The newest detail answer is what is shown.
+S.detail = { session: { ...row, topic: 'a newer topic' } }; out.newer = look(row); S.detail = null;
+// A poll with the same words leaves them alone.
+look(row);
+let writes = 0;
+const at = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sub), 'textContent');
+Object.defineProperty(sub, 'textContent', { get: at.get, set(v) { writes++; at.set.call(this, v); } });
+look(row); look({ ...row, context_pct: 43 }); out.same = writes;
+look(noTopic); out.changed = writes;
+// The keyboard folds an opened header, and the line stays.
+setHeadOpen(true); out.opened = [look(row), shown($('headExtra'))];
+FIT.chat = FIT.kb = true;
+out.keyboard = [look(row), shown($('headExtra'))];
+FIT.chat = FIT.kb = false; setHeadOpen(false);
+out.none = look(null);
+out.sleeping = look({ ...row, sleeping: true, slept_at: row.since });
+WIDE.matches = true; out.wide = look(row);
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"topic": []any{"the topic", "the topic"}, "order": []any{"the work", "the prompt", "the project", nil},
+		"blank": "the work", "folded": "a b", "newer": "a newer topic", "same": 0.0, "changed": 1.0,
+		"opened": []any{"the topic", true}, "keyboard": []any{"the topic", false}, "none": nil, "sleeping": "the topic", "wide": nil,
+	})
+}
+
 // A poll leaves an open header open and every button in it, and the expander,
-// where they were: a tap or the focus on one is not lost. Only what changed is
+// where they were, and so every link in a wide screen's: a tap or the focus on one is not lost. Only what changed is
 // drawn again.
 func TestWebRemoteHeadKeepsThroughPolls(t *testing.T) {
 	got := runPageHarness(t, headSource(t)+`
@@ -137,19 +185,13 @@ const main = el('div'); LIVE = main;
 const bar = () => { const f = document.createDocumentFragment(), b = el('div', 'banner', 'Refresh failed'); f.append(b); return f; };
 const top = svTop(row, bar()); main.append(top); moves = 0;
 const w = btns(top);
-renderHead(later); out.wideSame = [svTop(later, bar()) === top, same(w, btns(top)), moves, $('headMore').isConnected];
-const rest = () => top.all(n => n.attrs.id === 'svRest' || n.id === 'svRest')[0];
-out.wideOpen = [shown(rest()), rest().textContent.includes('the topic')];
-setHeadOpen(false); renderHead(later); svTop(later, bar());
-out.wideFolded = [shown(rest()), $('headMore').attrs['aria-expanded'], $('headMore').attrs['aria-controls']];
-// Neither the banner nor the session's line is in what folds.
-out.outside = [rest().all(n => n.className === 'banner').length, classed(top, 'banner').length, classed(top, 'sv-name').length, rest().all(n => n.className === 'sv-name').length];
+renderHead(later); out.wideSame = [svTop(later, bar()) === top, same(w, btns(top)), moves];
+out.wide = [classed(top, 'banner').length, classed(top, 'sv-name').length];
 console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{
 		"phone": []any{true, true, 0.0, true}, "changed": []any{true, false},
-		"wideSame": []any{true, true, 0.0, true}, "wideOpen": []any{true, true},
-		"wideFolded": []any{false, "false", "svRest"}, "outside": []any{0.0, 1.0, 1.0, 0.0},
+		"wideSame": []any{true, true, 0.0}, "wide": []any{1.0, 1.0},
 	})
 }
 

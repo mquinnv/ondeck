@@ -7,6 +7,10 @@ import "github.com/charmbracelet/lipgloss"
 
 var swBadgeVoiceStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("232")).Background(lipgloss.Color("141"))
 
+// voiceChipStyle is the badge's purple as a foreground, for the voice
+// session's own head.
+var voiceChipStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Dark: "141", Light: "#8250df"})
+
 // swVoiceBadgeText is the lobby row's badge for the voice session, worn when
 // the row has no closing or deferred badge.
 func swVoiceBadgeText() string {

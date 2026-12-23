@@ -77,7 +77,7 @@ console.log(JSON.stringify(out));
 // snooze nothing.
 func TestWebRemoteEscSkipsManualOpen(t *testing.T) {
 	page := string(webRemoteHTML)
-	src := string(webConductorJS) + "\n" + jsFunction(t, page, "svEsc") + "\n" +
+	src := string(webConductorJS) + "\n" + jsFunction(t, page, "svEsc") + "\n" + jsFunction(t, page, "skipSession") + "\n" + jsFunction(t, page, "draftHolds") + "\n" +
 		jsFunction(t, page, "backToQueue") + "\n" + svEscHarness
 	wantHarness(t, runPageHarness(t, src), map[string]any{
 		"skipSnoozed": true, "skipView": true, "skipNext": "c",
@@ -201,18 +201,19 @@ const wakeHarness = `
 const sessions = { z: { name: 'z', sleeping: true } };
 const byName = n => sessions[n] || null;
 let wakeResolve = null;
+const palQuery = () => {};
 function wakeSleeper() { return new Promise(r => { wakeResolve = r; }); }
 let S;
 function openSession(n) { S.awaitNew = null; S.view = n; }
 (async () => {
   const out = {};
   S = { sel: 'z', view: 'LOBBY', awaitNew: null };
-  let p = swOpenSel();
+  let p = swOpen('z');
   openSession('other');
   wakeResolve(true); await p;
   out.movedAwait = S.awaitNew; out.movedView = S.view;
   S = { sel: 'z', view: 'LOBBY', awaitNew: null };
-  p = swOpenSel(); wakeResolve(true); await p;
+  p = swOpen('z'); wakeResolve(true); await p;
   out.stayedAwait = S.awaitNew && S.awaitNew.name;
   console.log(JSON.stringify(out));
 })();
@@ -222,7 +223,7 @@ function openSession(n) { S.awaitNew = null; S.view = n; }
 // while a sleeper wakes wins; the woken sleeper does not take the view
 // over later.
 func TestWebRemoteWokenSleeperYieldsToManualOpen(t *testing.T) {
-	src := jsFunction(t, string(webRemoteHTML), "swOpenSel") + "\n" + wakeHarness
+	src := jsFunction(t, string(webRemoteHTML), "swOpen") + "\n" + wakeHarness
 	wantHarness(t, runPageHarness(t, src), map[string]any{
 		"movedAwait": nil, "movedView": "other", "stayedAwait": "z",
 	})

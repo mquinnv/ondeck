@@ -8,7 +8,9 @@ const parkDraftHarness = `
 const LOBBY = WebConductor.LOBBY;
 const els = { input: { value: '' } };
 const $ = id => els[id];
-const FIND = {}, KEYS = {};
+const PAL = { q: '' }, KEYS = {};
+const swShown = () => S.view === LOBBY;
+let palOpen = false; const paletteOpen = () => palOpen;
 let S, toasts = [];
 const byName = n => S.sessions.find(s => s.name === n);
 const toast = m => toasts.push(m);
@@ -37,6 +39,12 @@ out.sendingView = S.view; out.sendingBox = els.input.value;
 start(LOBBY, 'loose', 'loose');
 out.lobbyView = S.view; out.lobbyBox = els.input.value; out.lobbyTold = toasts.length;
 
+// Nor does it break into a search on the switchboard, until that is over.
+PAL.q = 'do'; start(LOBBY, '', ''); out.searchView = S.view === LOBBY && PAL.q === 'do';
+PAL.q = ''; awaitNewTick(); out.searchedView = S.view;
+// Nor into the palette over a session.
+palOpen = true; start('old', '', ''); out.paletteView = S.view; palOpen = false; awaitNewTick(); out.closedView = S.view;
+
 // A carried draft is never overwritten by a parked one.
 start('old', 'half', 'half');
 els.input.value = 'carried'; goView('old');
@@ -58,7 +66,7 @@ console.log(JSON.stringify(out));
 func TestWebRemoteNewSessionOpensOverDraft(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + "\n"
-	for _, f := range []string{"goView", "parkDraft", "restoreDraft", "pruneDrafts", "awaitNewTick"} {
+	for _, f := range []string{"goView", "parkDraft", "restoreDraft", "pruneDrafts", "palHolds", "awaitNewTick"} {
 		src += jsFunction(t, page, f) + "\n"
 	}
 	wantHarness(t, runPageHarness(t, src+parkDraftHarness), map[string]any{
@@ -67,6 +75,7 @@ func TestWebRemoteNewSessionOpensOverDraft(t *testing.T) {
 		"typingView": "old", "typingBox": "half more",
 		"wokenView": "old", "sendingView": "old", "sendingBox": "half",
 		"lobbyView": "new", "lobbyBox": "loose", "lobbyTold": 1.0,
+		"searchView": true, "searchedView": "new", "paletteView": "old", "closedView": "new",
 		"carriedBox": "carried", "stillParked": "half",
 		"headlessKept": 1.0, "endedLeft": 0.0, "endedQuoted": true,
 	})

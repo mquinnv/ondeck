@@ -604,3 +604,11 @@ test('the voice session is never snoozed', () => {
   assert.equal(WC.snooze(c, voice(waiting('v', 1)), NOW), false);
   assert.equal(c.snoozed.size, 0);
 });
+
+// The page holds the conductor while the switchboard's search has text.
+test('hold stops the tick in any view', () => {
+  assert.equal(WC.shouldTick({ conduct: true, draft: '', view: LOBBY, hold: true }), false);
+  assert.equal(WC.shouldTick({ conduct: true, draft: '', view: 'a', hold: true }), false);
+  assert.equal(WC.shouldTick({ conduct: true, draft: '', view: LOBBY, hold: false }), true);
+  assert.equal(WC.shouldTick({ conduct: false, draft: '', view: LOBBY, hold: false }), false);
+});

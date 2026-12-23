@@ -204,12 +204,12 @@ conversation, directory and account.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-desktop-light.png">
-  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: the switchboard's session view, with the conversation, suggested replies and the same keys">
+  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: an open session, with the conversation on the left and suggested replies, session facts and usage meters in a rail on the right">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-phone-light.png">
-  <img src="docs/screenshots/remote-phone.png" alt="The phone remote answering a permission prompt" width="300" align="right">
+  <img src="docs/screenshots/remote-phone.png" alt="The phone remote answering a permission prompt, with the session's topic on the header's second line" width="300" align="right">
 </picture>
 
 The lobby can serve a remote over your tailnet
@@ -217,10 +217,10 @@ The lobby can serve a remote over your tailnet
 each session's conversation, laid out to read at any width, with its terminal one tap away,
 answer buttons for questions and permission prompts, and
 suggested replies drafted by Haiku. It is laid out for a phone held in one hand. On a desktop browser it shows
-the switchboard itself, with the same keys as the terminal, and announces each conductor
-move with the same arrival card. A companion app for Even G2 glasses walks the same
-queue with a ring tap. Teammates can get a read-only status page instead, which cannot
-type into anything.
+the switchboard itself, with the terminal's command palette and an open session's answers
+on the right, and announces each conductor move with the same arrival card. A companion
+app for Even G2 glasses walks the same queue with a ring tap. Teammates can get a
+read-only status page instead, which cannot type into anything.
 
 <br clear="right">
 
@@ -1414,7 +1414,8 @@ For each waiting session it shows:
   or a new reason to show the terminal comes up.
 - **An open prompt** is not in the conversation, so it is read from the screen
   and shown at the end of the conversation with its whole text (the command,
-  the file, the question) above its answer buttons. On a phone, a long question
+  the file, the question) above its answer buttons (on a wide screen the
+  buttons are in the rail on the right). On a phone, a long question
   opens with its top in view. A prompt whose top may be cut off says so, with a
   link to the terminal. The answer Enter would pick is marked. While the
   conversation is showing, there are no answer buttons for a prompt that can't
@@ -1477,15 +1478,17 @@ For each waiting session it shows:
 - **Sleep**, beside Defer: the lobby's `s`. It asks for the blocker (pre-filled
   with anything typed, or the current blocker), defers the session and shuts
   its tmux session down. Like the lobby, it only sleeps an idle session; a busy
-  one is refused, with the reason under the blocker box. On a wide screen `S`
-  opens it (`s` stays Skip).
+  one is refused, with the reason under the blocker box. On a wide screen the
+  `s` key opens the same box with only what you have typed filled in; `S` uses
+  the current blocker when nothing is typed.
 - **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
   since it has no pane: its view shows the summary, the blocker and the last
   prompt, with **Wake** (brings it back, still deferred, without moving the
   desk), **Undefer** (asks what unblocked it, wakes it, types your note once
   its prompt is empty, and clears the defer: the lobby's wake prompt for a sleeper)
   and **Edit blocker** (rewrites the recorded blocker without waking it: the
-  lobby's `S`). On a wide screen `s` is Undefer and `S` Edit blocker there.
+  lobby's `S`). On a wide screen `s` is Undefer and `S` Edit blocker there,
+  and the palette can also **Forget** it, for a sleeper that can no longer wake.
   Sending, keys and Defer's clear are refused with "asleep" until it wakes.
   These go through the lobby, which runs its own keys' code for them:
   `POST /api/remote/sleep {name, reason}` and
@@ -1498,35 +1501,88 @@ For each waiting session it shows:
   for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
   carries on) and 503 `nolobby` before the lobby is up.
 
-**The header.** On a phone, one pinned line replaces the top bar and the session
-card: the connection dot, the session's name, its state, the number waiting, the
-list button, `>_` and a ⌄ that opens the rest (topic, activity, related sessions,
-PR, facts, usage meters, and Conduct, New, Sign in with Cloudflare and the colour scheme). It starts folded.
-When the lobby can't be reached, the line says "offline" in place of the waiting
-count. On a wide screen the session's head folds to its first line the same way,
-and starts open. Each remembers its own choice in that browser. Error banners and
-the next-waiting bar stay in view.
+**The header.** On a phone, two pinned lines replace the top bar and the session
+card. The first has the connection dot, the session's name, its state, the number
+waiting, the list button, `>_` and a ⌄ that opens the rest (topic, activity,
+related sessions, PR, facts, usage meters, and Conduct, New, Sign in with
+Cloudflare and the colour scheme). It starts folded, and remembers your choice in
+that browser. The second says what the session is about: its topic, or else what
+it is doing now, or else your last prompt, or else the project's description. It
+is cut with an ellipsis when it is too long, and it isn't there when the session
+has none of the four. When the lobby can't be reached, the first line says
+"offline" in place of the waiting count. Error banners and the next-waiting bar
+stay in view.
 
 **With the keyboard up** on a phone, the session fills the part of the window
-that is left: the header folds to one line, the action buttons, suggestions and
-quick replies hide, and the conversation shrinks to sit above the message box.
+that is left: the header folds to its two lines, the action buttons, suggestions
+and quick replies hide, and the conversation shrinks to sit above the message box.
 An open question and its answers stay, and Esc (or Interrupt) moves beside Send.
 Closing the keyboard puts it all back.
 
-**On a wide screen** the same page is the switchboard instead: the lobby's rows, meters
-and preview, and a session view with the conversation in a column about 80
-characters wide (the terminal view gets the full width). The browser runs its own conductor
-by the lobby's rules, and the arrival card (`conductor.banner`) announces each move.
-The web switchboard keeps the one-key shortcuts the terminal lobby used to have (`Space`, `j`/`k`, `Enter`, `d`/`D`, `s`/`S`, `p`, `v`, `/` to find, `n`/`N`, `X` twice to forget a sleeper, `T`, `R`); the terminal lobby's search line replaced them there, not here. In a session view,
-`v` switches between the conversation and the terminal, `1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc` dismisses an
-open dialog or else skips, `j`/`k` step through the sessions, `p` opens the parent
-session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice closes
-directly, and `c` restarts Claude. `?` lists the keys for the view you are in.
+**On a wide screen** the same page is the switchboard instead: the lobby's rows,
+meters and preview, and a view of the open session. The browser runs its own
+conductor by the lobby's rules, and the arrival card (`conductor.banner`) announces
+each move. The conductor waits while a search has text or the palette is open.
+
+**A session on a wide screen** has one pinned line across the window, with its
+name, state, topic and links, and two columns under it. The left one has the
+conversation or the terminal, the open question or plan, the action buttons, the
+message box and the key footer. The rail on the right scrolls by itself. It has
+what you can answer with first (a prompt's choices and keys, or suggested and
+quick replies), then what the session is doing now, your last prompt and its
+close or defer note, then its account, context and usage meters. A busy or
+sleeping session has the rail too. Prose stops at about 110 characters a line;
+code, tables and the terminal use the column's whole width.
+
+**Searching the switchboard.** The web switchboard works like the lobby's
+[palette](#the-palette): every printable key is search text. Sessions match by
+name (fuzzily), PR number, topic or last prompt, and actions by their words, or
+by their key letter typed alone, ranked as the lobby ranks them. Rows that don't
+match drop out, the best match is highlighted, and the matching actions follow
+under `actions`. An action on a session acts on the row that was selected when
+you started typing, and names it. Enter opens the session or runs the action; choosing a
+sleeping session wakes it first. `↑↓`, `Ctrl+P`/`Ctrl+N` and `Tab`/`Shift+Tab`
+move, and `Alt+1`–`Alt+9` open that row. `Space` with nothing typed pauses or
+resumes conducting. `Esc` clears the search; with nothing typed, `Esc` or `⌫`
+goes back to the last session. A click selects a row, a double click opens it,
+and a click on an action runs it.
+
+**The palette over a session.** `⌘K` or `Ctrl+K` (or `⌘F`) opens it, and the same
+keys or `Esc` close it. With nothing typed it lists this session's actions with
+their keys, then the other sessions; typing narrows both. Your draft stays as it
+was, and while you have one, choosing another session is refused. On the
+switchboard `⌘K` goes to the search line instead.
+
+Both list only what the web can already do, and leave out what doesn't apply:
+
+- **Both:** new session (`n`), new session with a chosen account (`N`), pause or
+  resume conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and
+  help (`?`). A deferred session also has edit blocker (`D`) and sleep, edit
+  blocker (`S`). A sleeping one has wake and undefer (`s`), edit blocker (`S`)
+  and forget (`X`).
+- **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`)
+  and reload the page (`R`).
+- **A session:** conversation or terminal (`v`), skip or back to the switchboard,
+  wrap up (`x`), close (`X`), restart Claude, resuming or fresh (`c`), parent
+  session (`p`) and open the pull request (`o`).
+
+Close and Forget, run from the palette, ask in a dialog that a second `Enter`
+confirms.
+
+**Keys in a session view** work on their own, outside a text box: `Space` pauses
+or resumes conducting, `v` switches between the conversation and the terminal,
+`1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc`
+dismisses an open dialog or else skips, `j`/`k` step through the sessions, `d`
+defers or undefers, `D` edits the blocker, `s`/`S` sleep, `p` opens the parent
+session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice
+closes directly, and `c` restarts Claude. `?` lists the keys; on the switchboard
+it is `?` then `Enter`, or a click on `? keys` in the footer.
 
 **Light and dark.** The remote and the status page follow the system's color scheme. `T`
-on a wide screen, the ◐ button on a phone and the `theme:` link at the foot of the status
-page step through auto, light and dark. The choice is kept in that browser and shared by
-both pages. The remote's terminal view uses a light palette too.
+in a session view on a wide screen (on the switchboard, `T` then `Enter`), the ◐ button
+on a phone and the `theme:` link at the foot of the status page step through auto, light
+and dark. The choice is kept in that browser and shared by both pages. The
+remote's terminal view uses a light palette too.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down
@@ -2662,7 +2718,9 @@ so the chip is absent and `Space` does nothing. While a `#stay`-marked prompt
 (see **Staying for one prompt** above) is running, the chip reads `⏸ #stay`
 instead — this turn will not carry you away — which is also how you can tell the
 marker was recognized. In the voice conductor's own session (see **Answering by
-voice**) every running turn holds you the same way, and the chip reads `⏸ stay`.
+voice**) every running turn holds you the same way, and the chip there always
+says `voice`, in purple: `⏸ voice` during a turn or with conducting off, and
+`⏵ voice` otherwise.
 
 **Deferring from the status pane.** Press `d` to defer this session, or on a deferred
 one to ask why it is unblocked — the same mark the lobby's `d` sets on the

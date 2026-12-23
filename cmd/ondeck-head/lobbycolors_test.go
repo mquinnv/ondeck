@@ -95,6 +95,7 @@ func TestLobbyForegroundsReadOnLightTerminal(t *testing.T) {
 		{"swStatusStandbyStyle", swStatusStandbyStyle, "214"},
 		{"conductChipStyle", conductChipStyle, "#04B575"},
 		{"stayChipStyle", stayChipStyle, "214"},
+		{"voiceChipStyle", voiceChipStyle, "141"},
 		{"swCloseStyle", swCloseStyle, "204"},
 		{"swDeferStyle", swDeferStyle, "45"},
 		{"swPreviewBorderStyle", swPreviewBorderStyle, "241"},

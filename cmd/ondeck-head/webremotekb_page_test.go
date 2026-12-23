@@ -104,7 +104,7 @@ FIT.chat = true; FIT.kb = true; renderHead(row); out.typing = look();
 HEAD.more.onclick(); out.tapped = look(); out.blurs = blurs;
 FIT.kb = false; renderHead(row); out.back = look();
 HEAD.more.onclick(); FIT.kb = true; renderHead(row); HEAD.more.onclick(); FIT.kb = false; renderHead(row); out.folded = look();
-// A wide screen's is its own matter.
+// A wide screen's never opens: it does not fold.
 FIT.kb = true; FIT.chat = false; WIDE.matches = true; out.wide = headOpen();
 WIDE.matches = false;
 // No field has the focus, so it is no keyboard, or none any more: a tap opens
@@ -122,7 +122,7 @@ console.log(JSON.stringify(out));
 	up := []any{false, false, "false", true, open}
 	wantHarness(t, got, map[string]any{
 		"open": []any{true, true, "true", true, open}, "typing": up, "tapped": up, "blurs": 1.0,
-		"back": []any{true, true, "true", true, open}, "folded": []any{false, false, "false", true, folded}, "wide": true,
+		"back": []any{true, true, "true", true, open}, "folded": []any{false, false, "false", true, folded}, "wide": false,
 		"stuck": []any{[]any{true, 1.0, false}, []any{true, 1.0, false}, []any{true, 1.0, false}, []any{true, 1.0, false}}, "stuckBlurs": 0.0,
 	})
 }
@@ -193,15 +193,15 @@ console.log(JSON.stringify(out));
 func TestWebRemoteKeyboardLeaves(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := headSource(t)
-	for _, f := range []string{"fitView", "settleView", "renderChecking", "renderSetup", "renderEmpty", "renderSleeper", "renderSwitchboard"} {
+	for _, f := range []string{"fitView", "settleView", "renderChecking", "renderSetup", "renderEmpty", "hideRail", "renderSleeper", "swPrWidth", "renderSwitchboard"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	src += jsLine(t, page, "IS_BUSY") + "\n"
 	got := runPageHarness(t, string(webConvoJS)+src+kbWindow+`
 const CV = { card: null }, SCR = { card: null, pre: null }, swShown = () => WIDE.matches;
 const setComposerHeight = () => {}, convoScrolled = () => {}, apiBanner = () => {}, nextBar = () => {}, swPickSel = () => {}, swMode = () => 'standby', swRenderPreview = () => {}, pollPreview = () => {};
-const answeredHeld = () => false, FIND = { on: false }, SW_NAME_COL_W = 1, SW_TOPIC_COL_W = 1, SW_STATE_COL_W = 1, SW_AGE_COL_W = 1, SW_CTX_COL_W = 1, SW_MODEL_COL_W = 1, SW_BADGE_COL_W = 1;
-const SW = { root: el('div'), title: el('div'), meters: el('div'), list: el('div'), status: el('div'), find: el('div') };
+const answeredHeld = () => false, palItems = () => ({ rows: [], acts: [] }), PAL = { q: '' }, swPreviewed = () => '', swActRow = () => {}, SW_NAME_COL_W = 1, SW_TOPIC_COL_W = 1, SW_STATE_COL_W = 1, SW_AGE_COL_W = 1, SW_CTX_COL_W = 1, SW_MODEL_COL_W = 1, SW_BADGE_COL_W = 1;
+const SW = { root: el('div'), title: el('div'), meters: el('div'), list: el('div'), acts: el('div'), actList: el('div'), input: { value: '' }, status: el('div') };
 Object.assign(WebConductor, { snapFor: () => ({ queue: [], sessions: [] }) });
 Object.assign(S, { conduct: false, cond: {}, sessions: [], setupError: '', signIn: '', detailError: '' });
 load();

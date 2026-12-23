@@ -331,6 +331,8 @@ const fitView = () => {};
 const nop = () => {}, none = () => null;
 const loadEarlier = nop, apiBanner = nop, nextBar = nop, renderComposer = nop, attachLongPress = nop, prChip = none, familyLine = none;
 const TOP = el('div'), svTop = () => TOP, swatch = () => el('i'), stateClass = () => '', stateText = () => '', screenBusy = () => false;
+const RAIL = el('div');
+const renderRail = (ds, a) => { if (a) RAIL.append(a); };
 const svNumberChips = chips => chips;
 const SCR = { card: null };
 const renderScreen = () => { if (!SCR.card) { SCR.card = el('div', 'screen-card'); SCR.pre = el('pre'); SCR.card.append(SCR.pre); } };

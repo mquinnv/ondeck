@@ -52,10 +52,13 @@ var webConductorJS []byte
 //go:embed webconvo.js
 var webConvoJS []byte
 
+//go:embed webpalette.js
+var webPaletteJS []byte
+
 // webRemoteHTML is the served page: the embedded HTML with webconductor.js,
-// webconvo.js, webtheme.js and webcountdown.js spliced in at their markers,
-// once, at package init.
-var webRemoteHTML = spliceWebCountdown(spliceWebTheme(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS)))
+// webconvo.js, webpalette.js, webtheme.js and webcountdown.js spliced in at
+// their markers, once, at package init.
+var webRemoteHTML = spliceWebCountdown(spliceWebTheme(spliceWebPalette(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS), webPaletteJS)))
 
 const webConductorMarker = "/*@@WEBCONDUCTOR@@*/"
 
@@ -67,6 +70,12 @@ const webConvoMarker = "/*@@WEBCONVO@@*/"
 
 func spliceWebConvo(page, js []byte) []byte {
 	return bytes.Replace(page, []byte(webConvoMarker), js, 1)
+}
+
+const webPaletteMarker = "/*@@WEBPALETTE@@*/"
+
+func spliceWebPalette(page, js []byte) []byte {
+	return bytes.Replace(page, []byte(webPaletteMarker), js, 1)
 }
 
 const (

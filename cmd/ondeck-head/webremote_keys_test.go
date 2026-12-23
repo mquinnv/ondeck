@@ -31,7 +31,7 @@ func webFooterKeys(t *testing.T, page, name string) []string {
 	if m == nil {
 		t.Fatalf("page does not define %s", name)
 	}
-	named := map[string]string{"space": " ", "esc": "Escape", "enter": "Enter", "tab": "Tab"}
+	named := map[string]string{"space": " ", "esc": "Escape", "tab": "Tab"}
 	var keys []string
 	for _, entry := range strings.Split(m[1], " · ") {
 		tok := strings.Fields(entry)[0]
@@ -49,103 +49,71 @@ func webFooterKeys(t *testing.T, page, name string) []string {
 	return keys
 }
 
-// TestWebRemoteKeyMapsMirrorTerminal: the wide page dispatches its keys
-// through one map per view, and every key a view's footer advertises is in
-// that view's map.
+// TestWebRemoteKeyMapsMirrorTerminal: the session view dispatches its keys
+// through one map, which with the chords has every key its footer advertises. (The
+// switchboard's keys are the palette's: webremotepalette_page_test.go.)
 func TestWebRemoteKeyMapsMirrorTerminal(t *testing.T) {
 	page := string(webRemoteHTML)
-	for _, c := range []struct{ footer, keys string }{
-		{"SW_FOOTER", "SWITCHBOARD_KEYS"},
-		{"SV_FOOTER", "SESSION_KEYS"},
-	} {
-		body := webKeyMapBody(t, page, c.keys)
-		for _, k := range webFooterKeys(t, page, c.footer) {
-			if !strings.Contains(body, "'"+k+"'") {
-				t.Errorf("%s advertises %q but %s has no such key", c.footer, k, c.keys)
-			}
+	body := webKeyMapBody(t, page, "SESSION_KEYS") + webKeyMapBody(t, page, "CHORD_HELP")
+	for _, k := range append(webFooterKeys(t, page, "SV_FOOTER"), "S", "o") {
+		if !strings.Contains(body, "'"+k+"'") {
+			t.Errorf("neither SESSION_KEYS nor CHORD_HELP has %q", k)
 		}
 	}
-	// The terminal's own extras that no footer lists.
-	for _, k := range []string{"N", "S", "X", "ArrowDown", "ArrowUp"} {
-		if !strings.Contains(webKeyMapBody(t, page, "SWITCHBOARD_KEYS"), "'"+k+"'") {
-			t.Errorf("SWITCHBOARD_KEYS lacks the lobby's %q", k)
-		}
+	if keys := webFooterKeys(t, page, "SV_FOOTER"); keys[0] != "⌘K" {
+		t.Errorf("the session footer starts with %q, want the palette", keys[0])
 	}
-	for _, k := range []string{"S", "o"} {
-		if !strings.Contains(webKeyMapBody(t, page, "SESSION_KEYS"), "'"+k+"'") {
-			t.Errorf("SESSION_KEYS lacks %q", k)
-		}
-	}
-	for _, stale := range []string{"Skip to the next waiting session", "when pinned", "const HELP = ["} {
+	for _, stale := range []string{"Skip to the next waiting session", "when pinned", "const HELP = [", "SWITCHBOARD_KEYS"} {
 		if strings.Contains(page, stale) {
-			t.Errorf("page still has the old help text %q", stale)
+			t.Errorf("page still has the old %q", stale)
 		}
-	}
-	if !strings.Contains(page, "SWITCHBOARD_KEYS : SESSION_KEYS") {
-		t.Error("onShortcut/showHelp must pick the map for the current view")
 	}
 }
 
-// keysHarness drives the page's real onShortcut in node against stub
-// views: each case prints what the key reached.
+// keysHarness drives the page's real onShortcut in node against a stub
+// session view: each case prints what the key reached.
 const keysHarness = `
 class Element {} class HTMLElement extends Element {}
 const calls = [];
 const hidden = () => ({ classList: { contains: c => c === 'hidden' } });
 const els = { newSheet: hidden(), sheet: hidden(), confirmHost: { childNodes: [], textContent: '', querySelector: () => null } };
 const $ = id => els[id];
-const WIDE = { matches: true }; const token = 't', inside = true;
-let sw = true; const swShown = () => sw;
-const KEYS = { restart: null }; const FIND = { on: false };
-const SWITCHBOARD_KEYS = [[['X'], '', () => calls.push('X')], [['j'], '', () => calls.push('j')], [['Escape'], '', () => calls.push('esc')]];
-const SESSION_KEYS = [[['c'], '', () => calls.push('c')], [['s'], '', () => calls.push('s')]];
-function viewKeys() { return sw ? SWITCHBOARD_KEYS : SESSION_KEYS; }
-const closeFind = () => { FIND.on = false; calls.push('closeFind'); };
+const WIDE = { matches: true }, inside = true, SW = { input: null };
+let sw = false; const swShown = () => sw;
+const KEYS = { restart: null };
+const SESSION_KEYS = ['X', 'j', 'c', 's', 'Escape'].map(k => [[k], '', () => { calls.push(k); }]);
+const swKey = e => calls.push('board ' + e.key);
 const restartGo = fresh => { KEYS.restart = null; calls.push(fresh ? 'fresh' : 'resume'); };
-const render = () => {}, backToQueue = () => {}, openFind = () => {}, openNewSheet = () => {}, closeNewSheet = () => {};
-function key(k, repeat) {
+const render = () => {}, openNewSheet = () => calls.push('new'), closeNewSheet = () => {};
+const paletteOpen = () => false, closePalette = () => {};
+function key(k, repeat, more) {
   calls.length = 0;
   onShortcut({ key: k, repeat: !!repeat, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false,
-    target: null, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+    target: null, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more });
   return calls.join(',');
 }
 const out = {};
 out.X = key('X'); out.Xrepeat = key('X', true);
-out.jrepeat = key('j', true);
-sw = false;
-out.srepeat = key('s', true);
+out.jrepeat = key('j', true); out.srepeat = key('s', true);
+out.alt = key('s', false, { altKey: true }); out.composing = key('s', false, { isComposing: true });
 KEYS.restart = { name: 'a' }; out.crepeatArmed = key('c', true); out.armedStill = !!KEYS.restart;
 out.cArmed = key('c');
-sw = true; FIND.on = true; out.escFind = key('Escape'); out.escAfter = key('Escape');
+out.chord = key('n', false, { metaKey: true }); out.chordHeld = key('n', true, { metaKey: true });
+els.confirmHost.childNodes = [1]; out.dialog = key('s'); out.dialogEsc = key('Escape'); els.confirmHost.childNodes = [];
+sw = true; out.board = key('X'); els.confirmHost.childNodes = [1]; out.boardDialog = key('X');
 console.log(JSON.stringify(out));
 `
 
-// TestWebRemoteKeyRepeatAndFind: a held key repeats only j/k/↓/↑, so a
-// held X or c can never arm and fire; Esc closes a find left open before
-// it means "back".
-func TestWebRemoteKeyRepeatAndFind(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed")
-	}
+// TestWebRemoteKeyRepeat: a held key repeats only j/k in the session view, so
+// a held X or c can never arm and fire, nor a held chord open its sheet again.
+func TestWebRemoteKeyRepeat(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := jsLine(t, page, "MODIFIER_KEYS") + "\n" + jsLine(t, page, "REPEAT_KEYS") + "\n" +
-		jsFunction(t, page, "onShortcut") + "\n" + keysHarness
-	out, err := exec.Command(node, "-e", src).CombinedOutput()
-	if err != nil {
-		t.Fatalf("node: %v\n%s", err, out)
-	}
-	var got map[string]any
-	if err := json.Unmarshal(out, &got); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	want := map[string]any{"X": "X", "Xrepeat": "", "jrepeat": "j", "srepeat": "", "crepeatArmed": "", "armedStill": true,
-		"cArmed": "resume", "escFind": "closeFind", "escAfter": "esc"}
-	for k, v := range want {
-		if got[k] != v {
-			t.Errorf("%s = %v, want %v", k, got[k], v)
-		}
-	}
+		jsFunction(t, page, "overlayOpen") + "\n" + jsFunction(t, page, "onShortcut") + "\n" + keysHarness
+	wantHarness(t, runPageHarness(t, src), map[string]any{
+		"X": "X", "Xrepeat": "", "jrepeat": "j", "srepeat": "", "alt": "", "composing": "", "crepeatArmed": "", "armedStill": true,
+		"cArmed": "resume", "chord": "new", "chordHeld": "", "dialog": "", "dialogEsc": "", "board": "board X", "boardDialog": "",
+	})
 }
 
 // TestWebUndeferMessageMatchesLobby: the d key's note is what the lobby
@@ -173,20 +141,10 @@ func TestWebUndeferMessageMatchesLobby(t *testing.T) {
 	}
 }
 
-// TestWebRemoteKeyParityRulings: the switchboard's D leaves a sleeper
-// alone, d asks before undeferring, and the c prompt arms only where it
-// shows.
+// TestWebRemoteKeyParityRulings: d asks before undeferring, and the c prompt
+// arms only where it shows.
 func TestWebRemoteKeyParityRulings(t *testing.T) {
 	page := string(webRemoteHTML)
-	sw := webKeyMapBody(t, page, "SWITCHBOARD_KEYS")
-	for _, want := range []string{
-		"[['D'], 'Edit blocker', () => { const s = byName(S.sel); if (!s || s.sleeping) return false;",
-		"deferSession(s.name, { ask: true })",
-	} {
-		if !strings.Contains(sw, want) {
-			t.Errorf("SWITCHBOARD_KEYS lacks %q", want)
-		}
-	}
 	if !strings.Contains(webKeyMapBody(t, page, "SESSION_KEYS"), "deferSession(s.name, { ask: true })") {
 		t.Error("SESSION_KEYS d must ask what unblocked it")
 	}
@@ -195,9 +153,6 @@ func TestWebRemoteKeyParityRulings(t *testing.T) {
 		if !strings.Contains(rk, want) {
 			t.Errorf("restartKey lacks %q", want)
 		}
-	}
-	if !strings.Contains(page, "addEventListener('blur', () => { if (FIND.on && !SW.findInput.value) closeFind(false); })") {
-		t.Error("an empty find must close when it loses focus")
 	}
 }
 

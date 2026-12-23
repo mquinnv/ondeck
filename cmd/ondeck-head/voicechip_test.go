@@ -5,12 +5,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
-// The voice session's own head says it stays while a turn of the call runs,
-// as the lobby holds it.
+// The voice session's own head says voice, in purple, wherever another head
+// says conduct or stay. The glyph still tells whether you can be moved.
 func TestVoiceHeadChip(t *testing.T) {
+	old := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(old) })
 	now := time.Unix(1_796_140_000, 0)
 	live := conductPublishValue("conducting", now)
 	for _, c := range []struct {
@@ -20,16 +25,25 @@ func TestVoiceHeadChip(t *testing.T) {
 		raw   string
 		want  string
 	}{
-		{"busy", StateThinking, false, live, "⏸ stay"},
-		{"busy, #stay", StateThinking, true, live, "⏸ #stay"},
-		{"idle", StateIdle, false, live, "⏵ conduct"},
-		{"standby", StateThinking, false, conductPublishValue("standby", now), "⏸ stay"},
+		{"busy", StateThinking, false, live, "⏸ voice"},
+		{"busy, #stay", StateThinking, true, live, "⏸ voice"},
+		{"idle", StateIdle, false, live, "⏵ voice"},
+		{"standby", StateThinking, false, conductPublishValue("standby", now), "⏸ voice"},
 		{"no lobby", StateThinking, false, "", ""},
 	} {
 		m := &model{state: State{Kind: c.state}, voice: true, turnStays: c.marks, conductRaw: c.raw}
-		if got := strings.TrimSpace(ansi.Strip(m.headConductChip(now))); got != c.want {
+		chip := m.headConductChip(now)
+		if got := strings.TrimSpace(ansi.Strip(chip)); got != c.want {
 			t.Errorf("%s: chip = %q, want %q", c.name, got, c.want)
 		}
+		if c.want != "" && chip != voiceChipStyle.Render(c.want) {
+			t.Errorf("%s: chip = %q, not in the voice colour", c.name, chip)
+		}
+	}
+	// Any other session keeps its own words.
+	other := &model{state: State{Kind: StateIdle}, conductRaw: live}
+	if got := ansi.Strip(other.headConductChip(now)); got != "⏵ conduct" {
+		t.Errorf("other session: chip = %q, want ⏵ conduct", got)
 	}
 }
 
