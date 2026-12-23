@@ -3531,7 +3531,7 @@ func TestWebRemoteHeadFolds(t *testing.T) {
 		`id="headName"`, `id="headState"`, `id="headMore"`, `id="headExtra"`,
 		"ondeck.remote.head.phone", "ondeck.remote.head.wide",
 		// Before sign-in only the colour scheme is left, with nothing to open.
-		"body.no-token :is(#headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }",
+		"body.no-token :is(#headSub, #headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }",
 		`aria-controls="headExtra"`, "function renderHead(", "function sessionInfo(",
 	} {
 		if !strings.Contains(page, want) {

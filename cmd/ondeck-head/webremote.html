@@ -66,8 +66,9 @@ button:disabled { opacity: .45; cursor: default; }
 .hidden { display: none !important; }
 
 /* ---------- header ----------
-   A phone's one line, and under it what it folds away (renderHead). A wide
-   screen shows this header only before anyone is let in. */
+   A phone's line, what the open session is about, and under them what the
+   header folds away (renderHead). A wide screen shows this header only before
+   anyone is let in. */
 header {
   position: sticky; top: 0; z-index: 20;
   padding-top: var(--safe-t);
@@ -95,6 +96,8 @@ header {
   content: ''; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
 }
 .head-more[aria-expanded="true"]::before { transform: translateY(2px) rotate(-135deg); }
+/* Never folded: 27px with its padding, which body.chat's --room counts. */
+.head-about { padding: 0 14px 8px; font-size: 13px; line-height: 19px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head-extra {
   max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
   padding: 10px 14px 14px; border-top: 1px solid var(--line);
@@ -118,7 +121,7 @@ header {
 /* Before anyone is let in there is nothing to count, conduct, start or list.
    Only the colour scheme is left, so it sits on the line with nothing to open. */
 body.no-token :is(#count, #conductBtn, #newBtn, #listBtn) { display: none; }
-body.no-token :is(#headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }
+body.no-token :is(#headSub, #headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }
 body.no-token header { display: flex; align-items: center; }
 body.no-token .head-line { flex: 1; }
 body.no-token .head-extra { display: block; padding: 0 8px 0 0; border: 0; overflow: visible; }
@@ -540,7 +543,7 @@ body.chat > * { flex: none; }
    has what is left, if anything. */
 body.chat .head-extra {
   --room: calc(var(--vvh, 100vh) - var(--safe-t) - var(--composer-h, 140px));
-  max-height: max(min(60vh, var(--room) - 180px), min(220px, var(--room) - 64px));
+  max-height: max(min(60vh, var(--room) - 207px), min(220px, var(--room) - 91px));
 }
 body.chat main {
   flex: 1 1 0; min-height: 0; width: 100%; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain;
@@ -1009,6 +1012,7 @@ body.chat.kb-open .esc-near { display: block; }
       <button class="head-btn head-more" id="headMore" aria-label="Details" aria-expanded="false" aria-controls="headExtra" title="Show or hide the details"></button>
     </div>
   </div>
+  <div class="head-about" id="headSub" hidden></div>
   <div class="head-extra" id="headExtra" hidden>
     <div class="sess-info hidden" id="headInfo"><div class="swatch" id="headSwatch"></div><div class="sess-title" id="headAbout"></div></div>
     <div class="meters hidden" id="meters" aria-label="Usage"></div>
@@ -2011,6 +2015,16 @@ function fillKept(host, nodes) {
   while (host.childNodes.length > nodes.length) host.lastChild.remove();
 }
 
+// aboutLine is the one line that says what s is about: the first of its topic,
+// activity, last prompt and project description that says anything.
+function aboutLine(s) {
+  for (const v of [s.topic, s.summary, s.prompt, s.description]) {
+    const line = (v || '').replace(/\s+/g, ' ').trim();
+    if (line) return line;
+  }
+  return '';
+}
+
 // renderHead brings the header up to date with s, the session on screen, or
 // null for none.
 function renderHead(s) {
@@ -2031,6 +2045,11 @@ function renderHead(s) {
   c.textContent = ds && S.online ? String(n) : says;
   c.title = says;
   c.classList.toggle('hot', S.online && n > 0);
+
+  // A phone's second line. The wide session head has the topic on its own.
+  const sub = $('headSub'), about = ds && !wide ? aboutLine(ds) : '';
+  sub.hidden = !about;
+  if (sub.textContent !== about) sub.textContent = sub.title = about;
 
   if (wide) {
     if (view.parentNode !== $('actions')) $('actions').insertBefore(view, $('actions').firstChild);

@@ -35,7 +35,7 @@ func headSource(t *testing.T) string {
 	t.Helper()
 	page := string(webRemoteHTML)
 	src := fakeDOM + headHarness
-	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "foldHead", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
+	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "foldHead", "aboutLine", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
 		"familyLine", "prChip", "stateText", "voiceIdle", "stateClass", "swatch", "ago", "blockerGlyph"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
@@ -113,6 +113,43 @@ console.log(JSON.stringify(out));
 		"offline": []any{[]any{"offline", false}, []any{"offline", false}, []any{"offline", false}}, "newer": true, "other": false,
 		"sleeping": []any{"SLEEP · 2h05", "pill sleep", false, false}, "sleepInfo": []any{},
 		"wide": []any{true, true}, "back": true,
+	})
+}
+
+// The phone's second line says what the open session is about: the first of
+// its topic, activity, last prompt and project that says anything, folded or
+// not, keyboard up or not.
+func TestWebRemoteHeadAbout(t *testing.T) {
+	got := runPageHarness(t, headSource(t)+`
+const sub = $('headSub');
+const look = s => { renderHead(s); return shown(sub) ? sub.textContent : null; };
+load();
+out.topic = [look(row), sub.title];
+const noTopic = { ...row, topic: '' }, noWork = { ...noTopic, summary: '' }, noPrompt = { ...noWork, prompt: '' };
+out.order = [noTopic, noWork, noPrompt, { ...noPrompt, description: '' }].map(look);
+out.blank = look({ ...row, topic: '  \n' });
+out.folded = look({ ...noWork, prompt: ' a\n\nb ' });
+// The newest detail answer is what is shown.
+S.detail = { session: { ...row, topic: 'a newer topic' } }; out.newer = look(row); S.detail = null;
+// A poll with the same words leaves them alone.
+look(row);
+let writes = 0;
+const at = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sub), 'textContent');
+Object.defineProperty(sub, 'textContent', { get: at.get, set(v) { writes++; at.set.call(this, v); } });
+look(row); look({ ...row, context_pct: 43 }); out.same = writes;
+look(noTopic); out.changed = writes;
+FIT.chat = FIT.kb = true;
+out.keyboard = [look(row), shown($('headExtra'))];
+FIT.chat = FIT.kb = false;
+out.none = look(null);
+out.sleeping = look({ ...row, sleeping: true, slept_at: row.since });
+WIDE.matches = true; out.wide = look(row);
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"topic": []any{"the topic", "the topic"}, "order": []any{"the work", "the prompt", "the project", nil},
+		"blank": "the work", "folded": "a b", "newer": "a newer topic", "same": 0.0, "changed": 1.0,
+		"keyboard": []any{"the topic", false}, "none": nil, "sleeping": "the topic", "wide": nil,
 	})
 }
 
