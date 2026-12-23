@@ -473,7 +473,10 @@ func (c *conductor) statusLine(s swSnapshot, now time.Time) string {
 			z++
 		}
 		// A sleeper has no state, but it is deferred and its turn is over.
-		if sess.Deferred && (isWaiting(sess.State) || sess.Sleeping) {
+		// Nor has a usage-limited one, which is listed with the deferred rows
+		// (swGroupOf).
+		_, limited := publishedLimit(sess.State)
+		if (limited && sess.Closing == "") || (sess.Deferred && (isWaiting(sess.State) || sess.Sleeping)) {
 			d++
 		}
 		// Every closing session, busy or not: unlike the two counts above this

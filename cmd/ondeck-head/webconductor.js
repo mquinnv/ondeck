@@ -243,7 +243,9 @@ const WebConductor = (() => {
     for (const sess of snap.sessions || []) {
       if (isSnoozed(c, sess, nowMs)) z++;
       // A sleeper has no state, but it is deferred and its turn is over.
-      if (sess.deferred && (sess.waiting || sess.sleeping)) d++;
+      // Nor has a usage-limited one, which is listed with the deferred rows.
+      const limited = !sess.closing && /^Limited:/.test(sess.state || '');
+      if (limited || (sess.deferred && (sess.waiting || sess.sleeping))) d++;
       if (sess.closing) cl++;
     }
     let suffix = '';

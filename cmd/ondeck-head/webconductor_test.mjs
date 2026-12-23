@@ -381,6 +381,13 @@ test('statusLine counts like the lobby', () => {
   );
 });
 
+test('statusLine counts usage-limited sessions as deferred', () => {
+  const limited = { ...busy('l'), state: 'Limited:1798491148' };
+  assert.equal(WC.statusLine(WC.create(), snap(waiting('a', 100), limited), NOW), 'conducting · 1 waiting · 1 deferred');
+  assert.equal(WC.statusLine(WC.create(), snap(waiting('a', 100), { ...limited, deferred: true }), NOW), 'conducting · 1 waiting · 1 deferred');
+  assert.equal(WC.statusLine(WC.create(), snap(waiting('a', 100), { ...limited, closing: 'ready' }), NOW), 'conducting · 1 waiting · 1 closing');
+});
+
 test('statusLine does not release snoozes', () => {
   const c = WC.create();
   c.snoozed.set('a', { since: 100, at: NOW });
