@@ -42,6 +42,18 @@ func nextLocalMidnight(t time.Time) time.Time {
 // today. ok=false when there is no meaningful window: an unknown reset, or
 // now outside the week before it.
 func weekPacePct(resetsAt, now time.Time) (pct float64, ok bool) {
+	return weekSharePct(resetsAt, now, nextLocalMidnight(now))
+}
+
+// weekElapsedPct is the percent of the week's limit an even weighted split
+// allots to the time up to now itself: weekPacePct without the rest of today.
+func weekElapsedPct(resetsAt, now time.Time) (pct float64, ok bool) {
+	return weekSharePct(resetsAt, now, now)
+}
+
+// weekSharePct is the weighted share of the week that lies before until, for
+// weekPacePct and weekElapsedPct.
+func weekSharePct(resetsAt, now, until time.Time) (pct float64, ok bool) {
 	if resetsAt.IsZero() {
 		return 0, false
 	}
@@ -50,17 +62,18 @@ func weekPacePct(resetsAt, now time.Time) (pct float64, ok bool) {
 	if !now.After(start) || !now.Before(end) {
 		return 0, false
 	}
-	todayEnd := nextLocalMidnight(now)
 	var total, allowed float64
 	for t := start; t.Before(end); {
 		next := nextLocalMidnight(t)
 		if next.After(end) {
 			next = end
 		}
-		w := next.Sub(t).Hours() * paceDayWeight(t)
-		total += w
-		if !next.After(todayEnd) {
-			allowed += w
+		weight := paceDayWeight(t)
+		total += next.Sub(t).Hours() * weight
+		if next.After(until) {
+			allowed += max(0, until.Sub(t).Hours()) * weight
+		} else {
+			allowed += next.Sub(t).Hours() * weight
 		}
 		t = next
 	}

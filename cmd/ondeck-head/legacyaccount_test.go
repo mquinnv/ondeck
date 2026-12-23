@@ -242,3 +242,22 @@ func TestSwMetersUnavailableRow(t *testing.T) {
 		t.Errorf("empty fleet meters = %q rows %d, want 2", got, m2.meterRows())
 	}
 }
+
+// A Codex session runs on no Claude account, so it wears no account badge: its
+// empty @claudemux_account does not mean ~/.claude as a Claude session's does.
+func TestCodexSessionHasNoAccount(t *testing.T) {
+	cfg := swDeployAccounts(t)
+	m := newSwModelFor("", cfg)
+	m.snap.Sessions = []swSession{{Name: "cx", Codex: true}, {Name: "old"}}
+	if got := m.rowAccount(m.snap.Sessions[0]); got != "" {
+		t.Errorf("lobby row account = %q, want none", got)
+	}
+	web := m.webSnapshot().Sessions
+	if web[0].Account != "" || web[1].Account != "bespoke" {
+		t.Errorf("web accounts = %q, %q, want none, bespoke", web[0].Account, web[1].Account)
+	}
+	r := &webRemote{claude: cfg}
+	if got := r.rowAccount(swSession{Codex: true}); got != "" {
+		t.Errorf("remote row account = %q, want none", got)
+	}
+}

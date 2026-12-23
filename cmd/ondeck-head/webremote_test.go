@@ -3487,17 +3487,17 @@ func TestWebRemoteRowAccount(t *testing.T) {
 	multi := &webRemote{claude: ClaudeConfig{Accounts: map[string]ClaudeAccount{
 		"work": {ConfigDir: "/w"}, "home": {},
 	}}}
-	if got := multi.rowAccount("work"); got != "work" {
+	if got := multi.rowAccount(swSession{Account: "work"}); got != "work" {
 		t.Errorf("named = %q", got)
 	}
-	if got := multi.rowAccount(""); got != "home" {
+	if got := multi.rowAccount(swSession{Account: ""}); got != "home" {
 		t.Errorf("empty maps to the ~/.claude account, got %q", got)
 	}
-	if got := multi.rowAccount("nobody"); got != "" {
+	if got := multi.rowAccount(swSession{Account: "nobody"}); got != "" {
 		t.Errorf("unknown = %q", got)
 	}
 	single := &webRemote{claude: ClaudeConfig{Accounts: map[string]ClaudeAccount{"only": {}}}}
-	if got := single.rowAccount("only"); got != "" {
+	if got := single.rowAccount(swSession{Account: "only"}); got != "" {
 		t.Errorf("single mode = %q, want empty", got)
 	}
 }

@@ -76,3 +76,35 @@ func TestRenderBarMarked(t *testing.T) {
 		t.Error("a bar under 3 cells must be drawn without the tick")
 	}
 }
+
+// The weekly colour agrees with the tick on the bar: usage left of it is within
+// today's allowance and never red, and the projection weighs weekend days as
+// the tick does.
+func TestPaceColorWeekFollowsTick(t *testing.T) {
+	loc := time.FixedZone("test", -5*3600)
+	green, yellow, red := thresholdColor(0), thresholdColor(70), thresholdColor(100)
+	// Monday Dec 21 2026 16:00 to Monday Dec 28 16:00: 144 weighted hours
+	// (Mon 8, Tue-Fri 96, Sat+Sun 24, Mon 16).
+	reset := time.Date(2026, 12, 28, 16, 0, 0, 0, loc)
+	tue := time.Date(2026, 12, 22, 13, 15, 0, 0, loc) // 14.8% elapsed, tick at 22.2%
+	sun := time.Date(2026, 12, 27, 12, 0, 0, 0, loc)  // 84.7% elapsed, tick at 88.9%
+	for _, c := range []struct {
+		name string
+		used int
+		now  time.Time
+		want string
+	}{
+		// A plain 7-day line projects 103% here; the weekend-weighted one 88%.
+		{"13% on day two is on pace", 13, tue, green},
+		{"over pace but left of the tick", 18, tue, yellow},
+		{"past the tick", 23, tue, red},
+		{"sunday on pace", 80, sun, green},
+		{"sunday ahead of pace, left of the tick", 87, sun, yellow},
+		{"sunday past the tick", 90, sun, red},
+		{"exhausted", 100, tue, red},
+	} {
+		if got := paceColor(c.used, reset, weekWindow, c.now); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}

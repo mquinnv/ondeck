@@ -879,8 +879,8 @@ func (m swModel) webAccounts() []webAccountFacts {
 }
 
 // webSnapshot is the fleet as the web page gets it. In multi mode each
-// session's Account is resolved through SessionAccount (so an account-less
-// session is badged as the ~/.claude account, like its lobby row); the
+// session's Account is resolved through RowAccount (so an account-less
+// Claude session is badged as the ~/.claude account, like its lobby row); the
 // sessions are copied, leaving the lobby's snapshot untouched. Single mode
 // returns m.snap as is.
 func (m swModel) webSnapshot() swSnapshot {
@@ -890,7 +890,7 @@ func (m swModel) webSnapshot() swSnapshot {
 	}
 	snap.Sessions = append([]swSession(nil), m.snap.Sessions...)
 	for i := range snap.Sessions {
-		snap.Sessions[i].Account = m.claude.SessionAccount(snap.Sessions[i].Account)
+		snap.Sessions[i].Account = m.claude.RowAccount(snap.Sessions[i])
 	}
 	return snap
 }
@@ -2206,15 +2206,10 @@ func (m swModel) rowPRW() int {
 	return 1 + w
 }
 
-// rowAccount is the account a row's badge names, only in multi mode:
-// m.claude.SessionAccount, so a session with no account wears the ~/.claude
-// account's badge and an unknown name wears none. "" in single mode.
-func (m swModel) rowAccount(sess swSession) string {
-	if !m.claude.Multi() {
-		return ""
-	}
-	return m.claude.SessionAccount(sess.Account)
-}
+// rowAccount is the account a row's badge names (ClaudeConfig.RowAccount): a
+// Claude session with no account wears the ~/.claude account's badge; an
+// unknown name and a Codex session wear none. "" in single mode.
+func (m swModel) rowAccount(sess swSession) string { return m.claude.RowAccount(sess) }
 
 // rowAcctW is the account column's width, its leading space included: 0 in
 // single mode or when no row names an account, so those lobbies lay out

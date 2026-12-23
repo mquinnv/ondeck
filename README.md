@@ -583,6 +583,8 @@ the week an even split per day allows by the end of today. Usage left of the tic
 today's allowance; past it, today is borrowing from the days still to come. Days run midnight
 to midnight local time, the week's partial first and last days get a matching part of a day,
 and a Saturday or Sunday counts for half a weekday. The web pages draw the same tick.
+The bar's color follows it: red once usage is past the tick and on course to run out before the
+reset, yellow when it is running ahead of pace but still left of the tick, green otherwise.
 
 Each session gets two lines: state, timer, a context-usage meter, and its
 live Haiku-generated topic on the first, and a dimmer second line underneath

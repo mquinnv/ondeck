@@ -675,13 +675,8 @@ func swBadges(sess swSession) []remoteBadge {
 }
 
 // rowAccount is the account the terminal's row shows (swModel.rowAccount):
-// the resolved account in multi mode, "" in single mode.
-func (r *webRemote) rowAccount(raw string) string {
-	if !r.claude.Multi() {
-		return ""
-	}
-	return r.claude.SessionAccount(raw)
-}
+// ClaudeConfig.RowAccount.
+func (r *webRemote) rowAccount(s swSession) string { return r.claude.RowAccount(s) }
 
 // rowAccountLabel is the display label of an account rowAccount returned: ""
 // when there is no account, or the label is the name (the page falls back to
@@ -870,7 +865,7 @@ func (r *webRemote) queueView() remoteQueueView {
 	for _, s := range all {
 		names[s.Name] = true
 		rs := toRemoteSession(s, pos[s.Name])
-		rs.Account = r.rowAccount(s.Account)
+		rs.Account = r.rowAccount(s)
 		rs.AccountLabel = r.rowAccountLabel(rs.Account)
 		rs.Children = kids[s.Name]
 		v.Sessions = append(v.Sessions, rs)
@@ -1149,7 +1144,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	v := remoteSessionView{Session: toRemoteSession(s, pos)}
-	v.Session.Account = r.rowAccount(s.Account)
+	v.Session.Account = r.rowAccount(s)
 	v.Session.AccountLabel = r.rowAccountLabel(v.Session.Account)
 	v.Session.Children = remoteChildren(all)[s.Name]
 	if s.Sleeping {

@@ -283,6 +283,11 @@ func paceMinElapsed(window time.Duration) float64 {
 // projection is a straight line through a spiky signal, so 95% projected is
 // a coin flip), green otherwise.
 //
+// A weekly window follows the pace tick drawn on its bar (weekPacePct): its
+// elapsed fraction weighs weekend days as the tick does, and a projection over
+// the limit is only yellow while usage is left of the tick, still inside
+// today's allowance. Red means past the tick.
+//
 // Falls back to the raw fill (thresholdColor) when no projection is
 // meaningful: an unknown or already-past reset time, or a window so freshly
 // started that a sample would swamp the estimate. An exhausted window is red
@@ -299,8 +304,16 @@ func paceColor(usedPct int, resetsAt time.Time, window time.Duration, now time.T
 	if elapsed < paceMinElapsed(window) {
 		return thresholdColor(float64(usedPct))
 	}
+	withinToday := false
+	if window == weekWindow {
+		if pct, ok := weekElapsedPct(resetsAt, now); ok && pct > 0 {
+			elapsed = pct / 100
+		}
+		tick, ok := weekPacePct(resetsAt, now)
+		withinToday = ok && float64(usedPct) <= tick
+	}
 	switch projected := float64(usedPct) / elapsed; {
-	case projected >= 100:
+	case projected >= 100 && !withinToday:
 		return thresholdColor(100)
 	case projected >= 95:
 		return thresholdColor(70)

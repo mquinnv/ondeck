@@ -205,6 +205,16 @@ func (c ClaudeConfig) SessionAccount(tmuxValue string) string {
 	return ""
 }
 
+// RowAccount is the account a session's row shows: SessionAccount in multi
+// mode, "" in single mode and for a Codex session, which runs on no Claude
+// account.
+func (c ClaudeConfig) RowAccount(s swSession) string {
+	if !c.Multi() || s.Codex {
+		return ""
+	}
+	return c.SessionAccount(s.Account)
+}
+
 // Validate checks the block is internally consistent.
 func (c ClaudeConfig) Validate() error {
 	switch c.Select {

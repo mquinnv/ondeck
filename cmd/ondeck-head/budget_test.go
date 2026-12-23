@@ -202,11 +202,15 @@ func TestPaceColor(t *testing.T) {
 		{"nearly full but on pace to finish under", 85, 12 * time.Hour, "#04B575"},
 		// 85% used with half the week left projects to 170%: red.
 		{"on pace to exhaust", 85, week / 2, "#EF4444"},
-		// 45% used with 90h of 168h left: 45 / (78/168) ≈ 97% projected —
-		// inside the yellow band.
-		{"close to pace", 45, 90 * time.Hour, "#FFCC00"},
-		// 40% used with 90h left projects to ~86%: green.
-		{"half full but under pace", 40, 90 * time.Hour, "#04B575"},
+		// With 90h left the week began Friday 06:00, so a half-weight weekend
+		// is behind it: 54 of 144 weighted hours, 37.5%, and the tick is at
+		// 45.8%. 36% used projects to 96%, inside the yellow band.
+		{"close to pace", 36, 90 * time.Hour, "#FFCC00"},
+		// 45% projects to 120% but is left of the tick: yellow, not red.
+		{"over pace inside today's allowance", 45, 90 * time.Hour, "#FFCC00"},
+		{"past the tick", 47, 90 * time.Hour, "#EF4444"},
+		// 32% used projects to ~85%: green.
+		{"under pace", 32, 90 * time.Hour, "#04B575"},
 		{"exhausted is always red", 100, week / 2, "#EF4444"},
 		{"exhausted with a minute left is red", 100, time.Minute, "#EF4444"},
 		// Too early in the window to project anything: fall back to fill.
@@ -243,10 +247,14 @@ func TestPaceColorFiveHourWaitsLongerBeforeProjecting(t *testing.T) {
 	if got := paceColor(25, resets, fiveHourWindow, now); got != thresholdColor(100) {
 		t.Errorf("an hour in at 25%%: paceColor = %s, want red", got)
 	}
-	// The week keeps its short guard: 3% of a week is five hours, plenty.
+	// The week keeps its short guard: 3% of a week is five hours, plenty. The
+	// projection warns, but 10% is left of the first day's tick (11.7%).
 	resets = now.Add(weekWindow - 6*time.Hour)
-	if got := paceColor(10, resets, weekWindow, now); got != thresholdColor(100) {
-		t.Errorf("6h into the week at 10%%: paceColor = %s, want red (projects to 280%%)", got)
+	if got := paceColor(10, resets, weekWindow, now); got != thresholdColor(70) {
+		t.Errorf("6h into the week at 10%%: paceColor = %s, want yellow (over pace, inside today's allowance)", got)
+	}
+	if got := paceColor(12, resets, weekWindow, now); got != thresholdColor(100) {
+		t.Errorf("6h into the week at 12%%: paceColor = %s, want red (past the tick)", got)
 	}
 }
 
