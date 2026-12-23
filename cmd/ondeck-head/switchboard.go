@@ -127,6 +127,10 @@ type swSession struct {
 	// a worktree session groups with its checkout. "" when the listing
 	// predates the field.
 	Project string
+	// DeferEvent is the event the defer waits on (deferEvent.Name), "" for
+	// none. The session listing does not carry it: swAttachDeferEvents adds it
+	// to a live row, sleeperSession to a sleeper.
+	DeferEvent string
 	// Sleeping marks a row built from a sleep record (sleeperSession), not
 	// from tmux: the session's tmux session was shut down and it has no
 	// panes. Always Deferred too, so every deferred-row rule applies. SleptAt
@@ -158,8 +162,8 @@ type swSession struct {
 type swSnapshot struct {
 	// Sessions holds live ondeck sessions — those with an ondeck-head
 	// pane — excluding the lobby itself (whose own pane also runs this
-	// binary), in list-sessions order with the closing and then the deferred
-	// ones parked at the end (see swArrangeFamilies).
+	// binary), in list-sessions order with the closing, the upcoming and then
+	// the deferred ones parked at the end (see swArrangeFamilies).
 	Sessions []swSession
 	Lobby    string            // session owning selfPane; "" if not found
 	Clients  map[string]string // client name -> session it is attached to
@@ -498,6 +502,9 @@ const (
 	swGroupActive swGroup = iota
 	// swGroupClosing: a teardown is in flight (see closingpub.go).
 	swGroupClosing
+	// swGroupUpcoming: deferred until a known time. Only swListGroup places a
+	// session here; swGroupOf calls it deferred (see swupcoming.go).
+	swGroupUpcoming
 	// swGroupDeferred: blocked on something outside ondeck.
 	swGroupDeferred
 )
