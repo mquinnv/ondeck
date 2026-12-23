@@ -152,8 +152,8 @@ func mergeSleepTmux(r sessionRecord, out string) (sessionRecord, int64, int64, b
 	return r, created, parentCreated, ok
 }
 
-// sleepLinkFor is the link a head sleep records. editValue is the mark `S`
-// found ("" for `s`): like deferSubmitCmd, an edit keeps the current link
+// sleepLinkFor is the link a head sleep records. editValue is the mark the
+// prompt opened on ("" when the session was not deferred): like deferSubmitCmd, an edit keeps the current link
 // unless the text names a new one.
 func sleepLinkFor(editValue string, typed, current deferLink) deferLink {
 	if editValue != "" && !typed.set() && current.set() {

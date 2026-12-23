@@ -375,6 +375,10 @@ main {
 .row-name { font-weight: 650; }
 .row-sub { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-sub.deferred, .defer-reason { color: var(--defer-reason); }
+.row-back { color: var(--defer); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; white-space: nowrap; }
+/* Beside a countdown a long state (a usage limit's) wraps, so that the name
+   keeps its room. */
+.row .row-back + .pill { white-space: normal; text-align: right; max-width: 40%; flex: 0 1 auto; }
 /* Handoff families: a child row is indented under its parent and tied to it
    by thin rails in the margin, like the lobby's tree (├ └ │). --d is the
    row's depth in the list; .rail spans are absolutely placed in the indent. */
@@ -766,6 +770,7 @@ body.chat.kb-open .esc-near { display: block; }
   .sw-topic { font-weight: 700; }
   .sw-st.wait { color: var(--sw-wait); }
   .sw-st.busy { color: var(--sw-busy); }
+  .sw-st.back { color: var(--sw-defer); }
   .sw-st.unknown, .sw-age, .sw-model { color: var(--sw-unknown); }
   .sw-age { text-align: right; margin-right: 1ch; }
   .sw-pr { color: var(--sw-pr); }
@@ -788,7 +793,7 @@ body.chat.kb-open .esc-near { display: block; }
   .sw-divider { display: flex; align-items: center; padding-left: 1ch; }
   .sw-divider::after { content: ''; flex: 1; border-top: 1px solid currentColor; margin-left: 1ch; }
   .sw-divider.closing { color: var(--sw-close); }
-  .sw-divider.deferred { color: var(--sw-defer); }
+  .sw-divider.upcoming, .sw-divider.deferred { color: var(--sw-defer); }
   .sw-empty { color: var(--sw-unknown); padding-left: 1ch; }
   .sw-cbar { display: inline-block; width: 5ch; height: 1.05em; vertical-align: -0.2em; position: relative;
     background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
@@ -2264,6 +2269,12 @@ function prChip(s, link) {
   return a;
 }
 
+// backText is a list row's countdown to its return time.
+function backText(at, now) {
+  const left = swCountdown(at, now);
+  return left === 'due' ? left : 'in ' + left;
+}
+
 // sessionRow draws one list row. fam is its place in the list's tree
 // (familyOrder): depth, the ancestor rails still running, whether it has a
 // later sibling, and whether its parent is drawn in this same list.
@@ -2318,6 +2329,12 @@ function sessionRow(s, fam) {
   sub.title = why ? s.defer_reason : about;
   mid.append(sub);
   r.append(mid);
+  if (s.returns) {
+    const back = el('span', 'row-back', backText(s.returns_at, Date.now()));
+    back.dataset.at = s.returns_at;
+    back.title = 'back ' + s.returns;
+    r.append(back);
+  }
   r.append(el('span', 'pill ' + stateClass(s), s.queue ? '#' + s.queue + ' ' + stateText(s) : stateText(s)));
   r.dataset.name = s.name;
   r.classList.toggle('current', s.name === S.current);
@@ -3895,21 +3912,28 @@ function ago(iso) {
 }
 
 // ---------- list sheet ----------
+// swGroup values (switchboard.go): where a row is drawn.
+const SW_GROUP_CLOSING = 1, SW_GROUP_UPCOMING = 2, SW_GROUP_DEFERRED = 3;
 // groupBy picks how the list is grouped: 'status' (waiting, closing,
-// working, deferred) or 'project'. Remembered per browser.
+// working, upcoming, deferred) or 'project'. Remembered per browser.
 const GROUP_KEY = 'claudemux.remote.groupBy';
 let groupBy = store.get(GROUP_KEY) === 'project' ? 'project' : 'status';
+// Upcoming is the lobby's group of that name, as the server placed it, soonest
+// first; what needs you or is closing is listed as that instead.
 function statusGroups() {
+  const upcoming = s => s.family_group === SW_GROUP_UPCOMING && !s.queue && !s.closing;
   return [
     ['Waiting', S.queue.map(byName).filter(Boolean)],
     ['Closing', S.sessions.filter(s => s.closing && !s.deferred && !s.queue)],
-    ['Working', S.sessions.filter(s => (!s.waiting || s.voice) && !s.deferred && !s.closing)],
-    ['Deferred', S.sessions.filter(s => s.deferred)],
+    ['Working', S.sessions.filter(s => (!s.waiting || s.voice) && !s.deferred && !s.closing && !upcoming(s))],
+    ['Upcoming', S.sessions.filter(upcoming)],
+    ['Deferred', S.sessions.filter(s => s.deferred && !upcoming(s))],
   ];
 }
 // projectGroups: one group per project, alphabetical, sessions without a
 // known project last. Inside a group rows keep the status order (queue
-// first, then closing, working, deferred), so what needs you still leads.
+// first, then closing, working, upcoming, deferred), so what needs you still
+// leads.
 function projectGroups() {
   const order = [], seen = new Set();
   const take = s => { if (!seen.has(s.name)) { seen.add(s.name); order.push(s); } };
@@ -3999,8 +4023,13 @@ function renderSidebar() {
   const side = $('sidebar'), list = $('sideList');
   const sig = JSON.stringify([S.current, S.sessions.length, sessionGroups().map(([label, rows, note]) => [label, note, rows.map(s =>
     [s.name, s.emoji, s.color, stateText(s), stateClass(s), s.queue, !!s.deferred, s.defer_reason, s.summary, s.topic, s.prompt,
-     s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children])])]);
-  if (sig === sidebarSig && list.childNodes.length) return;
+     s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children, s.family_group, s.returns, s.returns_at])])]);
+  if (sig === sidebarSig && list.childNodes.length) {
+    // A countdown moves with the clock, so it is written in place: signing it
+    // would rebuild the list every second.
+    list.querySelectorAll('.row-back').forEach(e => { e.textContent = backText(Number(e.dataset.at), Date.now()); });
+    return;
+  }
   sidebarSig = sig;
   const y = side.scrollTop;
   fillSessionList(list);
@@ -4009,7 +4038,7 @@ function renderSidebar() {
 // ---------- the switchboard view (wide, nothing open) ----------
 // The terminal lobby (switchboardtui.go's View) drawn in HTML: title and
 // mode badge, a meter row per account, the session rows in the queue API's
-// order with their closing/deferred rules, the preview box, the status line
+// order with their closing/upcoming/deferred rules, the preview box, the status line
 // and the key footer. The rows' facts come from the server as the terminal
 // computes them (tree_prefix, badges, detail, family_*); only layout and
 // colour are decided here. It is a palette: what is typed narrows the rows and
@@ -4030,8 +4059,6 @@ function cycleTheme() {
   toast('Theme: ' + (p === 'auto' ? 'auto (' + claudemuxTheme.theme + ', following the system)' : p), { duration: 1800 });
 }
 $('themeBtn').onclick = () => cycleTheme();
-// swGroup values (switchboard.go): where a row is drawn.
-const SW_GROUP_CLOSING = 1, SW_GROUP_DEFERRED = 2;
 const SW_NAME_COL_W = 24, SW_TOPIC_COL_W = 40, SW_STATE_COL_W = 17, SW_AGE_COL_W = 6, SW_CTX_BAR_W = 5,
   SW_CTX_COL_W = SW_CTX_BAR_W + 5, SW_MODEL_COL_W = 13, SW_BADGE_COL_W = 19;
 // The persistent skeleton: rebuilt sections, never a rebuilt root, so a
@@ -4047,22 +4074,18 @@ const PV = { name: '', data: null, err: '', timer: null, seq: 0, text: null };
 function swShown() { return WIDE.matches && S.view === WebConductor.LOBBY; }
 
 // swDividerAt is the rule drawn above row i ('' for none), as the TUI's
-// swDividerAt: where the closing or deferred family group begins; closing
-// is labelled even at the top of the list.
+// swDividerAt: where the closing, upcoming or deferred family group begins;
+// closing and upcoming are labelled even at the top of the list.
 function swDividerAt(rows, i) {
   const g = rows[i].family_group;
-  if (i === 0) return g === SW_GROUP_CLOSING ? 'closing' : '';
-  if (g === rows[i - 1].family_group) return '';
+  if (i > 0 && g === rows[i - 1].family_group) return '';
   if (g === SW_GROUP_CLOSING) return 'closing';
+  if (g === SW_GROUP_UPCOMING) return 'upcoming';
+  if (i === 0) return '';
   if (g === SW_GROUP_DEFERRED) return 'deferred';
   return '';
 }
-// swDuration is formatDuration: m:ss under an hour, then XhYm.
-function swDuration(sec) {
-  sec = Math.max(0, Math.floor(sec));
-  if (sec < 3600) return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
-  return Math.floor(sec / 3600) + 'h' + Math.floor((sec % 3600) / 60) + 'm';
-}
+/*@@WEBCOUNTDOWN@@*/
 // swSleepAge is the TUI's: formatDuration up to 99 hours, whole days past it.
 function swSleepAge(sec) { return sec < 100 * 3600 ? swDuration(sec) : Math.floor(sec / 86400) + 'd'; }
 // swThreshold is thresholdColor: green, yellow from 70%, red from 85%.
@@ -4191,8 +4214,10 @@ function swPrCell(s) {
   }
   return pr;
 }
+// An upcoming row says when it comes back in place of its state (and swRow how
+// long that is, where it would say how long it has been parked).
 function swStateCell(s, now) {
-  const [emo, word, cls] = swRowState(s, WebConductor.isSnoozed(S.cond, s, now), now);
+  const [emo, word, cls] = s.returns_at ? ['', s.returns, 'back'] : swRowState(s, WebConductor.isSnoozed(S.cond, s, now), now);
   const st = el('span', 'sw-st ' + cls);
   st.append(swCell('sw-emo', emo), document.createTextNode(word));
   return st;
@@ -4215,7 +4240,8 @@ function swRow(s, cols, prW, acctW, now) {
   }
   l1.append(swCell('sw-topic', s.topic || ''));
   l1.append(swStateCell(s, now));
-  l1.append(swCell('sw-age', s.since_unix ? swDuration(now / 1000 - s.since_unix) : ''));
+  l1.append(swCell('sw-age', s.returns_at ? swCountdown(s.returns_at, now)
+    : s.since_unix ? swDuration(now / 1000 - s.since_unix) : ''));
   const ctx = el('span', 'sw-ctx');
   if (s.context_pct != null) {
     ctx.append(swCtxBar(s.context_pct, swThreshold(s.context_pct)));

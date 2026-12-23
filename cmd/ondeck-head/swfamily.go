@@ -2,6 +2,7 @@ package main
 
 import (
 	"sort"
+	"time"
 )
 
 // Handoff families: a session launched by another Claude session carries the
@@ -38,13 +39,15 @@ const (
 // other row where the user last saw it.
 //
 // The group rule: a family sits in the lowest-numbered group any member
-// belongs to (active < closing < deferred). A deferred parent with a live
-// child therefore stays up with the work instead of sinking out of sight with
-// its children, while a family that is entirely deferred sinks as one block.
-// swGroupOf still describes a single session; FamilyGroup is where its row is
-// actually drawn, which is what the dividers must follow. Closing sits above
+// belongs to (active < closing < upcoming < deferred). A deferred parent with
+// a live child therefore stays up with the work instead of sinking out of sight
+// with its children, while a family that is entirely deferred sinks as one
+// block. swListGroup still describes a single session; FamilyGroup is where its
+// row is actually drawn, which is what the dividers must follow. Closing sits above
 // deferred because it needs the human sooner — a confirmation, a final
 // keypress — where a deferred session by definition needs nothing yet.
+// Upcoming families are ordered among themselves by the earliest return time
+// of any member (swReturnAt), so the section reads soonest first.
 //
 // Arranging in the snapshot rather than in the TUI keeps one order for the
 // whole lobby: every index the model holds — the selection, the scroll
@@ -116,23 +119,35 @@ func swArrangeFamilies(sessions []swSession) []swSession {
 		})
 	}
 
-	// The family group of a root is the lowest group in its subtree.
-	var famGroup func(i int) swGroup
-	famGroup = func(i int) swGroup {
-		g := swGroupOf(sessions[i])
+	// The family group of a root is the lowest group in its subtree, and its
+	// return time the earliest one there, zero when no member has one.
+	var famPlace func(i int) (swGroup, time.Time)
+	famPlace = func(i int) (swGroup, time.Time) {
+		g := swListGroup(sessions[i])
+		at, _ := swReturnAt(sessions[i])
 		for _, k := range kids[i] {
-			if kg := famGroup(k); kg < g {
-				g = kg
+			kg, kat := famPlace(k)
+			g = min(g, kg)
+			if !kat.IsZero() && (at.IsZero() || kat.Before(at)) {
+				at = kat
 			}
 		}
-		return g
+		return g, at
 	}
 	groups := make([]swGroup, n)
+	returns := make([]time.Time, n)
 	for _, r := range roots {
-		groups[r] = famGroup(r)
+		groups[r], returns[r] = famPlace(r)
 	}
-	// Stable: roots are already in input (list-sessions) order.
-	sort.SliceStable(roots, func(a, b int) bool { return groups[roots[a]] < groups[roots[b]] })
+	// Stable: ties keep the input order. Only the upcoming section is ordered
+	// by time; an active family with a timed member stays where it was.
+	sort.SliceStable(roots, func(a, b int) bool {
+		ra, rb := roots[a], roots[b]
+		if groups[ra] != groups[rb] {
+			return groups[ra] < groups[rb]
+		}
+		return groups[ra] == swGroupUpcoming && returns[ra].Before(returns[rb])
+	})
 
 	out := make([]swSession, 0, n)
 	// prefix is this row's own glyph string; cont is what its children inherit

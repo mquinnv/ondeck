@@ -204,20 +204,22 @@ func TestLobbySleepRefusedWhenBusy(t *testing.T) {
 	}
 }
 
-func TestLobbyCapitalSOnAwakeRowPrefills(t *testing.T) {
-	m := swTestModel()
-	m.snap.Sessions[0].Deferred = true
-	m.snap.Sessions[0].DeferWait = true
-	m.snap.Sessions[0].DeferReason = "waiting on CI"
-	m.sel = 0
-	next, _ := swLetter(m, "S")
-	got := next.(swModel)
-	if !got.deferSleeping || got.deferInput != "waiting on CI" || !got.sleepWait || got.deferEditValue != deferWaitValue {
-		t.Errorf("sleeping/input/wait/edit = %v/%q/%v/%q", got.deferSleeping, got.deferInput, got.sleepWait, got.deferEditValue)
+func TestLobbySleepOnDeferredRowPrefills(t *testing.T) {
+	for _, key := range []string{"s", "S"} {
+		m := swTestModel()
+		m.snap.Sessions[0].Deferred = true
+		m.snap.Sessions[0].DeferWait = true
+		m.snap.Sessions[0].DeferReason = "waiting on CI"
+		m.sel = 0
+		next, _ := swLetter(m, key)
+		got := next.(swModel)
+		if !got.deferSleeping || got.deferInput != "waiting on CI" || !got.sleepWait || got.deferEditValue != deferWaitValue {
+			t.Errorf("%s: sleeping/input/wait/edit = %v/%q/%v/%q", key, got.deferSleeping, got.deferInput, got.sleepWait, got.deferEditValue)
+		}
 	}
 }
 
-func TestLobbySleepEditKeepsCurrentLink(t *testing.T) {
+func TestLobbySleepKeepsCurrentLink(t *testing.T) {
 	var links []deferLink
 	oldSleep, oldRead := swSleepSessionCmd, swReadDeferMark
 	swSleepSessionCmd = func(sess swSession, reason string, link deferLink, ev deferEvent, wait bool) tea.Cmd {
@@ -226,15 +228,18 @@ func TestLobbySleepEditKeepsCurrentLink(t *testing.T) {
 	}
 	swReadDeferMark = func(target string) deferMark { return deferMark{Link: deferLink{On: "ci", Created: "77"}} }
 	defer func() { swSleepSessionCmd, swReadDeferMark = oldSleep, oldRead }()
-	m := swTestModel()
-	m.snap.Sessions[0].Deferred = true
-	m.snap.Sessions[0].DeferReason = "waiting on ci"
-	m.sel = 0
-	next, _ := swLetter(m, "S")
-	_, cmd := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
-	cmd()
-	if want := []deferLink{{On: "ci", Created: "77"}}; !reflect.DeepEqual(links, want) {
-		t.Errorf("links = %+v, want the current link kept", links)
+	for _, key := range []string{"s", "S"} {
+		links = nil
+		m := swTestModel()
+		m.snap.Sessions[0].Deferred = true
+		m.snap.Sessions[0].DeferReason = "waiting on ci"
+		m.sel = 0
+		next, _ := swLetter(m, key)
+		_, cmd := next.(swModel).Update(tea.KeyMsg{Type: tea.KeyEnter})
+		cmd()
+		if want := []deferLink{{On: "ci", Created: "77"}}; !reflect.DeepEqual(links, want) {
+			t.Errorf("%s: links = %+v, want the current link kept", key, links)
+		}
 	}
 }
 

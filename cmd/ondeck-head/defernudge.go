@@ -291,8 +291,7 @@ func deferNudgeText(blocker string, gone bool, reason string) string {
 func deferEventNudgeText(name, note, reason string) string {
 	if when, ok := untilEventTime(name); ok {
 		out := "ondeck: it is now past " + when.Format("Mon Jan 2 3:04 PM") + ", the time this session was deferred until"
-		// By pattern, not untilInText: a date long past no longer parses.
-		if why := strings.TrimSpace(strings.TrimPrefix(reason, untilTextRE.FindString(reason))); why != "" {
+		if why := afterUntilText(reason); why != "" {
 			out += " (" + why + ")"
 		}
 		return out + ". Pick up where you left off."

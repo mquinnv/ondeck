@@ -29,8 +29,8 @@ func lobbyDeferCmd(target, editValue, input, self string, rows []fleetRow, now t
 	}
 }
 
-// lobbySleepCmd is the lobby's sleep. An `S` edit whose text names no new
-// blocker keeps the session's current link (sleepLinkFor), and one that
+// lobbySleepCmd is the lobby's sleep. A sleep of a deferred session whose text names
+// no new blocker keeps the session's current link (sleepLinkFor), and one that
 // names the event it already waits on keeps that event's set-time
 // (keepEventSince); the lobby's rows carry neither, so the mark is read
 // here, off the Update loop.
@@ -305,7 +305,8 @@ func sleepEditMark(sess swSession) (editValue string, wait bool) {
 }
 
 // openSleepPrompt is `s`/`S` on a row. On an awake row it is the blocker
-// prompt in sleep mode (`S` pre-filled, keeping a WAIT mark). On a sleeper
+// prompt in sleep mode; on a deferred one either key pre-fills the recorded
+// blocker and keeps its link and WAIT mark. On a sleeper
 // `s` asks what unblocked it and `S` edits its recorded blocker.
 func (m *swModel) openSleepPrompt(sess swSession, capital bool) {
 	m.closeDeferPrompt()
@@ -322,7 +323,7 @@ func (m *swModel) openSleepPrompt(sess swSession, capital bool) {
 		m.deferInput = sanitizeDeferReason(sess.DeferReason)
 	default:
 		m.deferSleeping = true
-		if capital && sess.Deferred {
+		if sess.Deferred {
 			m.deferInput = sanitizeDeferReason(sess.DeferReason)
 			m.deferEditValue, m.sleepWait = sleepEditMark(sess)
 		}

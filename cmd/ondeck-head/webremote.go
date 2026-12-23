@@ -56,9 +56,9 @@ var webConvoJS []byte
 var webPaletteJS []byte
 
 // webRemoteHTML is the served page: the embedded HTML with webconductor.js,
-// webconvo.js, webpalette.js and webtheme.js spliced in at their markers, once,
-// at package init.
-var webRemoteHTML = spliceWebTheme(spliceWebPalette(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS), webPaletteJS))
+// webconvo.js, webpalette.js, webtheme.js and webcountdown.js spliced in at
+// their markers, once, at package init.
+var webRemoteHTML = spliceWebCountdown(spliceWebTheme(spliceWebPalette(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS), webPaletteJS)))
 
 const webConductorMarker = "/*@@WEBCONDUCTOR@@*/"
 
@@ -650,6 +650,10 @@ type remoteSession struct {
 	FamilyColor  string             `json:"family_color"`
 	Badges       []remoteBadge      `json:"badges"`
 	Detail       []remoteDetailPart `json:"detail"`
+	// ReturnsAt and Returns as on webSession, only for a row that draws its
+	// return time in its own columns (swTimedRow): Detail leaves it out.
+	ReturnsAt int64  `json:"returns_at,omitempty"`
+	Returns   string `json:"returns,omitempty"`
 }
 
 // remoteDetailPart is one segment of a row's detail line (swDetailPart).
@@ -773,6 +777,9 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	rs.Detail = []remoteDetailPart{}
 	for _, p := range swDetailParts(s, false) {
 		rs.Detail = append(rs.Detail, remoteDetailPart{p.Text, p.Kind})
+	}
+	if at, ok := swTimedRow(s); ok {
+		rs.ReturnsAt, rs.Returns = at.Unix(), swReturnClock(at, time.Now())
 	}
 	if swPRChecks(s) != "" {
 		rs.PRChecks = s.PRStatus.Checks

@@ -58,6 +58,17 @@ func TestHeadSleepIdleRunsAndCloses(t *testing.T) {
 	}
 }
 
+// Sleeping a deferred session with plain `s` keeps its blocker: the prompt
+// opens on it, and an untouched Enter keeps the link and the WAIT mark.
+func TestHeadSKeepsBlocker(t *testing.T) {
+	m := model{ready: true, selfPane: "%1", deferMark: deferMark{Raw: deferWaitValue, Reason: "waiting on CI"}}
+	next, _ := m.Update(keyRune('s'))
+	got := next.(model)
+	if !got.deferSleeping || got.deferInput != "waiting on CI" || !got.sleepWait || got.deferEditValue != deferWaitValue {
+		t.Errorf("sleeping/input/wait/edit = %v/%q/%v/%q", got.deferSleeping, got.deferInput, got.sleepWait, got.deferEditValue)
+	}
+}
+
 func TestHeadCapitalSPrefillsBlocker(t *testing.T) {
 	m := model{ready: true, selfPane: "%1", deferMark: deferMark{Raw: "1", Reason: "waiting on CI"}}
 	next, _ := m.Update(keyRune('S'))
@@ -90,7 +101,7 @@ func TestHeadCapitalSKeepsLinkOnReword(t *testing.T) {
 		t.Errorf("reworded link = %+v, want kept %+v", l, cur)
 	}
 	if l := sleepLinkFor("", deferLink{}, cur); l.set() {
-		t.Errorf("s (new defer) must not inherit a link: %+v", l)
+		t.Errorf("a new defer must not inherit a link: %+v", l)
 	}
 	newer := deferLink{On: "other", Created: "5"}
 	if l := sleepLinkFor("1", newer, cur); l != newer {

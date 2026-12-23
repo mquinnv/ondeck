@@ -1098,7 +1098,7 @@ func swPollCmd(selfPane string, rlPaths map[string]string, mode string) tea.Cmd 
 			msg.err = err
 			return msg
 		}
-		msg.snap = buildSwSnapshot(p.sessOut, p.paneOut, p.clientOut, selfPane)
+		msg.snap = swAttachDeferEvents(buildSwSnapshot(p.sessOut, p.paneOut, p.clientOut, selfPane), p.defers)
 		attachPRStatuses(msg.snap.Sessions, msg.at)
 		msg.sleepers = sleepers
 		msg.defers = p.defers
@@ -1955,24 +1955,27 @@ func swSessionRows(sess swSession, reasonInline bool) int {
 	return 1
 }
 
-// swDividerLabel and swClosingDividerLabel are the dividers' own text, rule
+// swDividerLabel and its siblings are the dividers' own text, rule
 // segment included. The rule character is part of each deliberately: the
 // status line already ends in "· N closing · N deferred", and the words alone
 // would not tell a divider from that.
 const (
-	swDividerLabel        = "─ deferred "
-	swClosingDividerLabel = "─ closing "
+	swDividerLabel         = "─ deferred "
+	swClosingDividerLabel  = "─ closing "
+	swUpcomingDividerLabel = "─ upcoming "
 	// swActionsDividerLabel is the filtered list's, above its actions
 	// (swfilter.go).
 	swActionsDividerLabel = "── actions "
 )
 
 // swDividerAt is the label of the divider drawn above row i, "" when there is
-// none. A divider marks where the closing or the deferred group begins. The
-// closing one is drawn even when its group opens the list: closing the last
-// running session must not silently drop the word saying what its row is
-// doing. A deferred group that opens the list still goes unlabelled — it has
-// nothing above it to be divided from, and each row carries its defer badge.
+// none. A divider marks where the closing, upcoming or deferred group begins.
+// The closing and upcoming ones are drawn even when their group opens the
+// list: closing the last running session must not silently drop the word
+// saying what its row is doing, and an upcoming row's badge does not say it
+// has a return time. A deferred group that opens the list still goes
+// unlabelled — it has nothing above it to be divided from, and each row carries
+// its defer badge.
 //
 // Derived from the neighbouring rows rather than assumed from the sort: the
 // rule marks wherever a group actually starts, so a snapshot that somehow
@@ -1986,8 +1989,11 @@ func swDividerAt(sessions []swSession, i int) string {
 	}
 	g := sessions[i].FamilyGroup
 	if i == 0 {
-		if g == swGroupClosing {
+		switch g {
+		case swGroupClosing:
 			return swClosingDividerLabel
+		case swGroupUpcoming:
+			return swUpcomingDividerLabel
 		}
 		return ""
 	}
@@ -1997,6 +2003,8 @@ func swDividerAt(sessions []swSession, i int) string {
 	switch g {
 	case swGroupClosing:
 		return swClosingDividerLabel
+	case swGroupUpcoming:
+		return swUpcomingDividerLabel
 	case swGroupDeferred:
 		return swDividerLabel
 	}
@@ -2077,7 +2085,7 @@ func swDetailParts(sess swSession, reasonInline bool) []swDetailPart {
 	// with no ◆: a second ◆ one line down read as another deferred session
 	// nested under this one.
 	if _, limited := publishedLimit(sess.State); (sess.Deferred || limited) && !reasonInline {
-		if reason := blockerText(swBlocker(sess)); reason != "" {
+		if reason := swRowBlocker(sess); reason != "" {
 			parts = append(parts, swDetailPart{reason, swDetailBlocker})
 		}
 	}
@@ -2306,7 +2314,7 @@ func swInlineReason(sess swSession, width, topicW int, compact bool) string {
 	if width <= 0 || swGroupOf(sess) != swGroupDeferred {
 		return ""
 	}
-	reason := blockerText(swBlocker(sess))
+	reason := swRowBlocker(sess)
 	if reason == "" {
 		return ""
 	}
@@ -2349,6 +2357,12 @@ func (m swModel) sessionLines(sessions []swSession, i, sel int, cols swRowCols, 
 	age := ""
 	if !sess.Since.IsZero() {
 		age = formatDuration(now.Sub(sess.Since))
+	}
+	// An upcoming row says when it comes back and how long that is, where it
+	// would say how long it has been parked.
+	if at, ok := swTimedRow(sess); ok {
+		state, style = emojiCell("")+" "+swReturnClock(at, now), swDeferStyle
+		age = swCountdown(at, now)
 	}
 	// Unset context (-1, pre-publish head or unparseable) renders a blank
 	// cell rather than a misleading "-1%" — and a blank of the same width,

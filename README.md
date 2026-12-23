@@ -513,7 +513,7 @@ In the table below, `›` marks the ones that open a dialog (on screen every act
 | Edit *session*'s blocker… › | `D`, `blocker`, `reason` | the same prompt on a deferred session's blocker |
 | Defer *session* until later today… › / until a date and time… › | `until`, `later`, `date`, `time`, `snooze` | the same prompt with its time selector open (see **Deferring until a time**) |
 | Stay for *session*'s next prompt / Cancel stay | `stay`, `#stay`, `hold`, `keep` | the next prompt you send there counts as `#stay`, as if you had typed it; the head's chip reads `⏸ #stay next` until then. One-shot, and forgotten after 30 minutes unused |
-| Sleep *session*… › | `s`, `sleep`, `park` | asks for the blocker, then puts it to sleep (`S`, for a deferred session, edits its blocker too) |
+| Sleep *session*… › | `s`, `sleep`, `park` | asks for the blocker (already filled in for a deferred session), then puts it to sleep; `S` does the same |
 | Transfer *session* to another account… › | `t`, `transfer` | moves a Claude session to another account or to Codex, below |
 | Wrap up *session* | `x`, `done`, `wrap`, `finish` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
 | End *session* | `x`, `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
@@ -535,7 +535,7 @@ of their words. While the reboot restore strip shows (see **After a reboot**), i
 The single letters are the lobby's and status pane's own keys, from before every key was search
 text. Typed alone, a letter selects that action ahead of any session name; type a second letter and
 it is a search again. Letters are case-sensitive here as they were there: `d` defers, `D` edits the
-blocker; `s` sleeps, `S` sleeps and edits the blocker.
+blocker; `s` sleeps, and so does `S`, except on a sleeper, where it edits the blocker.
 
 **Dialogs.** An action that needs a choice, some text or a yes doesn't run at once: it opens a dialog
 in the middle of the dimmed lobby, titled with the action and its session (`Transfer acme-api`), with
@@ -680,8 +680,9 @@ See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
 
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;
-otherwise the prompt stays open and says why). `S` does the same with the blocker
-pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
+otherwise the prompt stays open and says why). If the session is already deferred
+the prompt opens with its blocker filled in, so `Enter` keeps it, link included.
+`S` does the same. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
 (relaunched on the same conversation, still deferred) and then jumps to it; `s`, `Enter`
 opens the wake dialog: it asks what unblocked it, wakes it, and once its prompt is ready sends the note and
 clears the defer (an empty line, a second `Enter`, wakes it and clears the defer silently); `S` edits
@@ -825,10 +826,20 @@ you set yourself alone. Deferring does not stop Claude, so a timer the agent hol
 fires. Putting the session to sleep (`s`) does stop Claude, and no timer fires while it is
 asleep.
 
+**Upcoming sessions** are the deferred ones that come back at a known time: deferred until a
+time (asleep or not), or stopped on a usage limit whose reset is known. They sit under a
+`─ upcoming ─` rule, between the closing rows and the deferred ones, soonest first. A row shows its
+return time where it would show its state, and a countdown where it would show its age (`due`
+once the time has passed and the release has not happened yet). In the lobby and the remote's
+switchboard, a session still working keeps its state and age, with the time in its blocker; the
+status page shows its return time. A timed session whose handoff family has active work
+stays with that family and is not listed here, and one blocked on anything but a time stays under
+`─ deferred ─`. The status line's `N deferred` count includes the upcoming rows.
+
 **Closing sessions** get a list of their own too. A session whose teardown is in flight
 — you typed `/done` in it, pressed `x` or `X` in its status pane, or it is sitting at
 `⏻ press x to tear down` — moves under a `─ closing ─` rule, between the working fleet
-and the deferred rows, with a badge that says where the teardown stands — ` /DONE `
+and the upcoming and deferred rows, with a badge that says where the teardown stands — ` /DONE `
 while the wrap-up is still working, ` CONFIRM ` (orange) while it is stopped on a question for you,
 ` BLOCKED ` if it ended with the gate shut, ` READY ` when one more `x` tears it down
 (` KILL? ` for an armed `X`, ` EXITING ` on the way out) — and the teardown's phase leading its
@@ -870,6 +881,8 @@ For a defer you make often, set a key for it in `defer.presets`:
 
 Then `d`, `^P`, `Enter` defers until 9 PM with that reason (tomorrow's 9 PM once today's has
 passed). The picker opens on the preset, so the arrows can still move it first.
+
+A session deferred until a time is listed under `─ upcoming ─` (see **Upcoming sessions** above).
 
 When the time comes the session is released the way an event releases one: after the 20-second
 grace the mark clears and Claude is told to pick up where it left off (unless
@@ -970,7 +983,8 @@ lobby's meters are, then a compact table with one row per session: name in the
 project color with the project's `description:` under it, the action emoji and
 state, time in it, context %, model, and topic with the running summary (or last
 prompt) under it. Sessions being torn down sit in a separate rose panel below,
-with how far each teardown has got, and deferred sessions in a cyan panel under
+with how far each teardown has got, then the upcoming ones with each return time and
+countdown, and the other deferred sessions in a cyan panel under
 that, with the blocker each is waiting on (a sleeping session wears a `SLEEP`
 pill there and says how long it has been asleep). It refreshes itself every three seconds and dims
 with "lobby not reachable" when the lobby is gone.

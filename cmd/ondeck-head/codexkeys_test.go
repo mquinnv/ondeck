@@ -121,3 +121,15 @@ func TestCodexThreadWake(t *testing.T) {
 		t.Fatal(msg.err, s.launched)
 	}
 }
+
+func TestCodexSleepKeepsBlocker(t *testing.T) {
+	for _, key := range []string{"s", "S"} {
+		h := &codexHead{self: "%1", sess: swSession{HeadPane: "%1", State: "Idle"}, width: 100, height: 4}
+		h.editor.deferMark = deferMark{Raw: deferWaitValue, Reason: "waiting on CI"}
+		h.key(swRunes(key), time.Now())
+		m := h.editor
+		if !m.deferSleeping || m.deferInput != "waiting on CI" || !m.sleepWait || m.deferEditValue != deferWaitValue {
+			t.Errorf("%s: sleeping/input/wait/edit = %v/%q/%v/%q", key, m.deferSleeping, m.deferInput, m.sleepWait, m.deferEditValue)
+		}
+	}
+}

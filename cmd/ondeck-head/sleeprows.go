@@ -29,6 +29,7 @@ func sleeperSession(r sleepRecord) swSession {
 		Deferred:      true,
 		DeferWait:     r.DeferWait,
 		DeferReason:   r.DeferReason,
+		DeferEvent:    r.DeferEvent,
 		Topic:         r.Topic,
 		Summary:       r.Summary,
 		Model:         r.Model,
