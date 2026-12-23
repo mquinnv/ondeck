@@ -763,6 +763,7 @@ body.chat.kb-open .esc-near { display: block; }
   .sw-topic { font-weight: 700; }
   .sw-st.wait { color: var(--sw-wait); }
   .sw-st.busy { color: var(--sw-busy); }
+  .sw-st.back { color: var(--sw-defer); }
   .sw-st.unknown, .sw-age, .sw-model { color: var(--sw-unknown); }
   .sw-age { text-align: right; margin-right: 1ch; }
   .sw-pr { color: var(--sw-pr); }
@@ -785,7 +786,7 @@ body.chat.kb-open .esc-near { display: block; }
   .sw-divider { display: flex; align-items: center; padding-left: 1ch; }
   .sw-divider::after { content: ''; flex: 1; border-top: 1px solid currentColor; margin-left: 1ch; }
   .sw-divider.closing { color: var(--sw-close); }
-  .sw-divider.deferred { color: var(--sw-defer); }
+  .sw-divider.upcoming, .sw-divider.deferred { color: var(--sw-defer); }
   .sw-empty { color: var(--sw-unknown); padding-left: 1ch; }
   .sw-cbar { display: inline-block; width: 5ch; height: 1.05em; vertical-align: -0.2em; position: relative;
     background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
@@ -3925,7 +3926,7 @@ function cycleTheme() {
 }
 $('themeBtn').onclick = () => cycleTheme();
 // swGroup values (switchboard.go): where a row is drawn.
-const SW_GROUP_CLOSING = 1, SW_GROUP_DEFERRED = 2;
+const SW_GROUP_CLOSING = 1, SW_GROUP_UPCOMING = 2, SW_GROUP_DEFERRED = 3;
 const SW_NAME_COL_W = 24, SW_TOPIC_COL_W = 40, SW_STATE_COL_W = 17, SW_AGE_COL_W = 6, SW_CTX_BAR_W = 5,
   SW_CTX_COL_W = SW_CTX_BAR_W + 5, SW_MODEL_COL_W = 13, SW_BADGE_COL_W = 19;
 // The persistent skeleton: rebuilt sections, never a rebuilt root, so a
@@ -3941,13 +3942,14 @@ const PV = { name: '', data: null, err: '', timer: null, seq: 0, text: null };
 function swShown() { return WIDE.matches && S.view === WebConductor.LOBBY; }
 
 // swDividerAt is the rule drawn above row i ('' for none), as the TUI's
-// swDividerAt: where the closing or deferred family group begins; closing
-// is labelled even at the top of the list.
+// swDividerAt: where the closing, upcoming or deferred family group begins;
+// closing and upcoming are labelled even at the top of the list.
 function swDividerAt(rows, i) {
   const g = rows[i].family_group;
-  if (i === 0) return g === SW_GROUP_CLOSING ? 'closing' : '';
-  if (g === rows[i - 1].family_group) return '';
+  if (i > 0 && g === rows[i - 1].family_group) return '';
   if (g === SW_GROUP_CLOSING) return 'closing';
+  if (g === SW_GROUP_UPCOMING) return 'upcoming';
+  if (i === 0) return '';
   if (g === SW_GROUP_DEFERRED) return 'deferred';
   return '';
 }
@@ -3959,6 +3961,16 @@ function swDuration(sec) {
 }
 // swSleepAge is the TUI's: formatDuration up to 99 hours, whole days past it.
 function swSleepAge(sec) { return sec < 100 * 3600 ? swDuration(sec) : Math.floor(sec / 86400) + 'd'; }
+// swCountdown is the TUI's: how far off at (Unix seconds) is, "due" once it
+// has passed and days past a day. The page works it out so that the server's
+// payload does not change every second.
+function swCountdown(at, now) {
+  const sec = at - now / 1000;
+  if (sec <= 0) return 'due';
+  if (sec < 86400) return swDuration(sec);
+  const days = Math.floor(sec / 86400);
+  return days < 10 ? days + 'd' + Math.floor((sec % 86400) / 3600) + 'h' : days + 'd';
+}
 // swThreshold is thresholdColor: green, yellow from 70%, red from 85%.
 function swThreshold(pct) { return pct >= 85 ? 'var(--sw-red)' : pct >= 70 ? 'var(--sw-yellow)' : 'var(--sw-green)'; }
 // swCtxBar is renderBar for the context column: a solid fill in the
@@ -4087,11 +4099,14 @@ function swRow(s, cols, prW, acctW, now) {
     l1.append(a);
   }
   l1.append(swCell('sw-topic', s.topic || ''));
-  const [emo, word, cls] = swRowState(s, WebConductor.isSnoozed(S.cond, s, now), now);
+  // An upcoming row says when it comes back and how long that is, where it
+  // would say how long it has been parked.
+  const [emo, word, cls] = s.returns_at ? ['', s.returns, 'back'] : swRowState(s, WebConductor.isSnoozed(S.cond, s, now), now);
   const st = el('span', 'sw-st ' + cls);
   st.append(swCell('sw-emo', emo), document.createTextNode(word));
   l1.append(st);
-  l1.append(swCell('sw-age', s.since_unix ? swDuration(now / 1000 - s.since_unix) : ''));
+  l1.append(swCell('sw-age', s.returns_at ? swCountdown(s.returns_at, now)
+    : s.since_unix ? swDuration(now / 1000 - s.since_unix) : ''));
   const ctx = el('span', 'sw-ctx');
   if (s.context_pct != null) {
     ctx.append(swCtxBar(s.context_pct, swThreshold(s.context_pct)));

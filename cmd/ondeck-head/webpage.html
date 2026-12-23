@@ -72,6 +72,10 @@
   .fleet .c-name { width: 16%; }
   .fleet .c-state { width: 12%; }
   .fleet .c-age { width: 72px; }
+  /* The upcoming list's time column, which holds "Thu 9:00 AM" over its
+     countdown; a date wraps rather than being cut. */
+  .fleet .c-back { width: 128px; }
+  .fleet td.back { white-space: normal; }
   .fleet .c-ctx { width: 56px; }
   .fleet .c-model { width: 96px; }
   .fleet .c-reason { width: 28%; }
@@ -144,6 +148,9 @@
     .fleet .c-state { width: 32%; }
     .fleet .c-reason { width: 34%; }
     .fleet .c-age { width: 16%; }
+    .upcoming .fleet .c-name { width: 39%; }
+    .upcoming .fleet .c-reason { width: 30%; }
+    .fleet .c-back { width: 31%; }
   }
   #empty { color: var(--dim); }
   footer { margin-top: 24px; text-align: center; }
@@ -164,6 +171,7 @@
 </header>
 <main id="fleet"></main>
 <div id="closing"></div>
+<div id="upcoming"></div>
 <div id="deferred"></div>
 <div id="empty" hidden>no ondeck sessions</div>
 <footer>read-only · <span id="signin" hidden><a id="signinlink">sign in to control</a> · </span>served by ondeck · <button type="button" id="themebtn" title="Colour scheme: auto follows the system">theme: auto</button></footer>
@@ -233,6 +241,24 @@
     var t = hm(Math.floor(s / 60));
     if (t.h >= 24) return Math.floor(t.h / 24) + 'd' + (t.h % 24) + 'h';
     return t.h ? t.h + 'h' + (t.m ? t.m + 'm' : '') : t.m + 'm';
+  }
+
+  // swDuration and swCountdown follow the lobby's formatDuration and
+  // swCountdown: how far off at (Unix seconds) is, "due" once it has passed
+  // and days past a day. The page works it out so that the server's payload
+  // does not change every second.
+  function swDuration(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    if (sec < 3600) return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    return Math.floor(sec / 3600) + 'h' + Math.floor((sec % 3600) / 60) + 'm';
+  }
+
+  function swCountdown(at, now) {
+    var sec = at - now / 1000;
+    if (sec <= 0) return 'due';
+    if (sec < 86400) return swDuration(sec);
+    var days = Math.floor(sec / 86400);
+    return days < 10 ? days + 'd' + Math.floor((sec % 86400) / 3600) + 'h' : days + 'd';
   }
 
   function gauge(label, w, now) {
@@ -410,6 +436,23 @@
     return r;
   }
 
+  // parkedTime is a parked row's last figure: when it comes back and how long
+  // that is, or else how long it has been asleep or idle. In the upcoming list,
+  // whose column is headed "back", an idle time says "for" so that it does not
+  // read as a time still to come.
+  function parkedTime(s, now) {
+    if (s.returns_at) {
+      var c = td('num back', el('div', null, s.returns));
+      c.appendChild(el('div', 'sub', swCountdown(s.returns_at, now)));
+      return c;
+    }
+    // `asleep <age>`, wrapping in the narrow "for" column (td.asleep).
+    if (s.sleeping) return td('num dim asleep', asleepText(s, now));
+    var age = ago(s.since, now);
+    return td('num dim', age && s.group === 'upcoming' ? 'for ' + age : age);
+  }
+
+  // deferredRow is a row of the deferred list and of the upcoming one.
   function deferredRow(s, now) {
     var r = el('tr');
     r.appendChild(nameCell(s));
@@ -419,13 +462,15 @@
       rc.appendChild(sleepPill());
       rc.appendChild(document.createTextNode(s.defer_reason || '\u2014'));
       r.appendChild(rc);
-      // `asleep <age>`, wrapping in the narrow "for" column (td.asleep).
-      r.appendChild(td('num dim asleep', asleepText(s, now)));
+      r.appendChild(parkedTime(s, now));
       r.appendChild(topicCell(s, s.summary));
       return r;
     }
-    r.appendChild(td('reason', s.defer_reason || '\u2014', s.defer_reason));
-    r.appendChild(td('num dim', ago(s.since, now)));
+    // A usage-limited session that is not deferred has no blocker of its own:
+    // say what the lobby says it is waiting on.
+    var why = s.defer_reason || (s.state === 'Limited' ? 'usage limit' : '');
+    r.appendChild(td('reason', why || '\u2014', why));
+    r.appendChild(parkedTime(s, now));
     r.appendChild(topicCell(s, s.summary));
     return r;
   }
@@ -454,8 +499,8 @@
 
   // parkedSection is one of the lists under the active table: a tinted
   // panel with a counted heading. cls 'deferred' carries the shape; an
-  // extra class re-tints it.
-  function parkedSection(cls, title, colLabel, rows, rowFn, now) {
+  // extra class re-tints it. timeCol heads the column of each row's time.
+  function parkedSection(cls, title, colLabel, rows, rowFn, now, timeCol) {
     var frag = document.createDocumentFragment();
     if (!rows.length) return frag;
     var sec = el('section', cls);
@@ -464,7 +509,7 @@
     sec.appendChild(h);
     var t = table([
       { cls: 'c-name', label: 'session' }, { cls: 'c-reason', label: colLabel },
-      { cls: 'c-age', label: 'for', num: true }, { cls: 'c-topic', label: 'topic' }
+      timeCol || { cls: 'c-age', label: 'for', num: true }, { cls: 'c-topic', label: 'topic' }
     ]);
     rows.forEach(function (s) { t.tBodies[0].appendChild(rowFn(s, now)); });
     sec.appendChild(t);
@@ -542,13 +587,15 @@
     // flash every three seconds.
     document.getElementById('gauges').replaceChildren(gaugesFrag);
 
-    // Three lists, as the lobby groups them: closing wins over deferred for
-    // a session that is both (swGroupOf in switchboard.go).
+    // Four lists, as the lobby groups them: closing wins over deferred for
+    // a session that is both (swGroupOf in switchboard.go), and the deferred
+    // ones with a return time are upcoming, soonest first (swupcoming.go).
     // The server decides the group (a family block stays together), so a
     // deferred child of an active family renders in the active table.
     var closing = v.sessions.filter(function (s) { return s.group === 'closing'; });
+    var upcoming = v.sessions.filter(function (s) { return s.group === 'upcoming'; });
     var parked = v.sessions.filter(function (s) { return s.group === 'deferred'; });
-    var active = v.sessions.filter(function (s) { return s.group !== 'closing' && s.group !== 'deferred'; });
+    var active = v.sessions.filter(function (s) { return ['closing', 'upcoming', 'deferred'].indexOf(s.group) < 0; });
 
     var fleetFrag = document.createDocumentFragment();
     if (active.length) {
@@ -565,6 +612,9 @@
 
     document.getElementById('closing').replaceChildren(
       parkedSection('deferred closing', '\u23fb closing', 'teardown', closing, closingRow, now));
+    document.getElementById('upcoming').replaceChildren(
+      parkedSection('deferred upcoming', '\u29d7 upcoming', 'waiting on', upcoming, deferredRow, now,
+        { cls: 'c-back', label: 'back', num: true }));
     document.getElementById('deferred').replaceChildren(
       parkedSection('deferred', '\u25c6 deferred', 'waiting on', parked, deferredRow, now));
     document.getElementById('empty').hidden = v.sessions.length > 0;

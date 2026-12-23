@@ -826,10 +826,19 @@ you set yourself alone. Deferring does not stop Claude, so a timer the agent hol
 fires. Putting the session to sleep (`s`) does stop Claude, and no timer fires while it is
 asleep.
 
+**Upcoming sessions** are the deferred ones that come back at a known time: deferred until a
+time (asleep or not), or stopped on a usage limit whose reset is known. They sit under a
+`─ upcoming ─` rule, between the closing rows and the deferred ones, soonest first. A row shows its
+return time where it would show its state, and a countdown where it would show its age (`due`
+once the time has passed and the release has not happened yet). A session still working keeps its
+state and age, with the time in its blocker. A timed session whose handoff family has active work
+stays with that family and is not listed here, and one blocked on anything but a time stays under
+`─ deferred ─`. The status line's `N deferred` count includes the upcoming rows.
+
 **Closing sessions** get a list of their own too. A session whose teardown is in flight
 — you typed `/done` in it, pressed `x` or `X` in its status pane, or it is sitting at
 `⏻ press x to tear down` — moves under a `─ closing ─` rule, between the working fleet
-and the deferred rows, with a badge that says where the teardown stands — ` /DONE `
+and the upcoming and deferred rows, with a badge that says where the teardown stands — ` /DONE `
 while the wrap-up is still working, ` CONFIRM ` (orange) while it is stopped on a question for you,
 ` BLOCKED ` if it ended with the gate shut, ` READY ` when one more `x` tears it down
 (` KILL? ` for an armed `X`, ` EXITING ` on the way out) — and the teardown's phase leading its
@@ -871,6 +880,8 @@ For a defer you make often, set a key for it in `defer.presets`:
 
 Then `d`, `^P`, `Enter` defers until 9 PM with that reason (tomorrow's 9 PM once today's has
 passed). The picker opens on the preset, so the arrows can still move it first.
+
+A session deferred until a time is listed under `─ upcoming ─` (see **Upcoming sessions** above).
 
 When the time comes the session is released the way an event releases one: after the 20-second
 grace the mark clears and Claude is told to pick up where it left off (unless
@@ -971,7 +982,8 @@ lobby's meters are, then a compact table with one row per session: name in the
 project color with the project's `description:` under it, the action emoji and
 state, time in it, context %, model, and topic with the running summary (or last
 prompt) under it. Sessions being torn down sit in a separate rose panel below,
-with how far each teardown has got, and deferred sessions in a cyan panel under
+with how far each teardown has got, then the upcoming ones with each return time and
+countdown, and the other deferred sessions in a cyan panel under
 that, with the blocker each is waiting on (a sleeping session wears a `SLEEP`
 pill there and says how long it has been asleep). It refreshes itself every three seconds and dims
 with "lobby not reachable" when the lobby is gone.

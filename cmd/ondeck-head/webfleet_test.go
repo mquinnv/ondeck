@@ -262,3 +262,43 @@ func TestWebFleetRawSessionsUnfiltered(t *testing.T) {
 		t.Fatalf("rawSessions after caller mutation = %q", got)
 	}
 }
+
+// A timed defer is listed as upcoming with its return time; an untimed one
+// stays in deferred. Both still count as deferred.
+func TestWebFleetUpcoming(t *testing.T) {
+	now := upNow
+	at := now.Add(2 * time.Hour)
+	timed := upDeferred("timed", at)
+	untimed := withDefer(fam("untimed", 0, "", 0))
+	snap := swSnapshot{Sessions: swArrangeFamilies([]swSession{timed, untimed})}
+	v := buildWebFleetView(snap, RateLimits{}, false, nil, now, webHeadline{})
+
+	if v.Counts.Deferred != 2 {
+		t.Errorf("Counts = %+v, want both in deferred", v.Counts)
+	}
+	got := map[string]map[string]any{}
+	for _, s := range v.Sessions {
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]any{}
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		got[s.Name] = m
+	}
+	up := got["timed"]
+	if up["group"] != "upcoming" || up["returns_at"] != float64(at.Unix()) || up["returns"] != "3:20 PM" {
+		t.Errorf("timed = %v, want upcoming returning at 3:20 PM", up)
+	}
+	rest := got["untimed"]
+	if rest["group"] != "deferred" {
+		t.Errorf("untimed group = %v, want deferred", rest["group"])
+	}
+	for _, key := range []string{"returns_at", "returns"} {
+		if v, ok := rest[key]; ok {
+			t.Errorf("untimed has %s = %v", key, v)
+		}
+	}
+}

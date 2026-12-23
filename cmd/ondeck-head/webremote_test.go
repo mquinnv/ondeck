@@ -3817,3 +3817,55 @@ func TestRemoteConversationAfterPastRev(t *testing.T) {
 		t.Fatal("after at rev is not stale")
 	}
 }
+
+// A row that draws its return time in its own columns carries it, and its
+// detail drops the "until <time>" those columns already say. A session still
+// working keeps its state and age, so its time stays in the detail.
+func TestRemoteSessionUpcoming(t *testing.T) {
+	now := time.Now()
+	at := now.Add(2 * time.Hour).Truncate(time.Second)
+	s := upDeferred("timed", at)
+	s.State, s.FamilyGroup = "Idle", swGroupUpcoming
+	s.DeferReason = untilReason(at, now, "portal resize")
+
+	blocker := func(rs remoteSession) string {
+		for _, p := range rs.Detail {
+			if p.K == swDetailBlocker {
+				return p.T
+			}
+		}
+		return ""
+	}
+	rs := toRemoteSession(s, 0)
+	if rs.ReturnsAt != at.Unix() || rs.Returns != swReturnClock(at, time.Now()) {
+		t.Errorf("returns_at %d, returns %q, want %d and the clock text", rs.ReturnsAt, rs.Returns, at.Unix())
+	}
+	if got := blocker(rs); got != "portal resize" {
+		t.Errorf("blocker = %q, want it without until", got)
+	}
+
+	s.State = "Thinking"
+	rs = toRemoteSession(s, 0)
+	if rs.ReturnsAt != 0 || rs.Returns != "" {
+		t.Errorf("working row has returns_at %d, returns %q", rs.ReturnsAt, rs.Returns)
+	}
+	if got := blocker(rs); got != blockerText(s.DeferReason) {
+		t.Errorf("blocker = %q, want %q", got, blockerText(s.DeferReason))
+	}
+}
+
+// The remote page hardcodes the group numbers the server sends.
+func TestRemotePageGroupConstants(t *testing.T) {
+	for name, want := range map[string]swGroup{
+		"SW_GROUP_CLOSING":  swGroupClosing,
+		"SW_GROUP_UPCOMING": swGroupUpcoming,
+		"SW_GROUP_DEFERRED": swGroupDeferred,
+	} {
+		m := regexp.MustCompile(`\b` + name + ` = (\d+)`).FindSubmatch(webRemoteHTML)
+		if m == nil {
+			t.Errorf("webremote.html has no %s", name)
+		} else if got := string(m[1]); got != strconv.Itoa(int(want)) {
+			t.Errorf("%s = %s, want %d", name, got, want)
+		}
+	}
+}

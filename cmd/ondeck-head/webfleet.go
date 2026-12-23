@@ -278,12 +278,18 @@ type webSession struct {
 	Closing      string `json:"closing,omitempty"`
 	ClosingLabel string `json:"closing_label,omitempty"`
 	// Depth, Group and From carry the handoff family (swArrangeFamilies):
-	// nesting level, the list the row is drawn in ("active", "closing" or
-	// "deferred" - a deferred child of an active family stays "active"), and
-	// the orphan tag naming a parent that is no longer running.
+	// nesting level, the list the row is drawn in ("active", "closing",
+	// "upcoming" or "deferred" - a deferred child of an active family stays
+	// "active"), and the orphan tag naming a parent that is no longer running.
 	Depth int    `json:"depth"`
 	Group string `json:"group"`
 	From  string `json:"from,omitempty"`
+	// ReturnsAt (Unix seconds) and Returns are when an upcoming row comes
+	// back: Returns is swReturnClock's text, so the page shows this machine's
+	// clock, and ReturnsAt is what the page counts down to. A countdown sent
+	// from here would change the payload every second.
+	ReturnsAt int64  `json:"returns_at,omitempty"`
+	Returns   string `json:"returns,omitempty"`
 }
 
 // defaultWebTitle is the page heading when web.title is unset.
@@ -303,6 +309,8 @@ func webGroupName(g swGroup) string {
 	switch g {
 	case swGroupClosing:
 		return "closing"
+	case swGroupUpcoming:
+		return "upcoming"
 	case swGroupDeferred:
 		return "deferred"
 	}
@@ -408,6 +416,11 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 		}
 		if s.Sleeping {
 			ws.Sleeping, ws.SleptAt, ws.State = true, webSleptAt(s.SleptAt), "asleep"
+		}
+		// Working rows too, unlike the lobby's (swTimedRow): the page's
+		// upcoming table has no state column for the time to displace.
+		if at, ok := swReturnAt(s); ok && s.FamilyGroup == swGroupUpcoming {
+			ws.ReturnsAt, ws.Returns = at.Unix(), swReturnClock(at, now)
 		}
 		v.Sessions = append(v.Sessions, ws)
 		v.Counts.Sessions++
