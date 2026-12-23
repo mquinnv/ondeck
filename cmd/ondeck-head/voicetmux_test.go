@@ -19,7 +19,8 @@ import (
 type fakeVoiceTmux struct {
 	mu      sync.Mutex
 	panes   []voiceTarget
-	clients []string // "name\tpid\tlast session\tsession"
+	clients []string          // "name\tpid\tlast session\tsession"
+	modes   map[string]string // pane -> pane_in_mode, "0" when not set
 	runs    [][]string
 	out     voiceTmuxOut
 	err     error
@@ -27,39 +28,46 @@ type fakeVoiceTmux struct {
 
 // voiceTestUsage is list-commands' text, verbatim from tmux 3.8a.
 var voiceTestUsage = map[string]string{
-	"send-keys":       "[-FHKlMRX] [-c target-client] [-N repeat-count] [-t target-pane] [key ...]",
-	"kill-session":    "[-aCg] [-f filter] [-t target-session]",
-	"kill-server":     "",
-	"kill-window":     "[-a] [-f filter] [-t target-window]",
-	"kill-pane":       "[-a] [-f filter] [-t target-pane]",
-	"respawn-pane":    "[-Ek] [-c start-directory] [-e environment] [-t target-pane] [shell-command [argument ...]]",
-	"set-option":      "[-aFgopqsuUw] [-t target-pane] option [value]",
-	"run-shell":       "[-bCE] [-c start-directory] [-d delay] [-t target-pane] [shell-command [argument ...]]",
-	"display-message": "[-aCIjlNpv] [-c target-client] [-d delay] [-F format] [-t target-pane] [message]",
-	"new-session":     "[-AdDEPX] [-c start-directory] [-e environment] [-F format] [-f flags] [-n window-name] [-s session-name] [-t target-session] [-x width] [-y height] [shell-command [argument ...]]",
-	"new-window":      "[-abdEkPS] [-c start-directory] [-e environment] [-F format] [-n window-name] [-t target-window] [shell-command [argument ...]]",
-	"move-window":     "[-abdkr] [-s src-window] [-t dst-window]",
-	"swap-pane":       "[-dDUZ] [-s src-pane] [-t dst-pane]",
-	"break-pane":      "[-abdPW] [-F format] [-n window-name] [-s src-pane] [-t dst-window] [-x width] [-y height] [-X x-position] [-Y y-position]",
-	"switch-client":   "[-ElnprZ] [-c target-client] [-t target-session] [-T key-table] [-O order]",
-	"detach-client":   "[-aP] [-E shell-command] [-s target-session] [-t target-client]",
-	"resize-pane":     "[-MTZ] [-D lines] [-L columns] [-R columns] [-U lines] [-x width] [-y height] [-t target-pane]",
-	"server-access":   "[-adglrw] [-t target-pane] [user|group]",
-	"paste-buffer":    "[-dprS] [-s separator] [-b buffer-name] [-t target-pane]",
-	"list-sessions":   "[-r] [-F format] [-f filter] [-O order]",
-	"list-windows":    "[-ar] [-F format] [-f filter] [-O order][-t target-session]",
-	"list-panes":      "[-asr] [-F format] [-f filter] [-O order][-t target-window]",
-	"list-clients":    "[-F format] [-f filter] [-O order][-t target-session]",
-	"has-session":     "[-t target-session]",
-	"show-options":    "[-AgHpqsvw] [-F format] [-t target-pane] [option]",
-	"capture-pane":    "[-aCeFHIJLMNpPqRT] [-b buffer-name] [-E end-line] [-S start-line] [-t target-pane]",
-	"set-hook":        "[-agpERTuw] [-B name:what:format] [-t target-pane] [hook] [command]",
-	"set-environment": "[-Fhgru] [-t target-session] variable [value]",
-	"show-hooks":      "[-Bgpw] [-F format] [-t target-pane] [hook]",
-	"load-buffer":     "[-b buffer-name] [-t target-client] path",
-	"wait-for":        "[-L|-S|-U] channel", // as older versions write it
-	"display-popup":   "[-BCEkN] [-b border-lines] [-c target-client] [-d start-directory] [-e environment] [-h height] [-s style] [-S border-style] [-t target-pane] [-T title] [-w width] [-x position] [-y position] [shell-command [argument ...]]",
-	"set-buffer":      "[-aw] [-b buffer-name] [-n new-buffer-name] [-t target-client] [data]",
+	"send-keys":         "[-FHKlMRX] [-c target-client] [-N repeat-count] [-t target-pane] [key ...]",
+	"kill-session":      "[-aCg] [-f filter] [-t target-session]",
+	"kill-server":       "",
+	"kill-window":       "[-a] [-f filter] [-t target-window]",
+	"kill-pane":         "[-a] [-f filter] [-t target-pane]",
+	"respawn-pane":      "[-Ek] [-c start-directory] [-e environment] [-t target-pane] [shell-command [argument ...]]",
+	"set-option":        "[-aFgopqsuUw] [-t target-pane] option [value]",
+	"run-shell":         "[-bCE] [-c start-directory] [-d delay] [-t target-pane] [shell-command [argument ...]]",
+	"display-message":   "[-aCIjlNpv] [-c target-client] [-d delay] [-F format] [-t target-pane] [message]",
+	"new-session":       "[-AdDEPX] [-c start-directory] [-e environment] [-F format] [-f flags] [-n window-name] [-s session-name] [-t target-session] [-x width] [-y height] [shell-command [argument ...]]",
+	"new-window":        "[-abdEkPS] [-c start-directory] [-e environment] [-F format] [-n window-name] [-t target-window] [shell-command [argument ...]]",
+	"move-window":       "[-abdkr] [-s src-window] [-t dst-window]",
+	"swap-pane":         "[-dDUZ] [-s src-pane] [-t dst-pane]",
+	"break-pane":        "[-abdPW] [-F format] [-n window-name] [-s src-pane] [-t dst-window] [-x width] [-y height] [-X x-position] [-Y y-position]",
+	"switch-client":     "[-ElnprZ] [-c target-client] [-t target-session] [-T key-table] [-O order]",
+	"detach-client":     "[-aP] [-E shell-command] [-s target-session] [-t target-client]",
+	"resize-pane":       "[-MTZ] [-D lines] [-L columns] [-R columns] [-U lines] [-x width] [-y height] [-t target-pane]",
+	"server-access":     "[-adglrw] [-t target-pane] [user|group]",
+	"set-window-option": "[-aFgoqu] [-t target-window] option [value]",
+	"select-pane":       "[-DdeLlMmRUZ] [-T title] [-t target-pane]",
+	"send-prefix":       "[-2] [-t target-pane]",
+	"pipe-pane":         "[-IOo] [-t target-pane] [shell-command]",
+	"source-file":       "[-Fnqv] [-t target-pane] path ...",
+	"if-shell":          "[-bF] [-t target-pane] shell-command command [command]",
+	"bind-key":          "[-nr] [-T key-table] [-N note] key [command [argument ...]]",
+	"paste-buffer":      "[-dprS] [-s separator] [-b buffer-name] [-t target-pane]",
+	"list-sessions":     "[-r] [-F format] [-f filter] [-O order]",
+	"list-windows":      "[-ar] [-F format] [-f filter] [-O order][-t target-session]",
+	"list-panes":        "[-asr] [-F format] [-f filter] [-O order][-t target-window]",
+	"list-clients":      "[-F format] [-f filter] [-O order][-t target-session]",
+	"has-session":       "[-t target-session]",
+	"show-options":      "[-AgHpqsvw] [-F format] [-t target-pane] [option]",
+	"capture-pane":      "[-aCeFHIJLMNpPqRT] [-b buffer-name] [-E end-line] [-S start-line] [-t target-pane]",
+	"set-hook":          "[-agpERTuw] [-B name:what:format] [-t target-pane] [hook] [command]",
+	"set-environment":   "[-Fhgru] [-t target-session] variable [value]",
+	"show-hooks":        "[-Bgpw] [-F format] [-t target-pane] [hook]",
+	"load-buffer":       "[-b buffer-name] [-t target-client] path",
+	"wait-for":          "[-L|-S|-U] channel", // as older versions write it
+	"display-popup":     "[-BCEkN] [-b border-lines] [-c target-client] [-d start-directory] [-e environment] [-h height] [-s style] [-S border-style] [-t target-pane] [-T title] [-w width] [-x position] [-y position] [shell-command [argument ...]]",
+	"set-buffer":        "[-aw] [-b buffer-name] [-n new-buffer-name] [-t target-client] [data]",
 }
 
 var voiceTestAliases = map[string]string{"send": "send-keys", "kill-ses": "kill-session", "set": "set-option", "detach": "detach-client"}
@@ -97,14 +105,22 @@ func (f *fakeVoiceTmux) call(_ context.Context, args ...string) (voiceTmuxOut, e
 		for _, p := range f.panes {
 			for _, t := range []string{"=" + p.session + ":", "=" + p.session + ":=0", "=" + p.session + ":." + p.pane, p.sid + ":", p.sid + ":" + p.wid, p.wid, p.pane} {
 				if t == args[2] {
-					return voiceTmuxOut{Out: strings.Join([]string{p.sid, p.wid, p.pane, p.pid, p.winIndex, p.winName, p.program, p.session}, "\t") + "\n"}, nil
+					facts := []string{p.sid, p.wid, p.pane, p.pid, p.winIndex, p.winName, p.program, p.session}
+					if strings.Contains(args[len(args)-1], "#{pane_in_mode}") {
+						mode := f.modes[p.pane]
+						if mode == "" {
+							mode = "0"
+						}
+						facts = append(facts[:7:7], mode, p.session)
+					}
+					return voiceTmuxOut{Out: strings.Join(facts, "\t") + "\n"}, nil
 				}
 			}
 		}
 		return missing, nil
 	case "show-options":
 		if len(args) == 2 && args[1] == "-s" {
-			return voiceTmuxOut{Out: "command-alias[0] split-pane=split-window\nescape-time 10\nuser-keys\n@mine 1\n"}, nil
+			return voiceTmuxOut{Out: "buffer-limit 50\ncommand-alias[0] split-pane=split-window\nescape-time 10\nprefix-timeout 0\nuser-keys\n@mine 1\n"}, nil
 		}
 	case "list-clients":
 		if len(args) == 3 && args[1] == "-F" {
@@ -197,12 +213,12 @@ func TestVoiceTmuxProposeAndRun(t *testing.T) {
 		{[]string{"resize-pane", "-D", "5", "-t", "web"}, []string{
 			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux resize-pane -D 5 -t web"},
 			[]string{"resize-pane", "-D", "5", "-t", "$3:@3.%3"}},
-		{[]string{"set", "-g", "mouse", "on"}, []string{"COMMAND tmux set-option -g mouse on"}, []string{"set-option", "-g", "mouse", "on"}},
-		{[]string{"set-option", "-s", "escape-time", "0"}, []string{"COMMAND tmux set-option -s escape-time 0"}, []string{"set-option", "-s", "escape-time", "0"}},
-		{[]string{"set-option", "-s", "user-keys[3]", "x"}, []string{"COMMAND tmux set-option -s 'user-keys[3]' x"}, []string{"set-option", "-s", "user-keys[3]", "x"}},
-		{[]string{"set-option", "-s", "--", "@new", "x"}, []string{"COMMAND tmux set-option -s -- @new x"}, []string{"set-option", "-s", "--", "@new", "x"}},
-		{[]string{"set-option", "-gs", "status-left", "x"}, []string{"COMMAND tmux set-option -gs status-left x"}, []string{"set-option", "-gs", "status-left", "x"}},
-		{[]string{"set-hook", "-g", "alert-bell", "x"}, []string{"COMMAND tmux set-hook -g alert-bell x"}, []string{"set-hook", "-g", "alert-bell", "x"}},
+		{[]string{"set", "-g", "mouse", "on"}, []string{"COMMAND tmux set-option -g mouse on", "WARN This changes it for every session."}, []string{"set-option", "-g", "mouse", "on"}},
+		{[]string{"set-option", "-s", "escape-time", "0"}, []string{"COMMAND tmux set-option -s escape-time 0", "WARN This changes it for every session."}, []string{"set-option", "-s", "escape-time", "0"}},
+		{[]string{"set-option", "-s", "user-keys[3]", "x"}, []string{"COMMAND tmux set-option -s 'user-keys[3]' x", "WARN This changes it for every session."}, []string{"set-option", "-s", "user-keys[3]", "x"}},
+		{[]string{"set-option", "-s", "--", "@new", "x"}, []string{"COMMAND tmux set-option -s -- @new x", "WARN This changes it for every session."}, []string{"set-option", "-s", "--", "@new", "x"}},
+		{[]string{"set-option", "-gs", "status-left", "x"}, []string{"COMMAND tmux set-option -gs status-left x", "WARN This changes it for every session."}, []string{"set-option", "-gs", "status-left", "x"}},
+		{[]string{"set-hook", "-g", "alert-bell", "x"}, []string{"COMMAND tmux set-hook -g alert-bell x", "WARN This changes it for every session.", "WARN The commands in this may act on more than was read out."}, []string{"set-hook", "-g", "alert-bell", "x"}},
 		{[]string{"new-window", "-S", "-k", "-n", "logs", "-t", "web"}, []string{
 			"TARGET web (web), window logs if it exists, else a new one", "COMMAND tmux new-window -S -k -n logs -t web"},
 			[]string{"new-window", "-S", "-k", "-n", "logs", "-t", "$3:"}},
@@ -212,7 +228,7 @@ func TestVoiceTmuxProposeAndRun(t *testing.T) {
 		{[]string{"new-window", "-S", "-t", "web"}, []string{
 			"TARGET web (web), a new window at the next free index", "COMMAND tmux new-window -S -t web"},
 			[]string{"new-window", "-S", "-t", "$3:"}},
-		{[]string{"run-shell", "echo a\necho $HOME"}, []string{`COMMAND tmux run-shell $'echo a\necho $HOME'`}, []string{"run-shell", "echo a\necho $HOME"}},
+		{[]string{"run-shell", "echo a\necho $HOME"}, []string{`COMMAND tmux run-shell $'echo a\necho $HOME'`, "WARN The commands in this may act on more than was read out."}, []string{"run-shell", "echo a\necho $HOME"}},
 		{[]string{"display-message", `a\;`}, []string{`COMMAND tmux display-message 'a\;'`}, []string{"display-message", `a\;`}},
 		{[]string{"new-session", "-d", "-s", "fresh"}, []string{"COMMAND tmux new-session -d -s fresh"}, []string{"new-session", "-d", "-s", "fresh"}},
 		{[]string{"switch-client", "-rl", "-c", "/dev/ttys001"}, []string{
@@ -474,32 +490,219 @@ func TestVoiceTmuxScopedTargets(t *testing.T) {
 	}
 }
 
-// A target read out beside -g or -s may not be all that changes.
+// A target read out may not be all that changes. tmux keeps some options for
+// the whole server, whatever flags they are set with, and takes the beginning
+// of a name for the name.
 func TestVoiceTmuxWideWarning(t *testing.T) {
+	const (
+		wide  = "This can change it for every session, not only web."
+		every = "This changes it for every session."
+		runs  = "The commands in this may act on more than was read out."
+	)
 	for _, c := range []struct {
 		args []string
-		want bool
+		want []string
 	}{
-		{[]string{"set-option", "-s", "-t", "web", "escape-time", "9"}, true},
-		{[]string{"set-option", "-s", "-t", "web", "@x", "5"}, true},
-		{[]string{"set", "-sp", "-t", "web", "@x", "5"}, true},
-		{[]string{"set-option", "-gp", "-t", "web", "history-limit", "77"}, true},
-		{[]string{"set-option", "-gsF", "-t", "web", "@x", "5"}, true},
-		{[]string{"set-hook", "-gR", "-t", "web", "alert-bell"}, true},
-		{[]string{"set-environment", "-gF", "-t", "web", "A", "x"}, true},
-		{[]string{"set-option", "-t", "web", "status", "off"}, false},
-		{[]string{"set-option", "-p", "-t", "web", "@x", "5"}, false},
-		{[]string{"show-options", "-gp", "-t", "web", "@x"}, false},
-		{[]string{"show-options", "-s", "-t", "web", "@x"}, false},
+		{[]string{"set-option", "-s", "-t", "web", "escape-time", "9"}, []string{wide}},
+		{[]string{"set-option", "-s", "-t", "web", "@x", "5"}, []string{wide}},
+		{[]string{"set", "-sp", "-t", "web", "@x", "5"}, []string{wide}},
+		{[]string{"set-option", "-gp", "-t", "web", "history-limit", "77"}, []string{wide}},
+		{[]string{"set-option", "-gsF", "-t", "web", "@x", "5"}, []string{wide}},
+		{[]string{"set-hook", "-gR", "-t", "web", "alert-bell"}, []string{wide, runs}},
+		{[]string{"set-environment", "-gF", "-t", "web", "A", "x"}, []string{wide}},
+		{[]string{"set-option", "-t", "web", "escape-time", "9"}, []string{wide}},
+		{[]string{"set-option", "-p", "-t", "web", "escape-time", "9"}, []string{wide}},
+		{[]string{"set-option", "-w", "-t", "web", "escape-time", "9"}, []string{wide}},
+		{[]string{"set-option", "-u", "-t", "web", "escape-time"}, []string{wide}},
+		{[]string{"set-option", "-a", "-t", "web", "user-keys[3]", "x"}, []string{wide}},
+		{[]string{"set-option", "-t", "web", "escape-t", "9"}, []string{wide}},
+		{[]string{"set-option", "-t", "web", "--", "buffer-l", "9"}, []string{wide}},
+		{[]string{"set-option", "-t", "web", "command-al[9]", "x=y"}, []string{wide}},
+		{[]string{"set-option", "-t", "web", "#{l:escape-time}", "9"}, []string{wide}},
+		{[]string{"set-window-option", "-t", "web:0", "escape-time", "9"}, []string{wide}},
+		{[]string{"set-window-option", "-t", "web:0", "escape-t", "9"}, []string{wide}},
+		{[]string{"set-window-option", "-t", "web:0", "mode-keys", "vi"}, nil},
+		{[]string{"set-option", "-t", "web", "status", "off"}, nil},
+		{[]string{"set-option", "-t", "web", "prefix", "C-a"}, nil}, // not short for prefix-timeout
+		{[]string{"set-option", "-t", "web", "prefix-", "9"}, []string{wide}},
+		{[]string{"set-option", "-t", "web", "@mine", "5"}, nil},
+		{[]string{"set-option", "-p", "-t", "web", "@x", "5"}, nil},
+		{[]string{"show-options", "-t", "web", "escape-time"}, nil},
+		{[]string{"show-options", "-gp", "-t", "web", "@x"}, nil},
+		{[]string{"show-options", "-s", "-t", "web", "@x"}, nil},
+		{[]string{"show-options", "-g", "mouse"}, nil},
+		// Without a target.
+		{[]string{"set-option", "-g", "mouse", "on"}, []string{every}},
+		{[]string{"set-window-option", "-g", "mode-keys", "vi"}, []string{every}},
+		{[]string{"set-environment", "-g", "A", "1"}, []string{every}},
+		{[]string{"set-hook", "-g", "alert-bell", "x"}, []string{every, runs}},
 	} {
 		_, h, _, _ := tmuxHub(t)
 		_, lines := proposeID(t, h, "tmux", c.args...)
-		var want []string
-		if c.want {
-			want = []string{"This can change it for every session, not only web."}
+		if got := voiceWarns(lines); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: warnings %q, want %q", c.args, got, c.want)
 		}
-		if got := voiceWarns(lines); !reflect.DeepEqual(got, want) {
-			t.Errorf("%q: warnings %q, want %q", c.args, got, want)
+	}
+}
+
+// Commands that run other commands, which nobody has checked.
+func TestVoiceTmuxRunsOthersWarning(t *testing.T) {
+	const runs = "The commands in this may act on more than was read out."
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"source-file", "/tmp/x.conf"}, []string{"This runs the commands in a file, which was not read back. They may act on anything."}},
+		{[]string{"run-shell", "tmux kill-server"}, []string{runs}},
+		{[]string{"if-shell", "true", "kill-server"}, []string{runs}},
+		{[]string{"bind-key", "x", "kill-server"}, []string{runs}},
+		{[]string{"set-hook", "-t", "web", "alert-bell", "kill-server"}, []string{runs}},
+		{[]string{"set-hook", "-u", "-t", "web", "alert-bell"}, nil},
+		{[]string{"display-message", "hello"}, nil},
+	} {
+		_, h, _, _ := tmuxHub(t)
+		_, lines := proposeID(t, h, "tmux", c.args...)
+		if got := voiceWarns(lines); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: warnings %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
+const unknownDialogWarning = "Teach auto mode about your environment? ❯ 1. Yes 2. Not now 3. Don't show again enter to confirm · esc to cancel"
+
+// A screen that is neither a dialog the parser knows nor claude's prompt.
+func TestVoiceTmuxUnknownScreen(t *testing.T) {
+	const (
+		idleS = "Idle"
+		keys  = "web shows something other than an empty prompt, and keys may go to it: "
+		vim   = "The prompt of web is in vim's normal mode, so typed text would run as vim commands."
+	)
+	dialog := readFixture(t, "dialog_unknown_automode.txt")
+	oldPrompt := strings.Replace(dialog, "  ⏵⏵ auto mode on", "❯ an old prompt\n  ⏵⏵ auto mode on", 1)
+	rule := strings.Repeat("─", 40)
+	send := []string{"send-keys", "-t", "web", "Yes please", "Enter"}
+	for _, c := range []struct {
+		name, screen, state string
+		args                []string
+		want                string // the only warning, or its beginning when it ends in "..."
+	}{
+		{"dialog", dialog, idleS, send, keys + "..."},
+		{"dialog under an old prompt", oldPrompt, idleS, send, keys + "..."},
+		{"dialog, pasted into", dialog, idleS, []string{"paste-buffer", "-t", "web"}, keys + "..."},
+		{"dialog in a session still starting", dialog, "Starting", send, keys + "..."},
+		{"dialog, nothing typed", dialog, idleS, []string{"kill-session", "-t", "web"}, "web shows something other than an empty prompt: ..."},
+		{"dialog, typed into another pane", dialog, idleS, []string{"send-keys", "-t", "%6", "ls"}, ""},
+		{"dialog, its state still working", dialog, "Thinking", send, keys + "..."},
+		{"working", "* Thinking (3s · esc to interrupt)\n", "Thinking", send, ""},
+		{"blank", "", idleS, send, "web shows something other than an empty prompt, and keys may go to it."},
+		{"part of a draft", readFixture(t, "prompt_tall_mid.txt"), idleS, send, keys + "..."},
+		{"part of a draft, session ended", readFixture(t, "prompt_tall_mid.txt"), idleS, []string{"kill-session", "-t", "web"}, "web shows something other than an empty prompt: ..."},
+		{"whole draft", readFixture(t, "prompt_trydraft.txt"), idleS, send, `The prompt of web already holds unsent text: Try "something`},
+		{"vim", normalFooterScreen(""), idleS, send, vim},
+		{"vim, working", normalFooterScreen(""), "Thinking", send, vim},
+		{"vim, nothing typed", normalFooterScreen(""), idleS, []string{"kill-window", "-t", "web:0"}, ""},
+		{"empty", "out\n" + rule + "\n❯ \n" + rule + "\n  -- INSERT --\n", idleS, send, ""},
+	} {
+		sess := idleSess("web", "%3", remoteT0)
+		sess.State = c.state
+		_, h, _, fr := tmuxHub(t, sess)
+		fr.captureE["%3"], fr.capture["%3"] = c.screen, stripLines(c.screen)
+		_, lines := proposeID(t, h, "tmux", c.args...)
+		got := voiceWarns(lines)
+		begins, cut := strings.CutSuffix(c.want, "...")
+		switch {
+		case c.want == "" && len(got) == 0:
+		case len(got) == 1 && (got[0] == c.want || cut && strings.HasPrefix(got[0], begins) && len(got[0]) > len(begins)):
+		default:
+			t.Errorf("%s: warnings %q, want %q", c.name, got, c.want)
+		}
+		if strings.HasPrefix(c.name, "dialog") && len(got) == 1 && !strings.HasSuffix(got[0], unknownDialogWarning) {
+			t.Errorf("%s: the dialog is not quoted: %q", c.name, got[0])
+		}
+		if strings.Contains(strings.Join(got, ""), "──") {
+			t.Errorf("%s: rules are read out: %q", c.name, got)
+		}
+	}
+}
+
+func TestVoiceTmuxUnknownScreenChanged(t *testing.T) {
+	dialog := readFixture(t, "dialog_unknown_automode.txt")
+	for _, c := range []struct {
+		name, state, from, to string
+		want                  string
+	}{
+		{"the same dialog", "Idle", dialog, dialog, "done"},
+		{"another row picked", "Idle", dialog, strings.NewReplacer("❯ 1.", "  1.", "  2. Not", "❯ 2. Not").Replace(dialog), "changed"},
+		{"it came up", "Idle", idleScreen("") + "  -- INSERT --\n", dialog, "changed"},
+		{"it went", "Idle", dialog, idleScreen("") + "  -- INSERT --\n", "changed"},
+		{"vim's normal mode was entered", "Idle", idleScreen("") + "  -- INSERT --\n", idleScreen(""), "changed"},
+		{"a spinner while it works", "Thinking", "* Thinking (3s · esc to interrupt)\n", "+ Thinking (4s · esc to interrupt)\n", "done"},
+		{"it came up while working", "Thinking", idleScreen("") + "  -- INSERT --\n", dialog, "changed"},
+	} {
+		sess := idleSess("web", "%3", remoteT0)
+		sess.State = c.state
+		_, h, ft, fr := tmuxHub(t, sess)
+		fr.capture["%3"], fr.captureE["%3"] = c.from, c.from
+		id, _ := proposeID(t, h, "tmux", "send-keys", "-t", "web", "Enter")
+		fr.capture["%3"], fr.captureE["%3"] = c.to, c.to
+		if _, r := runVoiceID(h, id); r.Result != c.want || (len(ft.ran()) == 1) != (c.want == "done") {
+			t.Errorf("%s: %+v, ran %q, want %q", c.name, r, ft.ran(), c.want)
+		}
+	}
+}
+
+// Keys to a pane that takes them another way than he would think.
+func TestVoiceTmuxTypingWarnings(t *testing.T) {
+	const (
+		ondeck    = "This types into ondeck itself."
+		conductor = "This types into the voice conductor's own prompt, where it would count as something you typed."
+	)
+	copying := func(name, program string) string {
+		return name + " is in tmux's copy mode, so the keys go to that, not to " + program + "."
+	}
+	voice := swSession{Name: "voice", ClaudePane: "%4", State: "Idle", VoiceConductor: true}
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"send-keys", "-t", "deck", "q"}, []string{ondeck}},
+		{[]string{"paste-buffer", "-t", "deck"}, []string{ondeck}},
+		{[]string{"send-prefix", "-t", "deck"}, []string{ondeck}},
+		{[]string{"pipe-pane", "-I", "-t", "deck", "echo q"}, []string{ondeck}},
+		{[]string{"pipe-pane", "-t", "deck", "cat"}, nil},
+		{[]string{"send-keys", "-K", "-c", "/dev/ttys0011", "q"}, []string{ondeck}},
+		{[]string{"send-keys", "-K", "-c", "/dev/ttys001", "q"}, nil},
+		{[]string{"select-pane", "-t", "deck"}, nil},
+		{[]string{"send-keys", "-t", "voice", "yes", "Enter"}, []string{conductor}},
+		{[]string{"paste-buffer", "-t", "%4"}, []string{conductor}},
+		{[]string{"send-keys", "-t", "%8", "ls"}, nil}, // its shell
+		{[]string{"send-keys", "-t", "web", "y"}, []string{copying("web", "claude")}},
+		{[]string{"send-keys", "-t", "%6", "y"}, []string{copying("web", "fish")}},
+		{[]string{"send-keys", "-X", "-t", "web", "cancel"}, nil}, // meant for copy mode
+		{[]string{"paste-buffer", "-t", "web"}, nil},              // goes past it
+		{[]string{"select-pane", "-t", "web"}, nil},
+	} {
+		_, h, ft, fr := tmuxHub(t, idleSess("web", "%3", remoteT0), voice)
+		ft.panes = append(ft.panes, voiceTarget{session: "voice", sid: "$4", wid: "@4", winIndex: "0", winName: "main", pane: "%8", pid: "800", program: "fish"})
+		ft.modes = map[string]string{"%3": "1", "%6": "1"}
+		fr.idlePane(t, "%3", "Done.")
+		fr.idlePane(t, "%4", "")
+		_, lines := proposeID(t, h, "tmux", c.args...)
+		if got := voiceWarns(lines); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: warnings %q, want %q", c.args, got, c.want)
+		}
+	}
+
+	// Copy mode entered after the read-back matters to keys, and to them only.
+	for _, c := range []struct {
+		want string
+		args []string
+	}{{"changed", []string{"send-keys", "-t", "%6", "y"}}, {"done", []string{"select-pane", "-t", "%6"}}} {
+		_, h, ft, _ := tmuxHub(t)
+		id, _ := proposeID(t, h, "tmux", c.args...)
+		ft.modes = map[string]string{"%6": "1"}
+		if _, r := runVoiceID(h, id); r.Result != c.want {
+			t.Errorf("%q, then copy mode: %+v, want %q", c.args, r, c.want)
 		}
 	}
 }
@@ -792,6 +995,18 @@ func TestVoiceTmuxReal(t *testing.T) {
 	if got := tm("show-options", "-sv", "escape-time") + tm("show-options", "-sv", "@mine"); got != "77" {
 		t.Errorf("server options %q", got)
 	}
+
+	for _, args := range [][]string{{"set-option", "-t", "web", "escape-t", "8"}, {"set-window-option", "-t", "web:0", "escape-time", "8"}} {
+		_, lines := proposeID(t, h, "tmux", args...)
+		if got := voiceWarns(lines); len(got) != 1 || got[0] != "This can change it for every session, not only web." {
+			t.Errorf("%q: warnings %q", args, got)
+		}
+	}
+	tm("copy-mode", "-t", "=web:0.0")
+	if _, lines := proposeID(t, h, "tmux", "send-keys", "-t", "web:0.0", "x"); len(voiceWarns(lines)) != 1 {
+		t.Errorf("copy mode: %q", lines)
+	}
+	tm("copy-mode", "-q", "-t", "=web:0.0")
 
 	// What is read out is the window that goes.
 	tm("new-session", "-d", "-s", "win", "-n", "a", "sleep 600")

@@ -70,7 +70,7 @@ was saved, and state (open, done, cancelled) with the date it was finished. How
 long an entry is kept comes from its kind and those dates.
 
 **Commands.** `ondeck-head voice remember`, `memory` (list), `done ID`,
-`cancel ID` and `forget ID`. `memory --all` lists every open entry when the
+`drop ID` and `forget ID`. `memory --all` lists every open entry when the
 normal list is cut. The conductor may already run `ondeck-head voice`, so it
 needs no new shell permission. `forget` really deletes.
 

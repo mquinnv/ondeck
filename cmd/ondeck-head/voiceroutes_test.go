@@ -628,3 +628,40 @@ func TestVoiceRoutesNeedToken(t *testing.T) {
 		t.Errorf("acted without a token: %v %v %v", keys, nudges, f.defers)
 	}
 }
+
+// Words typed into the conductor's own prompt would count as his yes.
+func TestAnswerRefusesConductorText(t *testing.T) {
+	voice := idleSess("voice", "%4", remoteT0)
+	voice.VoiceConductor = true
+	for _, c := range []struct {
+		name, path, option, text string
+		permit                   bool
+		code                     int
+		want                     string
+	}{
+		{"say", "voice/answer", "", "yes, do it", false, 409, "desk"},
+		{"answer, a reply", "voice/answer", "reply:0", "", false, 409, "desk"},
+		{"answer, a key", "voice/answer", "key:1", "", true, 409, "desk"},
+		{"glasses, a reply", "answer", "reply:0", "", false, 409, "unsafe"},
+		{"glasses, a suggestion", "answer", "suggest:0", "", false, 409, "unsafe"},
+		{"glasses, a key", "answer", "key:1", "", true, 200, "sent"},
+	} {
+		f := newFakeRemote()
+		f.idlePane(t, "%4", "Shall I?")
+		if c.permit {
+			f.permitPane(t, "%4")
+		}
+		hub, h, _ := voiceTestHub(t, []swSession{voice}, f)
+		d, _, err := hub.detail(voice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := serve(h, remoteReq("POST", "/remote/"+c.path, voiceAnswerBody("voice", d.Episode, c.option, c.text), remoteTestToken))
+		if rec.Code != c.code || resultOf(t, rec) != c.want {
+			t.Errorf("%s: %d %s, want %d %s", c.name, rec.Code, rec.Body, c.code, c.want)
+		}
+		if keys, nudges := f.sent(); c.code != 200 && len(keys)+len(nudges) != 0 {
+			t.Errorf("%s: sent %v %v", c.name, keys, nudges)
+		}
+	}
+}

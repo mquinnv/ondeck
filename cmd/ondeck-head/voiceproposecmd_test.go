@@ -116,7 +116,7 @@ func TestVoiceCmdMemoryNoAnswer(t *testing.T) {
 	defer cut.Close()
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
-	for _, a := range [][]string{{"remember", "parked", "the logo"}, {"done", "abcd"}, {"cancel", "abcd"}, {"forget", "abcd"}} {
+	for _, a := range [][]string{{"remember", "parked", "the logo"}, {"done", "abcd"}, {"drop", "abcd"}, {"forget", "abcd"}} {
 		for _, s := range []struct{ how, base, want string }{
 			{"dropped", dropped.URL, lost},
 			{"cut short", cut.URL, lost},
@@ -131,10 +131,19 @@ func TestVoiceCmdMemoryNoAnswer(t *testing.T) {
 }
 
 func TestVoiceCmdProposeUsage(t *testing.T) {
-	for _, args := range [][]string{{"propose"}, {"propose", "tmux"}, {"propose", "clear"}, {"propose", "clear", "a", "b"}, {"run"}, {"run", "a", "b"}, {"look"}} {
+	for _, args := range [][]string{{"propose"}, {"propose", "tmux"}, {"propose", "clear"}, {"propose", "clear", "a", "b"}, {"run"}, {"run", "a", "b"}, {"look"}, {"cancel", "abc234"}} {
 		var out, errb strings.Builder
 		if code := runVoice(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "propose tmux ARGS... | propose clear NAME") {
 			t.Errorf("%q: %d %q", args, code, errb.String())
+		}
+	}
+}
+
+func TestVoiceCmdCancel(t *testing.T) {
+	for body, want := range map[string]string{`{"result":"cancelled"}`: "CANCELLED\n", `{"result":"nothing proposed"}`: "NOTHING PROPOSED\n"} {
+		c, path, _ := voiceStub(t, 200, body)
+		if code, out, errs := runVoiceVerb(c, "cancel"); code != 0 || out != want || errs != "" || *path != "/remote/voice/cancel" {
+			t.Errorf("%s: code %d out %q err %q, asked %s", body, code, out, errs, *path)
 		}
 	}
 }

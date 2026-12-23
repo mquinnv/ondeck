@@ -252,6 +252,12 @@ func (h *remoteHub) serveVoiceAnswer(w http.ResponseWriter, r *http.Request) {
 		writeRemoteJSON(w, http.StatusNotFound, remoteResult{"gone"})
 		return
 	}
+	if sess.VoiceConductor {
+		// The conductor would be answering itself, and what is typed to it
+		// counts as his yes (voiceyes.go).
+		writeRemoteJSON(w, http.StatusConflict, remoteResult{"desk"})
+		return
+	}
 	if refused := h.claimAnswer(sess); refused != "" {
 		writeRemoteJSON(w, http.StatusConflict, remoteResult{refused})
 		return

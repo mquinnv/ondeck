@@ -8,13 +8,12 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // `voice propose tmux ARGS...` and `voice look ARGS...`: one tmux command,
@@ -332,18 +331,54 @@ func (h *remoteHub) isServerOption(ctx context.Context, name string) (bool, erro
 	if name[0] == '@' {
 		return true, nil
 	}
+	names, err := h.serverOptions(ctx)
+	name, _, _ = strings.Cut(name, "[")
+	return slices.Contains(names, name), err
+}
+
+// serverOptions are the names of tmux's own options for the whole server,
+// arrays without their index.
+func (h *remoteHub) serverOptions(ctx context.Context) ([]string, error) {
 	out, err := h.tmuxFn(ctx, "show-options", "-s")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	name, _, _ = strings.Cut(name, "[")
+	if out.Exit != 0 {
+		return nil, fmt.Errorf("show-options: exit status %d", out.Exit)
+	}
+	var names []string
 	for _, l := range strings.Split(out.Out, "\n") {
-		listed, _, _ := strings.Cut(l, " ")
-		if listed, _, _ = strings.Cut(listed, "["); listed == name {
-			return out.Exit == 0, nil
+		name, _, _ := strings.Cut(l, " ")
+		if name, _, _ = strings.Cut(name, "["); name != "" && name[0] != '@' {
+			names = append(names, name)
 		}
 	}
-	return false, nil
+	return names, nil
+}
+
+// setsServerOption reports whether c may set an option that tmux keeps for the
+// whole server. Such a one it sets there whatever the flags and -t say, and it
+// takes the beginning of a name for the name. When that can't be told, it may.
+func (h *remoteHub) setsServerOption(ctx context.Context, c voiceTmuxCmd) bool {
+	if c.name != "set-option" && c.name != "set-window-option" || c.first >= len(c.args) {
+		return false
+	}
+	name := c.args[c.first]
+	// prefix is a session's own option, and the one whose full name begins a
+	// server option's (prefix-timeout). tmux takes a full name first.
+	if name == "" || name[0] == '@' || name == "prefix" {
+		return false
+	}
+	if strings.Contains(name, "#") {
+		return true // a format, which tmux fills in first
+	}
+	names, err := h.serverOptions(ctx)
+	if err != nil {
+		teardownLogf("remote: voice listing server options: %v", err)
+		return true
+	}
+	name, _, _ = strings.Cut(name, "[")
+	return slices.ContainsFunc(names, func(s string) bool { return strings.HasPrefix(s, name) })
 }
 
 // switchTarget settles where a switch-client goes. tmux ignores -t beside -l,
@@ -424,6 +459,7 @@ type voiceTarget struct {
 	pid, program            string
 	winIndex, winName       string // to read out; wid says which window it is
 	index                   string // where a window will be made: a free index, or voiceNextFree
+	mode                    string // pane_in_mode, "0" for none; only typing cares (readVoiceTargets)
 	client, on, last        string // a terminal, the session on it and the one before
 	screen                  string // what the agent's prompt or dialog shows (voiceScreenOf)
 	pin                     string // what the command is given: IDs, not names
@@ -434,6 +470,7 @@ func (t voiceTarget) same(u voiceTarget) bool {
 	t.on, u.on, t.last, u.last = "", "", "", ""
 	// A window's name follows its topic, and its index the others'.
 	t.winIndex, u.winIndex, t.winName, u.winName = "", "", "", ""
+	t.mode, u.mode = "", ""
 	return t == u
 }
 
@@ -649,7 +686,7 @@ func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, u
 	return t, ""
 }
 
-const voiceFactsFormat = "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}\t#{window_index}\t#{window_name}\t#{pane_current_command}\t#{session_name}"
+const voiceFactsFormat = "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}\t#{window_index}\t#{window_name}\t#{pane_current_command}\t#{pane_in_mode}\t#{session_name}"
 
 // voiceTmuxFacts asks tmux what query is. display-message alone would answer
 // for the active pane when the window or pane named is not there, so
@@ -660,11 +697,11 @@ func (h *remoteHub) voiceTmuxFacts(ctx context.Context, query string) (voiceTarg
 	if err != nil || out.Exit != 0 {
 		return voiceTarget{}, false, err
 	}
-	f := strings.SplitN(strings.TrimSuffix(out.Out, "\n"), "\t", 8)
-	if len(f) != 8 || f[0] == "" || f[1] == "" || f[2] == "" {
+	f := strings.SplitN(strings.TrimSuffix(out.Out, "\n"), "\t", 9)
+	if len(f) != 9 || f[0] == "" || f[1] == "" || f[2] == "" {
 		return voiceTarget{}, false, nil
 	}
-	return voiceTarget{sid: f[0], wid: f[1], pane: f[2], pid: f[3], winIndex: f[4], winName: f[5], program: f[6], session: f[7]}, true, nil
+	return voiceTarget{sid: f[0], wid: f[1], pane: f[2], pid: f[3], winIndex: f[4], winName: f[5], program: f[6], mode: f[7], session: f[8]}, true, nil
 }
 
 // resolveVoiceClient finds the attached terminal with exactly that name.
@@ -800,12 +837,21 @@ func (h *remoteHub) readVoiceTargets(ctx context.Context, c voiceTmuxCmd) (targe
 	seen := map[string]bool{}
 	for i := range targets {
 		t := &targets[i]
+		types, copying := c.types(c.targets[i]), false
+		if types {
+			var w []string
+			w, copying = h.voiceTypingWarnings(c, *t)
+			warns = append(warns, w...)
+		}
+		if copying {
+			t.screen = "copy mode"
+		}
 		sess, ok := h.lookup(t.session)
 		if !ok || t.client != "" || sess.ClaudePane == "" || t.index != "" || c.targets[i].typ == "pane" && t.pane != sess.ClaudePane {
 			continue
 		}
-		var w []string
-		t.screen, w = h.voiceScreenOf(sess)
+		mark, w := h.voiceScreenOf(sess, types)
+		t.screen += "\x00" + mark
 		if !seen[sess.Name] {
 			warns = append(warns, w...)
 		}
@@ -851,11 +897,49 @@ func voiceTmuxFailed(out voiceTmuxOut) voiceRunResult {
 	return voiceRunResult{Result: "failed", Note: note, Output: voiceTmuxText(out.Out, "", out.Cut)}
 }
 
+// types reports whether the command types into what target a names, as keys or
+// as a paste. Keys sent with -X are copy mode's own commands, and pipe-pane
+// only reads without -I.
+func (c voiceTmuxCmd) types(a voiceTargetArg) bool {
+	switch c.name {
+	case "send-keys":
+		return !c.any("XM") && (a.flag == 't' || a.flag == 'c' && c.set['K'])
+	case "send-prefix", "paste-buffer":
+		return a.flag == 't'
+	case "pipe-pane":
+		return a.flag == 't' && c.set['I']
+	}
+	return false
+}
+
+// voiceTypingWarnings is what to read out before c types into t, other than
+// what the agent there shows. copying reports a pane in copy mode, where keys
+// go to tmux. A paste goes past it to the program.
+func (h *remoteHub) voiceTypingWarnings(c voiceTmuxCmd, t voiceTarget) (warns []string, copying bool) {
+	name := t.session
+	if t.client != "" {
+		name = t.on // the keys go to whatever that terminal shows
+	}
+	sess, ok := h.lookup(name)
+	switch {
+	case name == h.fleet.lobbySession():
+		warns = append(warns, "This types into ondeck itself.")
+	case ok && sess.VoiceConductor && (t.client != "" || sess.ClaudePane == "" || t.pane == sess.ClaudePane):
+		warns = append(warns, "This types into the voice conductor's own prompt, where it would count as something you typed.")
+	}
+	copying = t.client == "" && t.mode != "0" && (c.name == "send-keys" || c.name == "send-prefix")
+	if copying {
+		warns = append(warns, fmt.Sprintf("%s is in tmux's copy mode, so the keys go to that, not to %s.", stripControls(name), stripControls(t.program)))
+	}
+	return warns, copying
+}
+
 // voiceScreenOf reads what sess's agent shows: a mark that differs whenever
 // the dialog, its picked row, the waiting episode or the unsent text does, and
-// the warnings to read out. While the agent works its transcript moves on by
-// itself, so only the unsent text counts then.
-func (h *remoteHub) voiceScreenOf(sess swSession) (mark string, warns []string) {
+// the warnings to read out. types says that the command types there. While the
+// agent works its transcript and spinner move on by themselves, so only the
+// prompt counts then.
+func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warns []string) {
 	d, in, err := h.detail(sess)
 	if err != nil {
 		teardownLogf("remote: voice reading %s: %v", sess.Name, err)
@@ -868,11 +952,44 @@ func (h *remoteHub) voiceScreenOf(sess swSession) (mark string, warns []string) 
 		if d.Note != noteWorking {
 			parts = append(parts, d.Episode)
 		}
-		text := voicePromptText(in.CaptureE)
-		if text != "" {
-			warns = append(warns, fmt.Sprintf("The prompt of %s already holds unsent text: %s", name, voiceOneLine(text, remoteBodyRunes)))
+		_, prompt := remotePromptState(in.CaptureE, in.VimMode)
+		text, ok := promptDraft(in.CaptureE)
+		// "unrecognized" also when the box found is too far up to be the one in
+		// use: an old prompt, with something else below it.
+		ok = ok && prompt != "unrecognized" && !accountDialogUp(in.Capture) && !remoteDialogUp(in.Capture)
+		switch {
+		case ok:
+			parts = append(parts, "prompt", text)
+			if text != "" {
+				warns = append(warns, fmt.Sprintf("The prompt of %s already holds unsent text: %s", name, voiceOneLine(text, remoteBodyRunes)))
+			}
+			if types && prompt == "vim_normal" {
+				parts = append(parts, prompt)
+				warns = append(warns, fmt.Sprintf("The prompt of %s is in vim's normal mode, so typed text would run as vim commands.", name))
+			}
+		// The state alone can be behind: a dialog that fires no hook leaves it
+		// at work. Starting is no work: one can come up before the first prompt.
+		case d.Note == noteWorking && !isBooting(sess.State) && claudeWorkingUp(in.Capture):
+			parts = append(parts, "not a prompt")
+		default:
+			tail := voiceScreenTail(in.Capture)
+			parts = append(parts, "screen", tail)
+			// A Codex prompt is not one promptDraft can tell.
+			w := name + " shows something other than an empty prompt"
+			if sess.Codex {
+				w = name + " may show something other than an empty prompt"
+			}
+			if types {
+				w += ", and keys may go to it"
+			}
+			if tail = voiceOneLine(tail, remoteBodyRunes); tail != "" {
+				w += ": " + tail
+			} else {
+				w += "."
+			}
+			warns = append(warns, w)
 		}
-		return strings.Join(append(parts, text), "\x00"), warns
+		return strings.Join(parts, "\x00"), warns
 	}
 
 	parts = append(parts, d.Episode, dlg.Header)
@@ -892,33 +1009,23 @@ func (h *remoteHub) voiceScreenOf(sess swSession) (mark string, warns []string) 
 	}
 	if dlg.Kind == dialogUnknown || strings.TrimSpace(asks) == "" {
 		// Nothing was made of it, so the bottom of the screen stands for it.
-		tail := strings.Join(previewTail(in.Capture, 15), "\n")
+		tail := voiceScreenTail(in.Capture)
 		parts, asks = append(parts, tail), tail
 	}
 	warns = append(warns, fmt.Sprintf("%s shows %s: %s", name, what, voiceOneLine(asks, remoteBodyRunes)))
 	return strings.Join(parts, "\x00"), warns
 }
 
-// voicePromptText is the text in the input box of an escape-keeping capture:
-// what is between the last two rules, "" for ghost text or no box.
-func voicePromptText(captureE string) string {
-	raw := strings.Split(strings.TrimRight(captureE, "\n \t"), "\n")
-	bottom := -1
-	for i := len(raw) - 1; i >= 0; i-- {
-		if !isRuleLine(ansi.Strip(raw[i])) {
-			continue
+// voiceScreenTail is the bottom of a plain capture without its rules, which
+// say nothing and would fill what can be read out.
+func voiceScreenTail(capture string) string {
+	var out []string
+	for _, l := range previewTail(capture, 15) {
+		if !isRuleLine(l) && !promptMoreRe.MatchString(l) {
+			out = append(out, l)
 		}
-		if bottom < 0 {
-			bottom = i
-			continue
-		}
-		if bottom-i == 2 && ghostOnly(raw[i+1], raw[bottom+1:]) {
-			return ""
-		}
-		text := strings.TrimSpace(ansi.Strip(strings.Join(raw[i+1:bottom], "\n")))
-		return strings.TrimSpace(strings.TrimPrefix(text, "❯"))
 	}
-	return ""
+	return strings.Join(out, "\n")
 }
 
 // ends reports whether the command ends what its -t names, or with -a the
@@ -959,15 +1066,27 @@ func (h *remoteHub) voiceEndWarnings(ctx context.Context, c voiceTmuxCmd, target
 		}
 		return []string{"tmux picks which session the terminal goes to: the " + way + " in its list."}
 	}
-	if voiceScoped[c.name] && strings.HasPrefix(c.name, "set-") && c.any("gs") && len(targets) > 0 {
+	var warns []string
+	if voiceScoped[c.name] && strings.HasPrefix(c.name, "set-") && (c.any("gs") || h.setsServerOption(ctx, c)) {
 		// Which it is depends on the option: tmux takes some of them no
 		// narrower than -g or -s says, whatever -t names.
-		return []string{"This can change it for every session, not only " + stripControls(targets[0].session) + "."}
+		w := "This changes it for every session."
+		if len(targets) > 0 {
+			w = "This can change it for every session, not only " + stripControls(targets[0].session) + "."
+		}
+		warns = append(warns, w)
+	}
+	switch c.name {
+	case "source-file":
+		warns = append(warns, "This runs the commands in a file, which was not read back. They may act on anything.")
+	case "run-shell", "if-shell", "bind-key", "set-hook":
+		if c.name != "set-hook" || !c.set['u'] { // -u only takes a hook away
+			warns = append(warns, "The commands in this may act on more than was read out.")
+		}
 	}
 	if !c.ends() {
-		return nil
+		return warns
 	}
-	var warns []string
 	for i, t := range targets {
 		if c.targets[i].flag != 't' || t.index != "" {
 			continue

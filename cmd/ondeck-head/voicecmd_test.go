@@ -193,7 +193,7 @@ func TestVoiceCmdMemoryVerbs(t *testing.T) {
 	second := last().ID
 	for _, v := range []struct{ verb, id, out, errs string }{
 		{"done", first, "DONE\n", ""},
-		{"cancel", second, "CANCELLED\n", ""},
+		{"drop", second, "CANCELLED\n", ""},
 		{"forget", first, "FORGOTTEN\n", ""},
 		{"forget", first, "", "ondeck voice: refused (gone)\n"},
 	} {
@@ -231,7 +231,7 @@ func TestVoiceCmdMemoryUsage(t *testing.T) {
 		{"propose", "remember", "--nope", "preference", "x"},
 		{"done"},
 		{"done", "a", "b"},
-		{"cancel"},
+		{"drop"},
 		{"forget", "a", "b"},
 		{"memory", "x"},
 		{"memory", "--all", "x"},
