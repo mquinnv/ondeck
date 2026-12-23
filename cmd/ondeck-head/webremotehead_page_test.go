@@ -147,9 +147,11 @@ const at = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sub), 'textCont
 Object.defineProperty(sub, 'textContent', { get: at.get, set(v) { writes++; at.set.call(this, v); } });
 look(row); look({ ...row, context_pct: 43 }); out.same = writes;
 look(noTopic); out.changed = writes;
+// The keyboard folds an opened header, and the line stays.
+setHeadOpen(true); out.opened = [look(row), shown($('headExtra'))];
 FIT.chat = FIT.kb = true;
 out.keyboard = [look(row), shown($('headExtra'))];
-FIT.chat = FIT.kb = false;
+FIT.chat = FIT.kb = false; setHeadOpen(false);
 out.none = look(null);
 out.sleeping = look({ ...row, sleeping: true, slept_at: row.since });
 WIDE.matches = true; out.wide = look(row);
@@ -158,7 +160,7 @@ console.log(JSON.stringify(out));
 	wantHarness(t, got, map[string]any{
 		"topic": []any{"the topic", "the topic"}, "order": []any{"the work", "the prompt", "the project", nil},
 		"blank": "the work", "folded": "a b", "newer": "a newer topic", "same": 0.0, "changed": 1.0,
-		"keyboard": []any{"the topic", false}, "none": nil, "sleeping": "the topic", "wide": nil,
+		"opened": []any{"the topic", true}, "keyboard": []any{"the topic", false}, "none": nil, "sleeping": "the topic", "wide": nil,
 	})
 }
 

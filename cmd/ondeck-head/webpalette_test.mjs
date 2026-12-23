@@ -72,4 +72,5 @@ test('no match is -1, and matching goes by code point', () => {
   assert.equal(fuzzy('', 'abc'), 0);
   assert.equal(actionScore(newSession, 'zzz'), -1);
   assert.equal(fuzzy('b', '\u{1F680}b'), fuzzy('b', ' b'));
+  assert.equal(fuzzy('i', '\u0130b'), fuzzy('i', 'Ib')); // İ lowers to i, as in Go
 });

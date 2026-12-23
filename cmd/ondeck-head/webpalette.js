@@ -28,12 +28,9 @@ const WebPalette = (() => {
   const PREFIX = 200;
   const WHOLE_WORD = 100;
 
-  // lower folds one code point at a time, keeping the original where the
-  // lower case is not one code point, so positions still line up.
-  const lowerPoint = (c) => {
-    const l = c.toLowerCase();
-    return Array.from(l).length === 1 ? l : c;
-  };
+  // lower folds one code point at a time to one code point, so positions still
+  // line up: the first of a longer lower case ('İ' to 'i'), as in Go.
+  const lowerPoint = (c) => Array.from(c.toLowerCase())[0];
   const lower = (s) => Array.from(s, lowerPoint).join('');
   const trim = (s) => s.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
   const fold = (s) => lower(trim(s));

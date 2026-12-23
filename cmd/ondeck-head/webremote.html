@@ -1261,9 +1261,13 @@ const KEY_TWICE_MS = 3000;
 // leaves its actions (which then say so) under the highlight.
 const PAL = { q: '', key: '', target: '', row: null };
 // The palette over an open session: its query, its highlighted row's key, and
-// the session it was opened over. back is what had the focus before it; held is
-// the last key pressed in it, and pressed where the last click began.
-const SPAL = { q: '', key: '', name: '', back: null, held: '', pressed: null };
+// the session it was opened over. back is what had the focus before it; over is
+// the view with a dialog or sheet up that one of its actions opened ('' for
+// none). held is the last key pressed in either and heldIn which of them
+// (keysAt), and pressed where the last click began.
+const SPAL = { q: '', key: '', name: '', back: null, over: '', held: '', heldIn: '', pressed: null };
+// palClicked: the last click ran a row of either palette (palRestOfClick).
+let palClicked = false;
 
 // ---------- API ----------
 class ApiError extends Error {
@@ -4331,6 +4335,7 @@ function swBuild() {
     if (!row) return;
     swSelect(row.dataset.item);
     palRun();
+    palClicked = true;
   });
   r.append(SW.title, SW.meters, search, SW.list, SW.acts, SW.preview, SW.status, SW.footer);
   SW.root = r;
@@ -4425,6 +4430,11 @@ function renderSwitchboard() {
 }
 
 // ---------- the palette ----------
+// Three groups of names: palItems, palQuery, palMove, palRun and the like are
+// the switchboard's search (PAL); paletteItems, paletteQuery, paletteMove,
+// paletteRun are the dialog over a session (SPAL); palAt, palStep, palDo,
+// palHolds and palRestOfClick serve both.
+//
 // The lobby's palette (swpalette.go, swpalettekeys.go) on the switchboard. With
 // nothing typed the list is every session and its cursor is S.sel. A query
 // leaves what WebPalette.list finds, with PAL.key the highlight; S.sel stays
@@ -4468,6 +4478,7 @@ function palQuery(q) {
   PAL.q = q;
   PAL.key = ''; // renderSwitchboard picks the best
   SW.list.scrollTop = SW.actList.scrollTop = 0;
+  if (!swShown()) return; // a search left behind when the window narrowed
   renderSwitchboard();
   swShowSel();
 }
@@ -4492,6 +4503,16 @@ function palDo(hit) {
   hit.run();
   focusConfirm();
 }
+// palRestOfClick swallows the rest of a double click whose first click ran a
+// palette's row: it would land on what opened under the pointer (detail counts
+// the clicks of one multi-click; a click that is no mouse's has none). The press
+// goes too, or it would take the focus from there.
+function palRestOfClick(e) {
+  if (e.detail === 1) palClicked = false;
+  else if (e.detail > 1 && palClicked) { e.preventDefault(); e.stopPropagation(); }
+}
+document.addEventListener('mousedown', palRestOfClick, true);
+document.addEventListener('click', palRestOfClick, true);
 // focusConfirm gives a confirm dialog a palette action opened to the keyboard:
 // a second Enter answers it, but not the first one held.
 function focusConfirm() {
@@ -4613,15 +4634,31 @@ function paletteMove(step) {
 }
 // paletteRun does what the highlighted row is, the palette closed first. A
 // draft holds the session, and the palette stays for another choice. The focus
-// goes back only if the view stayed and nothing asks for it.
+// goes back only if the view stayed and nothing asks for it; a dialog or sheet
+// that does gives it back when it goes (overGone).
 function paletteRun() {
   const hit = palAt(paletteItems().items, SPAL.key);
   if (!hit || (!hit.run && draftHolds())) return;
   const view = S.view;
   closePalette(false);
   palDo(hit);
-  if (S.view === view && !overlayOpen() && document.activeElement === document.body) paletteRefocus();
+  if (S.view !== view) return;
+  if (overlayOpen()) SPAL.over = view;
+  else if (document.activeElement === document.body) paletteRefocus();
 }
+// overGone runs when a dialog or the New sheet comes or goes, whatever did it.
+// Once none is left that a palette action led to, the focus goes back where it
+// was before the palette, unless the view changed or the reader has put it
+// elsewhere. The sheet is only hidden, so what had the focus in it may still.
+function overGone() {
+  if (!SPAL.over || overlayOpen()) return;
+  const stayed = S.view === SPAL.over && WIDE.matches, at = document.activeElement;
+  SPAL.over = '';
+  if (stayed && !paletteOpen() && (!at || at === document.body || $('newSheet').contains(at))) paletteRefocus();
+}
+const overWatch = new MutationObserver(overGone);
+overWatch.observe($('confirmHost'), { childList: true });
+overWatch.observe($('newSheet'), { attributes: true, attributeFilter: ['class'] });
 // paletteKey is a key while it is open; what is not handled here is text.
 function paletteKey(e) {
   const step = stepOf(e);
@@ -4643,13 +4680,16 @@ $('palette').addEventListener('click', e => {
   if (!row) return;
   SPAL.key = row.dataset.item;
   paletteRun();
+  palClicked = !paletteOpen(); // a draft can keep it open
 });
-// A key pressed in it is no one else's until it is let go: the Enter that ran
-// an action, still held, must not send the draft or press the button that has
-// the focus again.
+// A key pressed in it, or in what one of its actions opened, is no one else's
+// until it is let go: the Enter that ran an action or answered its dialog, still
+// held, must not send the draft or press the button that has the focus again.
+function keysAt() { return paletteOpen() ? 'palette' : SPAL.over ? 'over' : ''; }
 document.addEventListener('keydown', e => {
-  if (!e.repeat) SPAL.held = paletteOpen() ? e.key : '';
-  else if (!paletteOpen() && e.key === SPAL.held) { e.preventDefault(); e.stopPropagation(); }
+  const at = keysAt();
+  if (!e.repeat) { SPAL.held = e.key; SPAL.heldIn = at; }
+  else if (SPAL.heldIn && at !== SPAL.heldIn && e.key === SPAL.held) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 
 // ---------- the switchboard's preview ----------
