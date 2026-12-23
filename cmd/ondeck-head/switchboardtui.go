@@ -2085,7 +2085,7 @@ func swDetailParts(sess swSession, reasonInline bool) []swDetailPart {
 	// with no ◆: a second ◆ one line down read as another deferred session
 	// nested under this one.
 	if _, limited := publishedLimit(sess.State); (sess.Deferred || limited) && !reasonInline {
-		if reason := blockerText(swBlocker(sess)); reason != "" {
+		if reason := swRowBlocker(sess); reason != "" {
 			parts = append(parts, swDetailPart{reason, swDetailBlocker})
 		}
 	}
@@ -2314,7 +2314,7 @@ func swInlineReason(sess swSession, width, topicW int, compact bool) string {
 	if width <= 0 || swGroupOf(sess) != swGroupDeferred {
 		return ""
 	}
-	reason := blockerText(swBlocker(sess))
+	reason := swRowBlocker(sess)
 	if reason == "" {
 		return ""
 	}
@@ -2357,6 +2357,12 @@ func (m swModel) sessionLines(sessions []swSession, i, sel int, cols swRowCols, 
 	age := ""
 	if !sess.Since.IsZero() {
 		age = formatDuration(now.Sub(sess.Since))
+	}
+	// An upcoming row says when it comes back and how long that is, where it
+	// would say how long it has been parked.
+	if at, ok := swTimedRow(sess); ok {
+		state, style = emojiCell("")+" "+swReturnClock(at, now), swDeferStyle
+		age = swCountdown(at, now)
 	}
 	// Unset context (-1, pre-publish head or unparseable) renders a blank
 	// cell rather than a misleading "-1%" — and a blank of the same width,
