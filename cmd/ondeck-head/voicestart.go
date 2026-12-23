@@ -62,16 +62,25 @@ func voiceSettings(keyFile string) map[string]any {
 }
 
 // voiceStart is `ondeck-head voice start` with the configured key file and
-// stdout; run executes one external command.
-func voiceStart(dir string, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
-	keyFile := ""
-	if cfg, err := loadConfig(); err == nil {
-		keyFile = cfg.Summary.APIKeyFile // already tilde-expanded by loadConfig
+// stdout; run executes one external command. A config that does not load is an
+// error: starting in stateDir instead would leave voice.dir's rules behind.
+func voiceStart(stateDir string, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
 	}
-	return voiceStartWith(dir, keyFile, os.Stdout, run, out)
+	keyFile := cfg.Summary.APIKeyFile // already tilde-expanded by loadConfig
+	if cfg.Voice.Dir != "" {
+		if err := checkVoiceProject(cfg.Voice.Dir, keyFile); err != nil {
+			return err
+		}
+		return launchVoice(cfg.Voice.Dir, cfg.Voice.Account, os.Stdout, run, out)
+	}
+	return voiceStartWith(stateDir, keyFile, cfg.Voice.Account, os.Stdout, run, out)
 }
 
-func voiceStartWith(dir, keyFile string, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
+// voiceStartWith writes ondeck's own conductor folder and launches there.
+func voiceStartWith(dir, keyFile, account string, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
 	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
 		return err
 	}
@@ -85,6 +94,10 @@ func voiceStartWith(dir, keyFile string, stdout io.Writer, run func(name string,
 	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), append(buf, '\n'), 0o644); err != nil {
 		return err
 	}
+	return launchVoice(dir, account, stdout, run, out)
+}
+
+func launchVoice(dir, account string, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
 	// `=` makes the match exact: a session "voice-2" is not "voice".
 	if run("tmux", "has-session", "-t", "="+voiceSessionName) == nil {
 		mark, err := out("tmux", "show-options", "-qv", "-t", "="+voiceSessionName+":", voiceConductorOption)
@@ -99,7 +112,11 @@ func voiceStartWith(dir, keyFile string, stdout io.Writer, run func(name string,
 	}
 	// default, not the launcher's auto: the mode is recorded in the claude
 	// command on the pane, so the head's restart keeps it too.
-	if err := run("env", "ONDECK_PERMISSION_MODE=default", launcherCommand(), "-n", "-d", "-W", "-N", voiceSessionName, dir); err != nil {
+	args := []string{"ONDECK_PERMISSION_MODE=default", launcherCommand(), "-n", "-d", "-W", "-N", voiceSessionName}
+	if account != "" {
+		args = append(args, "-a", account)
+	}
+	if err := run("env", append(args, dir)...); err != nil {
 		return fmt.Errorf("launching the conductor session: %w", err)
 	}
 	if err := run("tmux", "set-option", "-t", "="+voiceSessionName+":", voiceConductorOption, "1"); err != nil {

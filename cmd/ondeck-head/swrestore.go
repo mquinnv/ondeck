@@ -182,7 +182,7 @@ func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) (
 	if r.LaunchDir == "" || !dirExists(r.LaunchDir) {
 		return nil, errLaunchDirGone
 	}
-	if vdir, err := voiceStateDir(); err == nil && filepath.Clean(r.LaunchDir) == vdir {
+	if isVoiceConductorRecord(r.SessionName, r.LaunchDir) {
 		return nil, errVoiceConductorRestore
 	}
 	args := []string{"-d", "-W", "-N", r.SessionName, "-r", r.SessionID}

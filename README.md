@@ -1252,6 +1252,21 @@ restore does not bring the conductor back, so run `voice start` again. If the
 conductor is already running, the command says so. Switch to the session and
 type `/voice call`. Claude Code has no way to start a call for you.
 
+To give the conductor a project of its own, set `voice.dir` in `config.yml`:
+
+```yaml
+voice:
+  dir: ~/Projects/my-conductor
+  account: work   # optional: always this claude account
+```
+
+`voice start` then opens it there and writes nothing: the `CLAUDE.md` and
+`.claude/settings.json` are the project's. It refuses to start if the settings
+lack any permission, denial or hook that ondeck gives its own folder, and names
+what is missing. They may add more. The memory file and cleared prompts stay in
+the state folder. Install a version that knows `voice` before you set it:
+an unknown key stops ondeck from starting.
+
 On the call, the conductor leads with the session's name and what it needs, then
 the options as "option one", "option two". Numbers come out the way they are
 said back: PR 1306 is "thirteen oh six". When the queue is empty it says so and

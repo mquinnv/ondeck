@@ -41,7 +41,7 @@ func TestVoiceStartWritesSettings(t *testing.T) {
 		"Bash(tmux:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(node:*)", "Bash(nc:*)", "Bash(cat:*)"}
 
 	dir := t.TempDir()
-	if err := voiceStartWith(dir, "/keys/summary.key", &bytes.Buffer{}, fresh, noOut); err != nil {
+	if err := voiceStartWith(dir, "/keys/summary.key", "", &bytes.Buffer{}, fresh, noOut); err != nil {
 		t.Fatal(err)
 	}
 	allow, deny := readVoiceSettings(t, dir)
@@ -57,7 +57,7 @@ func TestVoiceStartWritesSettings(t *testing.T) {
 	}
 
 	dir2 := t.TempDir()
-	if err := voiceStartWith(dir2, "", &bytes.Buffer{}, fresh, noOut); err != nil {
+	if err := voiceStartWith(dir2, "", "", &bytes.Buffer{}, fresh, noOut); err != nil {
 		t.Fatal(err)
 	}
 	if _, deny := readVoiceSettings(t, dir2); !reflect.DeepEqual(deny, base) {
@@ -66,7 +66,7 @@ func TestVoiceStartWritesSettings(t *testing.T) {
 
 	// A relative key file is denied by its absolute path.
 	dir3 := t.TempDir()
-	if err := voiceStartWith(dir3, "keys/summary.key", &bytes.Buffer{}, fresh, noOut); err != nil {
+	if err := voiceStartWith(dir3, "keys/summary.key", "", &bytes.Buffer{}, fresh, noOut); err != nil {
 		t.Fatal(err)
 	}
 	abs, _ := filepath.Abs("keys/summary.key")
@@ -86,7 +86,7 @@ func TestVoiceStartRuns(t *testing.T) {
 	}
 	dir := t.TempDir()
 	var out bytes.Buffer
-	if err := voiceStartWith(dir, "", &out, run, noOut); err != nil {
+	if err := voiceStartWith(dir, "", "", &out, run, noOut); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 3 {
@@ -113,7 +113,7 @@ func TestVoiceStartExisting(t *testing.T) {
 	}
 	var out bytes.Buffer
 	marked := func(string, ...string) (string, error) { return "1\n", nil }
-	if err := voiceStartWith(t.TempDir(), "", &out, run, marked); err != nil {
+	if err := voiceStartWith(t.TempDir(), "", "", &out, run, marked); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 1 || calls[0][1] != "has-session" {
@@ -130,7 +130,7 @@ func TestVoiceStartExistingUnmarked(t *testing.T) {
 		calls = append(calls, append([]string{name}, args...))
 		return nil
 	}
-	err := voiceStartWith(t.TempDir(), "", &bytes.Buffer{}, run, noOut)
+	err := voiceStartWith(t.TempDir(), "", "", &bytes.Buffer{}, run, noOut)
 	if err == nil || !strings.Contains(err.Error(), "isn't the conductor") {
 		t.Fatalf("err = %v", err)
 	}
@@ -148,7 +148,7 @@ func TestVoiceStartReadsMemoryBack(t *testing.T) {
 	local := filepath.Join(dir, ".claude", "settings.local.json")
 	// The launch is made to fail: the files are written before it.
 	start := func() {
-		_ = voiceStartWith(dir, "", &bytes.Buffer{}, fresh, noOut)
+		_ = voiceStartWith(dir, "", "", &bytes.Buffer{}, fresh, noOut)
 	}
 	start()
 	if _, err := os.Stat(local); !errors.Is(err, fs.ErrNotExist) {
