@@ -49,6 +49,15 @@ type rawConductHandoff struct {
 	// lobby left in standby ran a days-old binary (and served a days-old web
 	// remote) indefinitely.
 	Standby bool `json:"standby"`
+	// Hold is absent when there is none, and from an older lobby's file.
+	Hold *rawHold `json:"hold,omitempty"`
+}
+
+type rawHold struct {
+	Client  string `json:"client"`
+	Session string `json:"session"`
+	Since   int64  `json:"since"`
+	Waiting bool   `json:"waiting"`
 }
 
 // defaultConductHandoffPath matches the other head state files
@@ -86,6 +95,9 @@ func writeConductHandoff(path string, c conductor, standby bool, now time.Time) 
 	}
 	for name, sn := range c.snoozed {
 		raw.Snoozed[name] = rawSnooze{Since: sn.since.Unix(), At: sn.at.Unix()}
+	}
+	if h := c.hold; h.client != "" {
+		raw.Hold = &rawHold{Client: h.client, Session: h.session, Since: h.since.Unix(), Waiting: h.waiting}
 	}
 	b, err := json.Marshal(raw)
 	if err != nil {
@@ -138,6 +150,9 @@ func readConductHandoff(path string, now time.Time) (c conductor, standby bool, 
 	c.pausedCurDeferred = raw.PausedCurDeferred
 	for name, sn := range raw.Snoozed {
 		c.snoozed[name] = swSnooze{since: time.Unix(sn.Since, 0), at: time.Unix(sn.At, 0)}
+	}
+	if h := raw.Hold; h != nil {
+		c.hold = swHold{client: h.Client, session: h.Session, since: time.Unix(h.Since, 0), waiting: h.Waiting}
 	}
 	return c, raw.Standby, true
 }

@@ -137,7 +137,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -160,7 +160,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3}
+	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
@@ -169,7 +169,11 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	if _, ok := need[verb]; !ok && verb != "say" {
+	if verb == "screen" && len(rest) != 1 && len(rest) != 2 {
+		fmt.Fprintln(stderr, voiceUsage)
+		return 2
+	}
+	if _, ok := need[verb]; !ok && verb != "say" && verb != "screen" {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
@@ -217,6 +221,10 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 		err = c.act(ctx, stdout, "/remote/voice/skip", map[string]string{"session": a[0]})
 	case "defer":
 		err = c.act(ctx, stdout, "/remote/voice/defer", map[string]string{"session": a[0]})
+	case "screen":
+		err = c.screen(ctx, stdout, a)
+	case "release":
+		err = c.act(ctx, stdout, "/remote/voice/release", nil)
 	case "watch":
 		return c.watch(ctx, voiceWatchInterval, stdout, stderr)
 	default:
@@ -255,6 +263,30 @@ func (c *voiceClient) act(ctx context.Context, stdout io.Writer, path string, bo
 		return voiceRefused(res)
 	}
 	fmt.Fprintln(stdout, strings.ToUpper(res))
+	return nil
+}
+
+// screen asks for a session on the user's screen, a[1] naming the terminal
+// when given. When the lobby cannot tell which terminal is meant, the choices
+// are printed before the refusal.
+func (c *voiceClient) screen(ctx context.Context, stdout io.Writer, a []string) error {
+	body := map[string]string{"session": a[0], "client": ""}
+	if len(a) > 1 {
+		body["client"] = a[1]
+	}
+	code, data, err := c.do(ctx, http.MethodPost, "/remote/voice/screen", body)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		var r voiceScreenResult
+		_ = json.Unmarshal(data, &r) // voiceResultOf has a word for no JSON
+		for _, s := range r.Clients {
+			fmt.Fprintf(stdout, "SCREEN %s on %s\n", stripControls(s.Client), stripControls(s.Session))
+		}
+		return voiceRefused(voiceResultOf(code, data))
+	}
+	fmt.Fprintf(stdout, "HELD %s\n", a[0])
 	return nil
 }
 

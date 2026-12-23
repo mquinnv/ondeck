@@ -38,9 +38,10 @@ const (
 )
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
-// model. mu guards cursor, voice, busy, pending, answered and deferFn. suggest and
-// texts carry their own locks. gather, rio, suggestFn and voiceDeskFn are set
-// once at construction (tests replace them before serving).
+// model. mu guards cursor, voice, busy, pending, answered, deferFn and
+// screenFn. suggest and texts carry their own locks. gather, rio, suggestFn
+// and voiceDeskFn are set once at construction (tests replace them before
+// serving).
 type remoteHub struct {
 	fleet *webFleet
 	cfg   RemoteConfig
@@ -56,6 +57,7 @@ type remoteHub struct {
 	pending  map[string]bool      // suggestion generations in flight, by remoteSuggestKey
 	answered map[string]time.Time // session name -> the Since it was last answered in
 	deferFn  func(swSession, string) error
+	screenFn func(session, client string, release bool) voiceScreenResult // voicescreen.go
 
 	suggest   suggestCache
 	texts     remoteTextCache
@@ -187,6 +189,8 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/answer", h.serveVoiceAnswer)
 	mux.HandleFunc("POST /remote/voice/skip", h.serveVoiceSkip)
 	mux.HandleFunc("POST /remote/voice/defer", h.serveVoiceDefer)
+	mux.HandleFunc("POST /remote/voice/screen", h.serveVoiceScreen)
+	mux.HandleFunc("POST /remote/voice/release", h.serveVoiceRelease)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
 		hd.Set("Access-Control-Allow-Origin", "*")

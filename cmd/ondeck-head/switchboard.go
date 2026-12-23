@@ -171,6 +171,12 @@ type swSnapshot struct {
 	// one (#{client_last_session}), so a client that just landed on the
 	// lobby says where it came from. Absent when tmux reports none.
 	ClientLast map[string]string
+	// ClientActivity: client name -> when a key was last pressed there
+	// (#{client_activity}, whole seconds). Moving a client or typing into a
+	// pane with send-keys does not count. Absent when tmux reports none.
+	ClientActivity map[string]time.Time
+	// At is when the poll that read this began, set by the lobby's Update.
+	At time.Time
 	// Headless names the tmux sessions, other than the lobby, that are in
 	// the listing and have at least one pane but no ondeck-head pane,
 	// sorted, plus any whose listing row could not be parsed while it does
@@ -266,9 +272,9 @@ func forgetBadSwRow(name string) {
 //
 //	sessOut:   #{session_name} #{@claudemux_state} #{@claudemux_state_since} #{@claudemux_context} #{@claudemux_summary} #{@claudemux_prompt} #{@claudemux_model} #{@claudemux_color} #{@claudemux_defer} #{@claudemux_defer_reason} #{@claudemux_emoji} #{@claudemux_stay} #{@claudemux_description} #{@claudemux_closing} #{session_created} #{@claudemux_parent} #{@claudemux_parent_created} #{@claudemux_pr} #{@claudemux_account} #{session_path} #{@claudemux_priority} #{@claudemux_end_result} #{@claudemux_voice} #{@claudemux_voice_desk}
 //	paneOut:   #{session_name} #{pane_id} #{pane_current_command} #{window_name} #{pane_start_command} (the last optional: older fixtures omit it)
-//	clientOut: #{client_name} #{client_session} #{client_last_session}
+//	clientOut: #{client_name} #{client_session} #{client_last_session} #{client_activity}
 func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
-	snap := swSnapshot{Clients: map[string]string{}, ClientLast: map[string]string{}}
+	snap := swSnapshot{Clients: map[string]string{}, ClientLast: map[string]string{}, ClientActivity: map[string]time.Time{}}
 
 	heads := map[string]bool{}
 	hasPane := map[string]bool{}
@@ -433,14 +439,19 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 
 	for _, line := range strings.Split(clientOut, "\n") {
 		f := strings.Split(line, "\t")
-		// The last-session field is optional so two-field listings (older
-		// fixtures) still parse.
-		if len(f) < 2 || len(f) > 3 || f[0] == "" {
+		// The last-session and activity fields are optional so shorter
+		// listings (older fixtures) still parse.
+		if len(f) < 2 || len(f) > 4 || f[0] == "" {
 			continue
 		}
 		snap.Clients[f[0]] = f[1]
-		if len(f) == 3 && f[2] != "" {
+		if len(f) >= 3 && f[2] != "" {
 			snap.ClientLast[f[0]] = f[2]
+		}
+		if len(f) == 4 {
+			if at, err := strconv.ParseInt(f[3], 10, 64); err == nil {
+				snap.ClientActivity[f[0]] = time.Unix(at, 0)
+			}
 		}
 	}
 	return snap

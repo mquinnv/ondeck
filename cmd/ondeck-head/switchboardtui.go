@@ -982,14 +982,12 @@ func (m *swModel) toggleStandby() {
 		// The user asked to stop conducting, not to skip: neutralize the
 		// conductor without snoozing whatever it was escorting. Paused
 		// self-heals to Parked at the lobby once standby ends.
-		m.cond.phase = swPaused
-		m.cond.escortee = ""
 		// step() never runs while standby is on, so the client can move around
 		// invisibly (elsewhere and back) before standby ends. A hand-back
 		// latched before standby started can't be trusted to still describe
-		// what happened at this session — clear it so resuming re-observes
-		// from scratch.
-		m.cond.clearPaused()
+		// what happened at this session — standDown clears it too, so resuming
+		// re-observes from scratch.
+		m.cond.standDown()
 	}
 }
 
@@ -1267,6 +1265,13 @@ func runLauncher(ctx context.Context, args []string) (string, error) {
 	return name, nil
 }
 
+// swSwitchClient moves a client to a tmux target and says whether tmux did.
+func swSwitchClient(client, target string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, "tmux", "switch-client", "-c", client, "-t", target).Run()
+}
+
 // swSwitchCmd moves a client. Fire-and-forget: if tmux refuses (client went
 // away mid-tick), the next poll sees reality and the conductor re-decides.
 // With a card, a successful switch is followed by the arrival popup on the
@@ -1275,9 +1280,7 @@ func runLauncher(ctx context.Context, args []string) (string, error) {
 // move that needs no announcement.
 func swSwitchCmd(client, target string, card *bannerCard) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
-		defer cancel()
-		if err := exec.CommandContext(ctx, "tmux", "switch-client", "-c", client, "-t", swSwitchTarget(target)).Run(); err != nil || card == nil {
+		if err := swSwitchClient(client, swSwitchTarget(target)); err != nil || card == nil {
 			return nil
 		}
 		self, err := os.Executable()
@@ -1412,6 +1415,12 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.followSelection()
 	case remoteDeferMsg:
 		return m, remoteDeferCmd(msg)
+	case voiceScreenMsg:
+		cmd := m.voiceScreen(msg, time.Now())
+		return m, cmd
+	case voiceScreenSwitchedMsg:
+		m.voiceScreenSwitched(msg)
+		return m, nil
 	case remoteSleepMsg:
 		cmd := m.remoteSleep(msg)
 		return m, cmd
@@ -1462,6 +1471,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// selection, the conductor and the web page all see one list.
 		merged, stale, collisions := mergeSleepers(msg.snap, msg.sleepers, msg.liveIDs)
 		msg.snap = merged
+		msg.snap.At = msg.at
 		m.sleepCollisions = collisions
 		m.sleepers = map[string]sleepRecord{}
 		for _, r := range msg.sleepers {
@@ -1588,7 +1598,11 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Not part of conductorFree, which would turn the request above, the
 		// user's own, into a trip to the lobby.
 		held := m.transferHolds()
-		if m.conductorFree(now) && !held {
+		// So is one held on a session by voice, for the same reason not part
+		// of conductorFree. Asked on every poll, standby or not, since asking
+		// is also what notices that the hold has ended.
+		voiceHeld := m.voiceHolds()
+		if m.conductorFree(now) && !held && !voiceHeld {
 			if act, ok := m.cond.step(m.snap, now); ok {
 				return m, tea.Batch(swNextTick(),
 					swSwitchCmd(act.Client, act.Target, m.bannerFor(act.Target, now)), pv, pub, restoreScan, creditCmd, wakes)
@@ -1603,7 +1617,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Paused with nothing seen makes the landing a first look.
 			m.cond.phase, m.cond.escortee = swPaused, ""
 			m.cond.clearPaused()
-		} else if m.standby {
+		} else if m.standby && !voiceHeld {
 			// step() is what keeps the driven client current, and in standby
 			// it never runs. The client can still be replaced meanwhile — the
 			// user restarts their terminal while the lobby sits in standby —
@@ -2638,6 +2652,9 @@ func (m swModel) View() string {
 	if m.standby {
 		status = fmt.Sprintf("standby · %d waiting — space to conduct",
 			len(m.snap.waitingQueue(m.cond.snoozed, now)))
+		if on := m.cond.hold.session; on != "" {
+			status += " · held by voice on " + on
+		}
 	}
 	if c := swSleepCollisionText(m.sleepCollisions); c != "" {
 		status += " · " + c
@@ -2963,6 +2980,7 @@ func runSwitchboard(stderr io.Writer) int {
 	// The phone's sleep and wake go through Update the same way.
 	if web != nil {
 		web.remote.setDeferFn(remoteDeferVia(p.Send, remoteDeferTimeout))
+		web.remote.setScreenFn(voiceScreenVia(p.Send, remoteDeferTimeout))
 		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout))
 	}
 	final, runErr := p.Run()

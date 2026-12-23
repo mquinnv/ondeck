@@ -100,8 +100,8 @@ func TestConductHandoffMissing(t *testing.T) {
 // whether the handoff should carry it, and only then update the count.
 func TestConductorFieldsAreAccountedForInHandoff(t *testing.T) {
 	// carried: phase, client, escortee, snoozed, pausedCur, pausedCurWaiting,
-	// pausedHandedBack, pausedCurDeferred.
-	const accountedFor = 8
+	// pausedHandedBack, pausedCurDeferred, hold.
+	const accountedFor = 9
 	if got := reflect.TypeOf(conductor{}).NumField(); got != accountedFor {
 		t.Fatalf("conductor has %d fields, the handoff accounts for %d — decide whether the new field belongs in writeConductHandoff/readConductHandoff (and in this count) before changing this number", got, accountedFor)
 	}
