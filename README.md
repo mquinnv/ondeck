@@ -513,7 +513,7 @@ In the table below, `›` marks the ones that open a dialog (on screen every act
 | Edit *session*'s blocker… › | `D`, `blocker`, `reason` | the same prompt on a deferred session's blocker |
 | Defer *session* until later today… › / until a date and time… › | `until`, `later`, `date`, `time`, `snooze` | the same prompt with its time selector open (see **Deferring until a time**) |
 | Stay for *session*'s next prompt / Cancel stay | `stay`, `#stay`, `hold`, `keep` | the next prompt you send there counts as `#stay`, as if you had typed it; the head's chip reads `⏸ #stay next` until then. One-shot, and forgotten after 30 minutes unused |
-| Sleep *session*… › | `s`, `sleep`, `park` | asks for the blocker, then puts it to sleep (`S`, for a deferred session, edits its blocker too) |
+| Sleep *session*… › | `s`, `sleep`, `park` | asks for the blocker (already filled in for a deferred session), then puts it to sleep; `S` does the same |
 | Transfer *session* to another account… › | `t`, `transfer` | moves a Claude session to another account or to Codex, below |
 | Wrap up *session* | `x`, `done`, `wrap`, `finish` | the status pane's first `x`: the head types the wrap-up, or says on its chip why not |
 | End *session* | `x`, `end`, `quit` | the final `x`, offered only once the wrap-up is ready to close and claude is at rest |
@@ -535,7 +535,7 @@ of their words. While the reboot restore strip shows (see **After a reboot**), i
 The single letters are the lobby's and status pane's own keys, from before every key was search
 text. Typed alone, a letter selects that action ahead of any session name; type a second letter and
 it is a search again. Letters are case-sensitive here as they were there: `d` defers, `D` edits the
-blocker; `s` sleeps, `S` sleeps and edits the blocker.
+blocker; `s` sleeps, and so does `S`, except on a sleeper, where it edits the blocker.
 
 **Dialogs.** An action that needs a choice, some text or a yes doesn't run at once: it opens a dialog
 in the middle of the dimmed lobby, titled with the action and its session (`Transfer acme-api`), with
@@ -680,8 +680,9 @@ See [Moving a session](#moving-a-session-to-another-account-or-to-codex).
 
 `s` puts the selected session to sleep: it asks for the blocker as `d` does,
 defers the session, then shuts its tmux session down (only while Claude is idle;
-otherwise the prompt stays open and says why). `S` does the same with the blocker
-pre-filled. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
+otherwise the prompt stays open and says why). If the session is already deferred
+the prompt opens with its blocker filled in, so `Enter` keeps it, link included.
+`S` does the same. A sleeping session keeps a `SLEEP` row. On that row, `Enter` wakes it
 (relaunched on the same conversation, still deferred) and then jumps to it; `s`, `Enter`
 opens the wake dialog: it asks what unblocked it, wakes it, and once its prompt is ready sends the note and
 clears the defer (an empty line, a second `Enter`, wakes it and clears the defer silently); `S` edits

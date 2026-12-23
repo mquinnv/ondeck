@@ -421,7 +421,7 @@ type model struct {
 	deferEditValue string
 	// deferSleeping turns the blocker prompt into the sleep prompt (`s`/`S`):
 	// enter defers and shuts the session down. sleepWait keeps a WAIT mark's
-	// wait flag across `S`. sleepNote is the refusal or failure shown on the
+	// wait flag across the sleep. sleepNote is the refusal or failure shown on the
 	// chip line until the next key.
 	deferSleeping bool
 	sleepWait     bool
@@ -2086,9 +2086,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "s", "S":
 			// Sleep: defer this session and shut it down, leaving a record
 			// the lobby can wake it from. The blocker prompt in sleep mode;
-			// `S` pre-fills the recorded blocker (and keeps a WAIT mark's
-			// wait flag), `s` starts empty. Enter runs the idle gate
-			// (deferPromptKey).
+			// on a deferred session either key pre-fills the recorded
+			// blocker and keeps its link and a WAIT mark's wait flag.
+			// Enter runs the idle gate (deferPromptKey).
 			if m.selfPane == "" {
 				return m, nil
 			}
@@ -2099,7 +2099,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.deferComplete.reset()
 			m.deferEditValue = ""
 			m.sleepWait = false
-			if msg.String() == "S" && isDeferValue(m.deferMark.Raw) {
+			if isDeferValue(m.deferMark.Raw) {
 				m.deferInput = sanitizeDeferReason(m.deferMark.Reason)
 				m.sleepWait = m.deferMark.Raw == deferWaitValue
 				m.deferEditValue = m.deferMark.Raw
