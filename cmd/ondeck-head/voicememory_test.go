@@ -285,6 +285,10 @@ func TestVoiceMemoryRefusal(t *testing.T) {
 		"PR 1306, 910-555-0142",
 		"# 07700 900123",
 		"passwords: hunter22",
+		"the password is swordfish",
+		"the passwd is swordfish",
+		"Passwords IS swordfish",
+		"the password is expired",
 		"the tokens are old; the password is hunter22",
 	}
 	for _, s := range private {

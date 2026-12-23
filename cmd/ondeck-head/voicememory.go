@@ -171,9 +171,12 @@ var (
 	voiceMemoryRefs   = regexp.MustCompile(`(?i)(?:\bPRs?|#)[\s\p{Zs}#]*\d{1,5}\b(?:[\s\p{Zs}\p{Pd}.()\[\],#]+\d{1,5}\b)*`)
 	voiceMemoryDigits = regexp.MustCompile(`\d+`)
 	voiceMemoryPhone  = regexp.MustCompile(`\d(?:[\s\p{Zs}\p{Pd}.()\[\]]*\d){9,}`)
-	// A key prefix needs a long tail, and "is" a value with a digit, so that
-	// sk-learn and an expired token can be spoken of.
-	voiceMemorySecret = regexp.MustCompile(`(?i:passwords?|passwd|secrets?|tokens?|api[ _-]?keys?)(?:\s*[:=]\s*\S|\s+(?i:is)\s+\S*\d)` +
+	// A spoken password is often a plain word, so "is" alone gives one away.
+	// The others need a value with a digit, and a key prefix a long tail, so
+	// that an expired token and sk-learn can be spoken of.
+	voiceMemorySecret = regexp.MustCompile(`(?i:(?:passwords?|passwd|secrets?|tokens?|api[ _-]?keys?)\s*[:=]\s*\S` +
+		`|(?:passwords?|passwd)\s+is\s+\S` +
+		`|(?:secrets?|tokens?|api[ _-]?keys?)\s+is\s+\S*\d)` +
 		`|\b(?:sk-|ghp_|gho_|github_pat_|xoxb-|xoxp-|AKIA)[A-Za-z0-9_-]{8,}`)
 )
 
