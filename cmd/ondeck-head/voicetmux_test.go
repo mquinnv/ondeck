@@ -19,7 +19,7 @@ import (
 type fakeVoiceTmux struct {
 	mu      sync.Mutex
 	panes   []voiceTarget
-	clients []string // "name\tpid\tsession"
+	clients []string // "name\tpid\tlast session\tsession"
 	runs    [][]string
 	out     voiceTmuxOut
 	err     error
@@ -53,6 +53,9 @@ var voiceTestUsage = map[string]string{
 	"has-session":     "[-t target-session]",
 	"show-options":    "[-AgHpqsvw] [-F format] [-t target-pane] [option]",
 	"capture-pane":    "[-aCeFHIJLMNpPqRT] [-b buffer-name] [-E end-line] [-S start-line] [-t target-pane]",
+	"load-buffer":     "[-b buffer-name] [-t target-client] path",
+	"wait-for":        "[-L|-S|-U] channel", // as older versions write it
+	"display-popup":   "[-BCEkN] [-b border-lines] [-c target-client] [-d start-directory] [-e environment] [-h height] [-s style] [-S border-style] [-t target-pane] [-T title] [-w width] [-x position] [-y position] [shell-command [argument ...]]",
 	"set-buffer":      "[-aw] [-b buffer-name] [-n new-buffer-name] [-t target-client] [data]",
 }
 
@@ -60,12 +63,13 @@ var voiceTestAliases = map[string]string{"send": "send-keys", "kill-ses": "kill-
 
 func newFakeVoiceTmux() *fakeVoiceTmux {
 	return &fakeVoiceTmux{panes: []voiceTarget{
-		{session: "api-2", sid: "$2", wid: "@2", pane: "%2", pid: "200", program: "claude"},
-		{session: "web", sid: "$3", wid: "@3", pane: "%3", pid: "300", program: "claude"},
-		{session: "voice", sid: "$4", wid: "@4", pane: "%4", pid: "400", program: "claude"},
-		{session: "deck", sid: "$5", wid: "@5", pane: "%5", pid: "500", program: "ondeck-head"},
-		{session: "web", sid: "$3", wid: "@3", pane: "%6", pid: "600", program: "fish"},
-	}, clients: []string{"/dev/ttys001\t9001\tweb", "/dev/ttys0011\t9002\tdeck"}}
+		{session: "api-2", sid: "$2", wid: "@2", winIndex: "0", winName: "main", pane: "%2", pid: "200", program: "claude"},
+		{session: "web", sid: "$3", wid: "@3", winIndex: "0", winName: "main", pane: "%3", pid: "300", program: "claude"},
+		{session: "voice", sid: "$4", wid: "@4", winIndex: "0", winName: "main", pane: "%4", pid: "400", program: "claude"},
+		{session: "deck", sid: "$5", wid: "@5", winIndex: "0", winName: "main", pane: "%5", pid: "500", program: "ondeck-head"},
+		{session: "web", sid: "$3", wid: "@3", winIndex: "0", winName: "main", pane: "%6", pid: "600", program: "fish"},
+		{session: "web", sid: "$3", wid: "@7", winIndex: "1", winName: "logs", pane: "%7", pid: "700", program: "tail"},
+	}, clients: []string{"/dev/ttys001\t9001\tapi-2\tweb", "/dev/ttys0011\t9002\t\tdeck"}}
 }
 
 func (f *fakeVoiceTmux) call(_ context.Context, args ...string) (voiceTmuxOut, error) {
@@ -88,9 +92,9 @@ func (f *fakeVoiceTmux) call(_ context.Context, args ...string) (voiceTmuxOut, e
 			break
 		}
 		for _, p := range f.panes {
-			for _, t := range []string{"=" + p.session + ":", "=" + p.session + ":0", "=" + p.session + ":." + p.pane, p.sid + ":", p.wid, p.pane} {
+			for _, t := range []string{"=" + p.session + ":", "=" + p.session + ":=0", "=" + p.session + ":." + p.pane, p.sid + ":", p.wid, p.pane} {
 				if t == args[2] {
-					return voiceTmuxOut{Out: strings.Join([]string{p.sid, p.wid, p.pane, p.pid, p.program, p.session}, "\t") + "\n"}, nil
+					return voiceTmuxOut{Out: strings.Join([]string{p.sid, p.wid, p.pane, p.pid, p.winIndex, p.winName, p.program, p.session}, "\t") + "\n"}, nil
 				}
 			}
 		}
@@ -131,48 +135,77 @@ func TestVoiceTmuxProposeAndRun(t *testing.T) {
 		run   []string // what tmux is given
 	}{
 		{[]string{"send", "-t", "web", "-l", "it's; rm"}, []string{
-			"TARGET web (web), pane %3 running claude", `COMMAND tmux send-keys -t web -l 'it'\''s; rm'`},
+			"TARGET web (web), window 0 (main), pane %3 running claude", `COMMAND tmux send-keys -t web -l 'it'\''s; rm'`},
 			[]string{"send-keys", "-t", "$3:@3.%3", "-l", "it's; rm"}},
 		{[]string{"kill-ses", "-t", "=api-2"}, []string{
-			"TARGET api-2 (api two), pane %2 running claude", "COMMAND tmux kill-session -t =api-2"},
+			"TARGET api-2 (api two), window 0 (main), pane %2 running claude", "COMMAND tmux kill-session -t =api-2"},
 			[]string{"kill-session", "-t", "$2"}},
 		{[]string{"kill-pane", "-t", "%6"}, []string{
-			"TARGET web (web), pane %6 running fish", "COMMAND tmux kill-pane -t %6"},
+			"TARGET web (web), window 0 (main), pane %6 running fish", "COMMAND tmux kill-pane -t %6"},
 			[]string{"kill-pane", "-t", "$3:@3.%6"}},
 		{[]string{"kill-window", "-t", "@2"}, []string{
-			"TARGET api-2 (api two), pane %2 running claude", "COMMAND tmux kill-window -t @2"},
+			"TARGET api-2 (api two), window 0 (main), pane %2 running claude", "COMMAND tmux kill-window -t @2"},
 			[]string{"kill-window", "-t", "$2:@2"}},
 		{[]string{"send-keys", "-t", "$3", "--", "-t", "x"}, []string{
-			"TARGET web (web), pane %3 running claude", "COMMAND tmux send-keys -t '$3' -- -t x"},
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux send-keys -t '$3' -- -t x"},
 			[]string{"send-keys", "-t", "$3:@3.%3", "--", "-t", "x"}},
 		{[]string{"swap-pane", "-s", "web", "-t", "api-2:0"}, []string{
-			"TARGET web (web), pane %3 running claude", "TARGET api-2 (api two), pane %2 running claude",
+			"TARGET (source) web (web), window 0 (main), pane %3 running claude", "TARGET (destination) api-2 (api two), window 0 (main), pane %2 running claude",
 			"COMMAND tmux swap-pane -s web -t api-2:0"},
 			[]string{"swap-pane", "-s", "$3:@3.%3", "-t", "$2:@2.%2"}},
 		{[]string{"new-window", "-t", "web"}, []string{
-			"TARGET web (web), pane %3 running claude", "COMMAND tmux new-window -t web"},
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux new-window -t web"},
 			[]string{"new-window", "-t", "$3:"}},
 		{[]string{"new-window", "-t", "web:7"}, []string{
 			"TARGET web (web), window 7, not there yet", "COMMAND tmux new-window -t web:7"},
 			[]string{"new-window", "-t", "$3:7"}},
 		{[]string{"switch-client", "-c", "/dev/ttys001", "-t", "api-2"}, []string{
-			"TARGET terminal /dev/ttys001, on web", "TARGET api-2 (api two), pane %2 running claude",
+			"TARGET terminal /dev/ttys001, on web", "TARGET (destination) api-2 (api two), window 0 (main), pane %2 running claude",
 			"COMMAND tmux switch-client -c /dev/ttys001 -t api-2"},
 			[]string{"switch-client", "-c", "/dev/ttys001", "-t", "$2"}},
 		{[]string{"detach", "-s", "web"}, []string{
-			"TARGET web (web), pane %3 running claude", "COMMAND tmux detach-client -s web"},
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux detach-client -s web"},
 			[]string{"detach-client", "-s", "$3"}},
 		{[]string{"resize-pane", "-D", "-t", "web"}, []string{
-			"TARGET web (web), pane %3 running claude", "COMMAND tmux resize-pane -D -t web"},
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux resize-pane -D -t web"},
 			[]string{"resize-pane", "-D", "-t", "$3:@3.%3"}},
 		{[]string{"resize-pane", "-D", "5", "-t", "web"}, []string{
-			"TARGET web (web), pane %3 running claude", "COMMAND tmux resize-pane -D 5 -t web"},
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux resize-pane -D 5 -t web"},
 			[]string{"resize-pane", "-D", "5", "-t", "$3:@3.%3"}},
 		{[]string{"set", "-g", "mouse", "on"}, []string{"COMMAND tmux set-option -g mouse on"}, []string{"set-option", "-g", "mouse", "on"}},
 		{[]string{"set-option", "-s", "escape-time", "0"}, []string{"COMMAND tmux set-option -s escape-time 0"}, []string{"set-option", "-s", "escape-time", "0"}},
 		{[]string{"run-shell", "echo a\necho $HOME"}, []string{`COMMAND tmux run-shell $'echo a\necho $HOME'`}, []string{"run-shell", "echo a\necho $HOME"}},
 		{[]string{"display-message", `a\;`}, []string{`COMMAND tmux display-message 'a\;'`}, []string{"display-message", `a\;`}},
 		{[]string{"new-session", "-d", "-s", "fresh"}, []string{"COMMAND tmux new-session -d -s fresh"}, []string{"new-session", "-d", "-s", "fresh"}},
+		{[]string{"switch-client", "-rl", "-c", "/dev/ttys001"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "TARGET (destination) api-2 (api two), window 0 (main), pane %2 running claude",
+			"COMMAND tmux switch-client -rl -c /dev/ttys001"},
+			[]string{"switch-client", "-t", "$2", "-r", "-c", "/dev/ttys001"}},
+		{[]string{"switch-client", "-l", "-c", "/dev/ttys001"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "TARGET (destination) api-2 (api two), window 0 (main), pane %2 running claude",
+			"COMMAND tmux switch-client -l -c /dev/ttys001"},
+			[]string{"switch-client", "-t", "$2", "-c", "/dev/ttys001"}},
+		{[]string{"switch-client", "-c", "/dev/ttys001", "-r"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "TARGET (destination) web (web), window 0 (main), pane %3 running claude",
+			"COMMAND tmux switch-client -c /dev/ttys001 -r"},
+			[]string{"switch-client", "-t", "$3", "-c", "/dev/ttys001", "-r"}},
+		{[]string{"switch-client", "-c", "/dev/ttys001", "-n"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "COMMAND tmux switch-client -c /dev/ttys001 -n",
+			"WARN tmux picks which session the terminal goes to: the next in its list."},
+			[]string{"switch-client", "-c", "/dev/ttys001", "-n"}},
+		{[]string{"switch-client", "-c", "/dev/ttys001", "-r", "-T", "root"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "COMMAND tmux switch-client -c /dev/ttys001 -r -T root"},
+			[]string{"switch-client", "-c", "/dev/ttys001", "-r", "-T", "root"}},
+		{[]string{"set-buffer", "x"}, []string{"COMMAND tmux set-buffer x"}, []string{"set-buffer", "x"}},
+		{[]string{"load-buffer", "/tmp/x"}, []string{"COMMAND tmux load-buffer /tmp/x"}, []string{"load-buffer", "/tmp/x"}},
+		{[]string{"load-buffer", "-w", "-t", "/dev/ttys001", "/tmp/x"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "COMMAND tmux load-buffer -w -t /dev/ttys001 /tmp/x"},
+			[]string{"load-buffer", "-w", "-t", "/dev/ttys001", "/tmp/x"}},
+		{[]string{"wait-for", "-S", "x"}, []string{"COMMAND tmux wait-for -S x"}, []string{"wait-for", "-S", "x"}},
+		{[]string{"display-popup", "-c", "/dev/ttys001", "-t", "web", "top"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "TARGET web (web), window 0 (main), pane %3 running claude",
+			"COMMAND tmux display-popup -c /dev/ttys001 -t web top"},
+			[]string{"display-popup", "-c", "/dev/ttys001", "-t", "$3:@3.%3", "top"}},
 		{[]string{"server-access", "-l"}, []string{"COMMAND tmux server-access -l"}, []string{"server-access", "-l"}},
 	} {
 		_, h, ft, _ := tmuxHub(t)
@@ -222,6 +255,20 @@ func TestVoiceTmuxRefusals(t *testing.T) {
 		{"no_target", []string{"break-pane", "-t", "web:"}},
 		{"no_target", []string{"switch-client", "-t", "web"}},
 		{"no_target", []string{"detach-client", "-a"}},
+		{"no_target", []string{"switch-client", "-l"}},
+		{"no_target", []string{"switch-client", "-n"}},
+		{"no_target", []string{"switch-client", "-c", "/dev/ttys001"}},
+		{"no_target", []string{"switch-client", "-c", "/dev/ttys001", "-E"}},
+		{"bad request", []string{"switch-client", "-c", "/dev/ttys001", "-l", "-t", "web"}},
+		{"bad request", []string{"switch-client", "-c", "/dev/ttys001", "-n", "-t", "web"}},
+		{"bad request", []string{"switch-client", "-c", "/dev/ttys001", "-p", "-t", "web"}},
+		{"bad request", []string{"switch-client", "-c", "/dev/ttys001", "-T", "root", "-t", "web"}},
+		{"bad request", []string{"switch-client", "-c", "/dev/ttys001", "-T", "root", "-l"}},
+		{"bad request", []string{"switch-client", "-c", "/dev/ttys001", "-ln"}},
+		{"gone", []string{"switch-client", "-c", "/dev/ttys0011", "-l"}}, // it has no last session
+		{"no_target", []string{"set-buffer", "-w", "x"}},
+		{"no_target", []string{"load-buffer", "-w", "/tmp/x"}},
+		{"no_target", []string{"display-popup", "-t", "web", "top"}},
 		{"gone", []string{"kill-session", "-t", "api"}}, // api-2 is alive
 		{"gone", []string{"kill-session", "-t", "=api"}},
 		{"gone", []string{"send-keys", "-t", "api:0", "y"}},
@@ -268,7 +315,9 @@ func TestVoiceTmuxChanged(t *testing.T) {
 		{"the pane was restarted", idle(), nil, nil, func(_ *remoteHub, ft *fakeVoiceTmux, _ *fakeRemote) { ft.panes[1].pid = "301" }, "changed"},
 		{"a new session under the name", idle(), nil, nil, func(_ *remoteHub, ft *fakeVoiceTmux, _ *fakeRemote) { ft.panes[1].sid = "$9" }, "changed"},
 		{"the session ended", idle(), nil, nil, func(_ *remoteHub, ft *fakeVoiceTmux, _ *fakeRemote) {
-			ft.panes[1].session, ft.panes[4].session = "web-2", "web-2"
+			for i := range ft.panes {
+				ft.panes[i].session = strings.Replace(ft.panes[i].session, "web", "web-2", 1)
+			}
 		}, "gone"},
 		{"text was typed", idle(), nil, nil, func(_ *remoteHub, _ *fakeVoiceTmux, fr *fakeRemote) {
 			fr.captureE["%3"] = readFixture(t, "prompt_draft.txt")
@@ -294,8 +343,12 @@ func TestVoiceTmuxChanged(t *testing.T) {
 		{"the window now exists", idle(), []string{"new-window", "-k", "-t", "web:0"}, nil, func(_ *remoteHub, ft *fakeVoiceTmux, _ *fakeRemote) {
 			ft.panes[1].wid = "@8"
 		}, "changed"},
+		{"the last session moved on", idle(), []string{"switch-client", "-c", "/dev/ttys001", "-l"}, nil, func(_ *remoteHub, ft *fakeVoiceTmux, _ *fakeRemote) {
+			ft.clients[0] = "/dev/ttys001\t9001\tdeck\tweb"
+		}, "changed"},
+		{"a window was renamed", idle(), nil, nil, func(_ *remoteHub, ft *fakeVoiceTmux, _ *fakeRemote) { ft.panes[1].winName = "topic" }, "done"},
 		{"another terminal under the name", idle(), []string{"detach-client", "-t", "/dev/ttys001"}, nil, func(_ *remoteHub, ft *fakeVoiceTmux, _ *fakeRemote) {
-			ft.clients[0] = "/dev/ttys001\t9009\tweb"
+			ft.clients[0] = "/dev/ttys001\t9009\tapi-2\tweb"
 		}, "changed"},
 	} {
 		hub, h, ft, fr := tmuxHub(t, c.sess)
@@ -357,6 +410,13 @@ func TestVoiceTmuxWarnings(t *testing.T) {
 		{"working, restarted", working("web", "%3"), nil, []string{"respawn-pane", "-k", "-t", "web"},
 			[]string{"web is not finished (running Bash), and this ends it."}},
 		{"working, its shell pane", working("web", "%3"), nil, []string{"kill-pane", "-t", "%6"}, nil},
+		{"working, its own window", working("web", "%3"), nil, []string{"kill-window", "-t", "web:0"},
+			[]string{"web is not finished (running Bash), and this ends it."}},
+		{"working, another window", working("web", "%3"), nil, []string{"kill-window", "-t", "@7"}, nil},
+		{"working, all other windows", working("web", "%3"), nil, []string{"kill-window", "-a", "-t", "@7"},
+			[]string{"This ends every window of web except the target.", "web is not finished (running Bash), and this ends it."}},
+		{"working, all but its window", working("web", "%3"), nil, []string{"kill-window", "-a", "-t", "web:0"},
+			[]string{"This ends every window of web except the target."}},
 		{"alerts only", working("web", "%3"), nil, []string{"kill-session", "-C", "-t", "web"}, nil},
 		{"working, typed into", working("web", "%3"), nil, []string{"send-keys", "-t", "web", "y"}, nil},
 		{"a permission prompt", waitingSess("web", "%3", remoteT0), func(f *fakeRemote) { f.commandPane(t, "%3", "gh pr merge 7") },
@@ -392,6 +452,8 @@ func TestVoiceLook(t *testing.T) {
 		{[]string{"list-clients", "-t", "web"}, []string{"list-clients", "-t", "$3"}, ""},
 		{[]string{"has-session", "-t", "web"}, []string{"has-session", "-t", "$3"}, ""},
 		{[]string{"show-options", "-g", "-v", "mouse"}, []string{"show-options", "-g", "-v", "mouse"}, ""},
+		{[]string{"show-options", "-t", "web", "@claudemux_state"}, []string{"show-options", "-t", "$3:@3.%3", "@claudemux_state"}, ""},
+		{[]string{"show-options", "-g", "update-environment[2]"}, []string{"show-options", "-g", "update-environment[2]"}, ""},
 		{[]string{"capture-pane", "-p", "-J", "-S", "-50", "-E", "-", "-t", "web"}, []string{"capture-pane", "-p", "-J", "-S", "-50", "-E", "-", "-t", "$3:@3.%3"}, ""},
 
 		{nil, nil, "bad request"},
@@ -408,6 +470,11 @@ func TestVoiceLook(t *testing.T) {
 		{[]string{"show-options", "-g", "mouse", "status"}, nil, "needs_yes"},
 		{[]string{"show-options", "-g", "mouse", "-F"}, nil, "needs_yes"},
 		{[]string{"show-options", "-H"}, nil, "needs_yes"},
+		{[]string{"show-options", "-g", "#(touch x)"}, nil, "needs_yes"},
+		{[]string{"show-options", "-g", "#{l:mouse}"}, nil, "needs_yes"},
+		{[]string{"show-options", "-g", "mouse\n#(x)"}, nil, "needs_yes"},
+		{[]string{"show-options", "-g", ""}, nil, "needs_yes"},
+		{[]string{"capture-pane", "-p", "-t", "web", "-S", "#(touch x)"}, nil, "bad request"},
 		{[]string{"capture-pane", "-t", "web"}, nil, "needs_yes"}, // it would fill a buffer
 		{[]string{"capture-pane", "-p", "-b", "x", "-t", "web"}, nil, "needs_yes"},
 		{[]string{"kill-server"}, nil, "needs_yes"},
@@ -519,7 +586,8 @@ func TestVoiceTmuxReal(t *testing.T) {
 		exec.Command("tmux", "-L", sock, "kill-server").Run()
 		os.Remove(path) // tmux leaves it behind
 	})
-	tm("new-session", "-d", "-s", "web", "cat")
+	// claude's own window is named after its version, which "2" begins.
+	tm("new-session", "-d", "-s", "web", "-n", "2.1.357", "cat")
 	tm("split-window", "-d", "-t", "=web:", "sleep 600")
 
 	hub, h, _, _ := tmuxHub(t)
@@ -538,15 +606,30 @@ func TestVoiceTmuxReal(t *testing.T) {
 			t.Errorf("%q (%q): %+v, want %+v", args, lines, r, want)
 		}
 	}
-	for _, target := range []string{"api", "=api", "api:", "api:0", "ap*", "web:7", "web:0.9", "web:nope", "web:ca", "web:c*", "%99", "@99", "$99", "$1x", "", ":", "{last}", "="} {
+	for _, target := range []string{"api", "=api", "api:", "api:0", "ap*", "web:7", "web:0.9", "web:nope", "web:2", "web:=2", "web:2.0", "web:2.1.357", "web:2.*", "web:0.x", "%99", "@99", "$99", "$1x", "", ":", "{last}", "="} {
 		refused("gone", "send-keys", "-t", target, "x")
 		refused("gone", "kill-session", "-t", target)
 	}
 	refused("bad request", "list")
 	refused("bad request", "nope")
 
+	// Names that look like an index or one of tmux's own words.
+	tm("new-window", "-d", "-t", "=web:1", "-n", "9", "sleep 600")
+	tm("new-window", "-d", "-t", "=web:3", "-n", "{lasting", "sleep 600")
+	tm("new-window", "-d", "-t", "=web:4", "-n", "^hat", "sleep 600")
+	for _, target := range []string{"web:9", "web:=9", "web:{last", "web:^h", "web:+4x"} {
+		refused("gone", "kill-window", "-t", target)
+	}
+	run(voiceRunResult{Result: "done"}, "new-window", "-d", "-t", "web:9", "sleep 600")
+	for _, w := range []string{"1", "3", "4", "9"} {
+		run(voiceRunResult{Result: "done"}, "kill-window", "-t", "web:"+w)
+	}
+	run(voiceRunResult{Result: "done"}, "wait-for", "-S", "ondeck-test")
+	run(voiceRunResult{Result: "done"}, "set-buffer", "x")
+	run(voiceRunResult{Result: "done"}, "load-buffer", "/dev/null")
+
 	id, lines := proposeID(t, h, "tmux", "send", "-t", "web:0.0", "-l", "hello there")
-	if pane := tm("display-message", "-p", "-t", "=web:0.0", "#{pane_id}"); lines[0] != "TARGET web (web), pane "+pane+" running cat" ||
+	if pane := tm("display-message", "-p", "-t", "=web:0.0", "#{pane_id}"); lines[0] != "TARGET web (web), window 0 (2.1.357), pane "+pane+" running cat" ||
 		lines[1] != "COMMAND tmux send-keys -t web:0.0 -l 'hello there'" {
 		t.Errorf("lines %q", lines)
 	}

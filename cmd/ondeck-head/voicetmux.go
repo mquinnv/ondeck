@@ -33,6 +33,8 @@ const (
 	voiceTmuxRead = 64 << 10
 	// voiceNoteMax caps tmux's error text in a note, in characters.
 	voiceNoteMax = 300
+	// voiceWindowMax caps a window's name in a TARGET line.
+	voiceWindowMax = 60
 )
 
 // voiceTmuxTimeout is how long a proposed command may take before it is
@@ -98,7 +100,7 @@ type voiceTmuxSpec struct {
 }
 
 var (
-	voiceUsageFlags = regexp.MustCompile(`\[-([A-Za-z0-9]+)\]`)
+	voiceUsageFlags = regexp.MustCompile(`\[-([A-Za-z0-9]+(?:\|-[A-Za-z0-9]+)*)\]`) // "[-ab]" or "[-a|-b]"
 	voiceUsageVal   = regexp.MustCompile(`\[-([A-Za-z0-9]) ([^\]]+)\]`)
 )
 
@@ -121,13 +123,25 @@ func (h *remoteHub) voiceTmuxSpecOf(ctx context.Context, name string) (voiceTmux
 	s := voiceTmuxSpec{name: full, flags: map[byte]bool{}, vals: map[byte]string{}}
 	for _, m := range voiceUsageFlags.FindAllStringSubmatch(usage, -1) {
 		for i := range len(m[1]) {
-			s.flags[m[1][i]] = true
+			if f := m[1][i]; f != '|' && f != '-' {
+				s.flags[f] = true
+			}
 		}
 	}
 	for _, m := range voiceUsageVal.FindAllStringSubmatch(usage, -1) {
 		s.vals[m[1][0]] = m[2]
 	}
+	for _, f := range []byte(voiceUnlistedFlags[full]) {
+		s.flags[f] = true
+	}
 	return s, ""
+}
+
+// voiceUnlistedFlags are flags tmux 3.8a takes, and its manual names, but its
+// usage text leaves out.
+var voiceUnlistedFlags = map[string]string{
+	"choose-buffer": "y", "choose-client": "y", "choose-tree": "iy",
+	"list-buffers": "r", "list-clients": "r", "load-buffer": "w",
 }
 
 // voiceOptionalVal are the flags whose value may be left out, which the usage
@@ -155,13 +169,17 @@ type voiceTmuxCmd struct {
 	args    []string
 	set     map[byte]bool
 	targets []voiceTargetArg // in the order given
+	lastAt  int              // switch-client: which of args holds -l
 }
 
-// voiceTargetArg is a target the command names: args[at] is its value.
+// voiceTargetArg is a target the command names: args[at] is its value. With
+// from set it names none, but still acts on one: the session its terminal was
+// on before ("last") or is on ("on"). Then -t is added when it runs.
 type voiceTargetArg struct {
 	flag byte
 	typ  string
 	at   int
+	from string
 }
 
 // parseVoiceTmux reads args as tmux's own parser does: flags may be joined,
@@ -182,6 +200,9 @@ func parseVoiceTmux(s voiceTmuxSpec, args []string) (voiceTmuxCmd, string) {
 					return c, "bad request"
 				}
 				c.set[f] = true
+				if f == 'l' {
+					c.lastAt = i
+				}
 				continue
 			}
 			typ := s.targetType(f)
@@ -206,6 +227,33 @@ func parseVoiceTmux(s voiceTmuxSpec, args []string) (voiceTmuxCmd, string) {
 			}
 			break
 		}
+	}
+	if s.name == "switch-client" {
+		return c.switchTarget()
+	}
+	return c, ""
+}
+
+// switchTarget settles where a switch-client goes. tmux ignores -t beside -l,
+// -n, -p or -T, so together they would read back a session it does not go to.
+// With -r and nothing else it does not stay put, as one would think, but goes
+// to the current session, which is the lobby's: there its own is meant.
+func (c voiceTmuxCmd) switchTarget() (voiceTmuxCmd, string) {
+	n := 0
+	for _, f := range []byte("tlnpT") {
+		if c.set[f] {
+			n++
+		}
+	}
+	switch {
+	case n > 1:
+		return c, "bad request"
+	case c.set['l']:
+		c.targets = append(c.targets, voiceTargetArg{flag: 't', typ: "session", from: "last"})
+	case n == 0 && c.set['r']:
+		c.targets = append(c.targets, voiceTargetArg{flag: 't', typ: "session", from: "on"})
+	case n == 0:
+		return c, "no_target"
 	}
 	return c, ""
 }
@@ -233,6 +281,10 @@ func (c voiceTmuxCmd) namesTarget() bool {
 		return c.set['g']
 	case "detach-client":
 		return c.set['s'] // every client of a session
+	case "set-buffer", "load-buffer":
+		return !c.set['w'] // only -w goes to a terminal's clipboard
+	case "switch-client":
+		return c.set['c'] // switchTarget has seen to the rest
 	}
 	return false
 }
@@ -256,44 +308,74 @@ func (c voiceTmuxCmd) namesSource() bool {
 		return any("sr")
 	case "move-pane": // the others move a floating pane in place
 		return any("sDLRUXYPMz")
-	case "switch-client":
+	case "switch-client", "display-popup", "display-menu":
 		return c.set['c']
 	}
 	return true
 }
 
 // voiceTarget is what a target resolved to. Two are the same target only if
-// they are equal in everything but on.
+// they are equal in all but what is only read out.
 type voiceTarget struct {
 	session, sid, wid, pane string
 	pid, program            string
+	winIndex, winName       string // to read out; wid says which window it is
 	index                   string // a window index that is free, for a command that makes a window
-	client, on              string // a terminal, and the session on it
+	client, on, last        string // a terminal, the session on it and the one before
 	screen                  string // what the agent's prompt or dialog shows (voiceScreenOf)
 	pin                     string // what the command is given: IDs, not names
 }
 
 func (t voiceTarget) same(u voiceTarget) bool {
 	// He may look at another session without it being another terminal.
-	t.on, u.on = "", ""
+	t.on, u.on, t.last, u.last = "", "", "", ""
+	// A window's name follows its topic, and its index the others'.
+	t.winIndex, u.winIndex, t.winName, u.winName = "", "", "", ""
 	return t == u
 }
 
-func (t voiceTarget) line() string {
+// line reads the target out. role is "", or which of two it is.
+func (t voiceTarget) line(role string) string {
 	if t.client != "" {
 		return fmt.Sprintf("TARGET terminal %s, on %s", stripControls(t.client), stripControls(t.on))
 	}
+	if role != "" {
+		role = "(" + role + ") "
+	}
 	name := stripControls(t.session)
 	if t.index != "" {
-		return fmt.Sprintf("TARGET %s (%s), window %s, not there yet", name, spokenName(name), t.index)
+		return fmt.Sprintf("TARGET %s%s (%s), window %s, not there yet", role, name, spokenName(name), t.index)
 	}
-	return fmt.Sprintf("TARGET %s (%s), pane %s running %s", name, spokenName(name), t.pane, stripControls(t.program))
+	return fmt.Sprintf("TARGET %s%s (%s), window %s (%s), pane %s running %s", role, name, spokenName(name),
+		t.winIndex, voiceOneLine(t.winName, voiceWindowMax), t.pane, stripControls(t.program))
+}
+
+// role is which of the command's two ends target i is, "" when it has one.
+func (c voiceTmuxCmd) role(i int) string {
+	source := false
+	for _, a := range c.targets {
+		source = source || c.isSource(a)
+	}
+	switch {
+	case c.isSource(c.targets[i]):
+		return "source"
+	case source, c.name == "switch-client":
+		return "destination"
+	}
+	return ""
+}
+
+func (c voiceTmuxCmd) isSource(a voiceTargetArg) bool {
+	return strings.HasPrefix(c.vals[a.flag], "src-") || strings.HasPrefix(c.vals[a.flag], "source-")
 }
 
 var (
 	voiceIDTarget  = regexp.MustCompile(`^(?:%\d+|@\d+(?:\.[^.:]*)?)$`)
 	voiceSessionID = regexp.MustCompile(`^\$\d+$`)
 	voiceDigits    = regexp.MustCompile(`^\d+$`)
+	// voiceWindowWord is a window by ID or in tmux's own words. In full: tmux
+	// takes "{las" or "^x" for the beginning of a name.
+	voiceWindowWord = regexp.MustCompile(`^(?:@\d+|[\^$!]|[+-]\d*|\{(?:start|end|last|next|previous)\})$`)
 )
 
 // voiceMakesWindow are the commands whose -t is where a window will go, and
@@ -334,17 +416,23 @@ func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, m
 		}
 	}
 	window, pane, hasPane := strings.Cut(rest, ".")
-	if window != "" && !voiceDigits.MatchString(window) && strings.IndexByte("^$!+-{@=", window[0]) < 0 {
-		// A window's name is matched as loosely as a session's. The others
-		// are an index, an ID or tmux's own words, such as {last}.
-		window = "=" + window
+	window = strings.TrimPrefix(window, "=")
+	// An index too: when there is none, tmux looks for a window whose name
+	// begins with it or, marked exact, is it. winIndex below tells them apart.
+	index := voiceDigits.MatchString(window)
+	exactWindow := window
+	if window != "" && !voiceWindowWord.MatchString(window) {
+		exactWindow = "=" + window
 	}
 	if hasPane {
 		pane = "." + pane
 	}
 
-	t, found, err := h.voiceTmuxFacts(ctx, query+window+pane)
-	if err == nil && !found && makes && !hasPane && voiceDigits.MatchString(window) {
+	t, found, err := h.voiceTmuxFacts(ctx, query+exactWindow+pane)
+	if index && t.winIndex != window {
+		found = false
+	}
+	if err == nil && !found && makes && !hasPane && index {
 		if t, found, err = h.voiceTmuxFacts(ctx, query); found {
 			t = voiceTarget{session: t.session, sid: t.sid, index: window}
 		}
@@ -360,8 +448,10 @@ func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, m
 	}
 	whole := name != "" && rest == "" // names a session, not a window or pane of it
 	switch {
+	case makes && index && !hasPane:
+		t.pin = t.sid + ":" + window // there tmux reads digits as an index only
 	case makes && name != "":
-		t.pin = t.sid + ":" + window + pane
+		t.pin = t.sid + ":" + exactWindow + pane
 	case typ == "session" && whole:
 		t.pin = t.sid
 	case typ == "window":
@@ -372,7 +462,7 @@ func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, m
 	return t, ""
 }
 
-const voiceFactsFormat = "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{session_name}"
+const voiceFactsFormat = "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}\t#{window_index}\t#{window_name}\t#{pane_current_command}\t#{session_name}"
 
 // voiceTmuxFacts asks tmux what query is. display-message alone would answer
 // for the active pane when the window or pane named is not there, so
@@ -383,23 +473,23 @@ func (h *remoteHub) voiceTmuxFacts(ctx context.Context, query string) (voiceTarg
 	if err != nil || out.Exit != 0 {
 		return voiceTarget{}, false, err
 	}
-	f := strings.SplitN(strings.TrimSuffix(out.Out, "\n"), "\t", 6)
-	if len(f) != 6 || f[0] == "" || f[1] == "" || f[2] == "" {
+	f := strings.SplitN(strings.TrimSuffix(out.Out, "\n"), "\t", 8)
+	if len(f) != 8 || f[0] == "" || f[1] == "" || f[2] == "" {
 		return voiceTarget{}, false, nil
 	}
-	return voiceTarget{sid: f[0], wid: f[1], pane: f[2], pid: f[3], program: f[4], session: f[5]}, true, nil
+	return voiceTarget{sid: f[0], wid: f[1], pane: f[2], pid: f[3], winIndex: f[4], winName: f[5], program: f[6], session: f[7]}, true, nil
 }
 
 // resolveVoiceClient finds the attached terminal with exactly that name.
 func (h *remoteHub) resolveVoiceClient(ctx context.Context, given string) (voiceTarget, string) {
-	out, err := h.tmuxFn(ctx, "list-clients", "-F", "#{client_name}\t#{client_pid}\t#{client_session}")
+	out, err := h.tmuxFn(ctx, "list-clients", "-F", "#{client_name}\t#{client_pid}\t#{client_last_session}\t#{client_session}")
 	if err != nil {
 		teardownLogf("remote: voice listing terminals: %v", err)
 		return voiceTarget{}, "error"
 	}
 	for _, l := range strings.Split(out.Out, "\n") {
-		if f := strings.SplitN(l, "\t", 3); out.Exit == 0 && len(f) == 3 && f[0] != "" && f[0] == given {
-			return voiceTarget{client: f[0], pid: f[1], on: f[2], pin: f[0]}, ""
+		if f := strings.SplitN(l, "\t", 4); out.Exit == 0 && len(f) == 4 && f[0] != "" && f[0] == given {
+			return voiceTarget{client: f[0], pid: f[1], last: f[2], on: f[3], pin: f[0]}, ""
 		}
 	}
 	return voiceTarget{}, "gone"
@@ -409,7 +499,16 @@ func (h *remoteHub) resolveVoiceClient(ctx context.Context, given string) (voice
 func (h *remoteHub) resolveVoiceTargets(ctx context.Context, c voiceTmuxCmd) ([]voiceTarget, string) {
 	var out []voiceTarget
 	for _, a := range c.targets {
-		t, refused := h.resolveVoiceTarget(ctx, a.typ, c.args[a.at], a.flag == 't' && voiceMakesWindow[c.name])
+		var given string
+		switch a.from {
+		case "":
+			given = c.args[a.at]
+		default: // the terminal is the only other target, and before this one
+			if given = "=" + out[0].last + ":"; a.from == "on" {
+				given = "=" + out[0].on + ":"
+			}
+		}
+		t, refused := h.resolveVoiceTarget(ctx, a.typ, given, a.flag == 't' && voiceMakesWindow[c.name])
 		if refused != "" {
 			return nil, refused
 		}
@@ -421,11 +520,21 @@ func (h *remoteHub) resolveVoiceTargets(ctx context.Context, c voiceTmuxCmd) ([]
 // pinned is the argv to run: c with each target given as the IDs it
 // resolved to.
 func (c voiceTmuxCmd) pinned(targets []voiceTarget) []string {
-	argv := append([]string{c.name}, c.args...)
+	args, added := append([]string{}, c.args...), []string(nil)
 	for i, a := range c.targets {
-		argv[1+a.at] = targets[i].pin
+		if a.from == "" {
+			args[a.at] = targets[i].pin
+			continue
+		}
+		added = []string{"-t", targets[i].pin}
+		if a.from == "last" {
+			// -t in place of -l, which would look again.
+			if args[c.lastAt] = strings.Replace(args[c.lastAt], "l", "", 1); args[c.lastAt] == "-" {
+				args = append(args[:c.lastAt:c.lastAt], args[c.lastAt+1:]...)
+			}
+		}
 	}
-	return argv
+	return append(append([]string{c.name}, added...), args...)
 }
 
 // voiceSeparates reports whether tmux would read arg as the end of a command:
@@ -473,15 +582,15 @@ func (h *remoteHub) proposeTmux(ctx context.Context, args []string) (voiceDraft,
 		return voiceDraft{}, refused
 	}
 	var lines []string
-	for _, t := range targets {
-		lines = append(lines, t.line())
+	for i, t := range targets {
+		lines = append(lines, t.line(c.role(i)))
 	}
 	command := "COMMAND tmux " + c.name
 	for _, a := range c.args {
 		command += " " + voiceShellQuote(a)
 	}
 	lines = append(lines, command)
-	for _, w := range append(h.voiceEndWarnings(c, targets), warns...) {
+	for _, w := range append(h.voiceEndWarnings(ctx, c, targets), warns...) {
 		lines = append(lines, "WARN "+w)
 	}
 	return voiceDraft{lines: lines, run: func(ctx context.Context) voiceRunResult {
@@ -633,7 +742,7 @@ func (c voiceTmuxCmd) ends() bool {
 
 // voiceEndWarnings says in plain words what a command that ends sessions,
 // windows or panes would take with it.
-func (h *remoteHub) voiceEndWarnings(c voiceTmuxCmd, targets []voiceTarget) []string {
+func (h *remoteHub) voiceEndWarnings(ctx context.Context, c voiceTmuxCmd, targets []voiceTarget) []string {
 	sessions, _ := h.fleet.remoteSnapshot()
 	lobby := h.fleet.lobbySession()
 	unfinished := func(s swSession) bool { return s.State != "" && !isWaiting(s.State) && !s.VoiceConductor }
@@ -646,6 +755,13 @@ func (h *remoteHub) voiceEndWarnings(c voiceTmuxCmd, targets []voiceTarget) []st
 			}
 		}
 		return []string{"This ends every session, the lobby and this call." + voiceStillWorking(n)}
+	}
+	if c.name == "switch-client" && (c.set['n'] || c.set['p']) {
+		way := "next"
+		if c.set['p'] {
+			way = "previous"
+		}
+		return []string{"tmux picks which session the terminal goes to: the " + way + " in its list."}
 	}
 	if !c.ends() {
 		return nil
@@ -701,13 +817,36 @@ func (h *remoteHub) voiceEndWarnings(c voiceTmuxCmd, targets []voiceTarget) []st
 		case s.VoiceConductor:
 			warns = append(warns, name+" is the voice conductor: this can end this call.")
 		case !unfinished(s):
-		case c.set['a']:
-			warns = append(warns, fmt.Sprintf("%s is not finished (%s), and this can end it.", name, stripControls(spokenState(s.State))))
-		case c.targets[i].typ != "pane" || t.pane == s.ClaudePane:
-			warns = append(warns, fmt.Sprintf("%s is not finished (%s), and this ends it.", name, stripControls(spokenState(s.State))))
+		default:
+			word := "ends"
+			switch in, known := h.endsAgent(ctx, c, c.targets[i].typ, t, s.ClaudePane); {
+			case !known:
+				word = "can end"
+			case !in:
+				continue
+			}
+			warns = append(warns, fmt.Sprintf("%s is not finished (%s), and this %s it.", name, stripControls(spokenState(s.State)), word))
 		}
 	}
 	return warns
+}
+
+// endsAgent reports whether ending t (a session, window or pane, as typ says),
+// or with -a everything beside it, ends the agent in pane. known is false
+// when the agent's window could not be told.
+func (h *remoteHub) endsAgent(ctx context.Context, c voiceTmuxCmd, typ string, t voiceTarget, pane string) (in, known bool) {
+	others := c.set['a'] && (c.name == "kill-window" || c.name == "kill-pane")
+	if typ == "session" || typ == "pane" && !others {
+		return typ == "session" || t.pane == pane, true
+	}
+	agent, found, err := h.voiceTmuxFacts(ctx, pane)
+	if err != nil || !found {
+		return false, false
+	}
+	if typ == "pane" {
+		return agent.wid == t.wid && t.pane != pane, true
+	}
+	return (agent.wid == t.wid) != others, true
 }
 
 func voiceStillWorking(n int) string {
@@ -811,6 +950,10 @@ var voiceLooks = map[string]struct{ flags, target string }{
 	"capture-pane":  {"pJt:S:E:", "pane"},
 }
 
+// voiceOptionName is one option's literal name. show-options expands it as a
+// format, and a format can run a shell command.
+var voiceOptionName = regexp.MustCompile(`^@?[A-Za-z0-9_-]+(?:\[\d+\])?$`)
+
 // voiceLine is a -S or -E value: a line number, or "-" for the end.
 var voiceLine = regexp.MustCompile(`^(?:-|-?\d+)$`)
 
@@ -829,7 +972,7 @@ func parseVoiceLook(args []string) (voiceTmuxCmd, string) {
 		a := c.args[i]
 		if len(a) != 2 || a[0] != '-' {
 			// The name of one option, last.
-			if c.name == "show-options" && i == len(c.args)-1 && a != "" && a[0] != '-' {
+			if c.name == "show-options" && i == len(c.args)-1 && !strings.HasPrefix(a, "-") && voiceOptionName.MatchString(a) {
 				break
 			}
 			return c, "needs_yes"
