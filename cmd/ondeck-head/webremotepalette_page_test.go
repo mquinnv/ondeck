@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,8 @@ const matches = (n, sel) => sel.split(',').some(s => {
 });
 let scrolledTo = [];
 Object.assign(N.prototype, {
-  addEventListener(ev, f) { (this.on = this.on || {})[ev] = f; },
+  addEventListener(ev, f, capture) { const k = capture ? 'caught' : 'on'; (this[k] = this[k] || {})[ev] = f; },
+  contains(x) { for (; x; x = x.parentNode) if (x === this) return true; return false; },
   closest(sel) { for (let n = this; n; n = n.parentNode) if (matches(n, sel)) return n; return null; },
   querySelectorAll(sel) { return this.all(n => matches(n, sel)); },
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
@@ -69,13 +71,21 @@ function press(key, o = {}) {
   else if (key === 'Backspace' && f.value) { f.val = f.value.slice(0, -1); f.caret = f.val.length; f.on.input({}); }
   return e.defaultPrevented;
 }
+// enterOn is Enter on whatever has the focus in a sheet or dialog: the listeners
+// around it that catch it, its own, and then the click a browser gives a button.
+function enterOn(repeat) {
+  const at = document.activeElement, e = { key: 'Enter', repeat, target: at, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+  for (let n = at.parentNode; n && !e.stopped; n = n.parentNode) if (n.caught && n.caught.keydown) n.caught.keydown(e);
+  if (!e.stopped && at.on && at.on.keydown) at.on.keydown(e);
+  if (at.tag === 'button' && !e.defaultPrevented) return at.onclick();
+}
 const type = s => [...s].forEach(c => press(c));
 const took = () => calls.splice(0);
 const rowsOf = () => SW.list.querySelectorAll('.sw-row').map(r => r.dataset.name);
 const actsOf = () => SW.actList.children.map(a => a.dataset.item);
 const lit = () => SW.root.querySelectorAll('.sel').map(n => n.dataset.item);
 const click = n => (n.closest('.sw-act') ? SW.actList : SW.list).on.click({ target: n });
-const board = (sel = 'remix-3') => { S.view = WebConductor.LOBBY; S.sessions = fleet(); S.sel = sel; S.conduct = false; S.awaitNew = null; calls.length = 0; document.activeElement = document.body; renderSwitchboard(); palQuery(''); calls.length = 0; scrolledTo = []; };
+const board = (sel = 'remix-3') => { $('confirmHost').textContent = ''; S.view = WebConductor.LOBBY; S.sessions = fleet(); S.sel = sel; S.conduct = false; S.awaitNew = null; calls.length = 0; document.activeElement = document.body; renderSwitchboard(); palQuery(''); calls.length = 0; scrolledTo = []; };
 const out = {};
 `
 
@@ -99,7 +109,7 @@ func boardSource(t *testing.T) string {
 	src += page[i:i+strings.Index(page[i:], "};\n")+3] + "\n"
 	for _, f := range []string{"swShown", "swDividerAt", "swDuration", "swSleepAge", "swThreshold", "swCtxBar", "swCell", "swRowState", "swCloseLook", "swRow",
 		"swActRow", "swBuild", "swMarkSel", "swShowSel", "swPickSel", "swMode", "swPreviewed", "swSelect", "swBack", "swKey", "renderSwitchboard", "fillKept",
-		"palItems", "palKey", "palQuery", "palMove", "palRun", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
+		"palItems", "palKey", "palQuery", "palMove", "palRun", "focusConfirm", "heldEnter", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
 		"draftHolds", "backToQueue", "skipSession", "toggleConduct", "setConduct", "confirmSheet", "forgetSleeper", "endMode"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
@@ -374,4 +384,113 @@ out.held = enter(true); out.fresh = enter(false);
 console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{"held": []any{true, 0.0}, "fresh": []any{true, 1.0}})
+}
+
+// newSheetSource is boardSource with the page's own New sheet opening and the
+// keys it takes.
+func newSheetSource(t *testing.T) string {
+	t.Helper()
+	page := string(webRemoteHTML)
+	src := boardSource(t)
+	stub := "const openNewSheet = o => note('new', o && o.accounts ? 'accounts' : ''), cycleTheme"
+	if !strings.Contains(src, stub) {
+		t.Fatal("boardHarness no longer stubs openNewSheet")
+	}
+	src = strings.Replace(src, stub, "const cycleTheme", 1) + jsWhole(t, page, "openNewSheet") + `
+let newKeepFilter = false, newAccountPicked = false;
+$('newAcct').append(el('button')); $('newList').append(el('button', 'row'));
+$('newAcct').firstChild.onclick = () => note('account'); $('newList').firstChild.onclick = () => note('launch');
+$('newList').firstChild.click = $('newList').firstChild.onclick;
+$('newSheet').append($('newFilter'), $('newAcct'), $('newList'));
+const loadProjects = async () => {}, renderNewSheet = () => {};
+const shut = () => { $('newSheet').className = 'hidden'; };
+`
+	i := strings.Index(page, "\n$('newFilter').addEventListener('keydown'")
+	src += page[i : i+strings.Index(page[i:], "\n});\n")+5]
+	for _, l := range regexp.MustCompile(`(?m)^\$\('newSheet'\)\.addEventListener\(.*;$`).FindAllString(page, -1) {
+		src += l + "\n"
+	}
+	return src
+}
+
+// What the reader asks to open ends the search it was asked from, which would
+// hold it back when it comes up; a search typed since still does.
+func TestWebAskedSessionEndsSearch(t *testing.T) {
+	got := runPageHarness(t, newSheetSource(t)+jsWhole(t, string(webRemoteHTML), "awaitNewTick")+`
+(async () => {
+  const wake = async () => { board(); type('zed'); press('™', { code: 'Digit1', altKey: true }); await null; await null; };
+  await wake(); out.woke = [PAL.q, SW.input.value, S.awaitNew && S.awaitNew.name];
+  S.sessions.find(s => s.name === 'zed').sleeping = false; awaitNewTick(); out.opened = S.view;
+  await wake(); type('do'); S.sessions.find(s => s.name === 'zed').sleeping = false; awaitNewTick(); out.since = S.view;
+  const news = {};
+  for (const [k, ask] of Object.entries({ chord: () => press('n', { metaKey: true }), footer: () => SW_FOOTER_ACTS.n() })) {
+    board(); type('do'); ask(); news[k] = [PAL.q, $('newSheet').classList.contains('hidden'), document.activeElement === $('newFilter')]; shut();
+    S.awaitNew = { name: 'api', draft: '', until: Date.now() + 30000 }; awaitNewTick(); news[k].push(S.view);
+  }
+  out.news = news;
+  console.log(JSON.stringify(out));
+})();
+`)
+	asked := []any{"", false, true, "api"}
+	wantHarness(t, got, map[string]any{
+		"woke": []any{"", "", "zed"}, "opened": "zed", "since": boardView,
+		"news": map[string]any{"chord": asked, "footer": asked},
+	})
+}
+
+// The Enter that opened the New sheet, still held, neither launches what a
+// failed launch left in its filter nor picks an account.
+func TestWebNewSheetIgnoresHeldEnter(t *testing.T) {
+	got := runPageHarness(t, newSheetSource(t)+`
+(async () => {
+  board(); $('newFilter').value = 'app'; newKeepFilter = true; type('n'); press('Enter');
+  out.filter = [document.activeElement === $('newFilter'), $('newFilter').value];
+  enterOn(true); out.held = took(); enterOn(false); out.fresh = took(); shut();
+  board(); type('N'); press('Enter'); await null; await null;
+  out.account = document.activeElement === $('newAcct').firstChild; enterOn(true); out.heldAccount = took(); enterOn(false); out.freshAccount = took();
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"filter": []any{true, "app"}, "held": []any{}, "fresh": []any{"launch"},
+		"account": true, "heldAccount": []any{}, "freshAccount": []any{"account"},
+	})
+}
+
+// The preview is of the session a highlighted action names, or of none once
+// that is gone, and a double click selects what it opens.
+func TestWebSwitchboardPreviewAndDoubleClick(t *testing.T) {
+	got := runPageHarness(t, boardSource(t)+`
+board(); type('d'); out.before = swPreviewed(); S.sessions = fleet().filter(s => s.name !== 'remix-3'); renderSwitchboard();
+out.gone = [PAL.key, byName(swPreviewed()) === undefined, S.sel];
+press('Escape'); out.cleared = swPreviewed();
+board(); type('p'); const docs = () => SW.list.querySelectorAll('.sw-row').find(r => r.dataset.name === 'docs-pass');
+click(docs()); click(docs()); out.opened = [S.view, S.sel];
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"before": "remix-3", "gone": []any{"a:defer", true, "api"}, "cleared": "api", "opened": []any{"docs-pass", "docs-pass"},
+	})
+}
+
+// A dialog that a palette action asks in is answered by a second Enter, not by
+// the first one held. Opened any other way it takes no focus.
+func TestWebPaletteConfirmTakesEnter(t *testing.T) {
+	got := runPageHarness(t, boardSource(t)+`
+(async () => {
+  const open = () => $('confirmHost').childNodes.length;
+  board('zed'); type('X'); press('Enter'); out.asked = [document.activeElement.textContent, open(), took()];
+  await enterOn(true); out.held = [open(), took()];
+  await enterOn(false); out.fresh = [open(), took()];
+  board('zed'); type('X'); click(SW.actList.children[0]); out.clicked = document.activeElement.textContent; press('Escape'); out.esc = [open(), took()];
+  board(); confirmSheet('t', 'b', 'Go', () => {}); out.plain = document.activeElement === document.body;
+  console.log(JSON.stringify(out));
+})();
+`)
+	none := []any{}
+	wantHarness(t, got, map[string]any{
+		"asked": []any{"Forget", 1.0, none}, "held": []any{1.0, none},
+		"fresh":   []any{0.0, []any{`/api/remote/forget {"name":"zed"}`, "toast Forgot zed"}},
+		"clicked": "Forget", "esc": []any{0.0, none}, "plain": true,
+	})
 }

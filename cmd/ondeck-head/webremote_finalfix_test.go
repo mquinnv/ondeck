@@ -201,6 +201,7 @@ const wakeHarness = `
 const sessions = { z: { name: 'z', sleeping: true } };
 const byName = n => sessions[n] || null;
 let wakeResolve = null;
+const palQuery = () => {};
 function wakeSleeper() { return new Promise(r => { wakeResolve = r; }); }
 let S;
 function openSession(n) { S.awaitNew = null; S.view = n; }

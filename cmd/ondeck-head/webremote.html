@@ -4246,7 +4246,7 @@ function swBuild() {
     const name = row.dataset.name, now = Date.now();
     const twice = SW.lastClick.name === name && now - SW.lastClick.at < 400;
     SW.lastClick = { name: twice ? '' : name, at: now };
-    if (twice) { goView(name); render(); return; }
+    if (twice) { S.sel = name; goView(name); render(); return; }
     swSelect(row.dataset.item);
   });
   SW.actList.addEventListener('click', e => {
@@ -4362,7 +4362,7 @@ function palItems() {
 function palKey() { return PAL.q ? PAL.key : 's:' + S.sel; }
 // swPreviewed is the session the preview shows: the highlighted one, or the
 // one a highlighted action would act on.
-function swPreviewed() { return PAL.q && PAL.key.startsWith('s:') ? PAL.key.slice(2) : S.sel; }
+function swPreviewed() { return !PAL.q ? S.sel : PAL.key.startsWith('s:') ? PAL.key.slice(2) : PAL.target; }
 // swSelect puts the highlight on the row with that key.
 function swSelect(key) {
   if (key === palKey()) return;
@@ -4400,15 +4400,29 @@ function palRun() {
   if (!hit) return;
   palQuery('');
   SW.input.blur(); // what opens next has the keyboard
-  if (hit.run) hit.run(); else swOpen(hit.name);
+  if (!hit.run) { swOpen(hit.name); return; }
+  hit.run();
+  focusConfirm();
 }
+// focusConfirm gives a confirm dialog a palette action opened to the keyboard:
+// a second Enter answers it, but not the first one held.
+function focusConfirm() {
+  const host = $('confirmHost'), go = host.querySelector('.cbtn.go');
+  if (!go || host.contains(document.activeElement)) return;
+  go.addEventListener('keydown', heldEnter);
+  go.focus();
+}
+// heldEnter swallows an Enter that is only the last one still held.
+function heldEnter(e) { if (e.key === 'Enter' && e.repeat) { e.preventDefault(); e.stopPropagation(); } }
 // swOpen opens a session from the switchboard. A sleeper is woken first
 // (still deferred), and opened once the fleet lists it awake, unless the
 // view moved during the wake: a session opened by hand meanwhile wins, and
-// is never yanked away later.
+// is never yanked away later. The search it was found by is over, or it would
+// hold the switch (awaitNewTick).
 async function swOpen(name) {
   const s = byName(name); if (!s) return;
   S.sel = name;
+  palQuery('');
   if (!s.sleeping) { openSession(name); return; }
   const view = S.view;
   if (await wakeSleeper(name) && S.view === view) S.awaitNew = { name, until: Date.now() + 30000 };
@@ -4545,6 +4559,7 @@ function openPendingNewSheet() {
 // list loads, focus moves to the chosen account's button. With one account
 // the choice is hidden and it is just n.
 function openNewSheet(opts) {
+  palQuery(''); // a search left on the switchboard would hold the new session back
   if (!newKeepFilter) $('newFilter').value = '';
   newKeepFilter = false;
   newAccountPicked = false;
@@ -4705,6 +4720,8 @@ $('newBtn').onclick = () => openNewSheet();
 // session closes both as it opens (awaitNewTick).
 $('sheetNewBtn').onclick = () => openNewSheet();
 $('newClose').onclick = closeNewSheet;
+// The Enter that opened the sheet, still held, must not start or pick anything.
+$('newSheet').addEventListener('keydown', heldEnter, true);
 $('newFilter').addEventListener('input', renderNewSheet);
 $('newFilter').addEventListener('keydown', e => {
   // The sheet opens with this box focused, and onShortcut ignores keys typed
