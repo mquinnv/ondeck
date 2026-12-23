@@ -79,7 +79,9 @@ func TestMetersLineAccountBadge(t *testing.T) {
 }
 
 func TestAccountUsageColor(t *testing.T) {
-	now := time.Now()
+	// A fixed time: a week's elapsed share counts weekend days for less, so
+	// with time.Now() "half over" depended on the day and hour of the run.
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.Local)
 	green, yellow, red := thresholdColor(0), thresholdColor(70), thresholdColor(100)
 	// Both windows are half over, so the projection is twice the used percent.
 	rl := func(five, week int) RateLimits {
