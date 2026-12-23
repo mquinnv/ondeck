@@ -398,7 +398,9 @@ func parseVoiceRemember(args []string) (voiceMemoryEntry, bool) {
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
 		case a == "--limits" || a == "--session":
-			if i++; i == len(args) {
+			// A flag here means the value was left out; taking it would
+			// save the wrong thing.
+			if i++; i == len(args) || strings.HasPrefix(args[i], "--") {
 				return m, false
 			}
 			if a == "--limits" {

@@ -331,3 +331,54 @@ func TestRemoteHubMemoryPath(t *testing.T) {
 		t.Errorf("memory %+v", h.memory)
 	}
 }
+
+// A session is stored and read back like any text, so it takes nothing
+// private either.
+func TestVoiceMemorySessionPrivate(t *testing.T) {
+	p := newMemoryHub(t)
+	for _, session := range []string{"a@example.com", "910-555-0142", "sk-abc123def456ghi789"} {
+		body := map[string]string{"kind": "parked", "text": "x", "session": session}
+		if code, r := postMemory(t, p, "remember", body); code != 409 || r.Result != "private" {
+			t.Errorf("%q: %d %+v", session, code, r)
+		}
+		rec := postVoice(p.h, "propose", map[string]any{"kind": "remember", "args": []string{"person", "x", "", session}})
+		if got := voiceResultOf(rec.Code, rec.Body.Bytes()); got != "private" {
+			t.Errorf("propose %q: %d %q", session, rec.Code, got)
+		}
+	}
+	if n := len(stored(t, p)); n != 0 {
+		t.Errorf("%d entries after refusals", n)
+	}
+	for _, session := range []string{"ondeck-3", "homelife-salesforce-4", "remix-2026-12-23"} {
+		body := map[string]string{"kind": "parked", "text": "x", "session": session}
+		if code, r := postMemory(t, p, "remember", body); code != 200 {
+			t.Errorf("%q: %d %+v", session, code, r)
+		}
+	}
+}
+
+// A store that fails is worth a warning with no debug log on, still without
+// what was to be saved.
+func TestVoiceMemoryStoreErrorsAreWarnings(t *testing.T) {
+	t.Setenv("ONDECK_WARN_LOG_DIR", t.TempDir())
+	p := newMemoryHub(t)
+	if err := os.WriteFile(p.memory.path, []byte(`["zebra-text"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	postMemory(t, p, "remember", map[string]string{"kind": "parked", "text": "zebra-text", "limits": "zebra-limit"})
+	postMemory(t, p, "forget", map[string]string{"id": "abcd"})
+	path, _ := warnLogPath()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(data)
+	for _, want := range []string{"voice memory: save:", "voice memory: forgotten:"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the warnings lack %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "zebra") {
+		t.Errorf("the warnings hold his words:\n%s", log)
+	}
+}

@@ -32,7 +32,13 @@ func voiceMemoryCheck(e voiceMemoryEntry) string {
 		utf8.RuneCountInString(e.Session) > voiceMemorySessionMax {
 		return "bad request"
 	}
-	return voiceMemoryRefusal(e.Kind, e.Text, e.Limits)
+	if refused := voiceMemoryRefusal(e.Kind, e.Text, e.Limits); refused != "" {
+		return refused
+	}
+	if voiceMemoryPrivate(e.Session) {
+		return "private"
+	}
+	return ""
 }
 
 func (h *remoteHub) saveVoiceMemory(e voiceMemoryEntry) voiceRunResult {
@@ -41,7 +47,7 @@ func (h *remoteHub) saveVoiceMemory(e voiceMemoryEntry) voiceRunResult {
 	}
 	e, err := h.memory.add(e, time.Now())
 	if err != nil {
-		teardownLogf("remote: voice memory: save: %v", err)
+		warnLogf("remote: voice memory: save: %v", err)
 		return voiceRunResult{Result: "error"}
 	}
 	return voiceRunResult{Result: "saved", Note: e.ID}
@@ -132,7 +138,7 @@ func (h *remoteHub) serveVoiceForget(w http.ResponseWriter, r *http.Request) {
 func writeVoiceMemoryChange(w http.ResponseWriter, done string, ok bool, err error) {
 	switch {
 	case err != nil:
-		teardownLogf("remote: voice memory: %s: %v", done, err)
+		warnLogf("remote: voice memory: %s: %v", done, err)
 		done = "error"
 	case !ok:
 		done = "gone"

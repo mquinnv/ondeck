@@ -198,12 +198,15 @@ func voiceMemoryRefusal(kind, text, limits string) string {
 			return "long"
 		}
 	}
-	for _, s := range fields {
-		if voiceMemoryEmail.MatchString(s) || voiceMemorySecret.MatchString(s) || voiceMemoryHasPhone(s) {
-			return "private"
-		}
+	if slices.ContainsFunc(fields, voiceMemoryPrivate) {
+		return "private"
 	}
 	return ""
+}
+
+// voiceMemoryPrivate reports text shaped like something that is never stored.
+func voiceMemoryPrivate(s string) bool {
+	return voiceMemoryEmail.MatchString(s) || voiceMemorySecret.MatchString(s) || voiceMemoryHasPhone(s)
 }
 
 // voiceMemoryHasPhone looks for ten digits or more in a row.
