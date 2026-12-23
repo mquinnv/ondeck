@@ -31,11 +31,26 @@ const (
 	// voiceErrNoAnswer is a run whose answer never came: the action may have
 	// been carried out, or have ended the lobby itself.
 	voiceErrNoAnswer = "ondeck voice: the lobby didn't answer; the action may have run, so check before proposing it again"
-	voiceErrBadReply = "ondeck voice: the lobby sent something unreadable"
+	// voiceErrMemoryNoAnswer is the same for a change to the memory.
+	voiceErrMemoryNoAnswer = "ondeck voice: the lobby didn't answer; the memory may have changed, so check with voice memory before trying again"
+	voiceErrBadReply       = "ondeck voice: the lobby sent something unreadable"
 
-	voiceRunPath   = "/remote/voice/run"
-	voiceBriefPath = "/remote/voice/brief"
+	voiceRunPath      = "/remote/voice/run"
+	voiceBriefPath    = "/remote/voice/brief"
+	voiceRememberPath = "/remote/voice/remember"
+	voiceFinishPath   = "/remote/voice/finish"
+	voiceForgetPath   = "/remote/voice/forget"
 )
+
+// voiceLostReply is what to say when a request may have been carried out but
+// its answer never came. A path that isn't here changes nothing that matters.
+var voiceLostReply = map[string]string{
+	voiceRunPath:      voiceErrNoAnswer,
+	voiceBriefPath:    voiceErrNoAnswer,
+	voiceRememberPath: voiceErrMemoryNoAnswer,
+	voiceFinishPath:   voiceErrMemoryNoAnswer,
+	voiceForgetPath:   voiceErrMemoryNoAnswer,
+}
 
 // voiceClient talks to the lobby. base is e.g. "http://100.1.2.3:7474".
 type voiceClient struct {
@@ -97,7 +112,7 @@ func (c *voiceClient) do(ctx context.Context, method, path string, body any) (in
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	acts := path == voiceRunPath || path == voiceBriefPath
+	lost, acts := voiceLostReply[path]
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -105,14 +120,14 @@ func (c *voiceClient) do(ctx context.Context, method, path string, body any) (in
 		}
 		var op *net.OpError
 		if acts && !(errors.As(err, &op) && op.Op == "dial") {
-			return 0, nil, &voiceError{voiceErrNoAnswer}
+			return 0, nil, &voiceError{lost}
 		}
 		return 0, nil, &voiceError{voiceErrLobby}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil && acts {
-		return 0, nil, &voiceError{voiceErrNoAnswer}
+		return 0, nil, &voiceError{lost}
 	}
 	if err != nil {
 		return 0, nil, &voiceError{voiceErrLobby}
@@ -154,7 +169,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | cancel ID | forget ID | memory | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | cancel ID | forget ID | memory [--all] | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -178,11 +193,12 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if verb == "memory" {
-		if len(rest) != 0 {
+		all := len(rest) == 1 && rest[0] == "--all"
+		if len(rest) != 0 && !all {
 			fmt.Fprintln(stderr, voiceUsage)
 			return 2
 		}
-		return runVoiceMemory(stdout, stderr)
+		return runVoiceMemory(all, stdout, stderr)
 	}
 	need := map[string]int{"done": 1, "cancel": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1, "brief": 1}
 	if n, ok := need[verb]; ok && len(rest) != n {
@@ -286,11 +302,11 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 		}
 		err = c.remember(ctx, stdout, m)
 	case "done":
-		err = c.act(ctx, stdout, "/remote/voice/finish", map[string]string{"id": a[0], "state": "done"})
+		err = c.act(ctx, stdout, voiceFinishPath, map[string]string{"id": a[0], "state": "done"})
 	case "cancel":
-		err = c.act(ctx, stdout, "/remote/voice/finish", map[string]string{"id": a[0], "state": "cancelled"})
+		err = c.act(ctx, stdout, voiceFinishPath, map[string]string{"id": a[0], "state": "cancelled"})
 	case "forget":
-		err = c.act(ctx, stdout, "/remote/voice/forget", map[string]string{"id": a[0]})
+		err = c.act(ctx, stdout, voiceForgetPath, map[string]string{"id": a[0]})
 	case "run":
 		return c.runProposal(ctx, stdout, stderr, voiceRunPath, a[0])
 	case "brief":
@@ -422,7 +438,7 @@ func parseVoiceRemember(args []string) (voiceMemoryEntry, bool) {
 
 // remember saves what needs no yes and prints its ID.
 func (c *voiceClient) remember(ctx context.Context, stdout io.Writer, m voiceMemoryEntry) error {
-	code, data, err := c.do(ctx, http.MethodPost, "/remote/voice/remember",
+	code, data, err := c.do(ctx, http.MethodPost, voiceRememberPath,
 		map[string]string{"kind": m.Kind, "text": m.Text, "limits": m.Limits, "session": m.Session})
 	if err != nil {
 		return err
@@ -439,8 +455,9 @@ func (c *voiceClient) remember(ctx context.Context, stdout io.Writer, m voiceMem
 }
 
 // runVoiceMemory prints what is saved, read from the file itself so that it
-// works with the lobby down.
-func runVoiceMemory(stdout, stderr io.Writer) int {
+// works with the lobby down. Without all, it stays within what a hook may
+// print.
+func runVoiceMemory(all bool, stdout, stderr io.Writer) int {
 	dir, err := voiceStateDir()
 	var entries []voiceMemoryEntry
 	if err == nil {
@@ -449,7 +466,11 @@ func runVoiceMemory(stdout, stderr io.Writer) int {
 	if err != nil {
 		return voiceFail(stderr, &voiceError{"ondeck voice: the memory can't be read"})
 	}
-	fmt.Fprint(stdout, renderVoiceMemory(entries, time.Now()))
+	render := renderVoiceMemory
+	if all {
+		render = renderAllVoiceMemory
+	}
+	fmt.Fprint(stdout, render(entries, time.Now()))
 	return 0
 }
 

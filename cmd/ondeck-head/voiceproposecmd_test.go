@@ -104,6 +104,32 @@ func TestVoiceCmdRunNoAnswer(t *testing.T) {
 	}
 }
 
+// So may a change to the memory, which is checked in another place.
+func TestVoiceCmdMemoryNoAnswer(t *testing.T) {
+	const lost = "ondeck voice: the lobby didn't answer; the memory may have changed, so check with voice memory before trying again\n"
+	dropped := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	defer dropped.Close()
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.Write([]byte(`{"result":`))
+	}))
+	defer cut.Close()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	for _, a := range [][]string{{"remember", "parked", "the logo"}, {"done", "abcd"}, {"cancel", "abcd"}, {"forget", "abcd"}} {
+		for _, s := range []struct{ how, base, want string }{
+			{"dropped", dropped.URL, lost},
+			{"cut short", cut.URL, lost},
+			{"not running", down.URL, voiceErrLobby + "\n"},
+		} {
+			c := &voiceClient{base: s.base, token: "tok", http: &http.Client{}}
+			if code, out, errs := runVoiceVerb(c, a[0], a[1:]...); code != 1 || out != "" || errs != s.want {
+				t.Errorf("%s, %s: %d %q %q", a[0], s.how, code, out, errs)
+			}
+		}
+	}
+}
+
 func TestVoiceCmdProposeUsage(t *testing.T) {
 	for _, args := range [][]string{{"propose"}, {"propose", "tmux"}, {"propose", "clear"}, {"propose", "clear", "a", "b"}, {"run"}, {"run", "a", "b"}, {"look"}} {
 		var out, errb strings.Builder

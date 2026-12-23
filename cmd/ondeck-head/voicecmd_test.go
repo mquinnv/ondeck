@@ -234,6 +234,9 @@ func TestVoiceCmdMemoryUsage(t *testing.T) {
 		{"cancel"},
 		{"forget", "a", "b"},
 		{"memory", "x"},
+		{"memory", "--all", "x"},
+		{"memory", "--all", "--all"},
+		{"memory", "--al"},
 	} {
 		var out, errb bytes.Buffer
 		if code := runVoice(args, &out, &errb); code != 2 || out.Len() != 0 || errb.String() != voiceUsage+"\n" {
@@ -248,9 +251,9 @@ func TestVoiceCmdMemory(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("ONDECK_REMOTE_TOKEN", "")
-	run := func() (int, string, string) {
+	run := func(args ...string) (int, string, string) {
 		var out, errb bytes.Buffer
-		code := runVoice([]string{"memory"}, &out, &errb)
+		code := runVoice(append([]string{"memory"}, args...), &out, &errb)
 		return code, out.String(), errb.String()
 	}
 	if code, out, errs := run(); code != 0 || out != "MEMORY EMPTY\n" || errs != "" {
@@ -267,6 +270,31 @@ func TestVoiceCmdMemory(t *testing.T) {
 	}
 	if code, out, errs := run(); code != 0 || out != renderVoiceMemory(entries, now) || errs != "" {
 		t.Errorf("one entry: %d %q %q", code, out, errs)
+	}
+	if _, plain, _ := run(); plain == "" {
+		t.Error("nothing printed")
+	} else if code, out, errs := run("--all"); code != 0 || out != plain || errs != "" {
+		t.Errorf("one entry with --all: %d %q %q", code, out, errs)
+	}
+	for i := range 59 {
+		if _, err := m.add(voiceMemoryEntry{Kind: "parked", Text: strings.Repeat("x", 300)}, now.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if entries, err = m.load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := run(); len(out) > voiceMemoryRenderMax || !strings.Contains(out, "\nMORE ") {
+		t.Errorf("60 entries: %d bytes", len(out))
+	}
+	code, out, errs := run("--all")
+	if code != 0 || errs != "" || strings.Count(out, "\n") != 61 || strings.Contains(out, "\nMORE ") {
+		t.Errorf("60 entries with --all: %d, %d lines, %q", code, strings.Count(out, "\n"), errs)
+	}
+	for _, e := range entries {
+		if !strings.Contains(out, "\nPARKED "+e.ID+" ") {
+			t.Errorf("--all leaves out %s", e.ID)
+		}
 	}
 	if err := os.WriteFile(m.path, []byte("damaged"), 0o600); err != nil {
 		t.Fatal(err)

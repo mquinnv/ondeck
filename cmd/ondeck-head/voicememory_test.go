@@ -290,6 +290,22 @@ func TestVoiceMemoryRefusal(t *testing.T) {
 		"Passwords IS swordfish",
 		"the password is expired",
 		"the tokens are old; the password is hunter22",
+		"123-45-6789",
+		"his number is 123 45 6789.",
+		"ssn:123\u201345\u20136789",
+		"the passcode is 4821",
+		"Passcode: 4821",
+		"passcode=a4821",
+		"the PIN is 4821",
+		"pin: 4821",
+		"door_pin=4821",
+		"the pin code is 4821",
+		"PIN code: 4821",
+		"PRs: 910 555 0142",
+		"PRs: 1306, 910-555-0142",
+		"PRs: 07700 900123",
+		"PR numbers 910 555 0142",
+		"PR numbers: 07700 900123",
 	}
 	for _, s := range private {
 		if got := voiceMemoryRefusal("parked", s, ""); got != "private" {
@@ -314,6 +330,18 @@ func TestVoiceMemoryRefusal(t *testing.T) {
 		"seen at 2026-12-24T10:15",
 		"upgrade sk-learn",
 		"the token is expired",
+		"pin the PR",
+		"pinned: PR 1306",
+		"the pin is loose",
+		"spin is 3 seconds",
+		"the pin code is wrong",
+		"the passcode is out of date",
+		"order 123-45-678",
+		"order 123-456-789",
+		"build 1234-56-789",
+		"PRs: 1306 1307 1308",
+		"PR numbers 1306 1307 1308",
+		"PR numbers: #1306, #1307, #1308",
 	} {
 		if got := voiceMemoryRefusal("parked", s, s); got != "" {
 			t.Errorf("%q: %q, want allowed", s, got)
@@ -400,11 +428,107 @@ func TestVoiceMemoryRenderIsCapped(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
 	shown := len(lines) - 2
-	if want := fmt.Sprintf("MORE %d not shown", 200-shown); shown < 10 || lines[len(lines)-1] != want {
+	if want := fmt.Sprintf("MORE %d not shown, see voice memory --all", 200-shown); shown < 10 || lines[len(lines)-1] != want {
 		t.Errorf("%d shown, last line %q, want %q", shown, lines[len(lines)-1], want)
 	}
 	if !strings.HasPrefix(lines[1], "PARKED 0000 ") {
 		t.Errorf("not left out from the end: %.40s", lines[1])
+	}
+}
+
+// Many commitments may not hide the only preference.
+func TestVoiceMemoryRenderKeepsEveryKind(t *testing.T) {
+	var entries []voiceMemoryEntry
+	add := func(id, kind, text string, ago int) {
+		entries = append(entries, voiceMemoryEntry{ID: id, Kind: kind, Text: text, State: "open", At: voiceMemoryNow.Add(-time.Duration(ago) * time.Minute)})
+	}
+	for _, kind := range []string{"approval", "person", "preference", "parked"} {
+		add("new-"+kind, kind, "short", 1)
+		add("old-"+kind, kind, "short", 2)
+	}
+	for i := range 60 {
+		add(fmt.Sprintf("c%03d", i), "commitment", strings.Repeat("x", 300), 100-i)
+	}
+	got := renderVoiceMemory(entries, voiceMemoryNow)
+	if len(got) > 9000 {
+		t.Fatalf("%d bytes", len(got))
+	}
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	var ids []string
+	for _, l := range lines[1 : len(lines)-1] {
+		ids = append(ids, strings.Fields(l)[1])
+	}
+	n := len(ids) - 5 // commitments shown from the oldest on
+	if n < 10 {
+		t.Fatalf("only %q shown", ids)
+	}
+	var want []string
+	for i := range n {
+		want = append(want, fmt.Sprintf("c%03d", i))
+	}
+	want = append(want, "c059", "new-parked", "new-preference", "new-person", "new-approval")
+	if !slices.Equal(ids, want) {
+		t.Errorf("shown %q, want %q", ids, want)
+	}
+	if want := fmt.Sprintf("MORE %d not shown, see voice memory --all", 68-len(ids)); lines[len(lines)-1] != want {
+		t.Errorf("last line %q, want %q", lines[len(lines)-1], want)
+	}
+}
+
+// The cap wins when the newest of each kind are too much on their own.
+func TestVoiceMemoryRenderCapWinsOverKinds(t *testing.T) {
+	long := strings.Repeat("\U0001F600", 300)
+	var entries []voiceMemoryEntry
+	for _, kind := range voiceMemoryKinds {
+		entries = append(entries, voiceMemoryEntry{ID: kind, Kind: kind, Text: long, Limits: long, State: "open", At: voiceMemoryNow})
+	}
+	got := renderVoiceMemory(entries, voiceMemoryNow)
+	if len(got) > 9000 || !strings.Contains(got, "\nCOMMITMENT ") || !strings.HasSuffix(got, "\nMORE 2 not shown, see voice memory --all\n") {
+		t.Errorf("%d bytes, ends %q", len(got), got[max(0, len(got)-60):])
+	}
+}
+
+// A lobby killed in the middle of a write leaves the words in a temp file.
+func TestVoiceMemoryWritesRemoveLeftovers(t *testing.T) {
+	writes := map[string]func(m *voiceMemory, id string) (bool, error){
+		"add": func(m *voiceMemory, _ string) (bool, error) {
+			_, err := m.add(voiceMemoryEntry{Kind: "parked", Text: "new"}, voiceMemoryNow)
+			return true, err
+		},
+		"finish": func(m *voiceMemory, id string) (bool, error) { return m.finish(id, "done", voiceMemoryNow) },
+		"forget": func(m *voiceMemory, id string) (bool, error) { return m.forget(id, voiceMemoryNow) },
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			m := newVoiceMemory(t)
+			e := addVoiceMemory(t, m, "parked", "x", voiceMemoryNow)
+			dir := filepath.Dir(m.path)
+			gone := []string{".memory.json.tmp123", ".memory.json.tmp4567890"}
+			kept := []string{"memory.json", "memory.json.tmp1", ".memory.json", ".other.json.tmp1", "CLAUDE.md"}
+			for _, f := range slices.Concat(gone, kept[1:]) {
+				if err := os.WriteFile(filepath.Join(dir, f), []byte("words"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// atomicWrite makes files, so a directory of that name isn't ours.
+			if err := os.MkdirAll(filepath.Join(dir, ".memory.json.tmp9"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			kept = append(kept, ".memory.json.tmp9")
+			if ok, err := write(m, e.ID); !ok || err != nil {
+				t.Fatalf("%v, %v", ok, err)
+			}
+			for _, f := range gone {
+				if _, err := os.Lstat(filepath.Join(dir, f)); !os.IsNotExist(err) {
+					t.Errorf("%s is still there (%v)", f, err)
+				}
+			}
+			for _, f := range kept {
+				if _, err := os.Lstat(filepath.Join(dir, f)); err != nil {
+					t.Errorf("%s: %v", f, err)
+				}
+			}
+		})
 	}
 }
 

@@ -274,6 +274,7 @@ func captureTeardown(t *testing.T) func() string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// This uses up the process-wide Once, so no later test opens the real log.
 	teardownLogOnce.Do(func() {})
 	teardownLogMu.Lock()
 	prev := teardownLogFile
