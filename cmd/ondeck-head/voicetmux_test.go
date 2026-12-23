@@ -92,7 +92,7 @@ func (f *fakeVoiceTmux) call(_ context.Context, args ...string) (voiceTmuxOut, e
 			break
 		}
 		for _, p := range f.panes {
-			for _, t := range []string{"=" + p.session + ":", "=" + p.session + ":=0", "=" + p.session + ":." + p.pane, p.sid + ":", p.wid, p.pane} {
+			for _, t := range []string{"=" + p.session + ":", "=" + p.session + ":=0", "=" + p.session + ":." + p.pane, p.sid + ":", p.sid + ":" + p.wid, p.wid, p.pane} {
 				if t == args[2] {
 					return voiceTmuxOut{Out: strings.Join([]string{p.sid, p.wid, p.pane, p.pid, p.winIndex, p.winName, p.program, p.session}, "\t") + "\n"}, nil
 				}
@@ -154,8 +154,26 @@ func TestVoiceTmuxProposeAndRun(t *testing.T) {
 			"COMMAND tmux swap-pane -s web -t api-2:0"},
 			[]string{"swap-pane", "-s", "$3:@3.%3", "-t", "$2:@2.%2"}},
 		{[]string{"new-window", "-t", "web"}, []string{
-			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux new-window -t web"},
+			"TARGET web (web), a new window at the next free index", "COMMAND tmux new-window -t web"},
 			[]string{"new-window", "-t", "$3:"}},
+		{[]string{"new-window", "-a", "-t", "web"}, []string{
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux new-window -a -t web"},
+			[]string{"new-window", "-a", "-t", "$3:0"}},
+		{[]string{"new-window", "-k", "-t", "web:00"}, []string{
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux new-window -k -t web:00"},
+			[]string{"new-window", "-k", "-t", "$3:0"}},
+		{[]string{"new-window", "-t", "web:007"}, []string{
+			"TARGET web (web), window 7, not there yet", "COMMAND tmux new-window -t web:007"},
+			[]string{"new-window", "-t", "$3:7"}},
+		{[]string{"new-window", "-t", "@7"}, []string{
+			"TARGET web (web), window 1 (logs), pane %7 running tail", "COMMAND tmux new-window -t @7"},
+			[]string{"new-window", "-t", "$3:1"}},
+		{[]string{"move-window", "-r", "-t", "web"}, []string{
+			"TARGET web (web), window 0 (main), pane %3 running claude", "COMMAND tmux move-window -r -t web"},
+			[]string{"move-window", "-r", "-t", "$3"}},
+		{[]string{"send-keys", "-K", "-c", "/dev/ttys001", "C-b"}, []string{
+			"TARGET terminal /dev/ttys001, on web", "COMMAND tmux send-keys -K -c /dev/ttys001 C-b"},
+			[]string{"send-keys", "-K", "-c", "/dev/ttys001", "C-b"}},
 		{[]string{"new-window", "-t", "web:7"}, []string{
 			"TARGET web (web), window 7, not there yet", "COMMAND tmux new-window -t web:7"},
 			[]string{"new-window", "-t", "$3:7"}},
@@ -269,6 +287,23 @@ func TestVoiceTmuxRefusals(t *testing.T) {
 		{"no_target", []string{"set-buffer", "-w", "x"}},
 		{"no_target", []string{"load-buffer", "-w", "/tmp/x"}},
 		{"no_target", []string{"display-popup", "-t", "web", "top"}},
+		// tmux would ignore the target, or read it another way than it reads out.
+		{"bad request", []string{"new-window", "-t", "web:+2"}},
+		{"bad request", []string{"new-window", "-t", "web:-"}},
+		{"bad request", []string{"new-window", "-t", "web:{next}"}},
+		{"bad request", []string{"link-window", "-s", "web:0", "-t", "web:+1"}},
+		{"bad request", []string{"new-window", "-a", "-t", "web:+1"}},
+		{"bad request", []string{"move-window", "-r", "-t", "web:0"}},
+		{"bad request", []string{"move-window", "-r", "-s", "web", "-t", "web"}},
+		{"bad request", []string{"swap-pane", "-D", "-s", "web", "-t", "api-2"}},
+		{"bad request", []string{"set-option", "-g", "-t", "web", "mouse", "on"}},
+		{"bad request", []string{"set-option", "-s", "-t", "web", "escape-time", "0"}},
+		{"bad request", []string{"send-keys", "-K", "-c", "/dev/ttys001", "-t", "web", "x"}},
+		{"bad request", []string{"detach-client", "-s", "web", "-t", "/dev/ttys001"}},
+		{"no_target", []string{"send-keys", "-K", "x"}},
+		{"gone", []string{"new-window", "-a", "-t", "web:7"}},
+		{"gone", []string{"new-window", "-t", "web:2147483648"}},
+		{"gone", []string{"new-window", "-t", "web:99999999999999999999"}},
 		{"gone", []string{"kill-session", "-t", "api"}}, // api-2 is alive
 		{"gone", []string{"kill-session", "-t", "=api"}},
 		{"gone", []string{"send-keys", "-t", "api:0", "y"}},
@@ -417,6 +452,13 @@ func TestVoiceTmuxWarnings(t *testing.T) {
 			[]string{"This ends every window of web except the target.", "web is not finished (running Bash), and this ends it."}},
 		{"working, all but its window", working("web", "%3"), nil, []string{"kill-window", "-a", "-t", "web:0"},
 			[]string{"This ends every window of web except the target."}},
+		{"working, a new window in place of its own", working("web", "%3"), nil, []string{"new-window", "-k", "-t", "web:00"},
+			[]string{"web is not finished (running Bash), and this ends it."}},
+		{"working, a new window beside its own", working("web", "%3"), nil, []string{"new-window", "-k", "-a", "-t", "web:0"},
+			[]string{"web is not finished (running Bash), and this can end it."}},
+		{"working, a new window", working("web", "%3"), nil, []string{"new-window", "-k", "-t", "web"}, nil},
+		{"working, its pane not known", working("web", ""), nil, []string{"kill-window", "-t", "web:0"},
+			[]string{"web is not finished (running Bash), and this can end it."}},
 		{"alerts only", working("web", "%3"), nil, []string{"kill-session", "-C", "-t", "web"}, nil},
 		{"working, typed into", working("web", "%3"), nil, []string{"send-keys", "-t", "web", "y"}, nil},
 		{"a permission prompt", waitingSess("web", "%3", remoteT0), func(f *fakeRemote) { f.commandPane(t, "%3", "gh pr merge 7") },
@@ -625,6 +667,44 @@ func TestVoiceTmuxReal(t *testing.T) {
 		run(voiceRunResult{Result: "done"}, "kill-window", "-t", "web:"+w)
 	}
 	run(voiceRunResult{Result: "done"}, "wait-for", "-S", "ondeck-test")
+
+	// What is read out is the window that goes.
+	tm("new-session", "-d", "-s", "win", "-n", "a", "sleep 600")
+	tm("new-window", "-d", "-t", "=win:2", "-n", "b", "sleep 600")
+	tm("new-window", "-d", "-t", "=win:5", "-n", "c", "sleep 600")
+	windows := func(want string) {
+		t.Helper()
+		if got := strings.ReplaceAll(tm("list-windows", "-t", "=win:", "-F", "#{window_index}#{window_name}"), "\n", " "); got != want {
+			t.Errorf("windows %q, want %q", got, want)
+		}
+	}
+	reads := func(want string, args ...string) {
+		t.Helper()
+		id, lines := proposeID(t, h, "tmux", args...)
+		if !strings.HasPrefix(lines[0], want) {
+			t.Errorf("%q reads %q, want %q", args, lines[0], want)
+		}
+		if _, r := runVoiceID(h, id); r.Result != "done" {
+			t.Errorf("%q: %+v", args, r)
+		}
+	}
+	reads("TARGET win (win), window 2 (b),", "new-window", "-d", "-k", "-n", "B", "-t", "win:02", "sleep 600")
+	windows("0a 2B 5c")
+	refused("bad request", "new-window", "-d", "-k", "-t", "win:+2", "sleep 600")
+	reads("TARGET win (win), window 5 (c),", "new-window", "-d", "-k", "-n", "C", "-t", "win:$", "sleep 600")
+	windows("0a 2B 5C")
+	reads("TARGET win (win), window 2 (B),", "new-window", "-d", "-a", "-n", "after", "-t", "win:2", "sleep 600")
+	windows("0a 2B 3after 5C")
+	refused("gone", "move-window", "-d", "-a", "-s", "win:3", "-t", "win:7")
+	reads("TARGET win (win), a new window at the next free index", "new-window", "-d", "-k", "-n", "free", "-t", "win", "sleep 600")
+	windows("0a 1free 2B 3after 5C")
+	// One window at two indexes: the one named, not the first.
+	tm("link-window", "-d", "-s", "=win:1", "-t", "=win:8")
+	reads("TARGET win (win), window 8 (free),", "unlink-window", "-t", "win:8")
+	windows("0a 1free 2B 3after 5C")
+	reads("TARGET win (win), window 0 (a),", "move-window", "-r", "-t", "win")
+	windows("0a 1free 2B 3after 4C")
+	run(voiceRunResult{Result: "done"}, "kill-session", "-t", "win")
 	run(voiceRunResult{Result: "done"}, "set-buffer", "x")
 	run(voiceRunResult{Result: "done"}, "load-buffer", "/dev/null")
 

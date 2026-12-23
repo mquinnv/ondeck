@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -231,7 +232,41 @@ func parseVoiceTmux(s voiceTmuxSpec, args []string) (voiceTmuxCmd, string) {
 	if s.name == "switch-client" {
 		return c.switchTarget()
 	}
+	if c.ignoresTarget() {
+		return c, "bad request"
+	}
 	return c, ""
+}
+
+// any reports whether one of flags was given.
+func (c voiceTmuxCmd) any(flags string) bool {
+	for i := range len(flags) {
+		if c.set[flags[i]] {
+			return true
+		}
+	}
+	return false
+}
+
+// ignoresTarget reports whether tmux would take the command and pass over a
+// target it names, which would then be read out and not be what it acts on.
+// Said without that target, the command does the same.
+func (c voiceTmuxCmd) ignoresTarget() bool {
+	switch c.name {
+	case "set-option":
+		return c.set['t'] && c.any("gs")
+	case "set-window-option", "set-environment", "set-hook", "show-options", "show-window-options", "show-environment", "show-hooks":
+		return c.set['t'] && c.any("g") || c.name == "show-options" && c.set['t'] && c.set['s']
+	case "swap-pane":
+		return c.set['s'] && c.any("UD")
+	case "move-window":
+		return c.set['s'] && c.set['r']
+	case "detach-client":
+		return c.set['s'] && c.set['t']
+	case "send-keys":
+		return c.set['t'] && c.set['K'] // the keys go to the terminal of -c
+	}
+	return false
 }
 
 // switchTarget settles where a switch-client goes. tmux ignores -t beside -l,
@@ -281,6 +316,8 @@ func (c voiceTmuxCmd) namesTarget() bool {
 		return c.set['g']
 	case "detach-client":
 		return c.set['s'] // every client of a session
+	case "send-keys":
+		return c.set['K'] && c.set['c']
 	case "set-buffer", "load-buffer":
 		return !c.set['w'] // only -w goes to a terminal's clipboard
 	case "switch-client":
@@ -291,23 +328,15 @@ func (c voiceTmuxCmd) namesTarget() bool {
 
 // namesSource is namesTarget for the other thing some commands act on.
 func (c voiceTmuxCmd) namesSource() bool {
-	any := func(flags string) bool {
-		for i := range len(flags) {
-			if c.set[flags[i]] {
-				return true
-			}
-		}
-		return false
-	}
 	switch c.name {
 	case "join-pane", "link-window", "swap-window", "break-pane":
 		return c.set['s']
 	case "swap-pane": // -U and -D swap with a neighbour
-		return any("sUD")
+		return c.any("sUD")
 	case "move-window": // -r renumbers
-		return any("sr")
+		return c.any("sr")
 	case "move-pane": // the others move a floating pane in place
-		return any("sDLRUXYPMz")
+		return c.any("sDLRUXYPMz")
 	case "switch-client", "display-popup", "display-menu":
 		return c.set['c']
 	}
@@ -320,7 +349,7 @@ type voiceTarget struct {
 	session, sid, wid, pane string
 	pid, program            string
 	winIndex, winName       string // to read out; wid says which window it is
-	index                   string // a window index that is free, for a command that makes a window
+	index                   string // where a window will be made: a free index, or voiceNextFree
 	client, on, last        string // a terminal, the session on it and the one before
 	screen                  string // what the agent's prompt or dialog shows (voiceScreenOf)
 	pin                     string // what the command is given: IDs, not names
@@ -343,6 +372,9 @@ func (t voiceTarget) line(role string) string {
 		role = "(" + role + ") "
 	}
 	name := stripControls(t.session)
+	if t.index == voiceNextFree {
+		return fmt.Sprintf("TARGET %s%s (%s), a new window at the next free index", role, name, spokenName(name))
+	}
 	if t.index != "" {
 		return fmt.Sprintf("TARGET %s%s (%s), window %s, not there yet", role, name, spokenName(name), t.index)
 	}
@@ -378,14 +410,58 @@ var (
 	voiceWindowWord = regexp.MustCompile(`^(?:@\d+|[\^$!]|[+-]\d*|\{(?:start|end|last|next|previous)\})$`)
 )
 
-// voiceMakesWindow are the commands whose -t is where a window will go, and
-// so may be an index that is free.
-var voiceMakesWindow = map[string]bool{"new-window": true, "move-window": true, "link-window": true, "break-pane": true}
+// voiceNextFree is the index of a window that goes wherever there is room.
+const voiceNextFree = "next"
 
-// resolveVoiceTarget finds what given means as a target of type typ. makes
-// is set when it is where a window will go. The refusal is "gone" when it is
-// not there, or when tmux would have taken it for something else.
-func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, makes bool) (voiceTarget, string) {
+// voiceTargetUse is how a command reads a target, beyond its type.
+type voiceTargetUse int
+
+const (
+	useThing   voiceTargetUse = iota // the thing itself
+	usePlace                         // where a window will go, which may be a free index
+	useBeside                        // the window another will go next to
+	useSession                       // only the session, whatever else is named
+)
+
+// use is how the command reads target a.
+func (c voiceTmuxCmd) use(a voiceTargetArg) voiceTargetUse {
+	if a.flag != 't' {
+		return useThing
+	}
+	switch c.name {
+	case "move-window", "new-window", "link-window", "break-pane":
+		switch {
+		case c.name == "move-window" && c.set['r']:
+			return useSession
+		case c.any("ab"):
+			return useBeside
+		}
+		return usePlace
+	case "select-window":
+		if c.any("lnp") {
+			return useSession
+		}
+	}
+	return useThing
+}
+
+// voiceRelativeWindow counts from the current window. Where a window is to
+// be placed tmux counts indexes, and elsewhere windows, so the same words
+// name two places.
+var voiceRelativeWindow = regexp.MustCompile(`^(?:[+-]\d*|\{(?:next|previous)\})$`)
+
+// plainIndex writes a window index the one way tmux prints it: "02" is 2.
+// Not ok is a number too large to be one.
+func plainIndex(digits string) (string, bool) {
+	n, err := strconv.ParseInt(digits, 10, 32)
+	return strconv.FormatInt(n, 10), err == nil
+}
+
+// resolveVoiceTarget finds what given means as a target of type typ, read
+// as use says. The refusal is "gone" when it is not there, or when tmux would
+// have taken it for something else, and "bad request" when it says more or
+// other than tmux would read.
+func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, use voiceTargetUse) (voiceTarget, string) {
 	if typ == "client" {
 		return h.resolveVoiceClient(ctx, given)
 	}
@@ -420,6 +496,16 @@ func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, m
 	// An index too: when there is none, tmux looks for a window whose name
 	// begins with it or, marked exact, is it. winIndex below tells them apart.
 	index := voiceDigits.MatchString(window)
+	if index {
+		var ok bool
+		if window, ok = plainIndex(window); !ok {
+			return voiceTarget{}, "gone"
+		}
+	}
+	places := use == usePlace || use == useBeside
+	if use == useSession && (name == "" || rest != "") || places && voiceRelativeWindow.MatchString(window) {
+		return voiceTarget{}, "bad request"
+	}
 	exactWindow := window
 	if window != "" && !voiceWindowWord.MatchString(window) {
 		exactWindow = "=" + window
@@ -432,7 +518,7 @@ func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, m
 	if index && t.winIndex != window {
 		found = false
 	}
-	if err == nil && !found && makes && !hasPane && index {
+	if err == nil && !found && use == usePlace && !hasPane && index {
 		if t, found, err = h.voiceTmuxFacts(ctx, query); found {
 			t = voiceTarget{session: t.session, sid: t.sid, index: window}
 		}
@@ -447,15 +533,35 @@ func (h *remoteHub) resolveVoiceTarget(ctx context.Context, typ, given string, m
 		return voiceTarget{}, "gone"
 	}
 	whole := name != "" && rest == "" // names a session, not a window or pane of it
+	if use == usePlace && whole {
+		t = voiceTarget{session: t.session, sid: t.sid, index: voiceNextFree}
+	}
 	switch {
-	case makes && index && !hasPane:
-		t.pin = t.sid + ":" + window // there tmux reads digits as an index only
-	case makes && name != "":
-		t.pin = t.sid + ":" + exactWindow + pane
-	case typ == "session" && whole:
+	case t.index == voiceNextFree:
+		t.pin = t.sid + ":"
+	case t.index != "":
+		t.pin = t.sid + ":" + t.index
+	case places:
+		// The index found, not the words given: tmux reads digits here as an
+		// index and nothing else.
+		t.pin = t.sid + ":" + t.winIndex
+	case typ == "session" && whole || use == useSession:
 		t.pin = t.sid
 	case typ == "window":
 		t.pin = t.sid + ":" + t.wid
+		// A window can be linked twice into one session, and its ID then
+		// means the first.
+		at, there, err := h.voiceTmuxFacts(ctx, t.pin)
+		if err != nil {
+			teardownLogf("remote: voice resolving %q: %v", given, err)
+			return voiceTarget{}, "error"
+		}
+		if !there {
+			return voiceTarget{}, "gone"
+		}
+		if at.winIndex != t.winIndex {
+			t.pin = t.sid + ":=" + t.winIndex
+		}
 	default:
 		t.pin = t.sid + ":" + t.wid + "." + t.pane
 	}
@@ -508,7 +614,7 @@ func (h *remoteHub) resolveVoiceTargets(ctx context.Context, c voiceTmuxCmd) ([]
 				given = "=" + out[0].on + ":"
 			}
 		}
-		t, refused := h.resolveVoiceTarget(ctx, a.typ, given, a.flag == 't' && voiceMakesWindow[c.name])
+		t, refused := h.resolveVoiceTarget(ctx, a.typ, given, c.use(a))
 		if refused != "" {
 			return nil, refused
 		}
@@ -606,7 +712,7 @@ func (h *remoteHub) readVoiceTargets(ctx context.Context, c voiceTmuxCmd) (targe
 	for i := range targets {
 		t := &targets[i]
 		sess, ok := h.lookup(t.session)
-		if !ok || t.client != "" || sess.ClaudePane == "" || c.targets[i].typ == "pane" && t.pane != sess.ClaudePane {
+		if !ok || t.client != "" || sess.ClaudePane == "" || t.index != "" || c.targets[i].typ == "pane" && t.pane != sess.ClaudePane {
 			continue
 		}
 		var w []string
@@ -801,7 +907,7 @@ func (h *remoteHub) voiceEndWarnings(ctx context.Context, c voiceTmuxCmd, target
 		if c.name == "kill-session" && c.set['g'] {
 			warns = append(warns, "This also ends every session grouped with "+name+".")
 		}
-		if c.set['a'] {
+		if c.set['a'] && (c.name == "kill-window" || c.name == "kill-pane") {
 			what := "pane of the window"
 			if c.name == "kill-window" {
 				what = "window of " + name
@@ -833,8 +939,14 @@ func (h *remoteHub) voiceEndWarnings(ctx context.Context, c voiceTmuxCmd, target
 
 // endsAgent reports whether ending t (a session, window or pane, as typ says),
 // or with -a everything beside it, ends the agent in pane. known is false
-// when the agent's window could not be told.
+// when that can't be told.
 func (h *remoteHub) endsAgent(ctx context.Context, c voiceTmuxCmd, typ string, t voiceTarget, pane string) (in, known bool) {
+	if pane == "" && typ != "session" {
+		return false, false // tmux would answer for some current pane
+	}
+	if c.any("ab") && !strings.HasPrefix(c.name, "kill-") {
+		return false, false // the new window goes beside it, and what gives way is up to tmux
+	}
 	others := c.set['a'] && (c.name == "kill-window" || c.name == "kill-pane")
 	if typ == "session" || typ == "pane" && !others {
 		return typ == "session" || t.pane == pane, true
