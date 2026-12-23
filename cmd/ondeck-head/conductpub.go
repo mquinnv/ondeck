@@ -237,13 +237,20 @@ func (m *model) stayingTurn() bool {
 	return stayingIn(swSession{State: statePublishValue(m.state), Stay: m.turnStays, VoiceConductor: m.voice})
 }
 
-// headConductChip is this head's conductChipFor. A voice turn nobody marked
-// #stay reads plain "⏸ stay".
+// headConductChip is this head's conductChipFor. The voice session's reads
+// "voice" in purple whatever the mode, keeping the glyph: "⏸" while a turn or
+// standby holds you there, "⏵" while conducting is on and it is at rest.
 func (m *model) headConductChip(now time.Time) string {
-	staying := m.stayingTurn()
-	c := conductChipFor(m.conductRawFor(now), now, staying, m.stayArm.waiting(now))
-	if c != "" && staying && !m.turnStays {
-		return stayChipStyle.Render("⏸ stay")
+	raw, staying := m.conductRawFor(now), m.stayingTurn()
+	if !m.voice {
+		return conductChipFor(raw, now, staying, m.stayArm.waiting(now))
 	}
-	return c
+	mode, ok := parseConductValue(raw, now)
+	switch {
+	case !ok:
+		return ""
+	case staying || !conductOn(mode):
+		return voiceChipStyle.Render("⏸ voice")
+	}
+	return voiceChipStyle.Render("⏵ voice")
 }

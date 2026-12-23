@@ -2665,7 +2665,9 @@ so the chip is absent and `Space` does nothing. While a `#stay`-marked prompt
 (see **Staying for one prompt** above) is running, the chip reads `⏸ #stay`
 instead — this turn will not carry you away — which is also how you can tell the
 marker was recognized. In the voice conductor's own session (see **Answering by
-voice**) every running turn holds you the same way, and the chip reads `⏸ stay`.
+voice**) every running turn holds you the same way, and the chip there always
+says `voice`, in purple: `⏸ voice` during a turn or with conducting off, and
+`⏵ voice` otherwise.
 
 **Deferring from the status pane.** Press `d` to defer this session, or on a deferred
 one to ask why it is unblocked — the same mark the lobby's `d` sets on the
