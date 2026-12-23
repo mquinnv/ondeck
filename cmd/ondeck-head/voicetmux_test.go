@@ -474,6 +474,36 @@ func TestVoiceTmuxScopedTargets(t *testing.T) {
 	}
 }
 
+// A target read out beside -g or -s may not be all that changes.
+func TestVoiceTmuxWideWarning(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"set-option", "-s", "-t", "web", "escape-time", "9"}, true},
+		{[]string{"set-option", "-s", "-t", "web", "@x", "5"}, true},
+		{[]string{"set", "-sp", "-t", "web", "@x", "5"}, true},
+		{[]string{"set-option", "-gp", "-t", "web", "history-limit", "77"}, true},
+		{[]string{"set-option", "-gsF", "-t", "web", "@x", "5"}, true},
+		{[]string{"set-hook", "-gR", "-t", "web", "alert-bell"}, true},
+		{[]string{"set-environment", "-gF", "-t", "web", "A", "x"}, true},
+		{[]string{"set-option", "-t", "web", "status", "off"}, false},
+		{[]string{"set-option", "-p", "-t", "web", "@x", "5"}, false},
+		{[]string{"show-options", "-gp", "-t", "web", "@x"}, false},
+		{[]string{"show-options", "-s", "-t", "web", "@x"}, false},
+	} {
+		_, h, _, _ := tmuxHub(t)
+		_, lines := proposeID(t, h, "tmux", c.args...)
+		var want []string
+		if c.want {
+			want = []string{"This can change it for every session, not only web."}
+		}
+		if got := voiceWarns(lines); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: warnings %q, want %q", c.args, got, want)
+		}
+	}
+}
+
 func voiceWarns(lines []string) []string {
 	var out []string
 	for _, l := range lines {

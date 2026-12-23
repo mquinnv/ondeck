@@ -935,8 +935,9 @@ func (c voiceTmuxCmd) ends() bool {
 	return false
 }
 
-// voiceEndWarnings says in plain words what a command that ends sessions,
-// windows or panes would take with it.
+// voiceEndWarnings says in plain words what a command would reach beyond the
+// target read out: above all what one that ends sessions, windows or panes
+// would take with it.
 func (h *remoteHub) voiceEndWarnings(ctx context.Context, c voiceTmuxCmd, targets []voiceTarget) []string {
 	sessions, _ := h.fleet.remoteSnapshot()
 	lobby := h.fleet.lobbySession()
@@ -957,6 +958,11 @@ func (h *remoteHub) voiceEndWarnings(ctx context.Context, c voiceTmuxCmd, target
 			way = "previous"
 		}
 		return []string{"tmux picks which session the terminal goes to: the " + way + " in its list."}
+	}
+	if voiceScoped[c.name] && strings.HasPrefix(c.name, "set-") && c.any("gs") && len(targets) > 0 {
+		// Which it is depends on the option: tmux takes some of them no
+		// narrower than -g or -s says, whatever -t names.
+		return []string{"This can change it for every session, not only " + stripControls(targets[0].session) + "."}
 	}
 	if !c.ends() {
 		return nil
