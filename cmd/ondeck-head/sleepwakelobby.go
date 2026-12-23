@@ -239,10 +239,7 @@ func (m *swModel) woke(msg swWokeMsg) tea.Cmd {
 		return nil
 	}
 	if msg.then == wakeSwitch {
-		if m.cond.client != "" {
-			return swSwitchCmd(m.cond.client, msg.name, nil)
-		}
-		return nil
+		return m.arriveCmd(msg.name)
 	}
 	if m.pendingWake == nil {
 		m.pendingWake = map[string]pendingWake{}

@@ -14,11 +14,13 @@ import (
 // switches the client.
 
 // voiceScreenMsg asks the lobby to hold session on client ("" lets the lobby
-// pick), or to release the hold. The answer goes to done, which must be
-// buffered.
+// pick), or to release the hold. One read at or after expires is not carried
+// out: the caller has been told it failed by then, or would be before tmux
+// answered. The answer goes to done, which must be buffered.
 type voiceScreenMsg struct {
 	session, client string
 	release         bool
+	expires         time.Time
 	done            chan voiceScreenResult
 }
 
@@ -54,8 +56,11 @@ var voiceScreenSwitch = swSwitchClient
 func voiceScreenVia(send func(tea.Msg), timeout time.Duration) func(session, client string, release bool) voiceScreenResult {
 	return func(session, client string, release bool) voiceScreenResult {
 		done := make(chan voiceScreenResult, 1)
+		// A request taken in time still has a switch to wait for, so what
+		// that may take comes off the time the lobby has to take it.
+		expires := time.Now().Add(timeout - tmuxCallTimeout)
 		// In a goroutine for the reason remoteDeferVia gives.
-		go send(voiceScreenMsg{session: session, client: client, release: release, done: done})
+		go send(voiceScreenMsg{session: session, client: client, release: release, expires: expires, done: done})
 		select {
 		case r := <-done:
 			return r
@@ -70,6 +75,10 @@ func voiceScreenVia(send func(tea.Msg), timeout time.Duration) func(session, cli
 // at once. Otherwise the hold starts now, so that no poll moves the client
 // while the switch runs, and the answer waits for tmux (voiceScreenSwitched).
 func (m *swModel) voiceScreen(msg voiceScreenMsg, now time.Time) tea.Cmd {
+	if !now.Before(msg.expires) {
+		msg.done <- voiceScreenResult{Result: "error"}
+		return nil
+	}
 	if msg.release {
 		if m.cond.hold.client == "" {
 			msg.done <- voiceScreenResult{Result: "nothing held"}
@@ -98,6 +107,10 @@ func (m *swModel) voiceScreen(msg voiceScreenMsg, now time.Time) tea.Cmd {
 	}
 	was := m.cond.client
 	m.cond.holdOn(m.snap, client, sess.Name, now)
+	if m.nextReq == client {
+		// A "Next waiting session" not carried out yet is older than this.
+		m.nextReq = ""
+	}
 	hold, done := m.cond.hold, msg.done
 	return func() tea.Msg {
 		// "=" makes tmux match the whole name. Without it a session that

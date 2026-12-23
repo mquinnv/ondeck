@@ -146,6 +146,22 @@ func TestReleaseHoldLeavesAnEscort(t *testing.T) {
 	}
 }
 
+// Released while the session works: an escort whose session is busy is over,
+// so the next poll moves him to whoever waits, or to the lobby.
+func TestReleaseHoldWhileWorking(t *testing.T) {
+	for want, others := range map[string][]swSession{"b": {waiting("b", 200)}, "switchboard": {busy("b")}} {
+		c := heldOnA(t)
+		s := holdSnap("a", 5, 0, append(others, busy("a"))...)
+		if !c.holds(s) {
+			t.Fatal("not held")
+		}
+		c.releaseHold()
+		if act, ok := c.step(s, s.At); !ok || act != (swAction{Client: holdTestClient, Target: want}) {
+			t.Errorf("step = %+v %v, want a move to %s", act, ok, want)
+		}
+	}
+}
+
 // Another terminal took over the conductor (he typed in the lobby there): it
 // is conducted, and the held one is still not touched.
 func TestHoldDoesNotStopAnotherTerminal(t *testing.T) {

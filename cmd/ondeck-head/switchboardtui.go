@@ -1337,6 +1337,17 @@ func (m swModel) bannerFor(target string, now time.Time) *bannerCard {
 	return &card
 }
 
+// arriveCmd takes the conductor's client to a session that a launch, reopen or
+// wake has just finished bringing up. Not when that client is held on another
+// session by voice: he asked for this one earlier, and to be kept where he is
+// since. The new session is in the list for him.
+func (m swModel) arriveCmd(name string) tea.Cmd {
+	if m.cond.client == "" || m.cond.client == m.cond.hold.client {
+		return nil
+	}
+	return swSwitchCmd(m.cond.client, name, nil)
+}
+
 // swSwitchLastCmd sends a client back to its last session — tmux's own
 // per-client "last session", which is wherever the client was before it landed
 // on the lobby. Fire-and-forget like swSwitchCmd: a client with no last
@@ -1744,10 +1755,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.createErr = ""
 		m.createErrReopen = false
-		if m.cond.client != "" {
-			return m, swSwitchCmd(m.cond.client, msg.name, nil)
-		}
-		return m, nil
+		return m, m.arriveCmd(msg.name)
 	case swCreateMsg:
 		m.createBusy = false
 		if msg.err != nil {
@@ -1761,10 +1769,7 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// list. Same shape as an enter-jump: the conductor sees the client
 		// moved and pauses until the user returns to the lobby — and like an
 		// enter-jump, no arrival banner: the user asked to go there.
-		if m.cond.client != "" {
-			return m, swSwitchCmd(m.cond.client, msg.name, nil)
-		}
-		return m, nil
+		return m, m.arriveCmd(msg.name)
 	case undeferDoneMsg:
 		// The message could not be typed, so the session is still deferred:
 		// say so, and let the conductor go again — nothing was sent for it

@@ -31,6 +31,7 @@ func screenTmux(t *testing.T, err error) *[]string {
 func askScreen(t *testing.T, m swModel, msg voiceScreenMsg) (swModel, voiceScreenResult) {
 	t.Helper()
 	msg.done = make(chan voiceScreenResult, 1)
+	msg.expires = time.Now().Add(time.Minute)
 	next, cmd := m.Update(msg)
 	m = next.(swModel)
 	if cmd != nil {
@@ -129,7 +130,7 @@ func TestVoiceScreenHoldsDuringSwitch(t *testing.T) {
 	screenTmux(t, nil)
 	m := screenModel("/dev/ttys001", map[string]string{"/dev/ttys001": "switchboard"})
 	done := make(chan voiceScreenResult, 1)
-	next, _ := m.Update(voiceScreenMsg{session: "a", done: done})
+	next, _ := m.Update(voiceScreenMsg{session: "a", expires: time.Now().Add(time.Minute), done: done})
 	m = next.(swModel)
 	s := snapAt("switchboard", waiting("a", 100), waiting("b", 50))
 	s.At = time.Now()
@@ -157,6 +158,81 @@ func TestVoiceRelease(t *testing.T) {
 	if m, _ = askScreen(t, m, voiceScreenMsg{release: true}); m.cond.phase != swPaused || m.cond.escortee != "" {
 		t.Errorf("standby: phase %v escortee %q", m.cond.phase, m.cond.escortee)
 	}
+}
+
+// A launch, reopen or wake asked for before the hold finishes after it: its
+// switch would take him off the session he asked to be kept on.
+func TestHoldOutlastsFinishedLaunch(t *testing.T) {
+	for name, done := range map[string]tea.Msg{
+		"create": swCreateMsg{name: "new"},
+		"reopen": swReopenMsg{name: "new"},
+		"wake":   swWokeMsg{name: "new", then: wakeSwitch},
+	} {
+		m := screenModel(holdTestClient, map[string]string{holdTestClient: "a"})
+		if _, cmd := m.Update(done); cmd == nil {
+			t.Errorf("%s: no switch with nothing held", name)
+		}
+		m.cond.holdOn(m.snap, holdTestClient, "a", holdT0)
+		held := m.cond.hold
+		next, cmd := m.Update(done)
+		if got := next.(swModel).cond; cmd != nil || got.hold != held || got.escortee != "a" {
+			t.Errorf("%s: cmd %v hold %+v escortee %q, want the client left alone", name, cmd != nil, got.hold, got.escortee)
+		}
+		// He drives another terminal by now: that one still follows.
+		m.cond.client = "/dev/ttys002"
+		if _, cmd := m.Update(done); cmd == nil {
+			t.Errorf("%s: another terminal's switch was skipped", name)
+		}
+	}
+}
+
+// "Next waiting session" waits for a poll; one pressed before the hold must
+// not be carried out after it.
+func TestHoldDropsPendingNext(t *testing.T) {
+	screenTmux(t, nil)
+	m := screenModel(holdTestClient, map[string]string{holdTestClient: "switchboard"})
+	m.nextReq = holdTestClient
+	m, _ = askScreen(t, m, voiceScreenMsg{session: "a"})
+	s := snapAt("a", waiting("a", 100), waiting("b", 50))
+	s.At = time.Now()
+	if m = holdPoll(m, s); m.cond.hold.session != "a" || m.cond.escortee != "a" {
+		t.Errorf("hold %+v escortee %q", m.cond.hold, m.cond.escortee)
+	}
+}
+
+// The caller has been told it failed, so it must not happen afterwards.
+func TestVoiceScreenExpired(t *testing.T) {
+	calls := screenTmux(t, nil)
+	m := screenModel(holdTestClient, map[string]string{holdTestClient: "switchboard"})
+	past := time.Now().Add(-time.Millisecond)
+	done := make(chan voiceScreenResult, 1)
+	next, cmd := m.Update(voiceScreenMsg{session: "a", expires: past, done: done})
+	if m = next.(swModel); cmd != nil || m.cond.hold != (swHold{}) || len(*calls) != 0 {
+		t.Errorf("expired request acted: cmd %v hold %+v", cmd != nil, m.cond.hold)
+	}
+	select {
+	case r := <-done:
+		if r.Result != "error" {
+			t.Errorf("answer %+v", r)
+		}
+	default:
+		t.Error("no answer")
+	}
+	m.cond.holdOn(m.snap, holdTestClient, "a", holdT0)
+	next, _ = m.Update(voiceScreenMsg{release: true, expires: past, done: done})
+	if next.(swModel).cond.hold.session != "a" {
+		t.Error("expired release acted")
+	}
+	// One taken at the last moment can still answer before the caller goes.
+	setTmuxTimeout(t, 2*time.Second)
+	at := time.Now()
+	voiceScreenVia(func(msg tea.Msg) {
+		m := msg.(voiceScreenMsg)
+		if left := m.expires.Sub(at); left < 3*time.Second || left > 4*time.Second {
+			t.Errorf("expires after %v", left)
+		}
+		m.done <- voiceScreenResult{Result: "held"}
+	}, remoteDeferTimeout)("a", "", false)
 }
 
 func TestVoiceScreenVia(t *testing.T) {
