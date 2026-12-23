@@ -35,6 +35,8 @@ type voiceRunResult struct {
 	Result string `json:"result"`
 	Note   string `json:"note"`
 	Output string `json:"output"`
+	// Session is the session a run started, "" for any other run.
+	Session string `json:"session,omitempty"`
 }
 
 // voiceProposal is one action waiting for the user's yes. run carries it
@@ -47,7 +49,7 @@ type voiceProposal struct {
 }
 
 // voiceDraft is what a kind makes of its arguments: the lines to read back
-// and the action.
+// and the action. With a refusal the lines are what there is to choose from.
 type voiceDraft struct {
 	lines []string
 	run   func(ctx context.Context) voiceRunResult
@@ -58,6 +60,7 @@ type voiceDraft struct {
 var voiceProposalKinds = map[string]func(h *remoteHub, ctx context.Context, args []string) (voiceDraft, string){
 	"tmux":  (*remoteHub).proposeTmux,
 	"clear": (*remoteHub).proposeClear,
+	"new":   (*remoteHub).proposeNew,
 }
 
 // voiceProposals holds the one proposal that may be run. The zero value is
@@ -180,7 +183,14 @@ func (h *remoteHub) serveVoicePropose(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	d, refused := propose(h, ctx, req.Args)
 	if refused != "" {
-		writeVoiceRun(w, voiceRunResult{Result: refused})
+		code, ok := voiceRefusals[refused]
+		if !ok {
+			code = http.StatusConflict
+		}
+		writeRemoteJSON(w, code, struct {
+			Result string   `json:"result"`
+			Lines  []string `json:"lines,omitempty"`
+		}{refused, d.lines})
 		return
 	}
 	// Timed once everything is resolved: words said before the proposal
@@ -229,6 +239,7 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	// action off half way.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), voiceRunBudget)
 	defer cancel()
+	ctx = context.WithValue(ctx, voiceRunIDKey{}, p.ID)
 	// Logged before as well: the action may end the lobby.
 	what := voiceRunLogText(p)
 	teardownLogf("remote: voice run %s (%s) starting: %s", p.ID, p.Kind, what)
@@ -237,12 +248,24 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	writeVoiceRun(w, res)
 }
 
-// voiceRunLogText is what the log says of p: what was read back, but of a
-// clear only the target and the number of rows, never his words.
+// voiceRunIDKey is the context key of the ID a run was approved under.
+type voiceRunIDKey struct{}
+
+func voiceRunID(ctx context.Context) string {
+	id, _ := ctx.Value(voiceRunIDKey{}).(string)
+	return id
+}
+
+// voiceRunLogText is what the log says of p: what was read back, but never
+// his words: of a clear only the target and the number of rows, and of a new
+// session only the project.
 func voiceRunLogText(p voiceProposal) string {
 	lines := p.Lines
-	if p.Kind == "clear" {
+	switch p.Kind {
+	case "clear":
 		lines = lines[:min(len(lines), 2)]
+	case "new":
+		lines = lines[:min(len(lines), 1)]
 	}
 	return strings.Join(lines, "; ")
 }

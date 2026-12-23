@@ -264,7 +264,8 @@ type webRemote struct {
 	// launch starts a session (launchSession; swapped out by tests).
 	// newWebRemote always sets it, so it is never nil.
 	launch func(ctx context.Context, query, account string) (string, error)
-	// launchMu serializes the remote's own launches (see handleNew).
+	// launchMu serializes the remote's own launches (see handleNew) and those
+	// by voice, which take it too (remoteHub.launchMu).
 	launchMu sync.Mutex
 	// doneCommand is teardown.command when it is a slash command, else "":
 	// what the page's /done button types (empty hides the button).

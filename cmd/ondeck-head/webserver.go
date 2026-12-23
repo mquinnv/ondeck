@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -447,6 +448,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	var hub *remoteHub
 	if cfg.Remote.Enabled {
 		hub = newRemoteHubWith(fleet, cfg.Remote, secret, sum)
+		hub.projectDirs = slices.Clone(cfg.Launch.ProjectDirs)
 	}
 	var extra func(*http.ServeMux)
 	var phone *webRemote
@@ -459,6 +461,9 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		}
 		phone = newWebRemote(fleet, cfg, "", gen)
 		phone.secret = secret
+		if hub != nil {
+			hub.launchMu = &phone.launchMu
+		}
 		extra = func(mux *http.ServeMux) { phone.register(mux, nil) }
 	}
 	server, err := startWebServer(addr, webHandlerWith(fleet, allow, hub, extra))
