@@ -3523,13 +3523,13 @@ func TestWebRemoteWideHasSwitchboard(t *testing.T) {
 	}
 }
 
-// TestWebRemoteHeadFolds: the header is one line that folds, with the choice
-// kept per layout, and the phone's session card is gone from main.
+// TestWebRemoteHeadFolds: the phone's header is one line that folds, with the
+// choice kept, and its session card is gone from main.
 func TestWebRemoteHeadFolds(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{
 		`id="headName"`, `id="headState"`, `id="headMore"`, `id="headExtra"`,
-		"ondeck.remote.head.phone", "ondeck.remote.head.wide",
+		"ondeck.remote.head.phone",
 		// Before sign-in only the colour scheme is left, with nothing to open.
 		"body.no-token :is(#headSub, #headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }",
 		`aria-controls="headExtra"`, "function renderHead(", "function sessionInfo(",
@@ -3547,12 +3547,13 @@ func TestWebRemoteHeadFolds(t *testing.T) {
 }
 
 // TestWebRemoteWideHasSessionView: the wide page draws an open session as
-// the terminal's session head (head line, screen, answers, composer) with
-// the session view's exact key footer.
+// the terminal's session head over the conversation or screen and the composer,
+// with the rail beside them, and with the session view's exact key footer.
 func TestWebRemoteWideHasSessionView(t *testing.T) {
 	page := string(webRemoteHTML)
 	for _, want := range []string{
 		"function renderSessionView(",
+		`<aside id="svRail" class="hidden"`,
 		"? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart",
 		// Digits are unique in the view: a key suggestion marks the option
 		// (or bare key) it would press instead of taking a chip of its own,
