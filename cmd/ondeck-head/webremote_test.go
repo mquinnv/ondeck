@@ -3509,7 +3509,7 @@ func TestWebRemoteWideHasSwitchboard(t *testing.T) {
 	for _, want := range []string{
 		"function renderSwitchboard(",
 		"ondeck switchboard",
-		"? keys · space conduct/standby · j/k select · enter jump · esc back · v preview · n new · d defer · D blocker · p first · / find · s sleep · T theme · R reload",
+		"type to search · ↑↓ select · enter open/run · space conduct/standby · esc back · n new · ? keys",
 		// Drawn on LOBBY, not merely when no session is current.
 		"function swShown() { return WIDE.matches && S.view === WebConductor.LOBBY; }",
 		// The preview never starts suggestion drafting.

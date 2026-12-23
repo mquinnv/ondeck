@@ -200,8 +200,8 @@ func TestWebRemoteKeyboardLeaves(t *testing.T) {
 	got := runPageHarness(t, string(webConvoJS)+src+kbWindow+`
 const CV = { card: null }, SCR = { card: null, pre: null }, swShown = () => WIDE.matches;
 const setComposerHeight = () => {}, convoScrolled = () => {}, apiBanner = () => {}, nextBar = () => {}, swPickSel = () => {}, swMode = () => 'standby', swRenderPreview = () => {}, pollPreview = () => {};
-const answeredHeld = () => false, FIND = { on: false }, SW_NAME_COL_W = 1, SW_TOPIC_COL_W = 1, SW_STATE_COL_W = 1, SW_AGE_COL_W = 1, SW_CTX_COL_W = 1, SW_MODEL_COL_W = 1, SW_BADGE_COL_W = 1;
-const SW = { root: el('div'), title: el('div'), meters: el('div'), list: el('div'), status: el('div'), find: el('div') };
+const answeredHeld = () => false, palItems = () => ({ rows: [], acts: [] }), PAL = { q: '' }, swPreviewed = () => '', swActRow = () => {}, SW_NAME_COL_W = 1, SW_TOPIC_COL_W = 1, SW_STATE_COL_W = 1, SW_AGE_COL_W = 1, SW_CTX_COL_W = 1, SW_MODEL_COL_W = 1, SW_BADGE_COL_W = 1;
+const SW = { root: el('div'), title: el('div'), meters: el('div'), list: el('div'), acts: el('div'), actList: el('div'), input: { value: '' }, status: el('div') };
 Object.assign(WebConductor, { snapFor: () => ({ queue: [], sessions: [] }) });
 Object.assign(S, { conduct: false, cond: {}, sessions: [], setupError: '', signIn: '', detailError: '' });
 load();

@@ -322,9 +322,10 @@ const WebConductor = (() => {
   // draft freezes the view it is typed for. On LOBBY the composer is
   // hidden, so a kept draft (its session vanished) holds nothing there:
   // the conductor dispatches, and the draft shows in the next session's
-  // composer, addressed to it, to be sent or cleared by hand.
-  function shouldTick({ conduct, draft, view }) {
-    if (!conduct) return false;
+  // composer, addressed to it, to be sent or cleared by hand. hold is the
+  // page's own reason to keep the view still: a search being typed.
+  function shouldTick({ conduct, draft, view, hold }) {
+    if (!conduct || hold) return false;
     if (view === LOBBY) return true;
     return String(draft || '').trim() === '';
   }

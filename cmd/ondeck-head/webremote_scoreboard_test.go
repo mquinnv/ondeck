@@ -116,7 +116,7 @@ const LOBBY = WebConductor.LOBBY;
 const w = (name, since) => ({ name, waiting: true, deferred: false, booting: false, stay: false, since_unix: since, episode: 'e' + name });
 const els = { input: { value: '' } };
 const $ = id => els[id];
-const toast = () => {};
+const toast = () => {}, swShown = () => false;
 let held = new Set();
 const answeredHeld = s => held.has(s.name);
 const shows = [];
