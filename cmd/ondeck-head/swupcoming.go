@@ -7,26 +7,22 @@ import "time"
 // back and when.
 // Design: docs/superpowers/specs/2026-12-23-upcoming-section-design.md.
 
-// swReturnAt is when a deferred session comes back, in local time, and
-// whether that is known. It reads the event the defer waits on, then the
-// published limit reset, and never the blocker text: the text can omit the
-// date, so a time that had passed would read as tomorrow's. A closing session
-// is not coming back, so it has no time (swGroupOf).
+// swReturnAt is when a session in the deferred group comes back, in local time,
+// and whether that is known. A deferred session has only the time event its
+// defer waits on: its usage limit resetting does not release it. One that is
+// there only for the limit has the published reset, and an event left over from
+// an earlier defer says nothing about it. The blocker text is never read: it
+// can omit the date, so a time that had passed would read as tomorrow's. A
+// closing session is not coming back, so it has no time (swGroupOf).
 func swReturnAt(sess swSession) (time.Time, bool) {
 	if swGroupOf(sess) != swGroupDeferred {
 		return time.Time{}, false
 	}
-	// A session that is in the group only for its usage limit is not deferred,
-	// and an event left over from an earlier defer says nothing about it.
 	if sess.Deferred {
-		if at, ok := untilEventTime(sess.DeferEvent); ok {
-			return at, true
-		}
+		return untilEventTime(sess.DeferEvent)
 	}
-	if resets, ok := publishedLimit(sess.State); ok && !resets.IsZero() {
-		return resets, true
-	}
-	return time.Time{}, false
+	resets, ok := publishedLimit(sess.State)
+	return resets, ok && !resets.IsZero()
 }
 
 // swListGroup is the group a session is listed in: swGroupOf's, except that a

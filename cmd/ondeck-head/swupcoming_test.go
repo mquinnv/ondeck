@@ -1,8 +1,11 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,6 +47,10 @@ func TestReturnAt(t *testing.T) {
 	closing.Closing = "asked"
 	named := withDefer(swSession{DeferEvent: "pr-merged"})
 	textOnly := withDefer(swSession{DeferReason: "until 3:30 PM"})
+	leftover := timed
+	leftover.Deferred = false
+	leftover.DeferEvent = untilEvent(at.Add(-time.Hour), upBase).Name
+	leftover.State = upLimited(at)
 
 	for _, c := range []struct {
 		name string
@@ -57,7 +64,9 @@ func TestReturnAt(t *testing.T) {
 		{"closing", closing, false},
 		{"limited with a reset", swSession{State: upLimited(at)}, true},
 		{"limited without a reset", swSession{State: "Limited:0"}, false},
-		{"deferred and limited, no event", withDefer(swSession{State: upLimited(at)}), true},
+		{"deferred and limited, no event", withDefer(swSession{State: upLimited(at)}), false},
+		{"deferred on a named event and limited", withDefer(swSession{DeferEvent: "pr-merged", State: upLimited(at)}), false},
+		{"limited with a leftover time event", leftover, true},
 	} {
 		got, ok := swReturnAt(c.sess)
 		if ok != c.ok {
@@ -112,6 +121,48 @@ func TestArrangeUpcomingFamily(t *testing.T) {
 	}
 	if want := []swGroup{swGroupActive, swGroupActive, swGroupUpcoming}; !slices.Equal(upGroups(got), want) {
 		t.Errorf("active parent: groups = %v, want %v", upGroups(got), want)
+	}
+}
+
+// A family's place is its earliest member's, wherever that member is listed.
+func TestArrangeUpcomingFamilyEarliestMember(t *testing.T) {
+	parent := upDeferred("parent", upBase.Add(5*time.Hour))
+	parent.Created = 10
+	child := upDeferred("child", upBase.Add(time.Hour))
+	child.Parent, child.ParentCreated = "parent", 10
+
+	got := swArrangeFamilies([]swSession{upDeferred("lone", upBase.Add(3*time.Hour)), parent, child})
+	if want := []string{"parent", "child", "lone"}; !slices.Equal(famNames(got), want) {
+		t.Errorf("order = %v, want %v", famNames(got), want)
+	}
+}
+
+// The session listing carries no defer event, so the poll has to attach it.
+func TestSwPollAttachesDeferEvents(t *testing.T) {
+	row := make([]string, len(strings.Split(swSessionListFormat, "\t")))
+	row[0], row[1], row[8] = "api", "Idle", deferOnValue
+	event := untilEvent(upBase, upBase).Name
+	listing := lobbyTagSession + strings.Join(row, "\t") + "\n" +
+		lobbyTagPane + "api\t%1\tondeck-head\tt\n" +
+		lobbyTagDefer + "api\t" + deferOnValue + "\t" + event + "\n" +
+		lobbyTagEnd + "\n"
+	bin := t.TempDir()
+	out := filepath.Join(bin, "listing")
+	if err := os.WriteFile(out, []byte(listing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n/bin/cat '" + out + "'\n"
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	msg := swPollCmd("%9", nil, "conducting")().(swSnapshotMsg)
+	if msg.err != nil || len(msg.snap.Sessions) != 1 {
+		t.Fatalf("err %v sessions %+v, want the one session", msg.err, msg.snap.Sessions)
+	}
+	if got := msg.snap.Sessions[0]; got.DeferEvent != event || got.FamilyGroup != swGroupUpcoming {
+		t.Errorf("event %q group %d, want %q in upcoming", got.DeferEvent, got.FamilyGroup, event)
 	}
 }
 
