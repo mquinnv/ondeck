@@ -372,6 +372,10 @@ main {
 .row-name { font-weight: 650; }
 .row-sub { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-sub.deferred, .defer-reason { color: var(--defer-reason); }
+.row-back { color: var(--defer); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; white-space: nowrap; }
+/* Beside a countdown a long state (a usage limit's) wraps, so that the name
+   keeps its room. */
+.row .row-back + .pill { white-space: normal; text-align: right; max-width: 40%; flex: 0 1 auto; }
 /* Handoff families: a child row is indented under its parent and tied to it
    by thin rails in the margin, like the lobby's tree (├ └ │). --d is the
    row's depth in the list; .rail spans are absolutely placed in the indent. */
@@ -2190,6 +2194,12 @@ function prChip(s, link) {
   return a;
 }
 
+// backText is a list row's countdown to its return time.
+function backText(at, now) {
+  const left = swCountdown(at, now);
+  return left === 'due' ? left : 'in ' + left;
+}
+
 // sessionRow draws one list row. fam is its place in the list's tree
 // (familyOrder): depth, the ancestor rails still running, whether it has a
 // later sibling, and whether its parent is drawn in this same list.
@@ -2244,6 +2254,12 @@ function sessionRow(s, fam) {
   sub.title = why ? s.defer_reason : about;
   mid.append(sub);
   r.append(mid);
+  if (s.returns) {
+    const back = el('span', 'row-back', backText(s.returns_at, Date.now()));
+    back.dataset.at = s.returns_at;
+    back.title = 'back ' + s.returns;
+    r.append(back);
+  }
   r.append(el('span', 'pill ' + stateClass(s), s.queue ? '#' + s.queue + ' ' + stateText(s) : stateText(s)));
   r.dataset.name = s.name;
   r.classList.toggle('current', s.name === S.current);
@@ -3790,21 +3806,28 @@ function ago(iso) {
 }
 
 // ---------- list sheet ----------
+// swGroup values (switchboard.go): where a row is drawn.
+const SW_GROUP_CLOSING = 1, SW_GROUP_UPCOMING = 2, SW_GROUP_DEFERRED = 3;
 // groupBy picks how the list is grouped: 'status' (waiting, closing,
-// working, deferred) or 'project'. Remembered per browser.
+// working, upcoming, deferred) or 'project'. Remembered per browser.
 const GROUP_KEY = 'claudemux.remote.groupBy';
 let groupBy = store.get(GROUP_KEY) === 'project' ? 'project' : 'status';
+// Upcoming is the lobby's group of that name, as the server placed it, soonest
+// first; what needs you or is closing is listed as that instead.
 function statusGroups() {
+  const upcoming = s => s.family_group === SW_GROUP_UPCOMING && !s.queue && !s.closing;
   return [
     ['Waiting', S.queue.map(byName).filter(Boolean)],
     ['Closing', S.sessions.filter(s => s.closing && !s.deferred && !s.queue)],
-    ['Working', S.sessions.filter(s => (!s.waiting || s.voice) && !s.deferred && !s.closing)],
-    ['Deferred', S.sessions.filter(s => s.deferred)],
+    ['Working', S.sessions.filter(s => (!s.waiting || s.voice) && !s.deferred && !s.closing && !upcoming(s))],
+    ['Upcoming', S.sessions.filter(upcoming)],
+    ['Deferred', S.sessions.filter(s => s.deferred && !upcoming(s))],
   ];
 }
 // projectGroups: one group per project, alphabetical, sessions without a
 // known project last. Inside a group rows keep the status order (queue
-// first, then closing, working, deferred), so what needs you still leads.
+// first, then closing, working, upcoming, deferred), so what needs you still
+// leads.
 function projectGroups() {
   const order = [], seen = new Set();
   const take = s => { if (!seen.has(s.name)) { seen.add(s.name); order.push(s); } };
@@ -3894,8 +3917,13 @@ function renderSidebar() {
   const side = $('sidebar'), list = $('sideList');
   const sig = JSON.stringify([S.current, S.sessions.length, sessionGroups().map(([label, rows, note]) => [label, note, rows.map(s =>
     [s.name, s.emoji, s.color, stateText(s), stateClass(s), s.queue, !!s.deferred, s.defer_reason, s.summary, s.topic, s.prompt,
-     s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children])])]);
-  if (sig === sidebarSig && list.childNodes.length) return;
+     s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children, s.family_group, s.returns, s.returns_at])])]);
+  if (sig === sidebarSig && list.childNodes.length) {
+    // A countdown moves with the clock, so it is written in place: signing it
+    // would rebuild the list every second.
+    list.querySelectorAll('.row-back').forEach(e => { e.textContent = backText(Number(e.dataset.at), Date.now()); });
+    return;
+  }
   sidebarSig = sig;
   const y = side.scrollTop;
   fillSessionList(list);
@@ -3925,8 +3953,6 @@ function cycleTheme() {
   toast('Theme: ' + (p === 'auto' ? 'auto (' + claudemuxTheme.theme + ', following the system)' : p), { duration: 1800 });
 }
 $('themeBtn').onclick = () => cycleTheme();
-// swGroup values (switchboard.go): where a row is drawn.
-const SW_GROUP_CLOSING = 1, SW_GROUP_UPCOMING = 2, SW_GROUP_DEFERRED = 3;
 const SW_NAME_COL_W = 24, SW_TOPIC_COL_W = 40, SW_STATE_COL_W = 17, SW_AGE_COL_W = 6, SW_CTX_BAR_W = 5,
   SW_CTX_COL_W = SW_CTX_BAR_W + 5, SW_MODEL_COL_W = 13, SW_BADGE_COL_W = 19;
 // The persistent skeleton: rebuilt sections, never a rebuilt root, so a
@@ -3953,24 +3979,9 @@ function swDividerAt(rows, i) {
   if (g === SW_GROUP_DEFERRED) return 'deferred';
   return '';
 }
-// swDuration is formatDuration: m:ss under an hour, then XhYm.
-function swDuration(sec) {
-  sec = Math.max(0, Math.floor(sec));
-  if (sec < 3600) return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
-  return Math.floor(sec / 3600) + 'h' + Math.floor((sec % 3600) / 60) + 'm';
-}
+/*@@WEBCOUNTDOWN@@*/
 // swSleepAge is the TUI's: formatDuration up to 99 hours, whole days past it.
 function swSleepAge(sec) { return sec < 100 * 3600 ? swDuration(sec) : Math.floor(sec / 86400) + 'd'; }
-// swCountdown is the TUI's: how far off at (Unix seconds) is, "due" once it
-// has passed and days past a day. The page works it out so that the server's
-// payload does not change every second.
-function swCountdown(at, now) {
-  const sec = at - now / 1000;
-  if (sec <= 0) return 'due';
-  if (sec < 86400) return swDuration(sec);
-  const days = Math.floor(sec / 86400);
-  return days < 10 ? days + 'd' + Math.floor((sec % 86400) / 3600) + 'h' : days + 'd';
-}
 // swThreshold is thresholdColor: green, yellow from 70%, red from 85%.
 function swThreshold(pct) { return pct >= 85 ? 'var(--sw-red)' : pct >= 70 ? 'var(--sw-yellow)' : 'var(--sw-green)'; }
 // swCtxBar is renderBar for the context column: a solid fill in the

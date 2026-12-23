@@ -421,6 +421,8 @@ func buildWebFleetView(snap swSnapshot, rl RateLimits, rlOK bool, windows []Mode
 		// upcoming table has no state column for the time to displace.
 		if at, ok := swReturnAt(s); ok && s.FamilyGroup == swGroupUpcoming {
 			ws.ReturnsAt, ws.Returns = at.Unix(), swReturnClock(at, now)
+			// The page's "back" column says the time, so the blocker does not.
+			ws.DeferReason = afterUntilText(ws.DeferReason)
 		}
 		v.Sessions = append(v.Sessions, ws)
 		v.Counts.Sessions++

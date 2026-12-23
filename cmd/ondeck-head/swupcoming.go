@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -90,8 +89,8 @@ func swCountdown(at, now time.Time) string {
 func swRowBlocker(sess swSession) string {
 	if _, ok := swTimedRow(sess); ok {
 		reason := sanitizeDeferReason(swBlocker(sess))
-		if until := untilTextRE.FindString(reason); until != "" {
-			return strings.TrimSpace(strings.TrimPrefix(reason, until))
+		if rest := afterUntilText(reason); rest != reason {
+			return rest
 		}
 	}
 	return blockerText(swBlocker(sess))

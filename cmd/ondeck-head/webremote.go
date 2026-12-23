@@ -55,7 +55,7 @@ var webConvoJS []byte
 // webRemoteHTML is the served page: the embedded HTML with webconductor.js,
 // webconvo.js and webtheme.js spliced in at their markers, once, at package
 // init.
-var webRemoteHTML = spliceWebTheme(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS))
+var webRemoteHTML = spliceWebCountdown(spliceWebTheme(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS)))
 
 const webConductorMarker = "/*@@WEBCONDUCTOR@@*/"
 

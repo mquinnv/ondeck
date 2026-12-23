@@ -263,18 +263,24 @@ func TestWebFleetRawSessionsUnfiltered(t *testing.T) {
 	}
 }
 
-// A timed defer is listed as upcoming with its return time; an untimed one
-// stays in deferred. Both still count as deferred.
+// A timed defer is listed as upcoming with its return time, working or not,
+// and without the "until <time>" its own column says; an untimed one stays in
+// deferred. All still count as deferred.
 func TestWebFleetUpcoming(t *testing.T) {
 	now := upNow
 	at := now.Add(2 * time.Hour)
 	timed := upDeferred("timed", at)
+	timed.DeferReason = untilReason(at, now, "portal resize")
+	bare := upDeferred("bare", at)
+	bare.DeferReason = untilReason(at, now, "")
+	working := upDeferred("working", at)
+	working.State = "Thinking"
 	untimed := withDefer(fam("untimed", 0, "", 0))
-	snap := swSnapshot{Sessions: swArrangeFamilies([]swSession{timed, untimed})}
+	snap := swSnapshot{Sessions: swArrangeFamilies([]swSession{timed, bare, working, untimed})}
 	v := buildWebFleetView(snap, RateLimits{}, false, nil, now, webHeadline{})
 
-	if v.Counts.Deferred != 2 {
-		t.Errorf("Counts = %+v, want both in deferred", v.Counts)
+	if v.Counts.Deferred != 4 {
+		t.Errorf("Counts = %+v, want all in deferred", v.Counts)
 	}
 	got := map[string]map[string]any{}
 	for _, s := range v.Sessions {
@@ -291,6 +297,15 @@ func TestWebFleetUpcoming(t *testing.T) {
 	up := got["timed"]
 	if up["group"] != "upcoming" || up["returns_at"] != float64(at.Unix()) || up["returns"] != "3:20 PM" {
 		t.Errorf("timed = %v, want upcoming returning at 3:20 PM", up)
+	}
+	if up["defer_reason"] != "portal resize" {
+		t.Errorf("defer_reason = %v, want it without until", up["defer_reason"])
+	}
+	if v, ok := got["bare"]["defer_reason"]; ok {
+		t.Errorf("a time with no reason has defer_reason = %v", v)
+	}
+	if w := got["working"]; w["group"] != "upcoming" || w["returns"] != "3:20 PM" {
+		t.Errorf("working = %v, want its return time", w)
 	}
 	rest := got["untimed"]
 	if rest["group"] != "deferred" {

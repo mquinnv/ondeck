@@ -830,8 +830,9 @@ asleep.
 time (asleep or not), or stopped on a usage limit whose reset is known. They sit under a
 `─ upcoming ─` rule, between the closing rows and the deferred ones, soonest first. A row shows its
 return time where it would show its state, and a countdown where it would show its age (`due`
-once the time has passed and the release has not happened yet). A session still working keeps its
-state and age, with the time in its blocker. A timed session whose handoff family has active work
+once the time has passed and the release has not happened yet). In the lobby and the remote's
+switchboard, a session still working keeps its state and age, with the time in its blocker; the
+status page shows its return time. A timed session whose handoff family has active work
 stays with that family and is not listed here, and one blocked on anything but a time stays under
 `─ deferred ─`. The status line's `N deferred` count includes the upcoming rows.
 

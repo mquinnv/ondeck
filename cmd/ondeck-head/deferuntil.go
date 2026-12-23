@@ -161,6 +161,14 @@ func joinUntil(when, reason string) string {
 // uses the same pattern, so the two must change together.
 var untilTextRE = regexp.MustCompile(`^until ([A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} )?\d{1,2}:\d{2} [AP]M( · |$)`)
 
+// afterUntilText is a blocker without the "until <time> ·" that leads the
+// stored form, for where the time is already said some other way. Text that
+// does not lead with one is kept whole. It goes by the pattern, not
+// untilInText: a date long past no longer parses.
+func afterUntilText(reason string) string {
+	return strings.TrimSpace(strings.TrimPrefix(reason, untilTextRE.FindString(reason)))
+}
+
 // waitsByItself reports whether blocker text names an event or a time, which
 // the surfaces mark with ⧗.
 func waitsByItself(reason string) bool {

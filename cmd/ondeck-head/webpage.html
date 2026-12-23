@@ -243,23 +243,7 @@
     return t.h ? t.h + 'h' + (t.m ? t.m + 'm' : '') : t.m + 'm';
   }
 
-  // swDuration and swCountdown follow the lobby's formatDuration and
-  // swCountdown: how far off at (Unix seconds) is, "due" once it has passed
-  // and days past a day. The page works it out so that the server's payload
-  // does not change every second.
-  function swDuration(sec) {
-    sec = Math.max(0, Math.floor(sec));
-    if (sec < 3600) return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
-    return Math.floor(sec / 3600) + 'h' + Math.floor((sec % 3600) / 60) + 'm';
-  }
-
-  function swCountdown(at, now) {
-    var sec = at - now / 1000;
-    if (sec <= 0) return 'due';
-    if (sec < 86400) return swDuration(sec);
-    var days = Math.floor(sec / 86400);
-    return days < 10 ? days + 'd' + Math.floor((sec % 86400) / 3600) + 'h' : days + 'd';
-  }
+/*@@WEBCOUNTDOWN@@*/
 
   function gauge(label, w, now) {
     var g = el('div', 'gauge');
@@ -452,23 +436,31 @@
     return td('num dim', age && s.group === 'upcoming' ? 'for ' + age : age);
   }
 
+  // waitingOn is what a row of the deferred list or the upcoming one says it
+  // is waiting on. A time with nothing else to say is all there is to wait
+  // for, and a usage-limited session that is not deferred has no blocker of
+  // its own: say what the lobby says.
+  function waitingOn(s) {
+    if (s.defer_reason) return s.defer_reason;
+    if (!s.deferred && s.state === 'Limited') return 'usage limit';
+    return s.returns_at ? 'a set time' : '';
+  }
+
   // deferredRow is a row of the deferred list and of the upcoming one.
   function deferredRow(s, now) {
     var r = el('tr');
     r.appendChild(nameCell(s));
     if (s.sleeping) {
       // SLEEP in place of the plain defer, and how long it has slept.
-      var rc = td('reason', null, s.defer_reason);
+      var rc = td('reason', null, waitingOn(s));
       rc.appendChild(sleepPill());
-      rc.appendChild(document.createTextNode(s.defer_reason || '\u2014'));
+      rc.appendChild(document.createTextNode(waitingOn(s) || '\u2014'));
       r.appendChild(rc);
       r.appendChild(parkedTime(s, now));
       r.appendChild(topicCell(s, s.summary));
       return r;
     }
-    // A usage-limited session that is not deferred has no blocker of its own:
-    // say what the lobby says it is waiting on.
-    var why = s.defer_reason || (s.state === 'Limited' ? 'usage limit' : '');
+    var why = waitingOn(s);
     r.appendChild(td('reason', why || '\u2014', why));
     r.appendChild(parkedTime(s, now));
     r.appendChild(topicCell(s, s.summary));

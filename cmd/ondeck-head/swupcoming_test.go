@@ -231,6 +231,22 @@ func TestReturnClock(t *testing.T) {
 	}
 }
 
+// The weekday form holds across the new year, and ends a week out.
+func TestReturnClockNewYear(t *testing.T) {
+	now := time.Date(2026, time.December, 29, 13, 20, 0, 0, time.Local)
+	for _, c := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(2027, time.January, 2, 9, 0, 0, 0, time.Local), "Sat 9:00 AM"},
+		{time.Date(2027, time.January, 11, 9, 0, 0, 0, time.Local), "Jan 11 9:00AM"},
+	} {
+		if got := swReturnClock(c.at, now); got != c.want {
+			t.Errorf("%v: %q, want %q", c.at, got, c.want)
+		}
+	}
+}
+
 func TestCountdown(t *testing.T) {
 	const day = 24 * time.Hour
 	for _, c := range []struct {
@@ -293,7 +309,7 @@ func TestRowBlocker(t *testing.T) {
 	}
 }
 
-// upViewRows are the four ways a row in upcoming can be drawn.
+// upViewRows are the five ways a row in upcoming can be drawn.
 func upViewRows(reason string) []swSession {
 	at := upDate(time.December, 23, 15, 30)
 	sleeper := upRow("sleeper", at, reason)
@@ -302,7 +318,9 @@ func upViewRows(reason string) []swSession {
 	working := upRow("working", at, reason)
 	working.State = "Thinking"
 	due := upRow("pastdue", upDate(time.December, 23, 13, 0), reason)
-	return []swSession{upRow("idle", at, reason), sleeper, working, due}
+	limited := swSession{Name: "limited", State: upLimited(at), Since: upNow.Add(-9 * time.Minute), Context: 38,
+		FamilyGroup: swGroupUpcoming}
+	return []swSession{upRow("idle", at, reason), sleeper, working, due, limited}
 }
 
 // upRender is a row's lines without their divider, ANSI stripped.
@@ -347,6 +365,7 @@ func TestUpcomingRowView(t *testing.T) {
 		"sleeper": {[]string{"3:30 PM", "2h10m", "SLEEP"}, []string{"asleep", "until"}},
 		"working": {[]string{swStateText("Thinking"), "9:00", "until 3:30 PM"}, []string{"2h10m"}},
 		"pastdue": {[]string{"1:00 PM", "due"}, []string{"Idle", "until"}},
+		"limited": {[]string{"3:30 PM", "2h10m", "LIMIT", "usage limit"}, []string{"until"}},
 	} {
 		for _, s := range c.has {
 			if !strings.Contains(rows[name], s) {
