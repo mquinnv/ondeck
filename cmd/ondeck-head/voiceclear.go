@@ -20,9 +20,10 @@ import (
 // Only C-k, C-u and Down are ever sent. In Claude Code (seen on 2.1.357, in
 // vim's insert mode) C-u and C-k clear the cursor's row of the screen, back to
 // its start and on to its end, also when the row is part of a longer line;
-// C-u pressed again at the start goes on to the row above. Escape and C-c would clear faster, but can also rewind,
-// interrupt or exit. The box is read before every key, so none goes to a
-// dialog that came up meanwhile, or to words he has typed since.
+// C-u pressed again at the start goes on to the row above. Escape and C-c
+// would clear faster, but can also rewind, interrupt or exit. The box is read
+// before every key, so none goes to a dialog that came up meanwhile, or to
+// words he has typed since.
 
 const (
 	// voiceClearSettle is how long claude gets to draw what a key did.
@@ -71,7 +72,9 @@ func promptDraft(raw string) (text string, ok bool) {
 			rows[i] = strings.TrimPrefix(row, "  ")
 			continue
 		}
-		row, found := strings.CutPrefix(strings.TrimLeft(row, " "), "❯")
+		// Only at the very start of the row. A "❯" further in is his own, on
+		// a row under a divider that was taken for the top rule.
+		row, found := strings.CutPrefix(row, "❯")
 		if !found {
 			return "", false
 		}

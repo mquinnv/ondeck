@@ -65,6 +65,10 @@ func TestPromptDraft(t *testing.T) {
 		{"tall, a full-width mark", boxScreen("❯\u00a0one", "  two") + boxRule + " ↓ 15 more ─\n", "", false},
 		{"tall, in a named session", "─── ↑ 7 more ────────── web ─\n  two\n" + boxRule + "\n" + boxFooter, "", false},
 		{"dim start, typed end", boxScreen("❯\u00a0\x1b[2mmerge\x1b[0m both"), "merge both", true},
+		// A divider in the draft is taken for the top rule. What is under it
+		// is not the whole draft, even when it looks like the prompt.
+		{"tall, a divider in it", "─── ↑ 15 more ─────────────\n  one\n  ────────────────\n  ❯ two\n" + boxRule + "\n" + boxFooter, "", false},
+		{"a divider in it", boxScreen("❯\u00a0one", "  ────────────────", "  ❯ two"), "", false},
 		{"dialog", testCapture(t, "prompt_asking.txt"), "", false},
 		{"permission", testCapture(t, "dialog_permit_bash_ansi.txt"), "", false},
 		{"question", testCapture(t, "dialog_ask_single_ansi.txt"), "", false},
