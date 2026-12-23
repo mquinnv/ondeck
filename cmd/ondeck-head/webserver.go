@@ -24,7 +24,7 @@ import (
 var webPageRawHTML []byte
 
 // webPageHTML is the served page: the embedded HTML with webtheme.js
-// spliced into its <head> (webtheme.go).
+// (webtheme.go) and webcountdown.js (webcountdown.go) spliced in.
 var webPageHTML = spliceWebCountdown(spliceWebTheme(webPageRawHTML))
 
 const (
