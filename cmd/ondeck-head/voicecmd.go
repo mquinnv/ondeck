@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,6 +27,12 @@ const (
 const (
 	voiceErrLobby = "ondeck voice: the lobby isn't running or web.listen is off"
 	voiceErrToken = "ondeck voice: ONDECK_REMOTE_TOKEN isn't set"
+	// voiceErrNoAnswer is a run whose answer never came: the action may have
+	// been carried out, or have ended the lobby itself.
+	voiceErrNoAnswer = "ondeck voice: the lobby didn't answer; the action may have run, so check before proposing it again"
+	voiceErrBadReply = "ondeck voice: the lobby sent something unreadable"
+
+	voiceRunPath = "/remote/voice/run"
 )
 
 // voiceClient talks to the lobby. base is e.g. "http://100.1.2.3:7474".
@@ -93,10 +100,17 @@ func (c *voiceClient) do(ctx context.Context, method, path string, body any) (in
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()
 		}
+		var op *net.OpError
+		if path == voiceRunPath && !(errors.As(err, &op) && op.Op == "dial") {
+			return 0, nil, &voiceError{voiceErrNoAnswer}
+		}
 		return 0, nil, &voiceError{voiceErrLobby}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil && path == voiceRunPath {
+		return 0, nil, &voiceError{voiceErrNoAnswer}
+	}
 	if err != nil {
 		return 0, nil, &voiceError{voiceErrLobby}
 	}
@@ -113,7 +127,7 @@ func (c *voiceClient) get(ctx context.Context, path string, into any) error {
 		return voiceRefused(voiceResultOf(code, data))
 	}
 	if err := json.Unmarshal(data, into); err != nil {
-		return &voiceError{"ondeck voice: the lobby sent something unreadable"}
+		return &voiceError{voiceErrBadReply}
 	}
 	return nil
 }
@@ -137,7 +151,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | run ID | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -160,12 +174,13 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0}
+	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	if verb == "say" && len(rest) < 3 {
+	least := map[string]int{"say": 3, "look": 1, "propose": 2}
+	if n, ok := least[verb]; ok && len(rest) < n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
@@ -173,7 +188,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	if _, ok := need[verb]; !ok && verb != "say" && verb != "screen" {
+	if _, ok := need[verb]; !ok && least[verb] == 0 && verb != "screen" {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
@@ -225,6 +240,12 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 		err = c.screen(ctx, stdout, a)
 	case "release":
 		err = c.act(ctx, stdout, "/remote/voice/release", nil)
+	case "propose":
+		err = c.propose(ctx, stdout, a[0], a[1:])
+	case "run":
+		return c.runProposal(ctx, stdout, stderr, a[0])
+	case "look":
+		return c.look(ctx, stdout, stderr, a)
 	case "watch":
 		return c.watch(ctx, voiceWatchInterval, stdout, stderr)
 	default:
@@ -288,6 +309,93 @@ func (c *voiceClient) screen(ctx context.Context, stdout io.Writer, a []string) 
 	}
 	fmt.Fprintf(stdout, "HELD %s\n", a[0])
 	return nil
+}
+
+// propose asks for one action to be held and prints its ID and what it would
+// do, to be read back to the user.
+func (c *voiceClient) propose(ctx context.Context, stdout io.Writer, kind string, args []string) error {
+	code, data, err := c.do(ctx, http.MethodPost, "/remote/voice/propose", map[string]any{"kind": kind, "args": args})
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return voiceRefused(voiceResultOf(code, data))
+	}
+	var p struct {
+		ID    string   `json:"id"`
+		Lines []string `json:"lines"`
+	}
+	if json.Unmarshal(data, &p) != nil || p.ID == "" {
+		return &voiceError{voiceErrBadReply}
+	}
+	fmt.Fprintf(stdout, "PROPOSAL %s\n", p.ID)
+	for _, l := range p.Lines {
+		fmt.Fprintln(stdout, stripControls(l))
+	}
+	return nil
+}
+
+// runProposal runs the action held under id and prints how it ended.
+func (c *voiceClient) runProposal(ctx context.Context, stdout, stderr io.Writer, id string) int {
+	long := *c.http
+	long.Timeout = voiceRunClientTimeout
+	patient := *c
+	patient.http = &long
+	code, data, err := patient.do(ctx, http.MethodPost, voiceRunPath, map[string]string{"id": id})
+	if err != nil {
+		return voiceFail(stderr, err)
+	}
+	return printVoiceRun(code, data, stdout, stderr, true)
+}
+
+// look runs a command that only reads and prints what it said.
+func (c *voiceClient) look(ctx context.Context, stdout, stderr io.Writer, args []string) int {
+	code, data, err := c.do(ctx, http.MethodPost, "/remote/voice/look", map[string]any{"args": args})
+	if err != nil {
+		return voiceFail(stderr, err)
+	}
+	return printVoiceRun(code, data, stdout, stderr, false)
+}
+
+// printVoiceRun prints a voiceRunResult: a line for how it ended (left out
+// for a look that worked), then the output, each line behind "| " so that
+// none of it can pass for a line of ours. A failure is an outcome, not a
+// refusal, but still exits 1. A result without a line of its own prints as
+// its word, upper-cased, with its note.
+func printVoiceRun(code int, data []byte, stdout, stderr io.Writer, outcome bool) int {
+	var r voiceRunResult
+	bad := json.Unmarshal(data, &r) != nil || r.Result == ""
+	if r.Result != "failed" && code != http.StatusOK {
+		return voiceFail(stderr, voiceRefused(voiceResultOf(code, data)))
+	}
+	if bad {
+		return voiceFail(stderr, &voiceError{voiceErrBadReply})
+	}
+	exit := 0
+	note := stripControls(r.Note)
+	switch {
+	case r.Result == "failed":
+		exit = 1
+		fmt.Fprintf(stdout, "FAILED: %s\n", note)
+	case r.Result == "started":
+		fmt.Fprintln(stdout, "STARTED, NOT FINISHED")
+	case !outcome:
+		if r.Output == "" {
+			fmt.Fprintln(stdout, "NO OUTPUT")
+		}
+	default:
+		line := strings.ToUpper(stripControls(r.Result))
+		if note != "" {
+			line += ": " + note
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	if r.Output != "" {
+		for _, l := range strings.Split(r.Output, "\n") {
+			fmt.Fprintln(stdout, "| "+stripControls(l))
+		}
+	}
+	return exit
 }
 
 // renderFleet is one line per session: "ondeck three: waiting".
