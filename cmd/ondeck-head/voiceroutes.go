@@ -12,8 +12,10 @@ import (
 // sessions through. They sit behind the same tailnet guard and bearer token
 // as the glasses' routes, keep their own place in the queue (h.voice), and
 // enforce the voice policy here, server-side: every detail they show or
-// answer against is voiceDetail's, so a broad option or a privileged command
-// can never be pressed by voice, whatever the caller sends.
+// answer against is voiceDetail's, so the answer route can never press a broad
+// option or approve a privileged command, whatever the caller sends. The way
+// to those is a proposal of the exact key (voicepropose.go), run only after
+// the user has spoken.
 
 const (
 	// voiceDeferReason is the blocker recorded for a defer by voice.
