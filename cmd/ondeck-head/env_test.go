@@ -33,6 +33,8 @@ func TestMain(m *testing.M) {
 	// Warnings that tests provoke (failed record writes, malformed rows) go
 	// to a temp dir, never the real ~/.claude/claudemux/warnings.log.
 	os.Setenv(warnLogDirEnv, filepath.Join(xdg, "warnlog"))
+	// The voice state, which holds what the conductor saves, likewise.
+	os.Setenv("XDG_STATE_HOME", filepath.Join(xdg, "state"))
 	// Sleep records and heartbeat records likewise: a test that forgets to
 	// swap these must never write or delete the real ~/.claude/claudemux.
 	sleepDirFn = func() string { return filepath.Join(xdg, "sleeping") }

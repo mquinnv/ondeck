@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -151,7 +152,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | run ID | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | run ID | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | cancel ID | forget ID | memory | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -174,12 +175,19 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	need := map[string]int{"next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1}
+	if verb == "memory" {
+		if len(rest) != 0 {
+			fmt.Fprintln(stderr, voiceUsage)
+			return 2
+		}
+		return runVoiceMemory(stdout, stderr)
+	}
+	need := map[string]int{"done": 1, "cancel": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	least := map[string]int{"say": 3, "look": 1, "propose": 2}
+	least := map[string]int{"say": 3, "look": 1, "propose": 2, "remember": 2}
 	if n, ok := least[verb]; ok && len(rest) < n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
@@ -187,6 +195,19 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 	if verb == "propose" && rest[0] == "clear" && len(rest) != 2 {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
+	}
+	var remembered []string
+	switch {
+	case verb == "remember":
+		remembered = rest
+	case verb == "propose" && rest[0] == "remember":
+		remembered = rest[1:]
+	}
+	if remembered != nil {
+		if _, ok := parseVoiceRemember(remembered); !ok {
+			fmt.Fprintln(stderr, voiceUsage)
+			return 2
+		}
 	}
 	if verb == "screen" && len(rest) != 1 && len(rest) != 2 {
 		fmt.Fprintln(stderr, voiceUsage)
@@ -245,7 +266,29 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 	case "release":
 		err = c.act(ctx, stdout, "/remote/voice/release", nil)
 	case "propose":
-		err = c.propose(ctx, stdout, a[0], a[1:])
+		args := a[1:]
+		if a[0] == "remember" {
+			m, ok := parseVoiceRemember(args)
+			if !ok {
+				fmt.Fprintln(stderr, voiceUsage)
+				return 2
+			}
+			args = []string{m.Kind, m.Text, m.Limits, m.Session}
+		}
+		err = c.propose(ctx, stdout, a[0], args)
+	case "remember":
+		m, ok := parseVoiceRemember(a)
+		if !ok {
+			fmt.Fprintln(stderr, voiceUsage)
+			return 2
+		}
+		err = c.remember(ctx, stdout, m)
+	case "done":
+		err = c.act(ctx, stdout, "/remote/voice/finish", map[string]string{"id": a[0], "state": "done"})
+	case "cancel":
+		err = c.act(ctx, stdout, "/remote/voice/finish", map[string]string{"id": a[0], "state": "cancelled"})
+	case "forget":
+		err = c.act(ctx, stdout, "/remote/voice/forget", map[string]string{"id": a[0]})
 	case "run":
 		return c.runProposal(ctx, stdout, stderr, a[0])
 	case "look":
@@ -339,6 +382,67 @@ func (c *voiceClient) propose(ctx context.Context, stdout io.Writer, kind string
 	return nil
 }
 
+// parseVoiceRemember reads "KIND TEXT..." with --limits and --session before
+// or after the kind. TEXT starts at the second word that is neither, and is
+// the rest of the line whatever it holds.
+func parseVoiceRemember(args []string) (voiceMemoryEntry, bool) {
+	var m voiceMemoryEntry
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--limits" || a == "--session":
+			if i++; i == len(args) {
+				return m, false
+			}
+			if a == "--limits" {
+				m.Limits = args[i]
+			} else {
+				m.Session = args[i]
+			}
+		case strings.HasPrefix(a, "--"):
+			return m, false
+		case m.Kind == "":
+			m.Kind = a
+		default:
+			m.Text = strings.Join(args[i:], " ")
+			return m, true
+		}
+	}
+	return m, false
+}
+
+// remember saves what needs no yes and prints its ID.
+func (c *voiceClient) remember(ctx context.Context, stdout io.Writer, m voiceMemoryEntry) error {
+	code, data, err := c.do(ctx, http.MethodPost, "/remote/voice/remember",
+		map[string]string{"kind": m.Kind, "text": m.Text, "limits": m.Limits, "session": m.Session})
+	if err != nil {
+		return err
+	}
+	var r voiceRunResult
+	if code != http.StatusOK {
+		return voiceRefused(voiceResultOf(code, data))
+	}
+	if json.Unmarshal(data, &r) != nil || r.Note == "" {
+		return &voiceError{voiceErrBadReply}
+	}
+	fmt.Fprintf(stdout, "SAVED %s\n", stripControls(r.Note))
+	return nil
+}
+
+// runVoiceMemory prints what is saved, read from the file itself so that it
+// works with the lobby down.
+func runVoiceMemory(stdout, stderr io.Writer) int {
+	dir, err := voiceStateDir()
+	var entries []voiceMemoryEntry
+	if err == nil {
+		entries, err = (&voiceMemory{path: filepath.Join(dir, voiceMemoryFile)}).load()
+	}
+	if err != nil {
+		return voiceFail(stderr, &voiceError{"ondeck voice: the memory can't be read"})
+	}
+	fmt.Fprint(stdout, renderVoiceMemory(entries, time.Now()))
+	return 0
+}
+
 // runProposal runs the action held under id and prints how it ended.
 func (c *voiceClient) runProposal(ctx context.Context, stdout, stderr io.Writer, id string) int {
 	long := *c.http
@@ -381,6 +485,8 @@ func printVoiceRun(code int, data []byte, stdout, stderr io.Writer, outcome bool
 	case r.Result == "failed":
 		exit = 1
 		fmt.Fprintf(stdout, "FAILED: %s\n", note)
+	case r.Result == "saved": // the note is the entry's ID
+		fmt.Fprintf(stdout, "SAVED %s\n", note)
 	case r.Result == "started":
 		fmt.Fprintln(stdout, "STARTED, NOT FINISHED")
 	case !outcome:

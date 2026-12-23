@@ -21,6 +21,8 @@ import (
 // error. A stored approval is history and never authorises anything.
 
 const (
+	// voiceMemoryFile is the store's name in voiceStateDir.
+	voiceMemoryFile = "memory.json"
 	// voiceMemoryKeep is how long a finished entry or an approval is kept.
 	voiceMemoryKeep = 7 * 24 * time.Hour
 	// voiceMemoryReview is when an open commitment or parked item is raised

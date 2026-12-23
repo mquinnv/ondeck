@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -161,5 +163,112 @@ func TestVoiceWatchDedupes(t *testing.T) {
 	}
 	if n.Load() != 6 {
 		t.Errorf("polled %d times, want 6 (3 good, 3 failing)", n.Load())
+	}
+}
+
+func TestVoiceCmdMemoryVerbs(t *testing.T) {
+	p := newMemoryHub(t)
+	srv := httptest.NewServer(p.h)
+	defer srv.Close()
+	c := &voiceClient{base: srv.URL, token: remoteTestToken, http: srv.Client()}
+	last := func() voiceMemoryEntry {
+		entries := stored(t, p)
+		return entries[len(entries)-1]
+	}
+
+	for _, a := range [][]string{
+		{"parked", "--limits", "today", "--session", "ondeck-3", "ask", "--about", "it"},
+		{"--limits", "today", "parked", "--session", "ondeck-3", "ask", "--about", "it"},
+	} {
+		code, out, errs := runVoiceVerb(c, "remember", a...)
+		e := last()
+		if code != 0 || out != "SAVED "+e.ID+"\n" || errs != "" {
+			t.Errorf("remember %q: %d %q %q", a, code, out, errs)
+		}
+		if e.Kind != "parked" || e.Text != "ask --about it" || e.Limits != "today" || e.Session != "ondeck-3" {
+			t.Errorf("remember %q stored %+v", a, e)
+		}
+	}
+	first := stored(t, p)[0].ID
+	second := last().ID
+	for _, v := range []struct{ verb, id, out, errs string }{
+		{"done", first, "DONE\n", ""},
+		{"cancel", second, "CANCELLED\n", ""},
+		{"forget", first, "FORGOTTEN\n", ""},
+		{"forget", first, "", "ondeck voice: refused (gone)\n"},
+	} {
+		if _, out, errs := runVoiceVerb(c, v.verb, v.id); out != v.out || errs != v.errs {
+			t.Errorf("%s: %q %q, want %q %q", v.verb, out, errs, v.out, v.errs)
+		}
+	}
+	if code, _, errs := runVoiceVerb(c, "remember", "person", "Ana"); code != 1 || errs != "ondeck voice: refused (needs_yes)\n" {
+		t.Errorf("remember a person: %d %q", code, errs)
+	}
+
+	code, out, errs := runVoiceVerb(c, "propose", "remember", "--limits", "calls", "preference", "be", "brief")
+	id, lines, _ := strings.Cut(strings.TrimPrefix(out, "PROPOSAL "), "\n")
+	if code != 0 || errs != "" || lines != "REMEMBER preference\nTEXT be brief\nLIMITS calls\n" {
+		t.Fatalf("propose: %d %q %q", code, out, errs)
+	}
+	code, out, errs = runVoiceVerb(c, "run", id)
+	if e := last(); code != 0 || out != "SAVED "+e.ID+"\n" || errs != "" || e.Text != "be brief" {
+		t.Errorf("run: %d %q %q %+v", code, out, errs, e)
+	}
+}
+
+func TestVoiceCmdMemoryUsage(t *testing.T) {
+	for _, args := range [][]string{
+		{"remember"},
+		{"remember", "parked"},
+		{"remember", "parked", "--limits", "x"},
+		{"remember", "parked", "--limits"},
+		{"remember", "parked", "--nope", "x", "text"},
+		{"remember", "--session", "a", "parked"},
+		{"propose", "remember", "preference"},
+		{"propose", "remember", "--nope", "preference", "x"},
+		{"done"},
+		{"done", "a", "b"},
+		{"cancel"},
+		{"forget", "a", "b"},
+		{"memory", "x"},
+	} {
+		var out, errb bytes.Buffer
+		if code := runVoice(args, &out, &errb); code != 2 || out.Len() != 0 || errb.String() != voiceUsage+"\n" {
+			t.Errorf("%q: %d %q %q", args, code, out.String(), errb.String())
+		}
+	}
+}
+
+// memory reads the file itself: no lobby, config or token.
+func TestVoiceCmdMemory(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("ONDECK_REMOTE_TOKEN", "")
+	run := func() (int, string, string) {
+		var out, errb bytes.Buffer
+		code := runVoice([]string{"memory"}, &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	if code, out, errs := run(); code != 0 || out != "MEMORY EMPTY\n" || errs != "" {
+		t.Errorf("no file: %d %q %q", code, out, errs)
+	}
+	m := &voiceMemory{path: filepath.Join(state, "ondeck", "voice", "memory.json")}
+	now := time.Now()
+	if _, err := m.add(voiceMemoryEntry{Kind: "parked", Text: "the logo"}, now); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := m.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := run(); code != 0 || out != renderVoiceMemory(entries, now) || errs != "" {
+		t.Errorf("one entry: %d %q %q", code, out, errs)
+	}
+	if err := os.WriteFile(m.path, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := run(); code != 1 || out != "" || errs != "ondeck voice: the memory can't be read\n" {
+		t.Errorf("damaged: %d %q %q", code, out, errs)
 	}
 }

@@ -58,6 +58,8 @@ type voiceDraft struct {
 var voiceProposalKinds = map[string]func(h *remoteHub, ctx context.Context, args []string) (voiceDraft, string){
 	"tmux":  (*remoteHub).proposeTmux,
 	"clear": (*remoteHub).proposeClear,
+	// voicememoryroutes.go
+	"remember": (*remoteHub).proposeRemember,
 }
 
 // voiceProposals holds the one proposal that may be run. The zero value is
@@ -144,6 +146,8 @@ var voiceRefusals = map[string]int{
 	"unreadable":    http.StatusConflict,
 	"expired":       http.StatusConflict,
 	"busy":          http.StatusConflict,
+	"private":       http.StatusConflict,
+	"long":          http.StatusConflict,
 }
 
 func writeVoiceRun(w http.ResponseWriter, r voiceRunResult) {
@@ -238,11 +242,15 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // voiceRunLogText is what the log says of p: what was read back, but of a
-// clear only the target and the number of rows, never his words.
+// clear only the target and the number of rows, and of a remember only the
+// kind: never his words.
 func voiceRunLogText(p voiceProposal) string {
 	lines := p.Lines
-	if p.Kind == "clear" {
+	switch p.Kind {
+	case "clear":
 		lines = lines[:min(len(lines), 2)]
+	case "remember":
+		lines = lines[:min(len(lines), 1)]
 	}
 	return strings.Join(lines, "; ")
 }

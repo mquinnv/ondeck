@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +75,9 @@ type remoteHub struct {
 	// anything to the conductor, after a time (voiceyes.go).
 	spokeFn func(after time.Time) (bool, error)
 	tmuxFn  voiceTmuxFn // runs what voice proposes and looks at (voicetmux.go)
+	// memory is the conductor's store (voicememory.go), one for the hub since
+	// its lock is per value. Nil when the state directory can't be told.
+	memory *voiceMemory
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
@@ -98,6 +102,9 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		tmuxFn:      voiceTmuxOn(),
 	}
 	h.spokeFn = h.conductorSpokeAfter
+	if dir, err := voiceStateDir(); err == nil {
+		h.memory = &voiceMemory{path: filepath.Join(dir, voiceMemoryFile)}
+	}
 	h.gather = func(s swSession) (remoteInputs, error) { return gatherRemote(s, h.texts.get) }
 	if sum != nil {
 		h.suggestFn = func(last string) ([]string, error) {
@@ -198,6 +205,9 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/skip", h.serveVoiceSkip)
 	mux.HandleFunc("POST /remote/voice/defer", h.serveVoiceDefer)
 	mux.HandleFunc("POST /remote/voice/screen", h.serveVoiceScreen)
+	mux.HandleFunc("POST /remote/voice/remember", h.serveVoiceRemember)
+	mux.HandleFunc("POST /remote/voice/finish", h.serveVoiceFinish)
+	mux.HandleFunc("POST /remote/voice/forget", h.serveVoiceForget)
 	mux.HandleFunc("POST /remote/voice/release", h.serveVoiceRelease)
 	mux.HandleFunc("POST /remote/voice/propose", h.serveVoicePropose)
 	mux.HandleFunc("POST /remote/voice/run", h.serveVoiceRun)
