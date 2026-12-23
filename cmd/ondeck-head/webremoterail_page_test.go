@@ -215,7 +215,7 @@ const DEC = { on: [] };
 document.title = ''; document.body = el('body');
 let board = false, checking = false;
 const swShown = () => WIDE.matches && board;
-const nop = () => {}, loadAccessUrl = nop, renderSidebar = nop, renderSheet = nop, renderSwitchboard = nop, renderDetail = nop, fitView = nop, setComposerHeight = nop, apiBanner = nop, addEventListener = nop;
+const nop = () => {}, loadAccessUrl = nop, renderSidebar = nop, renderSheet = nop, renderSwitchboard = nop, renderDetail = nop, fitView = nop, setComposerHeight = nop, apiBanner = nop, addEventListener = nop, syncPalette = nop;
 $('sheet').classList.add('hidden');
 Object.assign(S, { sessions: [], signIn: '', setupError: '' });
 const renderSessionView = () => { renderRail(row, el('div', null, 'the answers')); };

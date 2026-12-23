@@ -193,7 +193,7 @@ console.log(JSON.stringify(out));
 func TestWebRemoteKeyboardLeaves(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := headSource(t)
-	for _, f := range []string{"fitView", "settleView", "renderChecking", "renderSetup", "renderEmpty", "hideRail", "renderSleeper", "renderSwitchboard"} {
+	for _, f := range []string{"fitView", "settleView", "renderChecking", "renderSetup", "renderEmpty", "hideRail", "renderSleeper", "swPrWidth", "renderSwitchboard"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	src += jsLine(t, page, "IS_BUSY") + "\n"

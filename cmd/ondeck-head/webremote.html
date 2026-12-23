@@ -578,7 +578,7 @@ body.chat.kb-open .esc-near { display: block; }
   border: 1px solid var(--line); background: var(--panel); color: var(--text); margin: 10px 0;
 }
 /* ---------- wide (desktop): sidebar | center ---------- */
-#sidebar, #svRail { display: none; }
+#sidebar, #svRail, #palette { display: none; }
 .sv-footer { display: none; }
 .kbd-only { display: none; }
 /* ---------- the arrival card (a conductor move) ----------
@@ -726,7 +726,7 @@ body.chat.kb-open .esc-near { display: block; }
   }
   /* Session, family and account colours arrive inline, picked for a dark
      terminal; darken them to read on white. Not the live screen's spans. */
-  :root[data-theme="light"] :is(body.sw, body.sv) :is(.sw-list, .sw-title, .sw-meter, .sv-head) [style^="color"] {
+  :root[data-theme="light"] :is(body.sw, body.sv) :is(.sw-list, .sw-title, .sw-meter, .sv-head, #palList) [style^="color"] {
     filter: brightness(.72) saturate(1.15);
   }
   body.sw header { display: none; }
@@ -823,6 +823,7 @@ body.chat.kb-open .esc-near { display: block; }
   .sw-actlist { max-height: 7.5em; overflow-y: auto; overscroll-behavior: contain; } /* five rows */
   .sw-act { display: flex; gap: 2ch; padding: 0 1ch 0 6ch; cursor: pointer; user-select: none; }
   .sw-act > :first-child { overflow: hidden; text-overflow: ellipsis; }
+  .sw-act kbd { font: inherit; padding: 0; border: 0; background: none; color: var(--sw-faint); }
   .sw-act.sel { background: var(--sw-sel-bg); }
   .sw-act.sel > :first-child { background: var(--sw-fg); color: var(--sw-bg); }
   .sw-footer .sw-key[data-act] { cursor: pointer; }
@@ -1022,6 +1023,24 @@ body.chat.kb-open .esc-near { display: block; }
   body.sv main > .sv-footer { padding-top: 1em; }
   .sv-footer .sw-key[data-act] { cursor: pointer; }
   .sv-footer .sw-key[data-act]:hover { color: var(--sw-fg); text-decoration: underline; }
+
+  /* ---------- the palette over an open session ----------
+     The switchboard's search line and rows in a box, over a dimmed page. Under
+     the toasts, which say why a choice was refused. */
+  #palette {
+    display: flex; justify-content: center; align-items: flex-start; position: fixed; inset: 0; z-index: 45;
+    padding-top: 12vh; background: rgba(0,0,0,.45);
+  }
+  .pal-box {
+    display: flex; flex-direction: column; width: min(640px, 92vw); max-height: 60vh;
+    background: var(--sw-bg); color: var(--sw-fg); border: 1px solid var(--sw-border); box-shadow: 0 20px 60px rgba(0,0,0,.45);
+    font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre;
+  }
+  .pal-box .sw-search { margin: 0; padding: 8px 1ch; border-bottom: 1px solid var(--sw-border); }
+  #palList { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 0; }
+  #palList .sw-act { padding: 1px 1ch 1px 4ch; } /* its label under the names */
+  #palList .sw-row { padding: 1px 0; cursor: pointer; }
+  #palList kbd { margin-left: auto; }
 }
 </style>
 </head>
@@ -1110,6 +1129,13 @@ body.chat.kb-open .esc-near { display: block; }
   <input class="pick-filter" id="newFilter" type="search" placeholder="Filter projects, or type a name or path" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
   <div class="acct-pick hidden" id="newAcct" role="group" aria-label="Account"></div>
   <div id="newList"></div>
+</div>
+
+<div id="palette" role="dialog" aria-modal="true" aria-label="Command palette" class="hidden">
+  <div class="pal-box">
+    <label class="sw-search"><span>› </span><input id="palInput" type="text" role="combobox" aria-expanded="true" aria-controls="palList" aria-autocomplete="list" aria-label="Search actions and sessions" placeholder="type to search actions and sessions" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <div id="palList" role="listbox" aria-label="Actions and sessions"></div>
+  </div>
 </div>
 
 <div id="arrival" class="arrival hidden" aria-live="polite">
@@ -1229,6 +1255,10 @@ const KEY_TWICE_MS = 3000;
 // empty. row is that session as last listed, kept so that one that goes away
 // leaves its actions (which then say so) under the highlight.
 const PAL = { q: '', key: '', target: '', row: null };
+// The palette over an open session: its query, its highlighted row's key, and
+// the session it was opened over. back is what had the focus before it; held is
+// the last key pressed in it, and pressed where the last click began.
+const SPAL = { q: '', key: '', name: '', back: null, held: '', pressed: null };
 
 // ---------- API ----------
 class ApiError extends Error {
@@ -1368,12 +1398,12 @@ function pruneDrafts() {
 // arrives in the next session's composer, addressed to it, and a toast
 // says so, so it is sent only by hand to a target you can see. An answered
 // episode reads as handed back (snapFor), so the view moves on before the
-// session's state catches up. A search being typed on the switchboard holds it
-// too. The move is applied (goView) before anything
-// steps again, so the conductor never mistakes its own move for a walk-away.
+// session's state catches up. A search on the switchboard and an open palette
+// hold it too (palHolds). The move is applied (goView) before anything steps
+// again, so the conductor never mistakes its own move for a walk-away.
 function conductTick() {
   const draft = $('input').value;
-  if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: swShown() && PAL.q !== '' })) return;
+  if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: palHolds() })) return;
   const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
   if (to === null) return;
@@ -1475,15 +1505,15 @@ function setConduct(on) {
 // text that was in the composer at Start (S.awaitNew.draft) is parked with
 // its session, so it doesn't hold the new one back. The switch does wait
 // while a send is in flight or a reply is being typed (text changed since
-// Start, or any text for a woken sleeper), or a search on the switchboard; Back to queue
-// or opening another session (openSession) cancels it, and it gives up
+// Start, or any text for a woken sleeper), or for a palette (palHolds); Back to
+// queue or opening another session (openSession) cancels it, and it gives up
 // 30s after the launch returns (S.awaitNew.until). Opening it is a manual
 // open, as if picked from the list.
 function awaitNewTick() {
   if (!S.awaitNew) return;
   const draft = $('input').value;
   const drafting = draft.trim() !== '';
-  const held = (swShown() && PAL.q !== '') || (drafting && (S.sending || draft !== S.awaitNew.draft));
+  const held = palHolds() || (drafting && (S.sending || draft !== S.awaitNew.draft));
   const listed = byName(S.awaitNew.name);
   // A woken sleeper (enter on its row) is listed asleep until it is up.
   if (listed && !listed.sleeping && !held) {
@@ -1973,6 +2003,7 @@ function render() {
   const sv = inside && WIDE.matches && !swShown();
   document.body.classList.toggle('sv', sv);
   if (!sv) hideRail();
+  syncPalette(sv);
   renderHead(inside ? byName(S.current) : null);
   if (checking) { renderChecking(); return; }
   if (!inside) { renderSetup(false); return; }
@@ -3545,7 +3576,7 @@ function renderComposer(s) {
 // and beside them the rail (renderRail). renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
 // hold replays, and they branch on WIDE for the head and the chips.
-const SV_FOOTER = '? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
+const SV_FOOTER = '⌘K palette · ? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
 function renderSessionView() {
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
@@ -3553,14 +3584,14 @@ function renderSessionView() {
   const f = $('svFooter');
   if (!f.childNodes.length) svFooter(f);
 }
-// svFooter fills node with SV_FOOTER, its clickable keys (those the header's
-// buttons used to give the mouse) wired as the switchboard's are.
+// svFooter fills node with SV_FOOTER, its clickable keys wired as the
+// switchboard's are.
 function svFooter(node) {
   SV_FOOTER.split(' · ').forEach((k, i) => {
     if (i) node.append(document.createTextNode(' · '));
     const span = el('span', 'sw-key', k);
     const key = k.split(' ')[0];
-    if (key === '?' || key === 'space') { span.dataset.act = key; span.title = 'Click or press ' + key; }
+    if (SW_FOOTER_ACTS[key]) { span.dataset.act = key; span.title = 'Click or press ' + key; }
     node.append(span);
   });
   node.addEventListener('click', e => {
@@ -3985,8 +4016,9 @@ function renderSidebar() {
 // lists the actions it finds under them (PAL, webpalette.js). A click selects a
 // row, a double click opens it; a click on an action runs it.
 const SW_FOOTER = 'type to search · ↑↓ select · enter open/run · space conduct/standby · esc back · n new · ? keys';
-// Footer keys a click stands for, for the header buttons they replace.
+// Footer keys a click stands for, in either footer.
 const SW_FOOTER_ACTS = {
+  '⌘K': () => openPalette(),
   '?': () => showHelp(),
   'space': () => toggleConduct(),
   'n': () => openNewSheet(),
@@ -4128,33 +4160,53 @@ function swCloseLook(label) {
   if (label === '/DONE' || label === 'EXITING') return 'close-run';
   return 'close-ready';
 }
-function swRow(s, cols, prW, acctW, now) {
-  const row = el('div', 'sw-row');
-  row.dataset.name = s.name;
-  row.dataset.item = WebPalette.keyOf(s);
-  if (row.dataset.item === palKey()) row.classList.add('sel');
-  const gutter = () => { const g = swCell('sw-gut', s.family_color ? '▌' : ' '); if (s.family_color) g.style.color = s.family_color; return g; };
-  const l1 = el('div', 'sw-line');
-  l1.style.setProperty('--sw-cols', cols);
+// swItem marks node as item's row, highlighted when key is its key.
+function swItem(node, item, key) {
+  node.dataset.item = WebPalette.keyOf(item);
+  if (node.dataset.item === key) node.classList.add('sel');
+  return node;
+}
+// swIdent is a session's emoji and name, after its tree line.
+function swIdent(s, prefix) {
   const ident = el('span', 'sw-ident');
-  // No tree lines in a search: they would lead to rows that are not there.
-  const prefix = PAL.q ? '' : s.tree_prefix || '', dprefix = PAL.q ? '' : s.detail_prefix || '';
   if (prefix) ident.append(swCell('sw-tree', prefix));
   ident.append(swCell('sw-emo', s.emoji || ''));
   const nm = swCell('sw-name', s.name);
   if (s.color) nm.style.color = s.color;
   ident.append(nm);
-  l1.append(gutter(), ident);
-  if (prW) {
-    // Not clipped: a check glyph can draw wider than its cell.
-    const pr = el('span', 'sw-prc');
-    if (s.pr) {
-      pr.append(swCell('sw-pr' + (s.pr_state ? ' ' + s.pr_state : ''), s.pr));
-      const ck = PR_CHECKS[s.pr_checks];
-      if (ck) pr.append(' ', swCell('sw-ck-' + s.pr_checks, ck[0]));
-    }
-    l1.append(pr);
+  return ident;
+}
+// swPrWidth is the PR column's width for every session, so that all rows agree
+// on the grid (as rowPRW): 0 when none has one.
+function swPrWidth() {
+  return S.sessions.reduce((w, s) => (s.pr ? Math.max(w, s.pr.length + (PR_CHECKS[s.pr_checks] ? 2 : 0)) : w), 0);
+}
+function swPrCell(s) {
+  // Not clipped: a check glyph can draw wider than its cell.
+  const pr = el('span', 'sw-prc');
+  if (s.pr) {
+    pr.append(swCell('sw-pr' + (s.pr_state ? ' ' + s.pr_state : ''), s.pr));
+    const ck = PR_CHECKS[s.pr_checks];
+    if (ck) pr.append(' ', swCell('sw-ck-' + s.pr_checks, ck[0]));
   }
+  return pr;
+}
+function swStateCell(s, now) {
+  const [emo, word, cls] = swRowState(s, WebConductor.isSnoozed(S.cond, s, now), now);
+  const st = el('span', 'sw-st ' + cls);
+  st.append(swCell('sw-emo', emo), document.createTextNode(word));
+  return st;
+}
+function swRow(s, cols, prW, acctW, now) {
+  const row = swItem(el('div', 'sw-row'), s, palKey());
+  row.dataset.name = s.name;
+  const gutter = () => { const g = swCell('sw-gut', s.family_color ? '▌' : ' '); if (s.family_color) g.style.color = s.family_color; return g; };
+  const l1 = el('div', 'sw-line');
+  l1.style.setProperty('--sw-cols', cols);
+  // No tree lines in a search: they would lead to rows that are not there.
+  const prefix = PAL.q ? '' : s.tree_prefix || '', dprefix = PAL.q ? '' : s.detail_prefix || '';
+  l1.append(gutter(), swIdent(s, prefix));
+  if (prW) l1.append(swPrCell(s));
   if (acctW) {
     const a = swCell(null, s.account_label || s.account || '');
     const c = s.account && swAccountColor(s.account);
@@ -4162,10 +4214,7 @@ function swRow(s, cols, prW, acctW, now) {
     l1.append(a);
   }
   l1.append(swCell('sw-topic', s.topic || ''));
-  const [emo, word, cls] = swRowState(s, WebConductor.isSnoozed(S.cond, s, now), now);
-  const st = el('span', 'sw-st ' + cls);
-  st.append(swCell('sw-emo', emo), document.createTextNode(word));
-  l1.append(st);
+  l1.append(swStateCell(s, now));
   l1.append(swCell('sw-age', s.since_unix ? swDuration(now / 1000 - s.since_unix) : ''));
   const ctx = el('span', 'sw-ctx');
   if (s.context_pct != null) {
@@ -4192,12 +4241,11 @@ function swRow(s, cols, prW, acctW, now) {
   }
   return row;
 }
-// swActRow is one action the search found, with the letter that finds it.
-function swActRow(a) {
-  const row = el('div', 'sw-act');
-  row.dataset.item = WebPalette.keyOf(a);
-  if (row.dataset.item === palKey()) row.classList.add('sel');
-  row.append(el('span', null, a.label), el('span', 'sw-dim', a.keys));
+// swActRow is one action, with the letter that finds it.
+function swActRow(a, key) {
+  const row = swItem(el('div', 'sw-act'), a, key);
+  row.append(el('span', null, a.label));
+  if (a.keys) row.append(el('kbd', null, a.keys));
   return row;
 }
 function swBuild() {
@@ -4305,14 +4353,13 @@ function renderSwitchboard() {
   } else if (S.budget) meters.push(swMeterRow('', '', 0, S.budget, 'collapse'));
   SW.meters.replaceChildren(...meters);
 
-  // Session rows. The PR and account columns are fleet-wide widths (0 when
-  // no row has one), so every row agrees on the grid, as rowPRW/rowAcctW.
+  // Session rows. The account column is a fleet-wide width too, as rowAcctW.
   const { rows, acts } = palItems();
   // A highlighted row that is gone gives way to the best of what is left.
-  if (PAL.q && ![...rows, ...acts].some(x => WebPalette.keyOf(x) === PAL.key)) PAL.key = WebPalette.best({ rows, acts }, PAL.q);
-  let prW = 0, acctW = 0;
+  if (PAL.q && !palAt([...rows, ...acts], PAL.key)) PAL.key = WebPalette.best({ rows, acts }, PAL.q);
+  const prW = swPrWidth();
+  let acctW = 0;
   S.sessions.forEach(s => {
-    if (s.pr) prW = Math.max(prW, s.pr.length + (PR_CHECKS[s.pr_checks] ? 2 : 0));
     if (s.account) acctW = Math.max(acctW, (s.account_label || s.account).length);
   });
   const cols = ['1ch', (SW_NAME_COL_W + 3) + 'ch', prW && prW + 'ch', acctW && acctW + 'ch',
@@ -4329,7 +4376,7 @@ function renderSwitchboard() {
   SW.list.replaceChildren(f);
   SW.list.scrollTop = y;
   const ay = SW.actList.scrollTop;
-  fillKept(SW.actList, acts.map(swActRow));
+  fillKept(SW.actList, acts.map(a => swActRow(a, palKey())));
   SW.acts.hidden = !acts.length;
   SW.actList.scrollTop = ay;
   if (SW.input.value !== PAL.q) SW.input.value = PAL.q;
@@ -4358,6 +4405,18 @@ function palItems() {
   PAL.row = byName(PAL.target) || PAL.row;
   return WebPalette.list(S.sessions, paletteActions(PAL.row, 'board'), PAL.q);
 }
+// palAt is the row of items with that key, if any.
+function palAt(items, key) { return items.find(x => WebPalette.keyOf(x) === key); }
+// palStep is the key a step from key in items: round what a search found, but
+// not past the ends of the whole list, as in the lobby.
+function palStep(items, key, step, q) {
+  const keys = items.map(WebPalette.keyOf), n = keys.length;
+  const to = keys.indexOf(key) + step;
+  return (q ? keys[(to + n) % n] : keys[to]) || key;
+}
+// palHolds: a search on the switchboard, or an open palette, keeps the view
+// where it is.
+function palHolds() { return paletteOpen() || (swShown() && PAL.q !== ''); }
 // palKey is the highlighted row's key.
 function palKey() { return PAL.q ? PAL.key : 's:' + S.sel; }
 // swPreviewed is the session the preview shows: the highlighted one, or the
@@ -4383,23 +4442,23 @@ function palQuery(q) {
   renderSwitchboard();
   swShowSel();
 }
-// palMove moves the highlight a step: round what a search found, but not past
-// the ends of the whole list, as in the lobby.
+// palMove moves the highlight a step.
 function palMove(step) {
   const { rows, acts } = palItems();
-  const keys = [...rows, ...acts].map(WebPalette.keyOf), n = keys.length;
-  const to = keys.indexOf(palKey()) + step;
-  const key = PAL.q ? keys[(to + n) % n] : keys[to];
-  if (key) swSelect(key);
+  swSelect(palStep([...rows, ...acts], palKey(), step, PAL.q));
 }
 // palRun opens the highlighted session or runs the highlighted action; the
 // search is over either way.
 function palRun() {
   const { rows, acts } = palItems();
-  const hit = [...rows, ...acts].find(x => WebPalette.keyOf(x) === palKey());
+  const hit = palAt([...rows, ...acts], palKey());
   if (!hit) return;
   palQuery('');
   SW.input.blur(); // what opens next has the keyboard
+  palDo(hit);
+}
+// palDo opens the session or runs the action that a palette's row is.
+function palDo(hit) {
   if (!hit.run) { swOpen(hit.name); return; }
   hit.run();
   focusConfirm();
@@ -4414,8 +4473,8 @@ function focusConfirm() {
 }
 // heldEnter swallows an Enter that is only the last one still held.
 function heldEnter(e) { if (e.key === 'Enter' && e.repeat) { e.preventDefault(); e.stopPropagation(); } }
-// swOpen opens a session from the switchboard. A sleeper is woken first
-// (still deferred), and opened once the fleet lists it awake, unless the
+// swOpen opens a session from the switchboard or the palette. A sleeper is
+// woken first (still deferred), and opened once the fleet lists it awake, unless the
 // view moved during the wake: a session opened by hand meanwhile wins, and
 // is never yanked away later. The search it was found by is over, or it would
 // hold the switch (awaitNewTick).
@@ -4430,6 +4489,141 @@ async function swOpen(name) {
 // swBack returns to the session the switchboard was left for.
 function swBack() { if (byName(S.lastView)) openSession(S.lastView); }
 
+// ---------- the palette over an open session ----------
+// ⌘K on a wide screen: #palette over the session, which stays as it is, its
+// draft too. It lists what paletteActions has for the session, then the other
+// sessions; a query leaves what WebPalette.list finds, in the switchboard's
+// order. What is chosen runs once the palette has closed, so that a dialog it
+// opens stands. The nodes are the page's own and a poll only refills the list
+// (syncPalette), so the text, the caret and the focus are never touched.
+function paletteOpen() { return !$('palette').classList.contains('hidden'); }
+function openPalette() {
+  if (!inside || !WIDE.matches || paletteOpen() || overlayOpen() || !byName(S.current)) return;
+  Object.assign(SPAL, { q: '', key: '', name: S.current, back: document.activeElement });
+  KEYS.restart = null; KEYS.forceAt = 0; // an armed key takes the next one, which is now text
+  $('palInput').value = '';
+  $('palette').classList.remove('hidden');
+  render();
+  $('palList').scrollTop = 0;
+  $('palInput').focus();
+}
+// closePalette puts the focus back where it was, unless told not to.
+function closePalette(refocus = true) {
+  if (!paletteOpen()) return;
+  $('palInput').blur();
+  $('palette').classList.add('hidden');
+  if (refocus) paletteRefocus();
+}
+function paletteRefocus() {
+  if (SPAL.back && SPAL.back.isConnected) SPAL.back.focus({ preventScroll: true });
+}
+// syncPalette is render's: the palette goes with the wide session view (sv) and
+// with the session it was opened over.
+function syncPalette(sv) {
+  if (!paletteOpen()) return;
+  if (sv && S.current === SPAL.name && byName(SPAL.name)) renderPalette();
+  else closePalette(S.current === SPAL.name);
+}
+// paletteItems is what it lists: the matching rows and acts, and items, both in
+// the order they are drawn.
+function paletteItems() {
+  const others = S.sessions.filter(s => s.name !== SPAL.name);
+  const { rows, acts } = WebPalette.list(others, paletteActions(byName(SPAL.name) || null, 'session'), SPAL.q);
+  return SPAL.q ? { rows, acts, items: [...rows, ...acts] } : { rows, acts, items: [...acts, ...rows] };
+}
+// paletteRow is a session in it: the switchboard's row, as much as fits.
+function paletteRow(s, prW, now) {
+  const row = swItem(el('div', 'sw-row'), s, SPAL.key), line = el('div', 'sw-line');
+  line.style.setProperty('--sw-cols', [(SW_NAME_COL_W + 3) + 'ch', prW && prW + 'ch', 'minmax(0, 1fr)', SW_STATE_COL_W + 'ch'].filter(Boolean).join(' '));
+  line.append(swIdent(s, ''));
+  if (prW) line.append(swPrCell(s));
+  line.append(swCell('sw-topic', s.topic || ''), swStateCell(s, now));
+  row.append(line);
+  return row;
+}
+function renderPalette() {
+  const { rows, acts, items } = paletteItems();
+  // A highlighted row that is gone gives way to the best of what is left; with
+  // nothing typed none is better than the first.
+  if (!palAt(items, SPAL.key)) SPAL.key = SPAL.q || !items.length ? WebPalette.best({ rows, acts }, SPAL.q) : WebPalette.keyOf(items[0]);
+  const prW = swPrWidth(), now = Date.now();
+  let active = '';
+  const option = node => {
+    const on = node.dataset.item === SPAL.key;
+    node.id = 'pal-' + encodeURIComponent(node.dataset.item);
+    node.setAttribute('role', 'option');
+    node.setAttribute('aria-selected', String(on));
+    if (on) active = node.id;
+    return node;
+  };
+  const divider = name => { const d = el('div', 'sw-divider', '─ ' + name); d.setAttribute('role', 'presentation'); return d; };
+  const a = acts.map(x => option(swActRow(x, SPAL.key))), s = rows.map(x => option(paletteRow(x, prW, now)));
+  const between = a.length && s.length ? [divider(SPAL.q ? 'actions' : 'sessions')] : [];
+  const nodes = SPAL.q ? [...s, ...between, ...a] : [...a, ...between, ...s];
+  const list = $('palList'), y = list.scrollTop;
+  fillKept(list, nodes.length ? nodes : [el('div', 'sw-empty', 'no matches')]);
+  list.scrollTop = y;
+  $('palInput').setAttribute('aria-activedescendant', active);
+}
+// paletteShow draws a highlight that was moved, and scrolls to it.
+function paletteShow() {
+  renderPalette();
+  const row = $('palList').querySelector('.sel');
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+function paletteQuery(q) {
+  if (q === SPAL.q) return;
+  SPAL.q = q;
+  SPAL.key = ''; // renderPalette picks the best
+  $('palList').scrollTop = 0;
+  paletteShow();
+}
+function paletteMove(step) {
+  SPAL.key = palStep(paletteItems().items, SPAL.key, step, SPAL.q);
+  paletteShow();
+}
+// paletteRun does what the highlighted row is, the palette closed first. A
+// draft holds the session, and the palette stays for another choice. The focus
+// goes back only if the view stayed and nothing asks for it.
+function paletteRun() {
+  const hit = palAt(paletteItems().items, SPAL.key);
+  if (!hit || (!hit.run && draftHolds())) return;
+  const view = S.view;
+  closePalette(false);
+  palDo(hit);
+  if (S.view === view && !overlayOpen() && document.activeElement === document.body) paletteRefocus();
+}
+// paletteKey is a key while it is open; what is not handled here is text.
+function paletteKey(e) {
+  const step = stepOf(e);
+  const act = step ? () => paletteMove(step) : e.key === 'Enter' ? paletteRun : e.key === 'Escape' ? () => closePalette() : null;
+  if (!act) { typeInto($('palInput'), e); return; }
+  e.preventDefault();
+  if (step || !e.repeat) act();
+}
+$('palInput').addEventListener('input', () => paletteQuery($('palInput').value));
+// A press anywhere in it leaves the focus in its line. Only a click that began
+// outside the box closes it, not the end of a selection dragged out of it.
+$('palette').addEventListener('mousedown', e => {
+  SPAL.pressed = e.target;
+  if (e.target !== $('palInput')) e.preventDefault();
+});
+$('palette').addEventListener('click', e => {
+  if (e.target === $('palette')) { if (SPAL.pressed === e.target) closePalette(); return; }
+  const row = e.target instanceof Element && e.target.closest('[data-item]');
+  if (!row) return;
+  SPAL.key = row.dataset.item;
+  paletteRun();
+});
+// A key pressed in it is no one else's until it is let go: the Enter that ran
+// an action, still held, must not send the draft or press the button that has
+// the focus again.
+document.addEventListener('keydown', e => {
+  if (!e.repeat) SPAL.held = paletteOpen() ? e.key : '';
+  else if (!paletteOpen() && e.key === SPAL.held) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+
+// ---------- the switchboard's preview ----------
 // swRenderPreview draws the preview box for swPreviewed from PV: the screen's
 // tail in its colours, a sleeper's summary and blocker, or why there is
 // nothing to show (the TUI's preview cases).
@@ -4769,6 +4963,7 @@ function toast(msg, o = {}) {
 }
 
 function confirmSheet(title, body, goLabel, onGo) {
+  closePalette(false); // a send that asks late asks over it
   const host = $('confirmHost'); host.textContent = '';
   const back = el('div', 'confirm-back');
   const c = el('div', 'confirm');
@@ -5744,7 +5939,7 @@ const SWITCHBOARD_HELP = [
 ];
 // The chords, listed under both views (onShortcut handles them first).
 const CHORD_HELP = [
-  [['⌘F', '⌘K'], 'Search (from a session view: back to the switchboard first)'],
+  [['⌘K', '⌘F'], 'Command palette over a session, and again to close it; the search line on the switchboard'],
   [['⌘N'], 'New session (a browser may keep ⌘N for a new window; on the switchboard n + enter opens it too)'],
 ];
 const KEY_LABELS = { ' ': 'space', 'Escape': 'esc', 'Tab': 'tab', '1-9': '1–9' };
@@ -5783,6 +5978,16 @@ const REPEAT_KEYS = new Set(['j', 'k']);
 function overlayOpen() {
   return !$('sheet').classList.contains('hidden') || !$('newSheet').classList.contains('hidden') || $('confirmHost').childNodes.length > 0;
 }
+// stepOf is which way a key moves a palette's highlight: 1, -1 or 0.
+function stepOf(e) {
+  if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) return 1;
+  return e.key === 'ArrowUp' || e.key === 'Tab' ? -1 : 0;
+}
+// typeInto gives a palette's line the focus for a key that is text. One held
+// since before it had the focus is not typing.
+function typeInto(line, e) {
+  if ((e.key === 'Backspace' || e.key.length === 1) && !e.repeat) line.focus();
+}
 // swKey is a key on the switchboard, whether or not the search line has the
 // focus. What is not handled here is text: it goes to the search line, where
 // the browser puts it. A held key only moves the highlight or edits the text.
@@ -5797,7 +6002,7 @@ function swKey(e) {
     if (s && !e.repeat) swOpen(s.name);
     return;
   }
-  const step = k === 'ArrowDown' || (k === 'Tab' && !e.shiftKey) ? 1 : k === 'ArrowUp' || k === 'Tab' ? -1 : 0;
+  const step = stepOf(e);
   let act = null;
   if (step) act = () => palMove(step);
   else if (k === 'Enter') act = palRun;
@@ -5807,17 +6012,14 @@ function swKey(e) {
   if (act) {
     e.preventDefault();
     if (step || !e.repeat) act();
-  } else if (k === 'Backspace' || k.length === 1) {
-    // A key held since before the search had the focus is not typing.
-    if (!e.repeat) SW.input.focus();
-  }
+  } else typeInto(SW.input, e);
 }
 function onShortcut(e) {
   if (!WIDE.matches || !inside) return;
   // A composition's keys are its own, the Enter that ends it too (Safari says
   // that one only by its code).
   if (e.isComposing || e.keyCode === 229) return;
-  const board = swShown() && !overlayOpen();
+  const board = swShown() && !overlayOpen(), pal = paletteOpen();
   // ⌘/Ctrl chords work even from a text box. The browser may keep ⌘N for
   // itself (Chrome does outside an installed app).
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
@@ -5825,17 +6027,16 @@ function onShortcut(e) {
     if (k === 'f' || k === 'k') {
       if (overlayOpen()) return;
       e.preventDefault();
-      // From a session, back to the switchboard first (a draft holds it,
-      // and backToQueue says so).
-      if (!swShown()) backToQueue();
       if (swShown()) SW.input.focus();
+      else if (!e.repeat) (pal ? closePalette : openPalette)();
       return;
     }
-    if (board && !e.metaKey && (k === 'n' || k === 'p')) { e.preventDefault(); palMove(k === 'n' ? 1 : -1); return; }
-    if (k === 'n') { e.preventDefault(); if (e.repeat) return; $('confirmHost').textContent = ''; openNewSheet(); return; }
+    if ((board || pal) && !e.metaKey && (k === 'n' || k === 'p')) { e.preventDefault(); (pal ? paletteMove : palMove)(k === 'n' ? 1 : -1); return; }
+    if (k === 'n') { e.preventDefault(); if (e.repeat) return; closePalette(); $('confirmHost').textContent = ''; openNewSheet(); return; }
     return;
   }
   if (e.metaKey || e.ctrlKey || MODIFIER_KEYS.has(e.key)) return;
+  if (pal) { paletteKey(e); return; }
   const typing = e.target instanceof Element && e.target !== SW.input && e.target.closest('input, textarea, [contenteditable]');
   if (board && !typing) { swKey(e); return; }
   if (e.altKey) return;

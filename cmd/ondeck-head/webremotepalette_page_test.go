@@ -35,11 +35,13 @@ Object.assign(N.prototype, {
 // The caret goes to the end whenever the page writes the value, as in a browser.
 Object.defineProperty(N.prototype, 'value', { get() { return this.val || ''; }, set(v) { this.val = v; this.caret = v.length; this.writes = (this.writes || 0) + 1; } });
 document.body = document.activeElement = el('body');
-const ids = {}, $ = id => ids[id] = ids[id] || el('div');
-$('newSheet').className = $('sheet').className = 'hidden';
+document.addEventListener = (ev, f, capture) => N.prototype.addEventListener.call(document, ev, f, capture);
+const ids = { input: el('textarea'), palInput: el('input') }, $ = id => ids[id] = ids[id] || el('div');
+$('newSheet').className = $('sheet').className = $('palette').className = 'hidden';
+$('palette').append($('palInput'), $('palList'));
 $('input').value = '';
-LIVE = $('main');
-const WIDE = { matches: true }, inside = true;
+LIVE = document.body; document.body.append($('main'), $('input'), $('palette'), $('confirmHost'));
+const WIDE = { matches: true }; let inside = true;
 const KEYS = { restart: null };
 const calls = [], note = (...a) => { calls.push(a.join(' ')); };
 const row = (name, o) => ({ name, state: 'Idle', waiting: true, pane: true, episode: 'e-' + name, topic: '', prompt: '', ...o });
@@ -47,7 +49,7 @@ const fleet = () => [row('api', { pr: '#101' }), row('remix-3'), row('docs-pass'
 const S = { sessions: fleet(), queue: [], conduct: false, cond: WebConductor.create(), view: WebConductor.LOBBY, lastView: '', sel: 'remix-3', previewOn: true, online: true, accounts: [], banner: 'none', doneCommand: '/done',
   drafts: new Map(), awaitNew: null, viewByConductor: false, get current() { return this.view === WebConductor.LOBBY ? null : this.view; } };
 const CV = { view: { view: 'chat' } }, PR_CHECKS = {}, ANSWERS = {};
-const toast = m => note('toast', m), render = () => { if (swShown()) renderSwitchboard(); };
+const toast = m => note('toast', m), render = () => { syncPalette(inside && WIDE.matches && !swShown()); if (swShown()) renderSwitchboard(); };
 const answeredHeld = () => false, voiceIdle = () => false, fitView = () => {}, setComposerHeight = () => {}, swAccountColor = () => '';
 const openConvo = () => {}, restoreDraft = () => {}, pollDetail = () => {}, pollQueue = () => {}, closeSheet = () => {}, showArrival = () => {};
 const window = { scrollTo() {}, open: (...a) => note('window.open', ...a) }, location = { reload: () => note('reload') };
@@ -63,12 +65,13 @@ let wakingNow = false, api = async (path, body) => note(path, JSON.stringify(bod
 const handleWriteFailure = () => false, closeNewSheet = () => {};
 function press(key, o = {}) {
   const e = { key, code: '', repeat: false, isComposing: false, keyCode: 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o,
-    target: document.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-  onShortcut(e);
+    target: document.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+  document.caught.keydown(e);
+  if (!e.stopped) onShortcut(e);
   const f = document.activeElement;
-  if (e.defaultPrevented || f !== SW.input || e.metaKey || e.ctrlKey || e.altKey) return e.defaultPrevented;
-  if (key.length === 1) { f.val = f.value + key; f.caret = f.val.length; f.on.input({}); }
-  else if (key === 'Backspace' && f.value) { f.val = f.value.slice(0, -1); f.caret = f.val.length; f.on.input({}); }
+  if (e.defaultPrevented || ![SW.input, $('palInput'), $('input')].includes(f) || e.metaKey || e.ctrlKey || e.altKey) return e.defaultPrevented;
+  if (key.length === 1) { f.val = f.value + key; f.caret = f.val.length; if (f !== $('input')) f.on.input({}); }
+  else if (key === 'Backspace' && f.value) { f.val = f.value.slice(0, -1); f.caret = f.val.length; if (f !== $('input')) f.on.input({}); }
   return e.defaultPrevented;
 }
 // enterOn is Enter on whatever has the focus in a sheet or dialog: the listeners
@@ -85,7 +88,7 @@ const rowsOf = () => SW.list.querySelectorAll('.sw-row').map(r => r.dataset.name
 const actsOf = () => SW.actList.children.map(a => a.dataset.item);
 const lit = () => SW.root.querySelectorAll('.sel').map(n => n.dataset.item);
 const click = n => (n.closest('.sw-act') ? SW.actList : SW.list).on.click({ target: n });
-const board = (sel = 'remix-3') => { $('confirmHost').textContent = ''; S.view = WebConductor.LOBBY; S.sessions = fleet(); S.sel = sel; S.conduct = false; S.awaitNew = null; calls.length = 0; document.activeElement = document.body; renderSwitchboard(); palQuery(''); calls.length = 0; scrolledTo = []; };
+const board = (sel = 'remix-3') => { $('confirmHost').textContent = ''; $('input').value = ''; S.view = WebConductor.LOBBY; S.sessions = fleet(); S.sel = sel; S.conduct = false; S.awaitNew = null; calls.length = 0; document.activeElement = document.body; renderSwitchboard(); palQuery(''); calls.length = 0; scrolledTo = []; };
 const out = {};
 `
 
@@ -94,7 +97,7 @@ func boardSource(t *testing.T) string {
 	t.Helper()
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + string(webPaletteJS) + fakeDOM + boardHarness
-	for _, l := range []string{"SW_FOOTER", "SW_GROUP_CLOSING", "PAL", "MODIFIER_KEYS", "REPEAT_KEYS", "KEY_LABELS", "byName"} {
+	for _, l := range []string{"SW_FOOTER", "SW_GROUP_CLOSING", "PAL", "SPAL", "MODIFIER_KEYS", "REPEAT_KEYS", "KEY_LABELS", "byName"} {
 		src += jsLine(t, page, l) + "\n"
 	}
 	for _, b := range []string{"const SW_FOOTER_ACTS = {"} {
@@ -108,11 +111,16 @@ func boardSource(t *testing.T) string {
 	i = strings.Index(page, "\nconst SW = {")
 	src += page[i:i+strings.Index(page[i:], "};\n")+3] + "\n"
 	for _, f := range []string{"swShown", "swDividerAt", "swDuration", "swSleepAge", "swThreshold", "swCtxBar", "swCell", "swRowState", "swCloseLook", "swRow",
-		"swActRow", "swBuild", "swMarkSel", "swShowSel", "swPickSel", "swMode", "swPreviewed", "swSelect", "swBack", "swKey", "renderSwitchboard", "fillKept",
-		"palItems", "palKey", "palQuery", "palMove", "palRun", "focusConfirm", "heldEnter", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
+		"swActRow", "swItem", "swIdent", "swPrCell", "swPrWidth", "swStateCell", "swBuild", "swMarkSel", "swShowSel", "swPickSel", "swMode", "swPreviewed", "swSelect", "swBack", "swKey", "renderSwitchboard", "fillKept",
+		"palItems", "palKey", "palAt", "palStep", "palQuery", "palMove", "palRun", "palDo", "palHolds", "stepOf", "typeInto", "focusConfirm", "heldEnter", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
 		"draftHolds", "backToQueue", "skipSession", "toggleConduct", "setConduct", "confirmSheet", "forgetSleeper", "endMode"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
+	i = strings.Index(page, "\n// ---------- the palette over an open session ----------")
+	if i < 0 {
+		t.Fatal("the page has no palette over an open session")
+	}
+	src += page[i:i+1+strings.Index(page[i+1:], "\n// ---------- ")] + "\n"
 	return src + jsFunction(t, page, "swOpen") + "\n" + jsLine(t, page, "FORCE_RESTING") + "\n" + jsLine(t, page, "forceRests") + "\n"
 }
 
@@ -253,10 +261,8 @@ board(); type('d'); SW.input.blur(); type('o'); out.more = PAL.q; SW.input.blur(
 
 // Under a dialog no key is the switchboard's.
 board(); type('d'); $('confirmHost').append(el('div')); press('Enter'); press('ArrowDown'); out.dialog = [took(), PAL.key]; press('Escape'); out.dialogEsc = [$('confirmHost').childNodes.length, PAL.q];
-// The chords: the search line, from a session by way of the switchboard.
+// The chords: the search line.
 board(); press('k', { metaKey: true }); out.chord = document.activeElement === SW.input;
-goView('api'); document.activeElement = document.body; press('f', { metaKey: true }); out.chordBack = [S.view, document.activeElement === SW.input];
-goView('api'); document.activeElement = document.body; $('input').value = 'draft'; press('k', { ctrlKey: true }); out.chordDraft = [S.view, document.activeElement === SW.input]; $('input').value = ''; took();
 
 // The mouse: an action runs, a session is selected and, twice, opened.
 board(); type('d'); click(SW.actList.children[0].firstChild); out.clicked = [took(), PAL.q];
@@ -285,7 +291,7 @@ board(); click(docs()); out.clickPlain = [S.sel, S.view];
 		"moved":     []any{"s:api", "s:docs-pass", "s:remix-3", "remix-3", ""}, "movedHeld": "s:docs-pass", "scrolled": true,
 		"wholeRound": "a:defer", "stray": []any{"", none}, "more": "do", "less": "d",
 		"dialog": []any{none, "a:defer"}, "dialogEsc": []any{0.0, "d"},
-		"chord": true, "chordBack": []any{boardView, true}, "chordDraft": []any{"api", false},
+		"chord":   true,
 		"clicked": []any{[]any{"defer remix-3 ask"}, ""},
 		"click":   []any{[]any{"s:docs-pass"}, "remix-3", "p", "docs-pass", boardView}, "twice": []any{"docs-pass", ""},
 		"clickPlain": []any{"docs-pass", boardView},
@@ -492,5 +498,172 @@ func TestWebPaletteConfirmTakesEnter(t *testing.T) {
 		"asked": []any{"Forget", 1.0, none}, "held": []any{1.0, none},
 		"fresh":   []any{0.0, []any{`/api/remote/forget {"name":"zed"}`, "toast Forgot zed"}},
 		"clicked": "Forget", "esc": []any{0.0, none}, "plain": true,
+	})
+}
+
+// sessionHarness opens remix-3 with the focus in the message box, and reads the
+// palette over it.
+const sessionHarness = `
+const pal = $('palInput'), list = $('palList');
+const open = (draft = '', at = $('input')) => { closePalette(); board(); S.view = 'remix-3'; S.lastView = ''; $('input').value = draft; $('input').caret = 1; (at || document.body).focus(); if (!at) document.activeElement = document.body; press('k', { metaKey: true }); took(); };
+const items = () => list.children.map(n => n.dataset.item).filter(Boolean);
+const litIn = () => list.querySelectorAll('.sel').map(n => n.dataset.item);
+const look = () => [paletteOpen(), S.view, $('input').value, document.activeElement === $('input')];
+const pick = k => { while (SPAL.key !== k) { const was = SPAL.key; press('ArrowDown'); if (SPAL.key === was) throw new Error('no ' + k); } };
+const mouse = (n, from = n) => { let kept = false; $('palette').on.mousedown({ target: from, preventDefault() { kept = true; } }); $('palette').on.click({ target: n }); return kept; };
+const poll = () => { conductTick(); render(); };
+`
+
+// The chords open the palette over the session, the message box's draft and
+// all, and put everything back.
+func TestWebSessionPalette(t *testing.T) {
+	got := runPageHarness(t, boardSource(t)+sessionHarness+`
+closePalette(); board(); S.view = 'remix-3';
+out.chords = [['k', { metaKey: true }], ['k', { ctrlKey: true }], ['f', { metaKey: true }]].map(([k, o]) => {
+  $('input').value = 'a draft'; $('input').caret = 3; $('input').focus();
+  const seen = [press(k, o), ...look(), document.activeElement === pal]; press(k, { ...o, repeat: true }); seen.push(paletteOpen());
+  press(k, o); return [...seen, ...look(), $('input').caret];
+});
+open('a draft'); out.esc = [press('Escape'), ...look()]; press('Escape', { repeat: true }); out.escHeld = look();
+open('', null); press('Escape'); out.fromPage = [document.activeElement === document.body, took(), S.view];
+
+// This session's actions with their keys, then the other sessions.
+open(); out.items = items(); out.lit = litIn(); out.kbd = list.children[0].querySelectorAll('kbd').map(k => k.textContent);
+out.aria = [pal.attrs['aria-activedescendant'] === list.children[0].id, list.children[0].attrs['aria-selected'], list.children[1].attrs['aria-selected'], list.children[0].attrs.role];
+type('docs'); out.found = [items(), litIn()]; type('zz'); out.none = [items(), list.textContent, 'aria-activedescendant' in pal.attrs ? pal.attrs['aria-activedescendant'] : '']; press('Enter'); out.noneRun = [paletteOpen(), took()];
+open(); type('remix-3'); out.self = items().filter(k => k.startsWith('s:'));
+open(); press('ArrowUp'); const top = SPAL.key; press('Tab'); press('n', { ctrlKey: true }); const down = SPAL.key; press('p', { ctrlKey: true }); press('Tab', { shiftKey: true }); out.moved = [top, down, SPAL.key, PAL.q, S.sel];
+open(); type('d'); const lap = [SPAL.key]; for (let i = 0; i < items().length; i++) { press('ArrowUp'); lap.push(SPAL.key); } out.round = lap[0] === lap.pop() && new Set(lap).size === items().length;
+open(); press('Escape'); press('k', { metaKey: true }); type('x'); press('Escape'); press('k', { metaKey: true }); out.fresh = [SPAL.q, pal.value, SPAL.key];
+
+// What is a key of the session is text here, and the conductor waits.
+closePalette(); board(); S.cond = WebConductor.create(); S.conduct = true; S.queue = ['api']; S.sessions.forEach((s, i) => { s.since_unix = 100 + i; }); poll(); out.escorted = S.view;
+press('k', { metaKey: true }); [...'jd1X?', ' '].forEach(k => press(k)); byName('api').waiting = false; S.queue = ['docs-pass']; poll(); poll(); out.text = [pal.value, took(), S.view, S.conduct];
+press('Escape'); poll(); out.after = S.view;
+
+// It opens over nothing that asks for itself, nor before sign-in.
+const tryOpen = () => { press('k', { metaKey: true }); openPalette(); return paletteOpen(); };
+open(); press('Escape'); $('newSheet').className = ''; out.sheet = tryOpen(); $('newSheet').className = 'hidden';
+$('confirmHost').append(el('div')); out.dialog = tryOpen(); $('confirmHost').textContent = '';
+inside = false; out.outside = tryOpen(); inside = true; WIDE.matches = false; out.narrow = tryOpen(); WIDE.matches = true;
+
+// It goes with the wide window, the session, and a dialog that comes late.
+open('a draft'); WIDE.matches = false; render(); out.narrowed = look(); WIDE.matches = true;
+open('a draft'); S.sessions = fleet().filter(s => s.name !== 'remix-3'); S.view = WebConductor.LOBBY; render(); out.left = [paletteOpen(), document.activeElement === document.body];
+open('a draft'); confirmSheet('t', 'b', 'Go', () => {}); out.late = [paletteOpen(), document.activeElement === document.body];
+open('a draft'); press('n', { metaKey: true }); out.newChord = [paletteOpen(), took()];
+// An armed restart prompt does not outlive it.
+closePalette(); board(); S.view = 'remix-3'; KEYS.restart = { name: 'remix-3' }; press('k', { metaKey: true }); press('Escape'); out.armed = KEYS.restart;
+
+// On the switchboard the chords are the search line's.
+closePalette(); board(); press('k', { metaKey: true }); out.board = [paletteOpen(), document.activeElement === SW.input];
+console.log(JSON.stringify(out));
+`)
+	none := []any{}
+	chord := []any{true, true, "remix-3", "a draft", false, true, true, false, "remix-3", "a draft", true, 3.0}
+	back := []any{false, "remix-3", "a draft", true}
+	wantHarness(t, got, map[string]any{
+		"chords": []any{chord, chord, chord}, "esc": append([]any{true}, back...), "escHeld": back, "fromPage": []any{true, none, "remix-3"},
+		"items": []any{"a:defer", "a:sleep", "a:view", "a:leave", "a:wrap", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:conduct", "a:theme", "a:help",
+			"s:api", "s:docs-pass", "s:old", "s:zed"},
+		"lit": []any{"a:defer"}, "kbd": []any{"d"}, "aria": []any{true, "true", "false", "option"},
+		"found": []any{[]any{"s:docs-pass"}, []any{"s:docs-pass"}}, "none": []any{none, "no matches", ""}, "noneRun": []any{true, none}, "self": none,
+		"moved": []any{"a:defer", "a:view", "a:defer", "", "remix-3"}, "round": true, "fresh": []any{"", "", "a:defer"},
+		"text": []any{"jd1X? ", none, "api", true}, "escorted": "api", "after": "docs-pass",
+		"sheet": false, "dialog": false, "outside": false, "narrow": false,
+		"narrowed": back, "left": []any{false, true}, "late": []any{false, true}, "newChord": []any{false, []any{"new "}}, "armed": nil,
+		"board": []any{false, true},
+	})
+}
+
+// What Enter and a click do: the palette closes, and then the one thing chosen
+// happens, once.
+func TestWebSessionPaletteRuns(t *testing.T) {
+	got := runPageHarness(t, boardSource(t)+sessionHarness+`
+(async () => {
+  // Closed first; the focus goes back unless what ran took it, or the view went.
+  open('a draft'); type('T'); press('Enter'); out.ran = [took(), ...look()]; out.held = [press('Enter', { repeat: true }), took()];
+  const real = paletteActions, order = []; paletteActions = (...a) => real(...a).map(x => ({ ...x, run: () => { order.push(paletteOpen()); return x.run(); } }));
+  open(); pick('a:view'); press('Enter'); out.order = [order, took()]; paletteActions = real;
+  open('a draft'); type('?'); press('Enter'); out.help = [$('confirmHost').querySelector('.help') !== null, document.activeElement === document.body]; press('Escape'); out.helpEsc = [$('confirmHost').childNodes.length, S.view];
+  open(); pick('a:leave'); press('Enter'); out.leave = [S.view, document.activeElement === document.body];
+  open(); type('c'); press('Enter'); out.resume = took();
+  open(); pick('a:restart-fresh'); press('Enter'); out.freshStart = took();
+  open('a draft'); type('d'); press('Enter', { isComposing: true }); press('Enter', { keyCode: 229 }); press('Enter', { repeat: true }); out.composing = [paletteOpen(), took()];
+
+  // A session: a draft holds it, with today's words.
+  open('a draft'); type('docs'); press('Enter'); out.drafted = [S.view, $('input').value, took()];
+  open(); type('docs'); press('Enter'); out.opened = [paletteOpen(), S.view, document.activeElement === document.body, took()];
+  open(); type('zed'); press('Enter'); await null; await null; out.woke = [took(), S.view, S.awaitNew.name];
+
+  // The mouse: a row, the box, outside, and a drag from the line to outside.
+  const rowOf = k => list.children.find(n => n.dataset.item === k);
+  open(); out.keepsFocus = mouse(rowOf('a:theme').firstChild); out.click = [took(), paletteOpen()];
+  open(); mouse(rowOf('s:api').firstChild); out.clickSession = S.view;
+  open('a draft'); mouse(list); out.inBox = paletteOpen(); mouse($('palette'), pal); out.drag = paletteOpen(); mouse($('palette')); out.outside = look();
+  open(); out.caret = mouse(pal);
+
+  // A session that went between polls refuses as on the switchboard.
+  open(); type('T'); S.sessions = fleet().filter(s => s.name !== 'remix-3'); press('Enter'); out.global = took();
+  console.log(JSON.stringify(out));
+})();
+`)
+	none := []any{}
+	wantHarness(t, got, map[string]any{
+		"ran": []any{[]any{"theme"}, false, "remix-3", "a draft", true}, "held": []any{true, none},
+		"order": []any{[]any{false}, []any{"view"}}, "help": []any{true, true}, "helpEsc": []any{0.0, "remix-3"}, "leave": []any{boardView, true},
+		"resume": []any{"restart remix-3 e-remix-3 resume"}, "freshStart": []any{"restart remix-3 e-remix-3 fresh"}, "composing": []any{true, none},
+		"drafted": []any{"remix-3", "a draft", []any{"toast Send or clear your draft first; it holds this session"}},
+		"opened":  []any{false, "docs-pass", true, none}, "woke": []any{[]any{"waking zed"}, "remix-3", "zed"},
+		"keepsFocus": true, "click": []any{[]any{"theme"}, false}, "clickSession": "api",
+		"inBox": true, "drag": true, "outside": []any{false, "remix-3", "a draft", true}, "caret": false,
+		"global": []any{"theme"},
+	})
+}
+
+// Close asks in the page's dialog, which a second, separate Enter answers.
+func TestWebSessionPaletteCloseAsks(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := boardSource(t)
+	stub := "const onEndTap = s => note('close', s.name), sendDone"
+	if !strings.Contains(src, stub) {
+		t.Fatal("boardHarness no longer stubs onEndTap")
+	}
+	src = strings.Replace(src, stub, "const sendEnd = (n, mode) => note('end', n, mode), sendDone", 1) + jsWhole(t, page, "onEndTap")
+	got := runPageHarness(t, src+sessionHarness+`
+(async () => {
+  for (const [mode, more] of Object.entries({ force: {}, end: { closing: 'ready' } })) {
+    open('a draft'); Object.assign(byName('remix-3'), more); render(); type('X'); press('Enter');
+    const seen = [paletteOpen(), document.activeElement.textContent, took()];
+    press('Enter', { repeat: true }); await enterOn(true); seen.push(took(), $('confirmHost').childNodes.length);
+    await enterOn(false); out[mode] = [...seen, took(), $('confirmHost').childNodes.length];
+  }
+  console.log(JSON.stringify(out));
+})();
+`)
+	none := []any{}
+	wantHarness(t, got, map[string]any{
+		"force": []any{false, "Force end", none, none, 1.0, []any{"end remix-3 force"}, 0.0},
+		"end":   []any{false, "End session", none, none, 1.0, []any{"end remix-3 end"}, 0.0},
+	})
+}
+
+// A poll behind it changes nothing under the reader's hands.
+func TestWebSessionPalettePoll(t *testing.T) {
+	got := runPageHarness(t, boardSource(t)+sessionHarness+`
+ROOM = 100; open('a draft'); pick('s:docs-pass'); pal.caret = 0; pal.writes = 0; scrolledTo = []; list.at = 60; const mine = () => list.children.find(n => n.dataset.item === 's:docs-pass'), node = mine();
+poll(); const same = node === mine();
+S.sessions = [row('newer'), ...fleet()]; poll();
+out.kept = [SPAL.key, litIn(), document.activeElement === pal, pal.caret, pal.writes, list.scrollTop, scrolledTo.length, same, items().includes('s:newer')];
+// A better match that only just came takes nothing; a highlighted row that
+// went gives way to the best of the rest.
+open(); type('docs'); S.sessions = [row('docs'), ...fleet()]; poll(); out.better = SPAL.key;
+S.sessions = [row('remix-3'), row('my-docs')]; poll(); out.fell = SPAL.key;
+open(); pick('a:wrap'); byName('remix-3').waiting = false; poll(); out.unwrapped = SPAL.key;
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"kept":   []any{"s:docs-pass", []any{"s:docs-pass"}, true, 0.0, 0.0, 60.0, 0.0, true, true},
+		"better": "s:docs-pass", "fell": "s:my-docs", "unwrapped": "a:defer",
 	})
 }

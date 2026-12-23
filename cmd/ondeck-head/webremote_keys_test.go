@@ -50,15 +50,18 @@ func webFooterKeys(t *testing.T, page, name string) []string {
 }
 
 // TestWebRemoteKeyMapsMirrorTerminal: the session view dispatches its keys
-// through one map, which has every key its footer advertises. (The
+// through one map, which with the chords has every key its footer advertises. (The
 // switchboard's keys are the palette's: webremotepalette_page_test.go.)
 func TestWebRemoteKeyMapsMirrorTerminal(t *testing.T) {
 	page := string(webRemoteHTML)
-	body := webKeyMapBody(t, page, "SESSION_KEYS")
+	body := webKeyMapBody(t, page, "SESSION_KEYS") + webKeyMapBody(t, page, "CHORD_HELP")
 	for _, k := range append(webFooterKeys(t, page, "SV_FOOTER"), "S", "o") {
 		if !strings.Contains(body, "'"+k+"'") {
-			t.Errorf("SESSION_KEYS has no %q", k)
+			t.Errorf("neither SESSION_KEYS nor CHORD_HELP has %q", k)
 		}
+	}
+	if keys := webFooterKeys(t, page, "SV_FOOTER"); keys[0] != "⌘K" {
+		t.Errorf("the session footer starts with %q, want the palette", keys[0])
 	}
 	for _, stale := range []string{"Skip to the next waiting session", "when pinned", "const HELP = [", "SWITCHBOARD_KEYS"} {
 		if strings.Contains(page, stale) {
@@ -81,7 +84,8 @@ const KEYS = { restart: null };
 const SESSION_KEYS = ['X', 'j', 'c', 's', 'Escape'].map(k => [[k], '', () => { calls.push(k); }]);
 const swKey = e => calls.push('board ' + e.key);
 const restartGo = fresh => { KEYS.restart = null; calls.push(fresh ? 'fresh' : 'resume'); };
-const render = () => {}, backToQueue = () => {}, openNewSheet = () => calls.push('new'), closeNewSheet = () => {};
+const render = () => {}, openNewSheet = () => calls.push('new'), closeNewSheet = () => {};
+const paletteOpen = () => false, closePalette = () => {};
 function key(k, repeat, more) {
   calls.length = 0;
   onShortcut({ key: k, repeat: !!repeat, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false,
