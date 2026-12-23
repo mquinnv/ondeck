@@ -1367,6 +1367,12 @@ your own. It takes well under a minute after the build.
 
 The conductor saves a few things on purpose, so a restart does not lose them.
 It reads them back when its session starts, resumes, is cleared or compacts.
+A conductor that is already running gets its memory at start only after you run
+`ondeck-head voice start` again, because that writes its settings.
+
+`ondeck-head voice memory` prints what is still open. It is what the conductor
+reads at start, so a long list is cut, but the newest entry of each kind is
+kept. `ondeck-head voice memory --all` prints all of it.
 
 | What | Kept |
 |---|---|
@@ -1388,9 +1394,9 @@ if set), readable only by you. It is separate from the call transcript that
 Claude Code keeps, so forgetting an entry does not remove it from there.
 
 Before saving, a text check refuses email addresses, phone numbers (ten or more
-digits), things shaped like passwords, tokens or API keys, and text over 300
-characters. It cannot recognise a name. The skill tells the conductor not to
-save customer details, but that is a rule, not code.
+digits), US social security numbers, things shaped like passwords, PINs, tokens
+or API keys, and text over 300 characters. It cannot recognise a name. The skill
+tells the conductor not to save customer details, but that is a rule, not code.
 
 `voice start` rewrites `.claude/settings.json` in the conductor's folder. It
 leaves `.claude/settings.local.json` alone, so put your own settings for that
