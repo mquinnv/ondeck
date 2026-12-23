@@ -33,7 +33,8 @@ const (
 	voiceErrNoAnswer = "ondeck voice: the lobby didn't answer; the action may have run, so check before proposing it again"
 	voiceErrBadReply = "ondeck voice: the lobby sent something unreadable"
 
-	voiceRunPath = "/remote/voice/run"
+	voiceRunPath   = "/remote/voice/run"
+	voiceBriefPath = "/remote/voice/brief"
 )
 
 // voiceClient talks to the lobby. base is e.g. "http://100.1.2.3:7474".
@@ -96,20 +97,21 @@ func (c *voiceClient) do(ctx context.Context, method, path string, body any) (in
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	acts := path == voiceRunPath || path == voiceBriefPath
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()
 		}
 		var op *net.OpError
-		if path == voiceRunPath && !(errors.As(err, &op) && op.Op == "dial") {
+		if acts && !(errors.As(err, &op) && op.Op == "dial") {
 			return 0, nil, &voiceError{voiceErrNoAnswer}
 		}
 		return 0, nil, &voiceError{voiceErrLobby}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil && path == voiceRunPath {
+	if err != nil && acts {
 		return 0, nil, &voiceError{voiceErrNoAnswer}
 	}
 	if err != nil {
@@ -152,7 +154,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | run ID | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | cancel ID | forget ID | memory | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | cancel ID | forget ID | memory | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -182,7 +184,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return runVoiceMemory(stdout, stderr)
 	}
-	need := map[string]int{"done": 1, "cancel": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1}
+	need := map[string]int{"done": 1, "cancel": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1, "brief": 1}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
@@ -192,7 +194,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	if verb == "propose" && rest[0] == "clear" && len(rest) != 2 {
+	if verb == "propose" && (rest[0] == "clear" && len(rest) != 2 || rest[0] == "new" && len(rest) != 3) {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
@@ -290,7 +292,9 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 	case "forget":
 		err = c.act(ctx, stdout, "/remote/voice/forget", map[string]string{"id": a[0]})
 	case "run":
-		return c.runProposal(ctx, stdout, stderr, a[0])
+		return c.runProposal(ctx, stdout, stderr, voiceRunPath, a[0])
+	case "brief":
+		return c.runProposal(ctx, stdout, stderr, voiceBriefPath, a[0])
 	case "look":
 		return c.look(ctx, stdout, stderr, a)
 	case "watch":
@@ -365,19 +369,23 @@ func (c *voiceClient) propose(ctx context.Context, stdout io.Writer, kind string
 	if err != nil {
 		return err
 	}
-	if code != http.StatusOK {
-		return voiceRefused(voiceResultOf(code, data))
-	}
 	var p struct {
 		ID    string   `json:"id"`
 		Lines []string `json:"lines"`
 	}
-	if json.Unmarshal(data, &p) != nil || p.ID == "" {
+	bad := json.Unmarshal(data, &p) != nil || p.ID == ""
+	refused := code != http.StatusOK
+	if bad && !refused {
 		return &voiceError{voiceErrBadReply}
 	}
-	fmt.Fprintf(stdout, "PROPOSAL %s\n", p.ID)
+	if !refused {
+		fmt.Fprintf(stdout, "PROPOSAL %s\n", p.ID)
+	}
 	for _, l := range p.Lines {
 		fmt.Fprintln(stdout, stripControls(l))
+	}
+	if refused { // the lines were what there is to choose from
+		return voiceRefused(voiceResultOf(code, data))
 	}
 	return nil
 }
@@ -443,13 +451,14 @@ func runVoiceMemory(stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runProposal runs the action held under id and prints how it ended.
-func (c *voiceClient) runProposal(ctx context.Context, stdout, stderr io.Writer, id string) int {
+// runProposal runs the action held under id, or with voiceBriefPath the rest
+// of one, and prints how it ended.
+func (c *voiceClient) runProposal(ctx context.Context, stdout, stderr io.Writer, path, id string) int {
 	long := *c.http
 	long.Timeout = voiceRunClientTimeout
 	patient := *c
 	patient.http = &long
-	code, data, err := patient.do(ctx, http.MethodPost, voiceRunPath, map[string]string{"id": id})
+	code, data, err := patient.do(ctx, http.MethodPost, path, map[string]string{"id": id})
 	if err != nil {
 		return voiceFail(stderr, err)
 	}
@@ -495,6 +504,9 @@ func printVoiceRun(code int, data []byte, stdout, stderr io.Writer, outcome bool
 		}
 	default:
 		line := strings.ToUpper(stripControls(r.Result))
+		if r.Session != "" {
+			line = "STARTED " + stripControls(r.Session) + ", " + line
+		}
 		if note != "" {
 			line += ": " + note
 		}

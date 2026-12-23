@@ -78,6 +78,17 @@ type remoteHub struct {
 	// memory is the conductor's store (voicememory.go), one for the hub since
 	// its lock is per value. Nil when the state directory can't be told.
 	memory *voiceMemory
+
+	// For a new session by voice (voicenew.go). projectDirs are
+	// launch.project_dirs, as webRemote has them. launchMu is the phone
+	// remote's when there is one, so that the two never launch together.
+	// These and the functions are set before serving.
+	projectDirs []string
+	launchMu    *sync.Mutex
+	launchFn    func(ctx context.Context, args []string) (string, error)
+	nowFn       func() time.Time
+	sleepFn     func(time.Duration)
+	briefs      voiceBriefs // has its own lock
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
@@ -100,6 +111,10 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		rio:         liveRemoteIO,
 		voiceDeskFn: setVoiceDesk,
 		tmuxFn:      voiceTmuxOn(),
+		launchMu:    new(sync.Mutex),
+		launchFn:    runLauncher,
+		nowFn:       time.Now,
+		sleepFn:     time.Sleep,
 	}
 	h.spokeFn = h.conductorSpokeAfter
 	if dir, err := voiceStateDir(); err == nil {
@@ -211,6 +226,7 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/release", h.serveVoiceRelease)
 	mux.HandleFunc("POST /remote/voice/propose", h.serveVoicePropose)
 	mux.HandleFunc("POST /remote/voice/run", h.serveVoiceRun)
+	mux.HandleFunc("POST /remote/voice/brief", h.serveVoiceBrief)
 	mux.HandleFunc("POST /remote/voice/look", h.serveVoiceLook)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()

@@ -359,11 +359,11 @@ func (r *webRemote) handleNew(w http.ResponseWriter, req *http.Request) {
 	if account != "" {
 		onAcct = " on account " + account
 	}
-	// This serializes the remote's own launches: a concurrent request gets
-	// 409 busy rather than queueing behind the first. It does not coordinate
-	// with the lobby's new-session prompt. The page's newBusy flag stops one
-	// page sending a second launch while the first is in flight; this lock
-	// covers launches from other pages or devices.
+	// This serializes the launches of the remote and of voice: a concurrent
+	// request gets 409 busy rather than queueing behind the first. It does
+	// not coordinate with the lobby's new-session prompt. The page's newBusy
+	// flag stops one page sending a second launch while the first is in
+	// flight; this lock covers launches from other pages or devices.
 	if !r.launchMu.TryLock() {
 		remoteError(w, http.StatusConflict, "busy", "a session is already starting")
 		return
