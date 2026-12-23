@@ -23,9 +23,10 @@ func railSource(t *testing.T) string {
 		"const svHead = () => ({ line: [], rest: [el('p', null, 'fact')] });\n" + jsWhole(t, page, "renderSleeper") + `
 N.prototype.click = function () { this.onclick(); };
 N.prototype.querySelector = function (sel) {
-  const m = /^(\.opt)?\[data-key="(\d)"\]$/.exec(sel);
-  return this.all(n => n.dataset.key === m[2] && (!m[1] || n.classList.contains('opt')))[0] || null;
+  const m = /^(?:\.([\w-]+))?(?:\[data-key="(\d)"\])?$/.exec(sel);
+  return this.all(n => (!m[2] || n.dataset.key === m[2]) && (!m[1] || n.classList.contains(m[1])))[0] || null;
 };
+N.prototype.prepend = function (x) { this.insertBefore(x, this.firstChild); };
 const both = [main, rail], found = f => both.map(r => r.all(f).length);
 const digits = r => r.all(n => n.dataset.key !== undefined).map(n => n.dataset.key).join('');
 `
@@ -94,8 +95,7 @@ console.log(JSON.stringify(out));
 }
 
 // The rail has what the head has no room for, whether or not there is
-// anything to answer, and a poll that changes none of it leaves its nodes and
-// its scroll position alone.
+// anything to answer, and a poll that changes none of it leaves its nodes alone.
 func TestWebRemoteRailFacts(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := strings.Replace(headSource(t), "const swMeterBar = () => el('span'), swMeterRow = () => el('div');", "", 1)
@@ -103,7 +103,7 @@ func TestWebRemoteRailFacts(t *testing.T) {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	got := runPageHarness(t, src+railNodes+`
-const DEC = { key: '' }, busy = { ...row, state: 'Thinking', waiting: false };
+const DEC = { on: [] }, busy = { ...row, state: 'Thinking', waiting: false };
 WIDE.matches = true;
 const page = el('div'); LIVE = page; page.append(rail);
 S.budget = { five_hour: { used_pct: 38 }, weekly: { used_pct: 61, pace_pct: 50 }, burn: { fill_pct: 10, per_hour: 3 }, models: [{ name: 'Fable', used_pct: 24 }] };
@@ -122,12 +122,6 @@ const was = facts.childNodes.slice(); renderRail({ ...busy }, null);
 out.same = was.length > 0 && was.length === facts.childNodes.length && was.every((n, i) => n === facts.childNodes[i]);
 const a = el('div', null, 'the answers'); renderRail(busy, a); renderRail(busy, a);
 out.answers = [answers.childNodes.length, answers.firstChild === a];
-// The scroll position is the reader's until the session or question changes.
-facts.append = () => {}; ROOM = 10;
-const at = f => { rail.scrollTop = 30; f(); renderRail(busy, a); return rail.scrollTop; };
-renderRail(busy, a);
-out.scroll = [at(() => {}), at(() => { DEC.key = 'q'; }), at(() => {}), at(() => { S.current = 'b'; }), at(() => {})];
-delete facts.append;
 
 const says = s => { renderRail(s, null); return facts.textContent; };
 out.deferred = says({ ...busy, deferred: true, defer_reason: 'the review' }).includes('the review');
@@ -141,9 +135,54 @@ console.log(JSON.stringify(out));
 		"order":  []any{"sv-row:now", "sv-row:last", "sv-meters:ctx42"},
 		"meters": []any{"ctx", "5h", "burn", "wk", "fable"}, "off": []any{"ctx", "5h", "wk"},
 		"head": []any{1.0, []any{"the topic"}, true}, "headNoTopic": []any{"the work"}, "headNone": 0.0,
-		"same": true, "answers": []any{1.0, true}, "scroll": []any{30.0, 0.0, 30.0, 0.0, 30.0},
+		"same": true, "answers": []any{1.0, true},
 		"deferred": true, "closing": true, "sleeping": []any{0.0, []any{}},
 	})
+}
+
+// New answers are never above what the rail shows: it goes to its top when
+// there is something else to answer, in the conversation and the terminal
+// alike. Whatever else a poll brings, it stays where the reader left it.
+func TestWebRemoteRailScroll(t *testing.T) {
+	got := runPageHarness(t, strings.Replace(railSource(t), "[el('p', null, 'fact')]", "Array.from({ length: 60 }, () => el('p', null, 'fact'))", 1)+`
+const page = el('div'); page.append(main, rail); LIVE = page;
+WIDE.matches = true; S.suggestOn = true;
+// at is where the rail is after a poll of session s, scrolled down before it.
+const at = (s, focus, more) => { rail.scrollTop = 300; extra = { session: { name: S.current, ...s }, ...more }; poll(focus); return rail.scrollTop; };
+const ask = (text, selected) => ({ kind: 'ask', text, header: 'Size', block: text, options, selected });
+const asking = { episode: 'asking', waiting: true, dialog: true }, idle = { episode: 'idle', waiting: true };
+const busy = e => ({ episode: e, waiting: false });
+const drafts = (question, items) => ({ suggestions: items ? { status: 'ready', question, items } : { status: 'pending' } });
+for (const view of ['chat', 'term']) {
+  S.current = 'a'; start(); load(); poll();
+  if (view === 'term') toggleView();
+  const l = out[view] = {};
+  l.first = at(asking, ask('Which size?', 1));
+  l.same = at(asking, ask('Which size?', 1));
+  l.marker = at(asking, ask('Which size?', 2));
+  l.drafting = at(asking, ask('Which size?', 2), drafts());
+  l.drafted = at(asking, ask('Which size?', 2), drafts('Which size?', [{ label: 'Yes', key: '1' }]));
+  l.unread = [at(asking, { kind: 'message', text: 'hi' }), at(asking, ask('Which size?', 2))];
+  l.nextQuestion = at(asking, ask('Which shape?', 1));
+  l.nextUnread = [at(asking, { kind: 'message', text: 'hi' }), at(asking, ask('Which colour?', 1))];
+  // It works on, from one tool to the next, and then its turn ends.
+  l.busy = [at(busy('Thinking')), at(busy('Tool:Bash')), at(busy('Thinking 2'))];
+  l.turnEnds = at(idle, undefined, drafts());
+  l.redrafts = [at(idle, undefined, drafts('', [{ label: 'Go on', text: 'go on' }])), at(idle, undefined, drafts('', [{ label: 'Stop', text: 'stop' }, { label: 'Wait', text: 'wait' }]))];
+  l.nextTurn = [at(busy('Thinking 3')), at({ ...idle, episode: 'idle 2' }, undefined, drafts())];
+  l.view = CV.view.view;
+  S.current = 'b'; openConvo('b'); l.otherSession = at(busy('Thinking'));
+}
+console.log(JSON.stringify(out));
+`)
+	want := func(view string) any {
+		return map[string]any{
+			"first": 0.0, "same": 300.0, "marker": 300.0, "drafting": 300.0, "drafted": 300.0, "unread": []any{300.0, 300.0},
+			"nextQuestion": 0.0, "nextUnread": []any{300.0, 0.0}, "busy": []any{300.0, 300.0, 300.0},
+			"turnEnds": 0.0, "redrafts": []any{300.0, 300.0}, "nextTurn": []any{300.0, 0.0}, "view": view, "otherSession": 0.0,
+		}
+	}
+	wantHarness(t, got, map[string]any{"chat": want("chat"), "term": want("term")})
 }
 
 // A sleeping session has no answers, but its rail has its facts; what was
@@ -172,7 +211,7 @@ func TestWebRemoteRailLeaves(t *testing.T) {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	got := runPageHarness(t, src+jsLine(t, page, "IS_BUSY")+railNodes+`
-const DEC = { key: '' };
+const DEC = { on: [] };
 document.title = ''; document.body = el('body');
 let board = false, checking = false;
 const swShown = () => WIDE.matches && board;

@@ -3141,6 +3141,7 @@ const DEC = {
   sig: '',    // the answers'
   key: '',    // which question is in box; '' for none
   asked: '',  // the last one the conversation had
+  on: [],     // what there is to answer, in either view: session, its waiting spell, the dialog's question
 };
 // termButton goes to the terminal, for what is not shown here.
 function termButton() {
@@ -3211,6 +3212,11 @@ function renderDecision(ds, d) {
   DEC.key = key;
   if (!term && key || !ds.dialog) DEC.asked = key;
   DEC.node.className = wide ? 'sv-answers' : 'decision';
+  // A session that works on, or a question that could not be read this time,
+  // is nothing new to answer; nor is a marker that moved, or another draft.
+  const spell = ds.waiting || ds.dialog ? JSON.stringify([ds.episode, !!ds.dialog, !!ds.waiting]) : '';
+  const question = dialogFocusQuestion(fc);
+  if (ds.name !== DEC.on[0] || spell && (spell !== DEC.on[1] || question)) DEC.on = [ds.name, spell, question];
 
   const boxSig = asked && JSON.stringify([asked, plan, fc.kind, fc.header, block, fc.block_cut, !!fc.options && fc.options.length > 0]);
   if (boxSig !== DEC.boxSig) {
@@ -3651,14 +3657,14 @@ function makeSvTop() {
 }
 // renderRail fills the rail beside a wide session view: answers, the node
 // with what there is to choose from (null for nothing), then ds's facts and
-// meters. A poll leaves its scroll position alone; another session or question
-// starts at the top, where the answers are.
+// meters. A poll leaves its scroll position alone; another session, or
+// something else to answer (DEC.on), starts at the top, where the answers are.
 function renderRail(ds, answers) {
   const rail = $('svRail'), host = $('railAnswers');
   if (host.firstChild !== answers) host.replaceChildren(...(answers ? [answers] : []));
   fillKept($('railFacts'), svHead(ds).rest);
   rail.classList.remove('hidden');
-  const of = JSON.stringify([S.current, DEC.key]);
+  const of = JSON.stringify([S.current, DEC.on]);
   if (rail.dataset.of !== of) { rail.dataset.of = of; rail.scrollTop = 0; }
 }
 // hideRail puts the rail away, and the answers in it out of reach of the keys.
