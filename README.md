@@ -239,7 +239,9 @@ say yes. Then it moves to the next one. Questions, plain Yes or No on a
 permission prompt, and replies to idle sessions go by voice. Migrations,
 deploys, merges and pushes to main wait for the screen, and so does anything
 that grants standing permission. Those sessions move to the front of the
-desk's queue. See [Answering by voice](#answering-by-voice).
+desk's queue. Ask for something specific and it can also put a session on your
+screen, start a new one with a brief, clear unsent text or run any tmux
+command, each after its own yes. See [Answering by voice](#answering-by-voice).
 
 ### Several Claude accounts, one fleet
 
@@ -1256,7 +1258,7 @@ said back: PR 1306 is "thirteen oh six". When the queue is empty it says so and
 how many sessions are working. A `watch` running in the background wakes it when
 a new session starts waiting.
 
-What voice may answer:
+What voice may answer from the queue:
 
 - **A question** (`AskUserQuestion`, one question, single choice): its options.
 - **A permission prompt** titled `Bash command`, `Edit file` or `Create file`:
@@ -1266,7 +1268,7 @@ What voice may answer:
 - **An idle session**: a spoken reply, up to 1000 characters, typed only into an
   empty prompt. No slash, bang or `#` commands, even after leading spaces.
 
-What waits for the desk:
+What waits for the desk, unless you approve the exact key (see below):
 
 - Multi-select and multi-question dialogs, and any other kind of dialog.
 - A permission prompt whose command is a migration (`prisma migrate deploy`,
@@ -1284,8 +1286,8 @@ What waits for the desk:
 Database clients are not on that list. Reads, and writes to dev or production
 databases, go by voice like any other command.
 
-The lobby checks all of this, not the conductor. The voice routes offer only the
-rows above, and refuse anything else with `desk`, whatever the caller sends. A
+The lobby checks all of this, not the conductor. `voice answer` offers only the
+rows above, and refuses anything else with `desk`, whatever the caller sends. A
 session that needs the desk gets its priority mark, so it is first in the queue
 when you are back at the screen. The conductor tells you it needs you at the
 desk and moves on. Voice passes over it until its question changes, and lists
@@ -1295,9 +1297,9 @@ yourself with `p` stays. A pane voice can't read right now is not sent to the
 desk: the conductor says so and skips it.
 
 Before every answer the conductor reads back which session it is going to and
-exactly what it will send, and waits for you to say yes. That one is a rule in
-the `ondeck-voice` skill, not in code: the command cannot tell a confirmation
-from none. The limits above are what the lobby enforces. When an idle session
+exactly what it will send, and waits for you to say yes. For `voice answer` and
+`voice say` that is a rule in the `ondeck-voice` skill, not in code; the limits
+above are what the lobby enforces. When an idle session
 asks in prose ("want me to merge thirteen oh six?"), a spoken reply goes like
 any other, and the read-back is the only check.
 
@@ -1307,8 +1309,59 @@ nothing is sent and the conductor re-reads it. It says something was sent only
 once the command says `SENT`. When a key went in but the lobby couldn't confirm
 it took, it says so and asks you to check at the desk.
 
+#### Asking voice to do something
+
+Beyond the queue, the conductor can do four things when you ask:
+
+- **Put a session on your screen and hold it there** (`voice screen NAME`), for
+  example so that a 1Password approval is in front of you when you sit down.
+  While it is held, the lobby does not move that terminal, whoever else is
+  waiting, and its status line says `held by voice on NAME`. The hold ends when
+  you switch away, when you hand the session back at the keyboard, when the
+  session or the terminal goes, or with `voice release`. If the session is
+  working at that point, a release can take you to the next waiting one at once.
+- **Start a session and hand it work** (`voice propose new PROJECT 'BRIEF'`).
+  PROJECT is an exact name from the New picker, in any case, and a git checkout
+  gets a worktree. The lobby adds "Stop and ask before any merge, deploy or
+  production write." to the brief, waits up to 60 seconds for an empty prompt,
+  and types it. If a trust question, a login or 1Password is in the way, the
+  brief is kept for ten minutes and `voice brief ID` tries again.
+- **Clear unsent text** from a session's prompt (`voice propose clear NAME`). A
+  copy is saved first, in `cleared/` under the conductor's directory. Text it
+  can't read whole is refused as `unreadable`.
+- **Run any tmux command** (`voice propose tmux ARGS...`): type into a pane, run
+  a shell command, change a setting, end a session. Nothing is always refused.
+  A permission prompt that waits for the desk can be answered this way too, by
+  approving the exact key.
+
+The screen needs only your request. Each of the others is proposed first: the
+lobby holds one exact action under an ID and prints its target, the command and
+any warnings (it ends a session that is still working, the pane shows a
+permission prompt, the prompt holds unsent text). The conductor reads that back,
+and `voice run ID` does it after your yes.
+
+What the lobby checks before a `run`:
+
+- It runs what was proposed and nothing else. An ID works once, for ten minutes,
+  and a new proposal replaces it.
+- You said something on the call, or typed something to the conductor, after the
+  proposal was made. This is read from the conductor's own transcript, where text
+  from sessions, tools and other agents does not count. Otherwise: `no_yes`.
+- The target is still the same pane, program, dialog and unsent text. Otherwise:
+  `changed`. A name must match a session exactly; tmux alone would take `api` for
+  `api-2` once `api` is gone.
+
+What it cannot check is what your words meant. Any speech after the proposal
+passes, so telling a yes from "hold on" is the conductor's job, by the rules in
+its skill. This guards against the conductor's mistakes. It is not a boundary
+against other programs running as you, which can use tmux anyway.
+
+Reading needs no yes: `voice look` runs the listing commands, `show-options` and
+`capture-pane -p`, with a fixed set of flags.
+
 `scripts/voice-e2e.sh` runs the routes and `ondeck-head voice` against a real
-lobby and four throwaway sessions on a private tmux server, never your own.
+lobby, throwaway sessions and an attached terminal on private tmux servers, never
+your own. It takes well under a minute after the build.
 
 #### What the conductor remembers
 

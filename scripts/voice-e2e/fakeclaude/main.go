@@ -9,7 +9,7 @@
 //	fakeclaude SOCKET SESSION idle          an idle session, empty prompt
 //
 // A digit on a dialog closes it; text then Enter at the idle prompt is
-// submitted and stays on screen. Either way the session goes to work: the
+// submitted and stays on screen, and C-u clears it unsent. Either way the session goes to work: the
 // fake publishes @claudemux_state Thinking on its own tmux server (-L
 // SOCKET), as a real session's head would, so the lobby stops offering it.
 // It never touches the network.
@@ -92,6 +92,8 @@ func (f *fake) key(b byte) {
 			if f.typed != "" {
 				f.typed = f.typed[:len(f.typed)-1]
 			}
+		case b == 0x15: // C-u; the cursor is always at the end, so C-k does nothing
+			f.typed = ""
 		case b >= 0x20:
 			f.typed += string(b)
 		}

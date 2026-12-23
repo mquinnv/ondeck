@@ -153,3 +153,30 @@ func TestVoiceSkillShippedAndInstalled(t *testing.T) {
 		t.Error("installed voice skill differs from the embedded copy")
 	}
 }
+
+// The conductor knows only what its skill says, so the skill must name every
+// verb, every kind of proposal and every refusal a proposal can meet.
+func TestVoiceSkillNamesEveryCommandAndRefusal(t *testing.T) {
+	b, err := fs.ReadFile(shippedSkills, "skills/ondeck-voice/SKILL.md")
+	if err != nil {
+		t.Fatalf("voice skill not embedded: %v", err)
+	}
+	s := string(b)
+	_, verbs, _ := strings.Cut(voiceUsage, "ondeck-head voice ")
+	for _, use := range strings.Split(verbs, " | ") {
+		verb, _, _ := strings.Cut(use, " ")
+		if !strings.Contains(s, "\nondeck-head voice "+verb+" ") {
+			t.Errorf("voice skill does not list the command %q", verb)
+		}
+	}
+	for kind := range voiceProposalKinds {
+		if !strings.Contains(s, "\nondeck-head voice propose "+kind+" ") {
+			t.Errorf("voice skill does not list propose %s", kind)
+		}
+	}
+	for word := range voiceRefusals {
+		if !strings.Contains(s, "`"+word+"`") {
+			t.Errorf("voice skill does not explain the refusal %q", word)
+		}
+	}
+}
