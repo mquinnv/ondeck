@@ -34,17 +34,25 @@ const (
 	// bootOpLabel is what bin/ondeck has the boot screen say while the
 	// project's 1Password environment waits for approval.
 	bootOpLabel = "Unlocking 1Password environment"
+	// voiceIdentifyTries is how often tmux is asked for the new session's ID
+	// when it does not answer, voiceBriefPoll apart.
+	voiceIdentifyTries = 3
+	// voiceOpCheckBudget bounds the look for a 1Password wait. It is on top
+	// of voiceRunBudget, and still within what the client waits.
+	voiceOpCheckBudget = 3 * time.Second
+
+	briefTmuxSilent = "tmux did not answer"
 )
 
 // voiceBrief is an approved brief on its way to a new session. Whoever holds
 // the claim on it (voiceBriefs) may use its fields.
 type voiceBrief struct {
 	text string
-	name string // the session the launch made
-	sid  string // its tmux ID
-	pane string // its claude pane, once seen
-	at   time.Time
-	busy bool // claimed; guarded by voiceBriefs.mu, as at is
+	name string    // the session the launch made
+	sid  string    // its tmux ID
+	pane string    // its claude pane, once claude was seen there
+	at   time.Time // when it was approved; never changes
+	busy bool      // claimed; guarded by voiceBriefs.mu
 }
 
 // voiceBriefs holds the briefs not yet sent, by their proposal's ID. Unlike a
@@ -187,6 +195,10 @@ func (h *remoteHub) runVoiceNew(ctx context.Context, path string, git bool, text
 	}
 	b.name = name
 	t, found, err := h.voiceTmuxFacts(ctx, "="+name+":")
+	for try := 1; err != nil && try < voiceIdentifyTries; try++ {
+		h.sleepFn(voiceBriefPoll)
+		t, found, err = h.voiceTmuxFacts(ctx, "="+name+":")
+	}
 	if err != nil || !found || t.session != name {
 		// Without its ID it could not be told from a later one of its name.
 		teardownLogf("remote: voice new: %s is not there after its launch: %v", name, err)
@@ -230,9 +242,13 @@ func (h *remoteHub) launchVoiceNew(ctx context.Context, path string, git bool) (
 // brief there. The caller holds the claim on b. keep reports that nothing was
 // typed and another try may do better.
 func (h *remoteHub) deliverBrief(ctx context.Context, b *voiceBrief) (res voiceRunResult, keep bool) {
-	until := h.nowFn().Add(voiceBriefWait)
+	began, why := h.nowFn(), ""
 	for {
-		got, why := h.tryBrief(ctx, b)
+		got, now := h.tryBrief(ctx, b)
+		// Out of time, tmux calls fail whatever is on the screen.
+		if why == "" || ctx.Err() == nil || now != briefTmuxSilent {
+			why = now
+		}
 		switch got {
 		case briefSent:
 			return voiceRunResult{Result: "brief sent"}, false
@@ -243,11 +259,11 @@ func (h *remoteHub) deliverBrief(ctx context.Context, b *voiceBrief) (res voiceR
 		case briefBlocked:
 			return voiceRunResult{Result: "brief not sent", Note: why}, true
 		}
-		if ctx.Err() != nil || !h.nowFn().Before(until) {
+		if waited := h.nowFn().Sub(began); ctx.Err() != nil || waited >= voiceBriefWait {
 			if b.pane == "" && h.waitsForOnePassword(ctx, b.sid) {
 				why = "it is waiting for 1Password to be approved"
 			}
-			return voiceRunResult{Result: "brief not sent", Note: fmt.Sprintf("it was not ready in %d seconds: %s", int(voiceBriefWait.Seconds()), why)}, true
+			return voiceRunResult{Result: "brief not sent", Note: fmt.Sprintf("it was not ready in %d seconds: %s", int(waited.Seconds()), why)}, true
 		}
 		h.sleepFn(voiceBriefPoll)
 	}
@@ -270,8 +286,12 @@ func (h *remoteHub) tryBrief(ctx context.Context, b *voiceBrief) (got briefTry, 
 	const (
 		gone     = "the new session is gone, or is not the same any more"
 		starting = "it is still starting"
-		silent   = "tmux did not answer"
+		silent   = briefTmuxSilent
+		tooOld   = "the brief has expired: ten minutes have passed"
 	)
+	if b.expired(h.nowFn()) {
+		return briefGone, tooOld
+	}
 	t, found, err := h.voiceTmuxFacts(ctx, "="+b.name+":")
 	if err != nil {
 		return briefNotYet, silent
@@ -294,8 +314,6 @@ func (h *remoteHub) tryBrief(ctx context.Context, b *voiceBrief) (got briefTry, 
 	if !found || t.sid != b.sid || t.pane != sess.ClaudePane {
 		return briefNotYet, starting
 	}
-	b.pane = t.pane
-
 	// Keeps other answers out from the look to the last key.
 	if !h.claimPane(sess) {
 		return briefNotYet, "something else is being sent to it"
@@ -307,14 +325,26 @@ func (h *remoteHub) tryBrief(ctx context.Context, b *voiceBrief) (got briefTry, 
 		return briefNotYet, "its screen could not be read"
 	}
 	_, prompt := remotePromptState(in.CaptureE, in.VimMode)
+	login := prompt == "unrecognized" && strings.Contains(strings.ToLower(in.Capture), "select login method")
+	dialog := remoteDialogUp(in.Capture)
+	// While claude boots, the lobby may take another pane for its own: a
+	// shell running node. So the pane is only the brief's once it shows
+	// something of claude's. An "Esc to cancel" alone can be any program's.
+	known := parsePaneDialog(in.Capture).Kind
+	if prompt != "unrecognized" || login || trustDialogUp(in.Capture) || accountDialogUp(in.Capture) ||
+		known != dialogNone && known != dialogUnknown || dialog && t.program == swClaudeCommand {
+		b.pane = t.pane
+	}
 	switch {
 	case trustDialogUp(in.Capture):
 		return briefBlocked, "it is asking whether to trust the folder"
 	case accountDialogUp(in.Capture):
 		return briefBlocked, "it says the session belongs to another account"
-	case remoteDialogUp(in.Capture):
+	case dialog && b.pane == "":
+		return briefNotYet, starting
+	case dialog:
 		return briefBlocked, "it is showing a question or permission prompt"
-	case prompt == "unrecognized" && strings.Contains(strings.ToLower(in.Capture), "select login method"):
+	case login:
 		return briefBlocked, "it is asking him to log in"
 	// A fresh session reads Starting until its first prompt.
 	case sess.State == "":
@@ -337,6 +367,10 @@ func (h *remoteHub) tryBrief(ctx context.Context, b *voiceBrief) (got briefTry, 
 	if strings.TrimSpace(mode.Out) != "0" {
 		return briefNotYet, "its screen is being scrolled"
 	}
+	// Looking took time, and the Mac may have slept.
+	if b.expired(h.nowFn()) {
+		return briefGone, tooOld
+	}
 	result := ""
 	switch h.rio(b.pane, nil).Nudge(b.pane, b.text) {
 	case nudgeSent:
@@ -352,7 +386,10 @@ func (h *remoteHub) tryBrief(ctx context.Context, b *voiceBrief) (got briefTry, 
 
 // waitsForOnePassword reports whether a pane of the session shows the
 // launcher's 1Password wait, which runs where claude will.
+// It is asked when the wait is over, so it has time of its own.
 func (h *remoteHub) waitsForOnePassword(ctx context.Context, sid string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), voiceOpCheckBudget)
+	defer cancel()
 	panes, err := h.tmuxFn(ctx, "list-panes", "-s", "-t", sid+":", "-F", "#{pane_id}")
 	if err != nil || panes.Exit != 0 {
 		return false

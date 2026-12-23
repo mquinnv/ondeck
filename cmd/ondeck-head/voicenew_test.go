@@ -69,6 +69,9 @@ func newNewHub(t *testing.T) *newHub {
 		return "alpha", nil
 	}
 	n.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+		if err := ctx.Err(); err != nil {
+			return voiceTmuxOut{}, err
+		}
 		switch args[0] {
 		case "display-message":
 			return voiceTmuxOut{Out: n.mode + "\n"}, nil
@@ -459,6 +462,120 @@ func TestVoiceBriefConcurrently(t *testing.T) {
 	}
 	if got := n.sent(); sent != 1 || len(got) != 1 {
 		t.Errorf("sent %d times: %q", sent, got)
+	}
+}
+
+// While claude boots, the lobby can take a shell pane running node for
+// claude's. That pane must not become the brief's.
+func TestVoiceNewShellRunsNode(t *testing.T) {
+	for name, shell := range map[string]string{
+		"server":            "$ npm run dev\n  ready on http://localhost:5173\n",
+		"its own question":  "? Pick a template\n  > vue\n\n  Enter to select · Esc to cancel\n",
+		"words like claude": "select a port, then log in\n",
+	} {
+		n := newNewHub(t)
+		n.screen("%8", shell)
+		n.show(fresh("alpha", "%8"))
+		launch := n.launchFn
+		n.launchFn = func(ctx context.Context, args []string) (string, error) {
+			name, err := launch(ctx, args)
+			n.ft.panes = append(n.ft.panes, voiceTarget{session: "alpha", sid: newTestSID, wid: "@9", winIndex: "0", pane: "%8", pid: "800", program: "node"})
+			return name, err
+		}
+		n.onSleep = func(slept time.Duration) {
+			if slept == 2*time.Second {
+				n.ready()
+			}
+		}
+		id, _ := proposeID(t, n.h, "new", "alpha", testBrief)
+		_, r := runVoiceID(n.h, id)
+		n.wantResult(name, r, "brief sent", "alpha", "")
+		if got := n.sent(); !reflect.DeepEqual(got, wantNudge) {
+			t.Errorf("%s: typed %q", name, got)
+		}
+	}
+}
+
+// Ten minutes are ten minutes, also for a brief claimed just before.
+func TestVoiceBriefExpiresWhileWaiting(t *testing.T) {
+	for _, reading := range []bool{false, true} { // during the wait, or during the last look
+		n := newNewHub(t)
+		n.screen("%9", trustDialogCapture)
+		n.show(fresh("alpha", "%9"))
+		id, _ := proposeID(t, n.h, "new", "alpha", testBrief)
+		runVoiceID(n.h, id)
+		n.now = n.start.Add(voiceProposalLife - time.Second)
+		if reading {
+			n.ready()
+			gather := n.gather
+			n.gather = func(s swSession) (remoteInputs, error) {
+				n.now = n.now.Add(2 * time.Second)
+				return gather(s)
+			}
+		} else {
+			n.screen("%9", "$ claude\n")
+			n.onSleep = func(time.Duration) { n.ready() }
+		}
+		_, r := n.brief(id)
+		n.wantResult("brief", r, "brief not sent", "", "expired")
+		if got := n.sent(); len(got) != 0 {
+			t.Errorf("typed %q", got)
+		}
+		n.now = n.start
+		if _, r := n.brief(id); r.Result != "expired" {
+			t.Errorf("it was kept: %+v", r)
+		}
+	}
+}
+
+// Running out of time says what was in the way, not that tmux was cut off.
+func TestVoiceBriefOutOfTime(t *testing.T) {
+	for _, c := range []struct{ pane, screen, note string }{
+		{"%9", "prompt_draft.txt", "unsent text"},
+		{"", "", "1Password"},
+	} {
+		n := newNewHub(t)
+		n.tmuxPane("alpha", newTestSID, "%9")
+		if c.screen != "" {
+			n.screen("%9", testCapture(t, c.screen))
+		} else {
+			n.screens["%9"] = bootOpLabel
+		}
+		n.show(fresh("alpha", c.pane))
+		ctx, cancel := context.WithCancel(context.Background())
+		n.onSleep = func(slept time.Duration) {
+			if slept == 5*time.Second {
+				cancel()
+			}
+		}
+		b := n.briefs.add("abc234", testBrief, n.now)
+		b.name, b.sid = "alpha", newTestSID
+		res, keep := n.deliverBrief(ctx, b)
+		n.wantResult("cut short", res, "brief not sent", "", c.note)
+		if !keep || !strings.Contains(res.Note, "in 5 seconds") {
+			t.Errorf("keep %v, %+v", keep, res)
+		}
+	}
+}
+
+// tmux failing to answer once or twice after the launch does not lose the
+// brief.
+func TestVoiceNewIdentifyRetries(t *testing.T) {
+	for fails, want := range map[int]string{2: "brief sent", 3: "brief not sent"} {
+		n := newNewHub(t)
+		n.ready()
+		call, left := n.tmuxFn, fails
+		n.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+			if args[0] == "has-session" && left > 0 {
+				left--
+				return voiceTmuxOut{}, errors.New("timed out")
+			}
+			return call(ctx, args...)
+		}
+		id, _ := proposeID(t, n.h, "new", "alpha", testBrief)
+		if _, r := runVoiceID(n.h, id); r.Result != want || r.Session != "alpha" {
+			t.Errorf("%d failures: %+v", fails, r)
+		}
 	}
 }
 

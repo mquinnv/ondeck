@@ -386,6 +386,39 @@ const (
 // the nudge path runs often and the answer rarely changes.
 var vimAssumedLogOnce sync.Once
 
+// Long text is typed in pieces. From about 1000 characters in one send-keys,
+// claude takes the text for a paste and hands it to the model as
+// <pasted_content> blocks (the terminal splits it at about 1022 bytes, and the
+// leftover end counts as typed), so a request may be read as material rather
+// than as something the user asked. Measured on Claude Code 2.1.357: 4000
+// characters arrived exact and with no such block when typed 800 at a time, 20
+// or 150 ms apart, and 400 at a time, 50 ms apart.
+const (
+	nudgePieceMax = 400 // bytes
+	nudgePieceGap = 50 * time.Millisecond
+)
+
+// nudgeSleep is time.Sleep, swapped out by tests.
+var nudgeSleep = time.Sleep
+
+// nudgePieces splits text into pieces of at most nudgePieceMax bytes, never
+// inside a rune. Empty text has none.
+func nudgePieces(text string) []string {
+	var out []string
+	for len(text) > nudgePieceMax {
+		cut := nudgePieceMax
+		for cut > nudgePieceMax-utf8.UTFMax && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		out = append(out, text[:cut])
+		text = text[cut:]
+	}
+	if text != "" {
+		out = append(out, text)
+	}
+	return out
+}
+
 // nudgeClaudePaneOutcome is nudgeClaudePane reporting how far it got.
 func nudgeClaudePaneOutcome(pane, text string) nudgeOutcome {
 	if pane == "" {
@@ -418,19 +451,29 @@ func nudgeClaudePaneOutcome(pane, text string) nudgeOutcome {
 	if err != nil || !promptEmpty(string(out), vimOn) {
 		return nudgeRefused
 	}
-	literal, ok := sendLiteralArgs(pane, text)
-	if !ok {
+	pieces := nudgePieces(text)
+	if len(pieces) == 0 {
 		return nudgeRefused
 	}
-	litCtx, cancelLit := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-	err = exec.CommandContext(litCtx, "tmux", literal...).Run()
-	cancelLit()
-	if err != nil {
-		// The command was launched: tmux may have accepted the text before
-		// the call timed out, so it can be sitting in the prompt.
-		return nudgeTyped
+	for i, piece := range pieces {
+		if i > 0 {
+			nudgeSleep(nudgePieceGap)
+		}
+		literal, ok := sendLiteralArgs(pane, piece)
+		if !ok { // never: neither the pane nor a piece is empty
+			return nudgeTyped
+		}
+		litCtx, cancelLit := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+		err = exec.CommandContext(litCtx, "tmux", literal...).Run()
+		cancelLit()
+		if err != nil {
+			// The command was launched: tmux may have accepted the text before
+			// the call timed out, so it can be sitting in the prompt. Without
+			// this piece the rest would make another message, so it stops here.
+			return nudgeTyped
+		}
 	}
-	time.Sleep(teardownKeyDelay) // see teardownKeyDelay; this runs off the Update loop
+	nudgeSleep(teardownKeyDelay) // see teardownKeyDelay; this runs off the Update loop
 	enter, ok := sendEnterArgs(pane)
 	if !ok {
 		return nudgeTyped
