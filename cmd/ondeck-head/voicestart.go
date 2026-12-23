@@ -36,7 +36,10 @@ func voiceStateDir() (string, error) {
 // list is defence in depth: no network, no environment dump, no tmux or
 // scripting runtime to reach a pane another way, no reading the summary API
 // key. A relative key file is denied by its absolute path, since a Read rule
-// is matched against one.
+// is matched against one. The SessionStart hook reads the conductor's memory
+// back; with no matcher it runs on startup, resume, clear and compaction.
+// What the user adds for this folder goes in settings.local.json, which
+// voice start never touches.
 func voiceSettings(keyFile string) map[string]any {
 	deny := []string{"Bash(curl:*)", "Bash(wget:*)", "Bash(env:*)", "Bash(printenv:*)",
 		"Bash(tmux:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(node:*)", "Bash(nc:*)", "Bash(cat:*)"}
@@ -47,10 +50,15 @@ func voiceSettings(keyFile string) map[string]any {
 		// "//" anchors a Read rule at the filesystem root.
 		deny = append(deny, "Read(/"+keyFile+")")
 	}
-	return map[string]any{"permissions": map[string]any{
-		"allow": []string{"Bash(ondeck-head voice:*)", "Skill(ondeck-voice)"},
-		"deny":  deny,
-	}}
+	return map[string]any{
+		"permissions": map[string]any{
+			"allow": []string{"Bash(ondeck-head voice:*)", "Skill(ondeck-voice)"},
+			"deny":  deny,
+		},
+		"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{
+			map[string]any{"type": "command", "command": "ondeck-head voice memory", "timeout": 5},
+		}}}},
+	}
 }
 
 // voiceStart is `ondeck-head voice start` with the configured key file and

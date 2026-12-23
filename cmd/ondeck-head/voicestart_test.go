@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -135,5 +136,48 @@ func TestVoiceStartExistingUnmarked(t *testing.T) {
 	}
 	if len(calls) != 1 {
 		t.Errorf("calls = %v, want only has-session", calls)
+	}
+}
+
+// The conductor reads its memory back on every start: with no matcher the
+// hook runs on startup, resume, clear and compaction. settings.local.json is
+// the user's, so it is left as it is.
+func TestVoiceStartReadsMemoryBack(t *testing.T) {
+	fresh := func(string, ...string) error { return errors.New("no session") }
+	dir := t.TempDir()
+	local := filepath.Join(dir, ".claude", "settings.local.json")
+	// The launch is made to fail: the files are written before it.
+	start := func() {
+		_ = voiceStartWith(dir, "", &bytes.Buffer{}, fresh, noOut)
+	}
+	start()
+	if _, err := os.Stat(local); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("settings.local.json was written: %v", err)
+	}
+	mine := []byte("{\"enabledPlugins\":{\"x@y\":false}}  \n\n")
+	if err := os.WriteFile(local, mine, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	if got, err := os.ReadFile(local); err != nil || !bytes.Equal(got, mine) {
+		t.Errorf("settings.local.json = %q, %v", got, err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Hooks map[string]any `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal([]byte(`{"SessionStart":[{"hooks":[{"type":"command","command":"ondeck-head voice memory","timeout":5}]}]}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(s.Hooks, want) {
+		t.Errorf("hooks = %v, want %v", s.Hooks, want)
 	}
 }

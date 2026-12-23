@@ -75,15 +75,18 @@ new shell permission. `forget` really deletes.
 **Restart.** A SessionStart hook in the conductor's own settings prints open
 items and preferences. It runs on startup, resume, clear and compaction. The
 output stays under Claude Code's 10,000-character limit, open items first.
-`voice start` rewrites that settings file each time, so the hook, the mem0
-switch and permission for `team_search` all belong in `voicestart.go`.
+`voice start` rewrites that settings file each time, so the hook belongs in
+`voicestart.go`. Turning a memory plugin off, and allowing its search tool,
+belong in the folder's `.claude/settings.local.json`, not in `voicestart.go`.
+`voice start` leaves that file alone.
 
 **Whose words.** Three rules:
 
 1. `remember` is refused unless the transcript shows Michael spoke on the call or
-   typed since the last write. `ondeck-3`'s branch has this check for `run`;
-   reuse it once merged. Session text, notifications and messages from other
-   sessions do not count.
+   typed in the last 10 minutes. It looks back 10 minutes, not to the last write,
+   because one sentence can hold two commitments. It is the same check that
+   `run` uses. Session text, notifications and messages from other sessions do
+   not count.
 2. That proves someone spoke, not who. The call marks everyone in the room as the
    user. So the conductor reads back what it will save, and saves only things
    addressed to it.

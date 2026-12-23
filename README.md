@@ -1310,6 +1310,39 @@ it took, it says so and asks you to check at the desk.
 `scripts/voice-e2e.sh` runs the routes and `ondeck-head voice` against a real
 lobby and four throwaway sessions on a private tmux server, never your own.
 
+#### What the conductor remembers
+
+The conductor saves a few things on purpose, so a restart does not lose them.
+It reads them back when its session starts, resumes, is cleared or compacts.
+
+| What | Kept |
+|---|---|
+| Commitments and parked items | until done or cancelled; marked for review after 7 days |
+| Approvals, as history only | 7 days |
+| Preferences and people | until you have them removed |
+
+Done and cancelled entries are dropped after 7 days. Old entries are removed
+from the file at the next change. "Forget that" deletes an entry at once.
+Commitments, parked items and approvals are saved as you make them.
+Preferences and people are saved only after your yes. Every change needs words
+from you on the call, or typed, in the last 10 minutes.
+
+**A saved approval never authorises anything.** To act on one, the conductor
+reads the action back and needs a new yes.
+
+The file is `~/.local/state/ondeck/voice/memory.json` (under `$XDG_STATE_HOME`
+if set), readable only by you. It is separate from the call transcript that
+Claude Code keeps, so forgetting an entry does not remove it from there.
+
+Before saving, a text check refuses email addresses, phone numbers (ten or more
+digits), things shaped like passwords, tokens or API keys, and text over 300
+characters. It cannot recognise a name. The skill tells the conductor not to
+save customer details, but that is a rule, not code.
+
+`voice start` rewrites `.claude/settings.json` in the conductor's folder. It
+leaves `.claude/settings.local.json` alone, so put your own settings for that
+folder there.
+
 ### Answering from your phone
 
 The same server can also serve a **phone remote** at `/remote`: the
