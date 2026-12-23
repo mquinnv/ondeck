@@ -239,9 +239,9 @@ say yes. Then it moves to the next one. Questions, plain Yes or No on a
 permission prompt, and replies to idle sessions go by voice. Migrations,
 deploys, merges and pushes to main wait for the screen, and so does anything
 that grants standing permission. Those sessions move to the front of the
-desk's queue. Ask for something specific and it can also put a session on your
-screen, start a new one with a brief, clear unsent text or run any tmux
-command, each after its own yes. See [Answering by voice](#answering-by-voice).
+desk's queue. It can also put a session on your screen when you ask. Starting a
+session with a brief, clearing unsent text and running any tmux command each
+take their own yes. See [Answering by voice](#answering-by-voice).
 
 ### Several Claude accounts, one fleet
 
