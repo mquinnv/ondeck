@@ -1337,8 +1337,9 @@ Beyond the queue, the conductor can do four things when you ask:
 The screen needs only your request. Each of the others is proposed first: the
 lobby holds one exact action under an ID and prints its target, the command and
 any warnings (it ends a session that is still working, the pane shows a
-permission prompt, the prompt holds unsent text). The conductor reads that back,
-and `voice run ID` does it after your yes.
+permission prompt, the prompt holds unsent text, a setting changes for every
+session). The conductor reads that back, and `voice run ID` does it after your
+yes. After a no, `voice cancel` drops it.
 
 What the lobby checks before a `run`:
 

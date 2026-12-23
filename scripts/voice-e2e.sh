@@ -430,6 +430,16 @@ res=$(voice run "$id" 2>&1) || fail "run a shell command" "$res"
 [ "$res" = $'DONE\n| from the shell' ] || fail "a shell command's output comes back behind a bar" "$res"
 ok "the last yes does not cover the next proposal; a shell command prints its output"
 
+propose tmux kill-session -t tango-2
+say_so 0 "no, leave it"
+res=$(voice cancel 2>&1) || fail "cancel" "$res"
+[ "$res" = CANCELLED ] || fail "cancel says CANCELLED" "$res"
+refused expired run "$id"
+t has-session -t "=tango-2" || fail "tango-2 is still there"
+res=$(voice cancel 2>&1) || fail "cancel again" "$res"
+[ "$res" = "NOTHING PROPOSED" ] || fail "cancel again says NOTHING PROPOSED" "$res"
+ok "cancel after his no: run is refused (expired), tango-2 alive; again: $res"
+
 # Charlie still shows the migration prompt that answer leaves to the desk.
 propose tmux send-keys -t "$cpane" 1
 echo "--- voice propose tmux send-keys -t $cpane 1"

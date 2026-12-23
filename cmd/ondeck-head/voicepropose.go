@@ -12,7 +12,7 @@ import (
 // `voice propose` and `voice run`: any action, once the user has said yes to
 // it. A proposal is one exact action the lobby holds under an ID; running the
 // ID runs that action and nothing else, once, and only after the user has
-// spoken. `voice look` (voicetmux.go) reads without either.
+// spoken. `voice cancel` drops it. `voice look` (voicetmux.go) reads without either.
 
 const (
 	// voiceProposalLife is how long a proposal may be run for.
@@ -106,6 +106,19 @@ func (ps *voiceProposals) take(id string, now time.Time) (voiceProposal, string)
 	}
 	ps.cur = nil
 	return p, ""
+}
+
+// drop forgets the proposal that could still be run, and reports whether there
+// was one.
+func (ps *voiceProposals) drop(now time.Time) bool {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	live := false
+	if ps.cur != nil {
+		_, live = ps.liveLocked(ps.cur.ID, now)
+	}
+	ps.cur = nil
+	return live
 }
 
 func (ps *voiceProposals) liveLocked(id string, now time.Time) (voiceProposal, bool) {
@@ -206,6 +219,35 @@ func (h *remoteHub) serveVoicePropose(w http.ResponseWriter, r *http.Request) {
 	}{p.ID, p.Lines})
 }
 
+// voiceActLimit is how long one run or brief may hold off the lobby's restart:
+// by then its client has given up. A variable for the tests.
+var voiceActLimit = voiceRunClientTimeout
+
+// beginVoiceAct marks a run or a brief as in flight until the returned func is
+// called, or until voiceActLimit has passed: one that hangs must not hold the
+// restart for good.
+func (h *remoteHub) beginVoiceAct() (end func()) {
+	h.acts.Add(1)
+	once := sync.OnceFunc(func() { h.acts.Add(-1) })
+	limit := time.AfterFunc(voiceActLimit, once)
+	return func() { limit.Stop(); once() }
+}
+
+// voiceActing reports whether a run or a brief is in flight. It takes no lock:
+// the lobby's Update asks it. Nil-safe, like setDeferFn.
+func (h *remoteHub) voiceActing() bool { return h != nil && h.acts.Load() > 0 }
+
+// serveVoiceCancel drops the proposal after a no. Any speech lets a run through,
+// so one left in place could be carried out later by mistake. A brief waiting
+// under an ID already run was approved, and stays.
+func (h *remoteHub) serveVoiceCancel(w http.ResponseWriter, _ *http.Request) {
+	res := "nothing proposed"
+	if h.proposals.drop(time.Now()) {
+		res = "cancelled"
+	}
+	writeRemoteJSON(w, http.StatusOK, remoteResult{res})
+}
+
 // serveVoiceRun runs the proposal under an ID. Without speech it refuses and
 // leaves the proposal to be run later; past that the ID is used up before
 // anything else happens, whatever comes of it.
@@ -233,6 +275,7 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 		writeVoiceRun(w, voiceRunResult{Result: "no_yes"})
 		return
 	}
+	defer h.beginVoiceAct()()
 	p, refused := h.proposals.take(req.ID, time.Now())
 	if refused != "" {
 		writeVoiceRun(w, voiceRunResult{Result: refused})
@@ -262,7 +305,8 @@ func voiceRunID(ctx context.Context) string {
 
 // voiceRunLogText is what the log says of p: what was read back, but never
 // his words: of a clear only the target and the number of rows, of a new
-// session only the project, and of a remember only the kind.
+// session only the project, of a remember only the kind, and of a tmux command
+// no warnings, which can quote his unsent text or a dialog.
 func voiceRunLogText(p voiceProposal) string {
 	lines := p.Lines
 	switch p.Kind {
@@ -270,6 +314,14 @@ func voiceRunLogText(p voiceProposal) string {
 		lines = lines[:min(len(lines), 2)]
 	case "remember", "new":
 		lines = lines[:min(len(lines), 1)]
+	case "tmux":
+		var kept []string
+		for _, l := range lines {
+			if !strings.HasPrefix(l, "WARN ") {
+				kept = append(kept, l)
+			}
+		}
+		lines = kept
 	}
 	return strings.Join(lines, "; ")
 }

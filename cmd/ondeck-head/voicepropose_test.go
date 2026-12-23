@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -248,5 +250,126 @@ func TestVoiceRunOutlivesRequest(t *testing.T) {
 	serve(p.h, remoteReq("POST", "/remote/voice/run", `{"id":"`+id+`"}`, remoteTestToken).WithContext(ctx))
 	if !live {
 		t.Error("the run took the request's cancellation, or has no limit")
+	}
+}
+
+// A no must leave nothing that a later run could carry out.
+func TestVoiceCancel(t *testing.T) {
+	p := newProposeHub(t)
+	cancel := func(want string) {
+		t.Helper()
+		rec := serve(p.h, remoteReq("POST", "/remote/voice/cancel", "", remoteTestToken))
+		if got := voiceResultOf(rec.Code, rec.Body.Bytes()); rec.Code != 200 || got != want {
+			t.Errorf("cancel: %d %q, want %q", rec.Code, got, want)
+		}
+	}
+	cancel("nothing proposed")
+	id, _ := proposeID(t, p.h, "test")
+	if rec := serve(p.h, remoteReq("POST", "/remote/voice/cancel", "", "wrong")); rec.Code != 401 {
+		t.Errorf("no token: %d", rec.Code)
+	}
+	p.briefs.add("used", "text", time.Now())
+	p.briefs.release("used", true)
+	cancel("cancelled")
+	if code, r := runVoiceID(p.h, id); code != 409 || r.Result != "expired" || p.runs.Load() != 0 {
+		t.Errorf("run after cancel: %d %+v, ran %d", code, r, p.runs.Load())
+	}
+	cancel("nothing proposed")
+	if _, refused := p.briefs.claim("used", time.Now()); refused != "" {
+		t.Errorf("an approved brief after cancel: %q", refused)
+	}
+	// One too old to run is none.
+	p.proposals.put("test", nil, nil, time.Now().Add(-voiceProposalLife))
+	cancel("nothing proposed")
+}
+
+// The lobby must not replace itself in the middle of a run or a brief.
+func TestVoiceActingHoldsRestart(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.WriteFile(bin, []byte("v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stamp, _ := launchBinStampOf(bin)
+	if err := os.WriteFile(bin, []byte("v2-longer"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(bin, old, old); err != nil {
+		t.Fatal(err)
+	}
+	restarts := func(h *remoteHub) bool {
+		m := newSwModel("%1")
+		m.launchBin, m.launchBinOK, m.voiceActing = stamp, true, h.voiceActing
+		return m.shouldAutoRestart(time.Now())
+	}
+	if !restarts(nil) {
+		t.Fatal("no restart without a remote")
+	}
+
+	p := newProposeHub(t)
+	during, hung := true, false
+	limit := voiceActLimit
+	t.Cleanup(func() { voiceActLimit = limit })
+	voiceProposalKinds["test"] = func(*remoteHub, context.Context, []string) (voiceDraft, string) {
+		return voiceDraft{run: func(context.Context) voiceRunResult {
+			during = restarts(p.remoteHub)
+			return voiceRunResult{Result: "done"}
+		}}, ""
+	}
+	id, _ := proposeID(t, p.h, "test")
+	if !restarts(p.remoteHub) {
+		t.Error("a proposal alone holds the restart")
+	}
+	runVoiceID(p.h, id)
+	if during || !restarts(p.remoteHub) {
+		t.Errorf("restart during a run %v, once done %v", during, restarts(p.remoteHub))
+	}
+	runVoiceID(p.h, id) // refused
+	if !restarts(p.remoteHub) {
+		t.Error("a refused run holds the restart")
+	}
+
+	// One that hangs stops counting, and does not count twice when it ends.
+	voiceActLimit = 10 * time.Millisecond
+	voiceProposalKinds["test"] = func(*remoteHub, context.Context, []string) (voiceDraft, string) {
+		return voiceDraft{run: func(context.Context) voiceRunResult {
+			for end := time.Now().Add(5 * time.Second); !hung && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				hung = restarts(p.remoteHub)
+			}
+			return voiceRunResult{Result: "done"}
+		}}, ""
+	}
+	id, _ = proposeID(t, p.h, "test")
+	runVoiceID(p.h, id)
+	if n := p.acts.Load(); !hung || n != 0 {
+		t.Errorf("a run that hangs lets go: %v, %d in flight after it", hung, n)
+	}
+	voiceActLimit = limit
+
+	// A run that panics lets go too.
+	voiceProposalKinds["test"] = func(*remoteHub, context.Context, []string) (voiceDraft, string) {
+		return voiceDraft{run: func(context.Context) voiceRunResult { panic("x") }}, ""
+	}
+	id, _ = proposeID(t, p.h, "test")
+	func() {
+		defer func() { _ = recover() }()
+		runVoiceID(p.h, id)
+	}()
+	if !restarts(p.remoteHub) {
+		t.Error("a run that panicked holds the restart")
+	}
+
+	n := newNewHub(t)
+	during = true
+	n.briefs.add("abc234", "text", n.nowFn()).name = "alpha"
+	n.briefs.release("abc234", true)
+	tmux := n.tmuxFn
+	n.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+		during = restarts(n.remoteHub)
+		return tmux(ctx, args...)
+	}
+	postVoice(n.h, "brief", map[string]string{"id": "abc234"})
+	if during || !restarts(n.remoteHub) {
+		t.Errorf("restart during a brief: %v, after it: %v", during, restarts(n.remoteHub))
 	}
 }

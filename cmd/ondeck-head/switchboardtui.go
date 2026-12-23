@@ -562,6 +562,9 @@ type swModel struct {
 	// on every render, so the note clears by itself once a token that was
 	// slow to read arrives. Nil when the page is off.
 	remoteStatus func() string
+	// voiceActing reports whether a voice run or brief is in flight, which a
+	// restart would cut off (remoteHub.voiceActing). Nil when the page is off.
+	voiceActing func() bool
 	// sleepers is the last poll's shown sleep records by session name (not
 	// the hidden, colliding ones); the wake keys read it. sleepCollisions
 	// names records hidden because a live session now has their name, for
@@ -928,7 +931,8 @@ func (m swModel) webSnapshot() swSnapshot {
 // first launch, so a re-exec mid-restore would drop the rest of the queue
 // silently (the rescan finds nothing left to offer, and no failure is ever
 // shown); picking is held too, so a rebuild mid-decision doesn't discard the
-// user's checklist. So is a failure nobody has read yet (runErrUnread).
+// user's checklist. So is a failure nobody has read yet (runErrUnread), and a
+// voice run or brief in flight, which would lose the approved brief.
 //
 // The conductor's own state no longer does. It used to: this waited for
 // swParked with no live snoozes, because discarding conductor.snoozed would
@@ -943,6 +947,7 @@ func (m swModel) webSnapshot() swSnapshot {
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
 	return !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring && !m.runErrUnread &&
+		(m.voiceActing == nil || !m.voiceActing()) &&
 		m.launchBinOK && swBinChanged(m.launchBin, now)
 }
 
@@ -2967,6 +2972,7 @@ func runSwitchboard(stderr io.Writer) int {
 		m.web, m.headliner, m.webAddr = web.fleet, web.worker, web.addr()
 		m.webPublic = cfg.Web.CloudflareAccess.Hostname
 		m.remoteStatus = web.remoteStatus
+		m.voiceActing = web.remote.voiceActing
 	}
 	// The quit path stops the page here; the restart path below stops it
 	// explicitly before exec, since a deferred call never runs past one.
