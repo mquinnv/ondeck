@@ -1426,8 +1426,8 @@ For each waiting session it shows:
   with anything typed, or the current blocker), defers the session and shuts
   its tmux session down. Like the lobby, it only sleeps an idle session; a busy
   one is refused, with the reason under the blocker box. On a wide screen the
-  `s` key opens the same box with only what you have typed filled in, and `S`
-  fills in the current blocker too.
+  `s` key opens the same box with only what you have typed filled in; `S` uses
+  the current blocker when nothing is typed.
 - **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
   since it has no pane: its view shows the summary, the blocker and the last
   prompt, with **Wake** (brings it back, still deferred, without moving the
@@ -1528,7 +1528,8 @@ it is `?` then `Enter`, or a click on `? keys` in the footer.
 **Light and dark.** The remote and the status page follow the system's color scheme. `T`
 in a session view on a wide screen (on the switchboard, `T` then `Enter`), the ◐ button
 on a phone and the `theme:` link at the foot of the status page step through auto, light
-and dark. The choice is kept in that browser and shared by both pages. The remote's terminal view uses a light palette too.
+and dark. The choice is kept in that browser and shared by both pages. The
+remote's terminal view uses a light palette too.
 
 Tap **＋** to start a new session. The picker lists the projects under
 `launch.project_dirs`: each root's directories, and one level further down
