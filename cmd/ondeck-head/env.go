@@ -171,27 +171,39 @@ func readEnvFileValue(path string, keys []string, timeout time.Duration) (value 
 // what else it lacks is not configured. Otherwise it retries as envFileLookup
 // does.
 //
-// It is stricter than envFileLookup about what counts as having read the file:
-// one that could not be opened or read to its end, or a FIFO that answered
-// with nothing at all (the loser of a contended open), is envUnreadable.
+// It is stricter than envFileLookup about what counts as having read the file.
+// One that exists but could not be looked at, opened or read to its end is
+// envUnreadable, and so is a FIFO until two reads in a row agree: readers that
+// have it open during the same write share its bytes, so one read can reach
+// the end with nothing, or with the key but not the base URL.
 func envFileKeys(keyFile string, keys ...string) ([]string, envLookup) {
 	result := envAbsent
-	found := make([]string, len(keys))
 	for _, path := range claudeHeadEnvPaths(keyFile) {
-		if _, err := os.Stat(path); err != nil {
+		info, err := os.Stat(path)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				result = envUnreadable
+			}
 			continue
 		}
+		fifo := info.Mode()&os.ModeNamedPipe != 0
+		var last []string // the previous read, when it was complete
 		for attempt := 0; ; attempt++ {
 			r, timedOut := readEnvFile(path, keys, false, envFileTimeout)
 			if timedOut {
 				result = envUnreadable
 				break
 			}
-			if !r.incomplete && r.found[0] != "" {
+			sure := !r.incomplete && (!fifo || last != nil && slices.Equal(last, r.found))
+			if sure && r.found[0] != "" {
 				return r.found, envFound
 			}
+			last = nil
+			if !r.incomplete {
+				last = r.found
+			}
 			if attempt >= len(envFileRetryDelays) {
-				if r.incomplete {
+				if !sure {
 					result = envUnreadable
 				}
 				break
@@ -199,7 +211,7 @@ func envFileKeys(keyFile string, keys ...string) ([]string, envLookup) {
 			time.Sleep(envFileRetryDelays[attempt])
 		}
 	}
-	return found, result
+	return make([]string, len(keys)), result
 }
 
 // envFileRead is one finished read of an env file: a value per key asked for,
@@ -223,6 +235,8 @@ type parkedEnvRead struct {
 // retries all night against a locked secret agent would leave one more thread
 // blocked, until the process hit its thread limit. The next attempt waits on
 // the parked read instead, which a returning writer answers like any other.
+// It holds one read per id, so lookups of the same keys must not overlap, and
+// its answer is as old as the write that completed it.
 var (
 	parkedEnvMu    sync.Mutex
 	parkedEnvReads = map[string]parkedEnvRead{}
@@ -250,7 +264,14 @@ func readEnvFile(path string, keys []string, firstOnly bool, timeout time.Durati
 		// The read runs in a goroutine because a FIFO open is uninterruptible:
 		// if no writer ever appears, it stays blocked.
 		ch = make(chan envFileRead, 1)
-		go func() { ch <- scanEnvFile(path, keys, firstOnly) }()
+		attemptDone := envFileReadAttemptDone // here, not in a goroutine that may outlive a test
+		go func() {
+			r := scanEnvFile(path, keys, firstOnly)
+			if attemptDone != nil {
+				attemptDone()
+			}
+			ch <- r
+		}()
 	}
 
 	select {
@@ -268,9 +289,6 @@ func readEnvFile(path string, keys []string, firstOnly bool, timeout time.Durati
 
 // scanEnvFile is readEnvFile's blocking part.
 func scanEnvFile(path string, keys []string, firstOnly bool) envFileRead {
-	if envFileReadAttemptDone != nil {
-		defer envFileReadAttemptDone()
-	}
 	r := envFileRead{found: make([]string, len(keys))}
 	f, err := os.Open(path)
 	if err != nil {

@@ -12,38 +12,51 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 )
 
-// testFIFO is a FIFO named by ONDECK_ENV, with the process environment
-// holding neither the API key nor a base URL.
-func testFIFO(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "env-fifo")
-	if err := syscall.Mkfifo(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("ONDECK_ENV", path)
-	t.Setenv("ANTHROPIC_API_KEY", "")
-	t.Setenv("ANTHROPIC_BASE_URL", "")
-	return path
+// envFIFO is a FIFO named by ONDECK_ENV, with the process environment holding
+// neither the API key nor a base URL.
+type envFIFO struct {
+	path string
+	done chan struct{} // one per finished read
 }
 
-// serveFIFO answers one reader of path with contents, then goes away.
-func serveFIFO(path, contents string) {
+func testFIFO(t *testing.T) envFIFO {
+	t.Helper()
+	f := envFIFO{filepath.Join(t.TempDir(), "env-fifo"), make(chan struct{}, 100)}
+	if err := syscall.Mkfifo(f.path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ONDECK_ENV", f.path)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	prev := envFileReadAttemptDone
+	envFileReadAttemptDone = func() { f.done <- struct{}{} }
+	t.Cleanup(func() { envFileReadAttemptDone = prev })
+	return f
+}
+
+// serve answers one read with each of contents in turn, then goes away. It
+// waits for a read to finish before the next, or both would reach one reader.
+func (f envFIFO) serve(contents ...string) {
 	go func() {
-		f, err := os.OpenFile(path, os.O_WRONLY, 0)
-		if err != nil {
-			return
+		for _, c := range contents {
+			w, err := os.OpenFile(f.path, os.O_WRONLY, 0)
+			if err != nil {
+				return
+			}
+			_, _ = w.WriteString(c)
+			_ = w.Close()
+			<-f.done
 		}
-		_, _ = f.WriteString(contents)
-		_ = f.Close()
 	}()
 }
 
-// The secret agent answers one read and then locks. The key and the base URL
-// must come from that one read: read apart, the key would arrive, the base
-// URL would time out, and a proxy token would go to api.anthropic.com.
+// The key and the base URL must come from the same read: read apart, the key
+// could arrive, the base URL time out, and a proxy token would go to
+// api.anthropic.com.
 func TestSummarizerKeyAndBaseURLComeFromOneRead(t *testing.T) {
 	defer envFileTimeoutForTest(300 * time.Millisecond)()
-	serveFIFO(testFIFO(t), "ANTHROPIC_API_KEY=proxy-token\nANTHROPIC_BASE_URL=https://gateway.internal.example\n")
+	whole := "ANTHROPIC_API_KEY=proxy-token\nANTHROPIC_BASE_URL=https://gateway.internal.example\n"
+	testFIFO(t).serve(whole, whole)
 
 	opts := summarizerEnvOptions(defaultConfig().Summary)
 	if opts == nil {
@@ -79,7 +92,7 @@ func TestSummarizerUnreadableBaseURLIsAFailedAttempt(t *testing.T) {
 // and the attempt after the agent unlocks is answered through it.
 func TestEnvFileRetriesShareOneBlockedRead(t *testing.T) {
 	defer envFileTimeoutForTest(10 * time.Millisecond)()
-	path := testFIFO(t)
+	fifo := testFIFO(t)
 	before := runtime.NumGoroutine()
 	for i := 0; i < 20; i++ {
 		if _, how := lookupSummarizerCreds(""); how != envUnreadable {
@@ -90,7 +103,7 @@ func TestEnvFileRetriesShareOneBlockedRead(t *testing.T) {
 		t.Errorf("20 attempts left %d goroutines blocked, want 1", grew)
 	}
 	envFileTimeout = 2 * time.Second // restored by the defer above
-	serveFIFO(path, "ANTHROPIC_API_KEY=k\n")
+	fifo.serve("ANTHROPIC_API_KEY=k\n", "ANTHROPIC_API_KEY=k\n")
 	if c, how := lookupSummarizerCreds(""); how != envFound || c.key != "k" || c.base != "" {
 		t.Errorf("after the unlock: %+v %v", c, how)
 	}
@@ -127,9 +140,55 @@ func TestSummarizerCredsLookup(t *testing.T) {
 		prev := envFileRetryDelays
 		envFileRetryDelays = nil
 		defer func() { envFileRetryDelays = prev }()
-		serveFIFO(testFIFO(t), "")
+		testFIFO(t).serve("")
 		if _, how := lookupSummarizerCreds(""); how != envUnreadable {
 			t.Errorf("empty answer = %v, want unreadable", how)
 		}
 	})
+}
+
+// Two readers that have a FIFO open during one write share its bytes, so a
+// read can reach the end with only part of the file. One that has the key but
+// not the base URL, or half of the URL, must not be believed.
+func TestSummarizerDoesNotBelieveAPartialFIFORead(t *testing.T) {
+	defer envFileTimeoutForTest(300 * time.Millisecond)()
+	const key, base = "ANTHROPIC_API_KEY=proxy-token\n", "ANTHROPIC_BASE_URL=https://gateway.internal.example\n"
+	want := summarizerCreds{"proxy-token", "https://gateway.internal.example"}
+	for _, c := range []struct {
+		name, envKey string
+		reads        []string
+		how          envLookup
+	}{
+		{"the base URL went to another reader", "", []string{key, key + base, key + base}, envFound},
+		{"the base URL was cut short", "", []string{key + base[:30], key + base, key + base}, envFound},
+		{"key in the environment", "proxy-token", []string{"OTHER=1\n", base, base}, envFound},
+		{"no second read to confirm it", "", []string{key}, envUnreadable},
+		{"no two reads agree", "", []string{key, key + base, key, key + base}, envUnreadable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			testFIFO(t).serve(c.reads...)
+			t.Setenv("ANTHROPIC_API_KEY", c.envKey)
+			got, how := lookupSummarizerCreds("")
+			if how != c.how || (how == envFound && got != want) || (how != envFound && got != summarizerCreds{}) {
+				t.Errorf("got %+v %v, want %v", got, how, c.how)
+			}
+		})
+	}
+}
+
+// A key file that can't even be looked at may name a base URL.
+func TestSummarizerForbiddenKeyFileIsUnreadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	dir := filepath.Join(t.TempDir(), "closed")
+	if err := os.Mkdir(dir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ONDECK_ENV", filepath.Join(dir, "env"))
+	t.Setenv("ANTHROPIC_API_KEY", "proxy-token")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	if _, how := lookupSummarizerCreds(""); how != envUnreadable {
+		t.Errorf("a file in a closed directory = %v, want unreadable", how)
+	}
 }
