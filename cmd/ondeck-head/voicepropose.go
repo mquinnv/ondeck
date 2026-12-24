@@ -63,6 +63,7 @@ var voiceProposalKinds = map[string]func(h *remoteHub, ctx context.Context, args
 	// voicememoryroutes.go
 	"remember": (*remoteHub).proposeRemember,
 	"new":      (*remoteHub).proposeNew,
+	"end":      (*remoteHub).proposeEnd,
 }
 
 // voiceProposals holds the one proposal that may be run. The zero value is
@@ -166,6 +167,7 @@ var voiceRefusals = map[string]int{
 	"long":          http.StatusConflict,
 	"desk":          http.StatusConflict,
 	"draft":         http.StatusConflict,
+	"not_ready":     http.StatusConflict,
 }
 
 func writeVoiceRun(w http.ResponseWriter, r voiceRunResult) {
@@ -308,12 +310,13 @@ func voiceRunID(ctx context.Context) string {
 
 // voiceRunLogText is what the log says of p: what was read back, but never
 // his words: of a clear only the target and the number of rows, of a new
-// session only the project, of a remember only the kind, and of a tmux command
-// no warnings, which can quote his unsent text or a dialog.
+// session only the project, of a remember only the kind, of an end only the
+// target and whether it is forced, and of a tmux command no warnings, which
+// can quote his unsent text or a dialog.
 func voiceRunLogText(p voiceProposal) string {
 	lines := p.Lines
 	switch p.Kind {
-	case "clear":
+	case "clear", "end":
 		lines = lines[:min(len(lines), 2)]
 	case "remember", "new":
 		lines = lines[:min(len(lines), 1)]

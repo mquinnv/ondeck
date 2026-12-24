@@ -604,7 +604,7 @@ func TestVoiceTmuxUnknownScreen(t *testing.T) {
 		{"empty", "out\n" + rule + "\n❯ \n" + rule + "\n  -- INSERT --\n", idleS, send, ""},
 	} {
 		sess := idleSess("web", "%3", remoteT0)
-		sess.State = c.state
+		sess.State, sess.HeadPane = c.state, "" // a head has a warning of its own
 		_, h, _, fr := tmuxHub(t, sess)
 		fr.captureE["%3"], fr.capture["%3"] = c.screen, stripLines(c.screen)
 		_, lines := proposeID(t, h, "tmux", c.args...)
@@ -726,7 +726,11 @@ func TestVoiceTmuxWarnings(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"idle", idleSess("web", "%3", remoteT0), nil, []string{"kill-session", "-t", "web"}, nil},
+		{"idle, no head", idle("web", "%3"), nil, []string{"kill-session", "-t", "web"}, nil},
+		{"idle, with a head", wrapSess(), nil, []string{"kill-session", "-t", "web"},
+			[]string{"End session is the ordinary way to close this. kill-session skips its checks."}},
+		{"with a head, alerts only", wrapSess(), nil, []string{"kill-session", "-C", "-t", "web"}, nil},
+		{"with a head, a pane", wrapSess(), nil, []string{"kill-pane", "-t", "web"}, nil},
 		{"kill-server", working("web", "%3"), nil, []string{"kill-server"},
 			[]string{"This ends every session, the lobby and this call. One of them is still working."}},
 		{"all but one", working("web", "%3"), nil, []string{"kill-session", "-a", "-t", "api-2"},

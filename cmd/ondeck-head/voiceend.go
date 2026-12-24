@@ -1,0 +1,321 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// `voice propose end NAME [--force]`: End session, by the session's own head,
+// after his yes. Without --force only a wrap-up that was proved clean is
+// ended. With it the wrap-up is skipped, as with the phone's force, and what
+// may be lost is read out first.
+
+// voiceEndWait is how long a session gets to be gone once its head was asked:
+// claude's exit, then the kill. voiceEndPoll is how often it is looked for.
+// Variables for the tests.
+var (
+	voiceEndWait = 45 * time.Second
+	voiceEndPoll = time.Second
+)
+
+const (
+	voiceEndClean  = "END its wrap-up finished clean; this closes the session"
+	voiceEndForced = "END NOW without a finished wrap-up; this closes the session"
+
+	voiceStillThere = "it is still there; check with list"
+	voiceEndSilent  = briefTmuxSilent + "; check with list"
+
+	voiceWorkUnknown = "Whether its work is committed and pushed couldn't be checked."
+)
+
+// proposeEnd is the "end" kind: one session, and maybe --force.
+func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, string) {
+	force := len(args) == 2 && args[1] == "--force"
+	if len(args) != 1 && !force || args[0] == "" {
+		return voiceDraft{}, "bad request"
+	}
+	s, ok := h.lookup(args[0])
+	if !ok {
+		return voiceDraft{}, "gone"
+	}
+	if refused := voiceEndRefusal(s, force); refused != "" {
+		return voiceDraft{}, refused
+	}
+	sid, refused := h.findSession(ctx, s.Name)
+	if refused != "" {
+		return voiceDraft{}, refused
+	}
+	// The lobby's list is as old as its last poll: after a rename its head
+	// can be that of another session than the one now of this name.
+	head, found, err := h.voiceTmuxFacts(ctx, s.HeadPane)
+	if err != nil {
+		teardownLogf("remote: voice end %s: looking up its head: %v", s.Name, err)
+		return voiceDraft{}, "error"
+	}
+	if !found || head.sid != sid {
+		return voiceDraft{}, "changed"
+	}
+	name := stripControls(s.Name)
+	lines := []string{fmt.Sprintf("TARGET %s (%s)", name, spokenName(name)), voiceEndClean}
+	if force {
+		lines[1] = voiceEndForced
+	}
+	warns := h.voiceEndChecks(ctx, s, force)
+	for _, w := range warns {
+		lines = append(lines, "WARN "+w)
+	}
+	return voiceDraft{lines: lines, run: func(ctx context.Context) voiceRunResult {
+		return h.runVoiceEnd(ctx, s, sid, warns, force)
+	}}, ""
+}
+
+// voiceEndRefusal is why s is not one to end, "" when it is. It judges the
+// published state as the phone's End does (handleEnd); the head judges again.
+func voiceEndRefusal(s swSession, force bool) string {
+	kind, known := publishedStateKind(s.State)
+	switch {
+	case s.Sleeping:
+		return "asleep"
+	// A Codex session's head takes no end requests, and without a head there
+	// is nobody to ask.
+	case s.VoiceConductor, s.Codex, s.HeadPane == "":
+		return "desk"
+	case force && (s.Closing == "exiting" || !known || !remoteForceAllowed(kind)):
+		return "busy"
+	case !force && (s.Closing != "ready" || !known || !remoteEndAllowed(kind)):
+		return "not_ready"
+	}
+	return ""
+}
+
+// voiceEndChecks are the warnings to read out. A wrap-up that finished clean
+// has settled all but the prompt.
+func (h *remoteHub) voiceEndChecks(ctx context.Context, s swSession, force bool) []string {
+	if force {
+		return h.endWarnings(ctx, s)
+	}
+	return h.voiceDraftWarnings(ctx, s)
+}
+
+// endWarnings says what ending s without a finished wrap-up may lose or cut
+// off. What can't be checked is said to be unknown.
+func (h *remoteHub) endWarnings(ctx context.Context, s swSession) []string {
+	var warns []string
+	if state := stripControls(spokenState(s.State)); state != "idle" {
+		warns = append(warns, "It is "+state+".")
+	}
+	if s.Closing != "ready" {
+		warns = append(warns, "Its wrap-up has not finished.")
+	}
+	// The prompt is read before git runs, which in a large checkout can use
+	// up all the time there is.
+	draft := h.voiceDraftWarnings(ctx, s)
+	if w := voiceWorkWarning(ctx, s); w != "" {
+		warns = append(warns, w)
+	}
+	if s.PRNumber > 0 {
+		switch prStateWord(s.PRStatus, s.PRStatusKnown) {
+		case "merged", "closed":
+		case "":
+			warns = append(warns, fmt.Sprintf("Whether its pull request %d is merged is unknown.", s.PRNumber))
+		default: // open, or a draft
+			warns = append(warns, fmt.Sprintf("Its pull request %d is still open.", s.PRNumber))
+		}
+	}
+	return append(warns, draft...)
+}
+
+// voiceDraftWarnings says what closing s would do to unsent text in its
+// prompt, nothing when the prompt is empty.
+func (h *remoteHub) voiceDraftWarnings(ctx context.Context, s swSession) []string {
+	_, text, refused := h.readVoiceDraft(ctx, s.Name)
+	switch {
+	case refused != "":
+		return []string{"Its prompt couldn't be read, so any unsent text in it will be lost."}
+	case text != "":
+		return []string{"It has unsent text in its prompt, which will be lost."}
+	}
+	return nil
+}
+
+// voiceWorkWarning says what is not committed and pushed where s works, ""
+// when all of it is.
+func voiceWorkWarning(ctx context.Context, s swSession) string {
+	dir := voiceWorkDir(s)
+	if dir == "" {
+		return voiceWorkUnknown
+	}
+	switch reason := gitCleanReason(ctx, dir); {
+	case reason == "":
+		return ""
+	case reason == "dirty tree":
+		return "It has uncommitted changes."
+	case reason == "unpushed":
+		return "It has commits that aren't pushed."
+	// Out of time, git fails in the way that is taken for no upstream.
+	case reason == "no upstream" && ctx.Err() == nil:
+		return "Its branch has no upstream, so whether its commits are pushed is unknown."
+	}
+	return voiceWorkUnknown
+}
+
+// voiceWorkDir is the directory s works in, by its head's heartbeat, "" when
+// that can't be told or is not a checkout any more. One that is gone altogether
+// is left to git, which fails there.
+func voiceWorkDir(s swSession) string {
+	dir := ""
+	for _, r := range readSessionRecords(heartbeatDirFn()) {
+		// A record outlives a session that was killed, and may be of an
+		// earlier one of this name.
+		if r.Rec.SessionName == s.Name && r.Rec.LastSeen >= s.Created {
+			dir = r.Rec.ClaudeCwd
+			break
+		}
+	}
+	// A removed worktree can leave its directory behind, and git would then
+	// answer for the main checkout around it.
+	const worktrees = "/.claude/worktrees/"
+	if repo, rest, ok := strings.Cut(dir, worktrees); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		if _, err := os.Stat(filepath.Join(repo+worktrees+name, ".git")); err != nil {
+			return ""
+		}
+	}
+	return dir
+}
+
+// findSession is the tmux ID ("$3") of the session with exactly this name. The
+// refusal is "gone", or "error" when tmux did not answer.
+func (h *remoteHub) findSession(ctx context.Context, name string) (sid, refused string) {
+	t, refused := h.resolveVoiceTarget(ctx, "session", "="+name+":", useThing)
+	if refused == "" && t.session != name {
+		refused = "gone"
+	}
+	if refused != "" {
+		return "", refused
+	}
+	return t.sid, ""
+}
+
+// sessionID is findSession for a caller that need not know why there is none.
+func (h *remoteHub) sessionID(ctx context.Context, name string) (string, bool) {
+	sid, refused := h.findSession(ctx, name)
+	return sid, refused == ""
+}
+
+// sessionGone reports whether tmux says that it has no session of ID sid.
+// known is false when it said neither that nor that it has one: no answer, or
+// no server, proves nothing.
+func (h *remoteHub) sessionGone(ctx context.Context, sid string) (gone, known bool) {
+	out, err := h.tmuxFn(ctx, "has-session", "-t", sid)
+	switch {
+	case err != nil:
+		return false, false
+	case out.Exit == 0:
+		return false, true
+	case strings.HasPrefix(out.Err, "can't find session"):
+		return true, true
+	}
+	return false, false
+}
+
+// sessionChanged is why the session name is not the one of ID sid any more, ""
+// when it still is: "changed" when either has moved on, "gone" when both have
+// gone, "error" when tmux did not answer.
+func (h *remoteHub) sessionChanged(ctx context.Context, name, sid string) string {
+	now, refused := h.findSession(ctx, name)
+	switch {
+	case refused == "gone":
+		if gone, known := h.sessionGone(ctx, sid); known && !gone {
+			return "changed" // renamed
+		}
+		return "gone"
+	case refused != "":
+		return refused
+	case now != sid:
+		return "changed"
+	}
+	return ""
+}
+
+// runVoiceEnd asks the head of was to end its session, if it is still the
+// session that was read out and no more would be lost, and waits for it to go.
+func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, warned []string, force bool) voiceRunResult {
+	// Held to the end, so that no other voice or glasses command types into a
+	// prompt that is about to take /exit.
+	if !h.claimPane(was) {
+		return voiceRunResult{Result: "busy"}
+	}
+	defer h.releaseAnswer(was)
+
+	if refused := h.checkVoiceEnd(ctx, was, sid, warned, force); refused != "" {
+		return voiceRunResult{Result: refused}
+	}
+	verb := endVerbEndClean
+	if force {
+		verb = endVerbForce
+	}
+	wait, stop := context.WithTimeout(ctx, voiceEndWait)
+	defer stop()
+	stamp, err := h.requestEnd(wait, was.HeadPane, verb)
+	if err != nil {
+		teardownLogf("remote: voice end %s: asking its head: %v", was.Name, err)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			// tmux may have taken it before it was cut off.
+			return voiceRunResult{Result: "not confirmed", Note: voiceEndSilent}
+		}
+		return voiceRunResult{Result: "failed", Note: voiceNotAskedNote}
+	}
+	tick := time.NewTicker(voiceEndPoll)
+	defer tick.Stop()
+	note := voiceEndSilent
+	for {
+		gone, known := h.sessionGone(wait, sid)
+		switch {
+		case gone:
+			return voiceRunResult{Result: "ended"}
+		case known:
+			note = voiceStillThere
+		case wait.Err() == nil:
+			note = voiceEndSilent
+		}
+		if _, reason, ok := h.endVerdictFor(wait, was.HeadPane, stamp); ok {
+			return voiceRunResult{Result: "failed", Note: reason}
+		}
+		select {
+		case <-wait.Done():
+			// Also a head from before endclean, which drops it unread.
+			return voiceRunResult{Result: "not confirmed", Note: note}
+		case <-tick.C:
+		}
+	}
+}
+
+// checkVoiceEnd is why the end that was read out is not to be carried out, ""
+// when nothing has changed that he should hear first.
+func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string, warned []string, force bool) string {
+	ctx, cancel := context.WithTimeout(ctx, voiceProposeBudget)
+	defer cancel()
+	if refused := h.sessionChanged(ctx, was.Name, sid); refused != "" {
+		return refused
+	}
+	now, ok := h.lookup(was.Name)
+	if !ok || now.HeadPane != was.HeadPane {
+		return "changed"
+	}
+	if refused := voiceEndRefusal(now, force); refused != "" {
+		return refused
+	}
+	for _, w := range h.voiceEndChecks(ctx, now, force) {
+		if !slices.Contains(warned, w) {
+			return "changed"
+		}
+	}
+	return ""
+}

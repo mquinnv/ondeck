@@ -173,7 +173,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose end NAME [--force] | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -217,6 +217,13 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 	if verb == "propose" && (rest[0] == "clear" && len(rest) != 2 || rest[0] == "new" && len(rest) != 3) {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
+	}
+	if verb == "propose" && rest[0] == "end" {
+		// A flag in the name's place means that the name was left out.
+		if forced := len(rest) == 3 && rest[2] == "--force"; len(rest) != 2 && !forced || strings.HasPrefix(rest[1], "-") {
+			fmt.Fprintln(stderr, voiceUsage)
+			return 2
+		}
 	}
 	var remembered []string
 	switch {

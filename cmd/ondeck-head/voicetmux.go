@@ -1147,6 +1147,9 @@ func (h *remoteHub) voiceEndWarnings(ctx context.Context, c voiceTmuxCmd, target
 			}
 			warns = append(warns, fmt.Sprintf("%s is not finished (%s), and this %s it.", name, stripControls(spokenState(s.State)), word))
 		}
+		if ok && c.name == "kill-session" && s.HeadPane != "" {
+			warns = append(warns, "End session is the ordinary way to close this. kill-session skips its checks.")
+		}
 	}
 	return warns
 }

@@ -27,6 +27,7 @@ ondeck-head voice release                       end that hold
 ondeck-head voice look ARGS...                  a tmux command that only reads
 ondeck-head voice propose tmux ARGS...          prepare any one tmux command
 ondeck-head voice propose clear NAME            prepare clearing a prompt's unsent text
+ondeck-head voice propose end NAME [--force]    prepare ending a session whose wrap-up finished clean; --force ends it without one
 ondeck-head voice propose new PROJECT 'BRIEF'   prepare a new session with a brief
 ondeck-head voice run ID                        do what was proposed, after his yes
 ondeck-head voice cancel                        drop what was proposed, after his no
@@ -146,6 +147,7 @@ Refusals (`ondeck voice: refused (<result>)`, exit 1) mean nothing was done:
 | `several` | an argument ends in `;`, which tmux reads as the end of a command. Propose two commands one at a time. If the text itself ends in `;`, write that last one as `\;`: `'select 1\;'`. `COMMAND` shows the `\;`; tmux types a plain `;`, so read it as "semicolon" |
 | `needs_yes` | `look` won't run that. Propose it if he wants it |
 | `asleep` | the session is asleep |
+| `not_ready` | its wrap-up has not finished clean, or it is not at rest. Check with `list` |
 | `busy` | something else is being sent there, or another session is starting. Say so |
 | `empty`, `unreadable` | see Clearing a prompt |
 | `no_project`, `which_project` | see Starting a session |
