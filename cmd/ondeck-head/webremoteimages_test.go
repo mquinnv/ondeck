@@ -193,6 +193,7 @@ let sheet = null; const confirmSheet = (a, b, c, go) => { sheet = go; };
 const sessions = { a: { name: 'a', episode: 'e', pane: true, waiting: true }, b: { name: 'b', episode: 'f', pane: true }, cx: { name: 'cx', codex: true, pane: true }, q: { name: 'q', dialog: true, pane: true } };
 const byName = n => sessions[n];
 const S = { current: 'a', images: new Map(), drafts: new Map(), sending: false, outgoing: '' };
+const DEC = { node: null, for: 'q1' };
 const CV = { cv: { name: 'a', id: '' }, view: { view: 'chat' }, pending: [], keys: 0 };
 let ups = [], posts = [];
 const api = (path, b, t, ctl) => new Promise((ok, no) => {
@@ -207,11 +208,11 @@ const line = () => $('note').classList.contains('hidden') ? '' : $('note').child
 const press = () => $('note').childNodes[1].onclick();
 const shown = () => CV.pending.map(p => [p.shown, p.state]);
 `
-	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX", "pendingSend", "NOTE"} {
+	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX", "pendingSend", "NOTE", "PICK", "PICK_GONE_MS"} {
 		src += jsLine(t, page, l) + "\n"
 	}
 	for _, f := range []string{"imagesOf", "outgoing", "composerDraft", "noImages", "addImages", "startImage", "dropImages", "renderThumbs", "takeInput", "giveBack",
-		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo"} {
+		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo", "setPick", "pickDone", "markPick"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsFunction(t, page, "sendTyped") + "\n" + pageSlice(t, page, "async function doSend(", "// After \"Dismiss and send\"") + "\nconst pageError = e => { throw e; };\n"
@@ -265,7 +266,7 @@ func TestWebRemoteComposerImages(t *testing.T) {
 // the next send.
 func TestWebRemoteSendIsInPlace(t *testing.T) {
 	got := runPageHarness(t, sendingSource(t)+`
-globalThis.setTimeout = (f => (g, ms) => f(g, ms > 1000 ? 5 : ms))(setTimeout);
+globalThis.setTimeout = (f => (g, ms) => f(g, ms > 5000 ? 200 : ms > 1000 ? 5 : ms))(setTimeout);
 const later = () => new Promise(r => setTimeout(r, 20));
 (async () => {
   const out = {};
@@ -294,6 +295,18 @@ const later = () => new Promise(r => setTimeout(r, 20));
   // The terminal has nowhere else to show one on its way.
   CV.pending = []; CV.view.view = 'term'; sendWithUndo('a', 'Go', pend => doSend('a', 'e', 'go', { pend }), 'go'); out.term = line(); press(); out.termUndone = [line(), shown()];
   out.toasts = toasts.length;
+  // The answer picked is marked at once and the rest step back; they are all
+  // back after Undo or a refusal, and fade once it has landed.
+  CV.pending = []; CV.view.view = 'chat'; DEC.node = el('div');
+  const drawn = () => { DEC.node.replaceChildren(...['k:1', 'k:2'].map(id => { const b = el('button', 'opt'); b.dataset.pick = id; return b; })); DEC.node.querySelectorAll = () => DEC.node.children; };
+  const look = () => [DEC.node.className, DEC.node.children.map(b => b.className)];
+  drawn(); let answer = true;
+  const pick = () => sendWithUndo('a', 'Pressing 2', async () => answer, '', 'k:2');
+  pick(); out.picked = look(); drawn(); markPick(); out.redrawn = look();
+  press(); out.unpicked = look();
+  answer = undefined; pick(); await later(); out.pickRefused = look();
+  answer = true; pick(); await later(); out.pickLanded = [DEC.node.className, PICK.gone];
+  DEC.for = 'q2'; markPick(); out.nextQuestion = look();
   console.log(JSON.stringify(out));
 })();
 `)
@@ -317,6 +330,9 @@ const later = () => new Promise(r => setTimeout(r, 20));
 		"term":       "Sending… go",
 		"termUndone": []any{"", []any{}},
 		"toasts":     1.0,
+		"picked":     []any{"picking", []any{"opt", "opt picked"}}, "redrawn": []any{"picking", []any{"opt", "opt picked"}},
+		"unpicked": []any{"", []any{"opt", "opt"}}, "pickRefused": []any{"", []any{"opt", "opt"}},
+		"pickLanded": []any{"picking pick-gone", true}, "nextQuestion": []any{"", []any{"opt", "opt"}},
 	})
 }
 
