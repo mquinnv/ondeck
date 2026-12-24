@@ -162,6 +162,9 @@ func TestSummarizerDoesNotBelieveAPartialFIFORead(t *testing.T) {
 		{"the base URL went to another reader", "", []string{key, key + base, key + base}, envFound},
 		{"the base URL was cut short", "", []string{key + base[:30], key + base, key + base}, envFound},
 		{"key in the environment", "proxy-token", []string{"OTHER=1\n", base, base}, envFound},
+		{"key in the environment, two different fragments", "proxy-token", []string{"OTHER=1\n", "THING=2\n", "OTHER=1\n", "THING=2\n"}, envUnreadable},
+		{"key in the environment, base URL seen once", "proxy-token", []string{base, "OTHER=1\n", "OTHER=1\n", "OTHER=1\n"}, envUnreadable},
+		{"an empty read between two good ones", "", []string{key + base, "", key + base}, envFound},
 		{"no second read to confirm it", "", []string{key}, envUnreadable},
 		{"no two reads agree", "", []string{key, key + base, key, key + base}, envUnreadable},
 	} {

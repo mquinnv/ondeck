@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -167,40 +169,44 @@ func readEnvFileValue(path string, keys []string, timeout time.Duration) (value 
 // envFileKeys reads several different settings from the env file in ONE read
 // and returns their values in the order of keys, "" for one the file lacks.
 // Settings that only make sense together must be read this way: read apart,
-// one can arrive and the next time out. A read that finds keys[0] is final:
-// what else it lacks is not configured. Otherwise it retries as envFileLookup
-// does.
+// one can arrive and the next time out. Once a read that can be believed finds
+// keys[0], what else it lacks is not configured. Otherwise it retries as
+// envFileLookup does.
 //
 // It is stricter than envFileLookup about what counts as having read the file.
 // One that exists but could not be looked at, opened or read to its end is
-// envUnreadable, and so is a FIFO until two reads in a row agree: readers that
-// have it open during the same write share its bytes, so one read can reach
-// the end with nothing, or with the key but not the base URL.
+// envUnreadable, and so is a FIFO until two reads in a row (not counting empty
+// ones) are the same to the byte: readers that have it open during the same
+// write share its bytes, so one read can reach the end with nothing, or with
+// the key but not the base URL. Nor is a read believed that lacks a setting an
+// earlier one had.
 func envFileKeys(keyFile string, keys ...string) ([]string, envLookup) {
 	result := envAbsent
 	for _, path := range claudeHeadEnvPaths(keyFile) {
-		info, err := os.Stat(path)
-		if err != nil {
+		if _, err := os.Stat(path); err != nil {
 			if !os.IsNotExist(err) {
 				result = envUnreadable
 			}
 			continue
 		}
-		fifo := info.Mode()&os.ModeNamedPipe != 0
-		var last []string // the previous read, when it was complete
+		var last envFileRead // the previous complete read
+		seen := make([]bool, len(keys))
 		for attempt := 0; ; attempt++ {
 			r, timedOut := readEnvFile(path, keys, false, envFileTimeout)
 			if timedOut {
 				result = envUnreadable
 				break
 			}
-			sure := !r.incomplete && (!fifo || last != nil && slices.Equal(last, r.found))
+			sure := !r.incomplete && (!r.fifo || last.found != nil && last.sum == r.sum)
+			for i, v := range r.found {
+				seen[i] = seen[i] || v != ""
+				sure = sure && (v != "" || !seen[i])
+			}
 			if sure && r.found[0] != "" {
 				return r.found, envFound
 			}
-			last = nil
 			if !r.incomplete {
-				last = r.found
+				last = r
 			}
 			if attempt >= len(envFileRetryDelays) {
 				if !sure {
@@ -217,10 +223,13 @@ func envFileKeys(keyFile string, keys ...string) ([]string, envLookup) {
 // envFileRead is one finished read of an env file: a value per key asked for,
 // "" where there was none. incomplete means the values prove nothing about
 // what the file lacks: it could not be opened or read to its end, or it is a
-// FIFO that answered with no bytes.
+// FIFO that answered with no bytes. sum is of all a FIFO's bytes, to compare
+// two reads; it is set only for a read of several settings.
 type envFileRead struct {
 	found      []string
 	incomplete bool
+	fifo       bool
+	sum        [sha256.Size]byte
 }
 
 // parkedEnvRead is a FIFO read that outlived its timeout and is still blocked
@@ -244,7 +253,7 @@ var (
 
 // readEnvFile reads keys from path, bounded by timeout. With firstOnly the
 // keys are names for one value, preferred first, and the read stops at
-// keys[0]; otherwise it stops once it has them all.
+// keys[0]; otherwise it stops once it has them all, or for a FIFO at the end.
 func readEnvFile(path string, keys []string, firstOnly bool, timeout time.Duration) (r envFileRead, timedOut bool) {
 	var ch chan envFileRead
 	id := fmt.Sprintf("%s\x00%t\x00%s", path, firstOnly, strings.Join(keys, "\x00"))
@@ -300,9 +309,15 @@ func scanEnvFile(path string, keys []string, firstOnly bool) envFileRead {
 	// observes this attempt's outcome.
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	// Some secrets (a whole JSON key on one line) outgrow the default 64 KiB.
-	sc.Buffer(nil, 1<<20)
+	info, err := f.Stat()
+	r.fifo = err == nil && info.Mode()&os.ModeNamedPipe != 0
+
+	h := sha256.New()
+	sc := bufio.NewScanner(io.TeeReader(f, h))
+	// Starting large takes what a FIFO holds in one read, which leaves another
+	// reader nothing to split it with. Some secrets (a whole JSON key on one
+	// line) outgrow the default 64 KiB limit.
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	empty := true
 	for sc.Scan() {
 		empty = false
@@ -322,12 +337,11 @@ func scanEnvFile(path string, keys []string, firstOnly bool) envFileRead {
 		if firstOnly && i == 0 {
 			return r
 		}
-		if !firstOnly && !slices.Contains(r.found, "") {
+		if !firstOnly && !r.fifo && !slices.Contains(r.found, "") {
 			return r
 		}
 	}
-	info, err := f.Stat()
-	fifo := err == nil && info.Mode()&os.ModeNamedPipe != 0
-	r.incomplete = sc.Err() != nil || (empty && fifo)
+	r.incomplete = sc.Err() != nil || (empty && r.fifo)
+	h.Sum(r.sum[:0])
 	return r
 }
