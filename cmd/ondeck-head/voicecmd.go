@@ -33,13 +33,16 @@ const (
 	voiceErrNoAnswer = "ondeck voice: the lobby didn't answer; the action may have run, so check before proposing it again"
 	// voiceErrMemoryNoAnswer is the same for a change to the memory.
 	voiceErrMemoryNoAnswer = "ondeck voice: the lobby didn't answer; the memory may have changed, so check with voice memory before trying again"
-	voiceErrBadReply       = "ondeck voice: the lobby sent something unreadable"
+	// voiceErrWrapNoAnswer is the same for a wrap-up.
+	voiceErrWrapNoAnswer = "ondeck voice: the lobby didn't answer; the wrap-up may have started, so check with list"
+	voiceErrBadReply     = "ondeck voice: the lobby sent something unreadable"
 
 	voiceRunPath      = "/remote/voice/run"
 	voiceBriefPath    = "/remote/voice/brief"
 	voiceRememberPath = "/remote/voice/remember"
 	voiceFinishPath   = "/remote/voice/finish"
 	voiceForgetPath   = "/remote/voice/forget"
+	voiceWrapPath     = "/remote/voice/wrap"
 )
 
 // voiceLostReply is what to say when a request may have been carried out but
@@ -50,6 +53,7 @@ var voiceLostReply = map[string]string{
 	voiceRememberPath: voiceErrMemoryNoAnswer,
 	voiceFinishPath:   voiceErrMemoryNoAnswer,
 	voiceForgetPath:   voiceErrMemoryNoAnswer,
+	voiceWrapPath:     voiceErrWrapNoAnswer,
 }
 
 // voiceClient talks to the lobby. base is e.g. "http://100.1.2.3:7474".
@@ -169,7 +173,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -200,7 +204,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return runVoiceMemory(all, stdout, stderr)
 	}
-	need := map[string]int{"done": 1, "drop": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "answer": 3, "release": 0, "run": 1, "cancel": 0, "brief": 1}
+	need := map[string]int{"done": 1, "drop": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "wrap": 1, "answer": 3, "release": 0, "run": 1, "cancel": 0, "brief": 1}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
@@ -279,6 +283,8 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 		err = c.act(ctx, stdout, "/remote/voice/skip", map[string]string{"session": a[0]})
 	case "defer":
 		err = c.act(ctx, stdout, "/remote/voice/defer", map[string]string{"session": a[0]})
+	case "wrap":
+		return c.runLong(ctx, stdout, stderr, voiceWrapPath, map[string]string{"session": a[0]})
 	case "screen":
 		err = c.screen(ctx, stdout, a)
 	case "release":
@@ -479,11 +485,17 @@ func runVoiceMemory(all bool, stdout, stderr io.Writer) int {
 // runProposal runs the action held under id, or with voiceBriefPath the rest
 // of one, and prints how it ended.
 func (c *voiceClient) runProposal(ctx context.Context, stdout, stderr io.Writer, path, id string) int {
+	return c.runLong(ctx, stdout, stderr, path, map[string]string{"id": id})
+}
+
+// runLong posts what may take longer than the client otherwise waits, and
+// prints how it ended.
+func (c *voiceClient) runLong(ctx context.Context, stdout, stderr io.Writer, path string, body any) int {
 	long := *c.http
 	long.Timeout = voiceRunClientTimeout
 	patient := *c
 	patient.http = &long
-	code, data, err := patient.do(ctx, http.MethodPost, path, map[string]string{"id": id})
+	code, data, err := patient.do(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return voiceFail(stderr, err)
 	}
@@ -558,6 +570,9 @@ func renderFleet(f remoteFleetView) string {
 			state = "deferred"
 		case s.Waiting:
 			state = "waiting"
+		}
+		if s.Closing != "" {
+			state += ", " + s.Closing
 		}
 		fmt.Fprintf(&b, "SESSION %s (%s): %s\n", s.Name, spokenName(s.Name), state)
 	}

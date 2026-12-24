@@ -21,6 +21,7 @@ ondeck-head voice answer NAME EPISODE OPTION    pick an option
 ondeck-head voice say NAME EPISODE 'TEXT'       type free text, in single quotes
 ondeck-head voice skip NAME                     pass over it for now
 ondeck-head voice defer NAME                    park it until later
+ondeck-head voice wrap NAME                     have it run its wrap-up; ends nothing by itself
 ondeck-head voice screen NAME [CLIENT]          put a session on his screen and hold it there
 ondeck-head voice release                       end that hold
 ondeck-head voice look ARGS...                  a tmux command that only reads

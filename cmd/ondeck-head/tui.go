@@ -566,13 +566,18 @@ type model struct {
 	// blocked teardown can back off to teardownBlockedProbeInterval instead of
 	// forking git every second for as long as it sits on screen.
 	teardownProbeAt time.Time
-	// teardownAuto records that this teardown was armed by the head itself,
-	// off a wrap-up command the user typed into the claude pane, rather than
-	// by an `x` press. It only drives the status chip — every transition out
-	// of teardownSent is identical for both paths — but the chip must say so:
-	// `x` becoming live is otherwise unannounced for a user who never pressed
-	// anything.
+	// teardownAuto records that this teardown was not armed by an `x` press
+	// but by the head itself, off a wrap-up command the user typed into the
+	// claude pane, or by a wrapclean request (teardownAsked). Outside a
+	// worktree the ready gate then also wants a clean, pushed tree
+	// (teardownAutoGateOpen). The chip says so too: `x` becoming live is
+	// otherwise unannounced for a user who never pressed anything.
 	teardownAuto bool
+	// teardownAsked marks a teardownAuto that a wrapclean request set: the
+	// head typed that wrap-up, so the chip must not call it the user's own.
+	// Set only by handleEndRequest and cleared by abortTeardown, the one way
+	// back to idle.
+	teardownAsked bool
 	// teardownWorkDir / teardownInWorktree are the ready gate's target,
 	// captured from the SESSION's cwd when `x` first arms a teardown — not
 	// from workDir below. The head process is started by bin/ondeck with
@@ -3306,7 +3311,7 @@ func (m model) teardownChipText(now time.Time) string {
 	if reason != "" && m.teardownWorkDir != "" {
 		reason += " in " + filepath.Base(m.teardownWorkDir)
 	}
-	return teardownChip(m.teardown, m.teardownBlocked, m.teardownAuto, reason, m.teardownNote, m.teardownNoteAt, now)
+	return teardownChip(m.teardown, m.teardownBlocked, m.teardownAuto && !m.teardownAsked, reason, m.teardownNote, m.teardownNoteAt, now)
 }
 
 // teardownSentUnverifiedLateNote is the chip's warning for an unverified
@@ -5024,6 +5029,7 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 	m.teardownSubmitted = false
 	m.teardownArmedBusy = false
 	m.teardownAuto = false
+	m.teardownAsked = false
 	// A live "left typed in prompt" warning stays ahead of the reason: the
 	// abort does not clear the prompt, so the next Enter at the desk would
 	// still submit what was left there.

@@ -77,7 +77,7 @@ type remoteHub struct {
 	// anything to the conductor, after a time (voiceyes.go).
 	spokeFn func(after time.Time) (bool, error)
 	tmuxFn  voiceTmuxFn  // runs what voice proposes and looks at (voicetmux.go)
-	acts    atomic.Int32 // voice runs and briefs in flight (voiceActing)
+	acts    atomic.Int32 // voice runs, briefs and wrap-up requests in flight (voiceActing)
 	// memory is the conductor's store (voicememory.go), one for the hub since
 	// its lock is per value. Nil when the state directory can't be told.
 	memory *voiceMemory
@@ -208,6 +208,8 @@ type remoteFleetSession struct {
 	State    string `json:"state"`
 	Waiting  bool   `json:"waiting"`
 	Deferred bool   `json:"deferred"`
+	// Closing says how far a wrap-up has got (voiceClosingText).
+	Closing string `json:"closing,omitempty"`
 }
 
 type remoteFleetView struct {
@@ -233,6 +235,7 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/answer", h.serveVoiceAnswer)
 	mux.HandleFunc("POST /remote/voice/skip", h.serveVoiceSkip)
 	mux.HandleFunc("POST /remote/voice/defer", h.serveVoiceDefer)
+	mux.HandleFunc("POST /remote/voice/wrap", h.serveVoiceWrap)
 	mux.HandleFunc("POST /remote/voice/screen", h.serveVoiceScreen)
 	mux.HandleFunc("POST /remote/voice/remember", h.serveVoiceRemember)
 	mux.HandleFunc("POST /remote/voice/finish", h.serveVoiceFinish)
@@ -494,6 +497,7 @@ func (h *remoteHub) serveFleet(w http.ResponseWriter, r *http.Request) {
 			State:    s.State,
 			Waiting:  isWaiting(s.State) && !voiceIdle(s),
 			Deferred: s.Deferred,
+			Closing:  voiceClosingText(s.Closing, s.State),
 		})
 	}
 	writeRemoteJSON(w, http.StatusOK, v)

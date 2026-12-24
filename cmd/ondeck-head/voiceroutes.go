@@ -30,6 +30,9 @@ const (
 type voiceNextView struct {
 	remoteNextView
 	DeskWaiting []voiceDeskWaiting `json:"desk_waiting"`
+	// Closing says how far the shown session's wrap-up has got
+	// (voiceClosingText).
+	Closing string `json:"closing,omitempty"`
 }
 
 // voiceDetailOf builds sess's detail narrowed by the voice policy, from the
@@ -107,6 +110,7 @@ func (h *remoteHub) serveVoiceNext(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Queue = remoteQueue{Pos: pos, Total: total}
 		v.Detail = &d
+		v.Closing = voiceClosingText(sess.Closing, sess.State)
 		break
 	}
 	h.mu.Lock()
@@ -215,6 +219,7 @@ func (h *remoteHub) serveVoiceShow(w http.ResponseWriter, r *http.Request) {
 	}
 	d := h.voiceView(sess, sent)
 	v.Detail = &d
+	v.Closing = voiceClosingText(sess.Closing, sess.State)
 	writeRemoteJSON(w, http.StatusOK, v)
 }
 
