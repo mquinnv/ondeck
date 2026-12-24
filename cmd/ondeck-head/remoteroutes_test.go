@@ -132,6 +132,7 @@ func remoteTestHub(t *testing.T, sessions []swSession, f *fakeRemote) (*remoteHu
 	fleet.publish(swSnapshot{Sessions: sessions}, RateLimits{}, false, nil, remoteT0)
 	h := newRemoteHub(fleet, RemoteConfig{Enabled: true, Replies: []string{"Continue", "No, stop and wait for me"}}, remoteTestToken, nil)
 	h.gather, h.rio = f.gather, f.rio
+	h.transcriptFn = func(string) (string, bool) { return "", false }
 	h.setDeferFn(f.deferFn)
 	return h, webHandler(fleet, webAllow{Suffix: webTestAllowSuffix}, h)
 }

@@ -39,7 +39,7 @@ the phone already do both by asking the session's head, which decides.
 | `propose sleep NAME ['REASON']` | the lobby's `s` | yes |
 | `propose transfer NAME ACCOUNT` | the lobby's `t`; ACCOUNT may be `codex` | yes |
 | `wake NAME` | wake a sleeper | no |
-| `defer NAME ['REASON']` | defer, with a blocker | no |
+| `defer NAME ['REASON']` | defer, with a blocker; without one, a deferred session keeps its own | no |
 | `undefer NAME` | clear a defer; a sleeper is woken, and its defer cleared once it is up | no |
 | `priority NAME [--off]` | first in line, or not | no |
 
@@ -76,6 +76,21 @@ prompt holds a draft, or can't be read; the head looks again before it types.
 `propose end`, `sleep` and `transfer` warn about a draft. Their run reads the
 prompt again, and is refused as `changed` if it holds other text by then.
 
+### Questions in plain text
+
+`/done` usually asks in plain text, and such a session is as idle as one that has
+finished. So the lobby looks at the last message: it holds an open question when
+one of its last few lines ends in `?`, or in `?` and a bracketed list of choices.
+
+- `propose end`, with or without `--force`, warns of it, or that it couldn't be
+  checked. The run is refused as `changed` if that warning is new.
+- A wrap-up at rest on one says that it is asking something. `list` reads the
+  last message only of sessions that are closing.
+- `show` and `next` give the last 400 characters of a message. When there was
+  more they add a `CUT` line. The conductor reads the whole message with `look`
+  before it relays a wrap-up's question, so that he hears all that will be
+  deleted. The glasses' views stay as they were.
+
 ### Forcing
 
 Its read-back warns, as far as can be told: what state the session is in, that
@@ -83,6 +98,14 @@ its wrap-up has not finished, uncommitted or unpushed work, its open PR, and
 unsent text. What can't be checked is said to be unknown, never left out.
 The run checks all of it again, and is refused as `changed` if there is something
 to warn of that was not read out.
+
+The work is looked at in the directory that the head's own gate judges, which its
+heartbeat records (`work_dir`). The lobby uses it only when the session's
+transcript is filed under that directory or one above it. The head falls back to
+its launch directory, and for a worktree session that is the main checkout,
+which may be clean while the worktree is not. The transcript's folder alone can't
+tell: a session that enters a worktree can leave its transcript with the main
+checkout. With no such record, as from an older head, the work is unknown.
 
 ### Sleep and transfer
 
@@ -94,8 +117,9 @@ seconds carries on by itself, and the run says `STARTED, NOT FINISHED`.
 ### Progress
 
 `list`, `show` and `next` say when a session is wrapping up, is asking something
-in a dialog, has stopped short of clean, or is ready to end. A wrap-up that asks
-in plain text reads as stopped, or as ready where the tree is already clean.
+in a dialog or in plain text, has stopped short of clean, or is ready to end. If
+the last message can't be read, one that asks in plain text reads as stopped, or
+as ready where the tree is already clean.
 
 ### kill-session
 

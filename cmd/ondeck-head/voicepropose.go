@@ -235,12 +235,12 @@ func (h *remoteHub) serveVoicePropose(w http.ResponseWriter, r *http.Request) {
 // by then its client has given up. A variable for the tests.
 var voiceActLimit = voiceRunClientTimeout
 
-// beginVoiceAct marks a run, a brief, a wrap-up request, a wake or a transfer
-// as in flight until the returned func is called, or until voiceActLimit has passed: one that
-// hangs must not hold the restart for good.
+// beginVoiceAct marks a run, a brief, a wrap-up request or a wake as in flight
+// until the returned func is called, or until voiceActLimit has passed: one
+// that hangs must not hold the restart for good.
 func (h *remoteHub) beginVoiceAct() (end func()) { return h.beginVoiceActFor(voiceActLimit) }
 
-// beginVoiceActFor is beginVoiceAct with a limit of its own.
+// beginVoiceActFor is beginVoiceAct with a limit of its own, for a transfer.
 func (h *remoteHub) beginVoiceActFor(d time.Duration) (end func()) {
 	h.acts.Add(1)
 	once := sync.OnceFunc(func() { h.acts.Add(-1) })

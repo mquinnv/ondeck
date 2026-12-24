@@ -61,7 +61,9 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 	if force {
 		lines[1] = voiceEndForced
 	}
-	// A wrap-up that finished clean has settled all but the prompt.
+	// A wrap-up that finished clean has settled all but the prompt, and what
+	// it may be asking in plain text: outside a worktree the gate opens on a
+	// clean tree while /done waits for its answer.
 	// The prompt is read before git runs, which in a large checkout can use
 	// up all the time there is.
 	prompt := h.readVoicePrompt(ctx, s)
@@ -69,6 +71,7 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 	if force {
 		warns = h.endWarnings(ctx, s, prompt)
 	}
+	warns = append(warns, h.questionWarnings(s)...)
 	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
 		return h.runVoiceEnd(ctx, s, sid, prompt, warns, force)
 	}}, ""
@@ -129,7 +132,7 @@ func voiceEndRefusal(s swSession, force bool) string {
 // endWarnings says what ending s without a finished wrap-up may lose or cut
 // off. What can't be checked is said to be unknown.
 func (h *remoteHub) endWarnings(ctx context.Context, s swSession, prompt voicePrompt) []string {
-	return slices.Concat(endStateWarnings(s), endWorkWarnings(ctx, s), prompt.warnings())
+	return slices.Concat(endStateWarnings(s), h.endWorkWarnings(ctx, s), prompt.warnings())
 }
 
 // endStateWarnings says what s is in the middle of.
@@ -151,8 +154,8 @@ func voiceStateWarnings(s swSession) []string {
 
 // endWorkWarnings says what of the work in s is not committed, pushed or
 // merged. It runs git.
-func endWorkWarnings(ctx context.Context, s swSession) []string {
-	warns := voiceWorkWarnings(ctx, s)
+func (h *remoteHub) endWorkWarnings(ctx context.Context, s swSession) []string {
+	warns := h.voiceWorkWarnings(ctx, s)
 	if s.PRNumber > 0 {
 		switch prStateWord(s.PRStatus, s.PRStatusKnown) {
 		case "merged", "closed":
@@ -194,8 +197,8 @@ func (p voicePrompt) warnings() []string {
 
 // voiceWorkWarnings says what is not committed and pushed where s works,
 // nothing when all of it is.
-func voiceWorkWarnings(ctx context.Context, s swSession) []string {
-	dir := voiceWorkDir(s)
+func (h *remoteHub) voiceWorkWarnings(ctx context.Context, s swSession) []string {
+	dir := h.voiceWorkDir(s)
 	if dir == "" {
 		return []string{voiceWorkUnknown}
 	}
@@ -226,15 +229,30 @@ func voicePushWarnings(ctx context.Context, reason, unknown string) []string {
 // voiceWorkDir is the directory s works in, by its head's heartbeat, "" when
 // that can't be told or is not a checkout any more. One that is gone altogether
 // is left to git, which fails there.
-func voiceWorkDir(s swSession) string {
+//
+// The head falls back to its launch directory, which for a worktree session is
+// the main checkout, clean or not. So the directory must be the one that the
+// transcript is filed under, or one inside it: a session that enters a worktree
+// can leave its transcript with the main checkout.
+func (h *remoteHub) voiceWorkDir(s swSession) string {
 	dir := ""
 	for _, r := range readSessionRecords(heartbeatDirFn()) {
 		// A record outlives a session that was killed, and may be of an
 		// earlier one of this name.
 		if r.Rec.SessionName == s.Name && r.Rec.LastSeen >= s.Created {
-			dir = r.Rec.ClaudeCwd
+			// "" from an older head, whose ClaudeCwd can be the main checkout
+			// of a worktree session with nothing to tell.
+			dir = r.Rec.WorkDir
 			break
 		}
+	}
+	if dir == "" || s.ClaudePane == "" {
+		return ""
+	}
+	path, ok := h.transcriptFn(s.ClaudePane)
+	filed := filepath.Base(filepath.Dir(path))
+	if !ok || !slices.ContainsFunc(ancestors(dir), func(d string) bool { return claudeProjectDirName(d) == filed }) {
+		return ""
 	}
 	// A removed worktree can leave its directory behind, and git would then
 	// answer for the main checkout around it.
@@ -373,7 +391,7 @@ func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string
 			return "changed"
 		}
 		slow, cancel := context.WithTimeout(ctx, voiceEndCheckBudget)
-		warns = endWorkWarnings(slow, now)
+		warns = h.endWorkWarnings(slow, now)
 		cancel()
 	}
 	now, refused := h.checkVoiceClose(ctx, was, sid, prompt, func(s swSession) string { return voiceEndRefusal(s, force) })
@@ -383,6 +401,7 @@ func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string
 	if force {
 		warns = append(warns, endStateWarnings(now)...)
 	}
+	warns = append(warns, h.questionWarnings(now)...)
 	if voiceUnwarned(warned, warns) {
 		return "changed"
 	}

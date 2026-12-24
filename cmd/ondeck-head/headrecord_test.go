@@ -102,6 +102,40 @@ func TestRecordDue(t *testing.T) {
 	}
 }
 
+// The heartbeat names the checkout the session's own gate would judge: a
+// session that entered a worktree keeps its transcript under the main one.
+func TestHeartbeatNamesTheWorkDir(t *testing.T) {
+	main := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(main); err == nil {
+		main = resolved
+	}
+	runGitTest(t, main, "init", "-q", "-b", "main")
+	runGitTest(t, main, "commit", "-q", "--allow-empty", "-m", "c")
+	tree := filepath.Join(main, ".claude", "worktrees", "w")
+	runGitTest(t, main, "worktree", "add", "-q", tree)
+	other := t.TempDir()
+	runGitTest(t, other, "init", "-q", "-b", "main")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\nprintf 'web\\t/p\\t\\t\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, c := range []struct{ name, cwd, want string }{
+		{"in the worktree", tree, tree},
+		{"not known yet", "", main},
+		{"off in another repository", other, main},
+	} {
+		dir := t.TempDir()
+		m := model{selfPane: "%1", sessionID: "abc", sessionCwd: c.cwd, workDir: main, mainCheckout: main,
+			jsonlPath: "/home/u/.claude/projects/" + claudeProjectDirName(main) + "/abc.jsonl"}
+		m.heartbeatCmd(dir, time.Now())()
+		recs := readSessionRecords(dir)
+		if len(recs) != 1 || recs[0].Rec.WorkDir != c.want {
+			t.Errorf("%s: %+v, want work dir %s", c.name, recs, c.want)
+		}
+	}
+}
+
 func TestSessionRecordFor(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	// jsonlPath's directory is the already-encoded project dir for

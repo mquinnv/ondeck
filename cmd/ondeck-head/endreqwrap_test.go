@@ -136,6 +136,54 @@ func TestWrapCleanFromReadyTypesNothing(t *testing.T) {
 	}
 }
 
+// With no wrap-up command there is nothing to type, and from a gate that a
+// plain x opened the command has run: a later abort answers no request then.
+func TestWrapCleanWithNothingToType(t *testing.T) {
+	start := time.Unix(1754700000, 0)
+	now := start.Add(10 * time.Minute)
+	raw := endRequestValue(endVerbWrapClean, now)
+	for _, c := range []struct {
+		name, command string
+		phase         teardownPhase
+	}{{"no command", "", teardownIdle}, {"an open gate", "/done", teardownReady}} {
+		m := teardownTestModel()
+		m.startedAt, m.teardownInWorktree = start, false
+		m.teardown, m.teardownCmdText = c.phase, c.command
+		m, cmd := m.handleEndRequest(raw, now)
+		if m.teardown != teardownSent || !m.teardownSubmitted || !m.teardownAuto || !m.wrapCleanAt.IsZero() {
+			t.Errorf("%s: phase %v submitted %v auto %v stamp %v", c.name, m.teardown, m.teardownSubmitted, m.teardownAuto, m.wrapCleanAt)
+		}
+		if reflect.ValueOf(cmd).Pointer() != reflect.ValueOf(endRequestClearCmd(m.selfPane, raw)).Pointer() {
+			t.Errorf("%s: something besides the unset is sent", c.name)
+		}
+		if m = m.abortTeardown("cancelled", now); len(m.endResults) != 0 {
+			t.Errorf("%s: published %q", c.name, m.endResults)
+		}
+	}
+}
+
+// The log says that a prompt closed the gate, never what he typed.
+func TestReopenGateLogsNoPrompt(t *testing.T) {
+	teardownLogf("") // opens the log, if there is one, before it is swapped
+	f, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := teardownLogFile
+	teardownLogFile = f
+	t.Cleanup(func() { teardownLogFile = was; f.Close() })
+	m := teardownTestModel()
+	m.teardown, m.lastTyped = teardownReady, "my sécret plan"
+	m.reopenTeardownGate(time.Now())
+	b, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log := string(b); strings.Contains(log, "plan") || !strings.Contains(log, "prompt_len=14 ") {
+		t.Errorf("logged %q", log)
+	}
+}
+
 // After wrapclean a dirty tree holds the gate shut and only a clean one opens
 // it, whichever way it was armed; the chip does not call it the user's own.
 func TestWrapCleanStrictBar(t *testing.T) {
@@ -271,6 +319,14 @@ func TestWrapCleanPublishesFailure(t *testing.T) {
 			}
 			return step(m, tea.KeyMsg{Type: tea.KeyEsc})
 		}, ""},
+		{"session rotated", endVerbWrapClean, func(m model) model {
+			next := filepath.Join(t.TempDir(), "next.jsonl")
+			if err := os.WriteFile(next, []byte("\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			m.switchSession(next, now)
+			return m
+		}, "session rotated"},
 		{"a stale answer", endVerbWrapClean, func(m model) model {
 			return step(m, teardownSentMsg{note: "no claude pane", gen: m.teardownGen - 1})
 		}, ""},

@@ -34,6 +34,8 @@ type voiceNextView struct {
 	// Closing says how far the shown session's wrap-up has got
 	// (voiceClosingText).
 	Closing string `json:"closing,omitempty"`
+	// Cut says that the shown body is only the end of a longer message.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // voiceDetailOf builds sess's detail narrowed by the voice policy, from the
@@ -111,7 +113,7 @@ func (h *remoteHub) serveVoiceNext(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Queue = remoteQueue{Pos: pos, Total: total}
 		v.Detail = &d
-		v.Closing = voiceClosingText(sess.Closing, sess.State)
+		v.Closing, v.Cut = h.voiceClosing(sess), d.cut
 		break
 	}
 	h.mu.Lock()
@@ -232,7 +234,7 @@ func (h *remoteHub) serveVoiceShow(w http.ResponseWriter, r *http.Request) {
 	}
 	d := h.voiceView(sess, sent)
 	v.Detail = &d
-	v.Closing = voiceClosingText(sess.Closing, sess.State)
+	v.Closing, v.Cut = h.voiceClosing(sess), d.cut
 	writeRemoteJSON(w, http.StatusOK, v)
 }
 

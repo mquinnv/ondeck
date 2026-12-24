@@ -298,13 +298,13 @@ func TestVoiceClosingText(t *testing.T) {
 		{"blocked", "Tool:AskUserQuestion", "its wrap-up is asking something"},
 		{"blocked", "Asking", "its wrap-up is asking something"},
 		{"blocked", "Awaiting", "its wrap-up is asking something"},
-		{"blocked", "Idle", "its wrap-up stopped, and it isn't clean"},
+		{"blocked", "Idle", "its wrap-up stopped before it was clean; show says why"},
 		{"ready", "Idle", "wrap-up finished, ready to end"},
 		{"exiting", "Idle", "ending"},
 		{"direct", "Idle", "waiting for a second X at the desk"},
 		{"someday", "Idle", "closing"},
 	} {
-		if got := voiceClosingText(c.closing, c.state); got != c.want {
+		if got := voiceClosingText(c.closing, c.state, false); got != c.want {
 			t.Errorf("%q %q: %q, want %q", c.closing, c.state, got, c.want)
 		}
 	}

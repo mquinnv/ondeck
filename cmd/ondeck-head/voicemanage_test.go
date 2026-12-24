@@ -501,6 +501,11 @@ func TestVoiceDeferReason(t *testing.T) {
 	plain := func(reason string) func([]string) bool {
 		return func(got []string) bool { return reflect.DeepEqual(got, deferArgs("%9", true, reason)) }
 	}
+	mark := func(value string) func([]string) bool {
+		return func(got []string) bool {
+			return slices.Equal(got, []string{"set-option", "-t", "%9", deferOption, value})
+		}
+	}
 	for _, tc := range []struct {
 		name, reason string
 		sess         func(*swSession)
@@ -516,6 +521,15 @@ func TestVoiceDeferReason(t *testing.T) {
 			i := slices.Index(got, deferReasonOption)
 			return i > 0 && strings.HasPrefix(got[i+1], "until ") && strings.HasSuffix(got[i+1], "3:00 PM · on Ana") && slices.Contains(got, deferEventOption)
 		}},
+		// What it was deferred on stays, and so does whose defer it is.
+		{name: "deferred already", sess: func(s *swSession) { s.Deferred, s.DeferReason = true, "on CI" },
+			code: 200, result: "deferred", wrote: mark(deferOnValue)},
+		{name: "waiting already", reason: " ", sess: func(s *swSession) { s.Deferred, s.DeferWait = true, true },
+			code: 200, result: "deferred", wrote: mark(deferWaitValue)},
+		{name: "deferred already, not written", sess: func(s *swSession) { s.Deferred = true }, write: refused,
+			code: 200, result: "failed", note: voiceNotAskedNote, wrote: mark(deferOnValue)},
+		{name: "deferred, a new reason", reason: "on Ana", sess: func(s *swSession) { s.Deferred, s.DeferReason = true, "on CI" },
+			code: 200, result: "deferred", wrote: plain("on Ana")},
 		{name: "at the cap", reason: atCap, code: 200, result: "deferred", wrote: plain(atCap)},
 		{name: "over it", reason: atCap + "é", code: 409, result: "long"},
 		{name: "controls", reason: "x\x1b[1m", code: 400, result: "unsafe"},

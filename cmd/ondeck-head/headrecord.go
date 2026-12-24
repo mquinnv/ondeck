@@ -133,6 +133,18 @@ func (m model) sessionRecordFor(now time.Time) sessionRecord {
 	return r
 }
 
+// heartbeatCmd writes the record as of now, with the directory that holds the
+// session's work. Finding that runs git, so it is done here, off the Update
+// loop. A record written any other way goes without until the next one.
+func (m model) heartbeatCmd(dir string, now time.Time) tea.Cmd {
+	r, selfPane := m.sessionRecordFor(now), m.selfPane
+	cwd, workDir, mainCheckout, inWorktree := m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree
+	return func() tea.Msg {
+		r.WorkDir, _ = teardownTarget(cwd, workDir, mainCheckout, inWorktree)
+		return writeRecordCmd(selfPane, dir, r, now)()
+	}
+}
+
 // claudeCwdFor picks the directory restore should pass as `-C`: the one
 // whose Claude project-dir encoding matches where the transcript actually
 // lives. sessionCwd is the transcript's last main-chain cwd, but a tool `cd`

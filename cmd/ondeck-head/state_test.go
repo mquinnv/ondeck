@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -396,6 +397,33 @@ func TestRestartNoticeReadsIdle(t *testing.T) {
 		}
 		if !got.Anchored || !got.Since.Equal(ts) {
 			t.Errorf("%s: Since = %v (anchored %v), want the notice's own timestamp %v", name, got.Since, got.Anchored, ts)
+		}
+	}
+}
+
+// Background shell commands are cut off in the same words. The plural notice
+// carries an id of the harness's own beside theirs.
+func TestRestartNoticeForShellCommands(t *testing.T) {
+	ts := time.Unix(1_754_700_000, 0)
+	for _, c := range []struct {
+		name, summary string
+		ids           []string
+	}{
+		{"one", "Background shell command didn't finish before the previous session ended", []string{"b1"}},
+		{"several", "2 background shell commands didn't finish before the previous session ended", []string{"__orphan_summary__", "b1", "b2"}},
+	} {
+		text := "<task-notification>\n"
+		for _, id := range c.ids {
+			text += "<task-id>" + id + "</task-id>\n"
+		}
+		text += "<status>stopped</status>\n<summary>" + c.summary + "</summary>\n</task-notification>"
+		notice := Event{Type: "user", UserText: text, Timestamp: ts.Format(time.RFC3339)}
+		got := classifyState([]Event{notice}, 0, time.Time{}, 0, ts.Add(5*time.Hour))
+		if got.Kind != StateIdle || !got.Since.Equal(ts) {
+			t.Errorf("%s: %v since %v, want idle since the notice", c.name, got.Kind, got.Since)
+		}
+		if ids := bgCompletions(notice); !slices.Equal(ids, c.ids) {
+			t.Errorf("%s: retires %q, want %q", c.name, ids, c.ids)
 		}
 	}
 }

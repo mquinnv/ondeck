@@ -33,6 +33,8 @@ type endTmux struct {
 	// there answers has-session on an ID, nil for as ft has it.
 	there func(n int) (voiceTmuxOut, error)
 	looks int
+	// transcript is that of web, "" for none, under projects (says).
+	projects, transcript string
 }
 
 func (e *endTmux) drop() {
@@ -50,7 +52,9 @@ func endHub(t *testing.T) (*remoteHub, http.Handler, *endTmux, *fakeBox) {
 	heartbeatDirFn = func() string { return records }
 	t.Cleanup(func() { voiceEndWait, voiceEndPoll, heartbeatDirFn = was, poll, hb })
 	hub, h, w, b := wrapHub(t)
-	e := &endTmux{wrapTmux: w, ft: &fakeVoiceTmux{}}
+	e := &endTmux{wrapTmux: w, ft: &fakeVoiceTmux{}, projects: t.TempDir()}
+	hub.transcriptFn = func(string) (string, bool) { return e.transcript, e.transcript != "" }
+	e.says(t, "/p", "All done.")
 	*e.ft = fakeVoiceTmux{panes: append(newFakeVoiceTmux().panes,
 		voiceTarget{session: "web", sid: "$3", wid: "@3", winIndex: "0", winName: "main", pane: "%9", pid: "900", program: "ondeck-head"})}
 	rest := hub.tmuxFn
@@ -158,10 +162,12 @@ func TestVoiceEndRefusals(t *testing.T) {
 	}
 }
 
-// writeEndRecord writes the heartbeat of the session web, working in dir.
-func writeEndRecord(t *testing.T, dir string, seen int64) {
+// worksIn writes the heartbeat and the transcript of the session web, working
+// in dir.
+func (e *endTmux) worksIn(t *testing.T, dir string, seen int64) {
 	t.Helper()
-	if err := writeSessionRecord(heartbeatDirFn(), sessionRecord{SessionName: "web", SessionID: "abc", ClaudeCwd: dir, LastSeen: seen}); err != nil {
+	e.says(t, dir, "All done.")
+	if err := writeSessionRecord(heartbeatDirFn(), sessionRecord{SessionName: "web", SessionID: "abc", ClaudeCwd: dir, WorkDir: dir, LastSeen: seen}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -242,7 +248,7 @@ func TestVoiceEndLines(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			hub, h, e, b := endHub(t)
 			if c.dir != "" {
-				writeEndRecord(t, c.dir, 1000)
+				e.worksIn(t, c.dir, 1000)
 			}
 			s := endSess()
 			if c.sess != nil {
@@ -273,8 +279,8 @@ func TestVoiceEndLines(t *testing.T) {
 
 // Cut off by the time limit, git's failure is no answer about an upstream.
 func TestVoiceEndGitOutOfTime(t *testing.T) {
-	hub, _, _, _ := endHub(t)
-	writeEndRecord(t, t.TempDir(), 1000)
+	hub, _, e, _ := endHub(t)
+	e.worksIn(t, t.TempDir(), 1000)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if got := hub.endWarnings(ctx, endSess(), hub.readVoicePrompt(ctx, endSess())); !reflect.DeepEqual(got, []string{warnUnchecked, warnNoPrompt}) {
@@ -481,7 +487,7 @@ func TestVoiceEndChangedDuringGit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			hub, h, e, b := endHub(t)
-			writeEndRecord(t, dir, 1000)
+			e.worksIn(t, dir, 1000)
 			id, _ := proposeID(t, h, "end", "web", "--force")
 
 			// A git that leaves a mark when it has run.
@@ -513,8 +519,8 @@ func TestVoiceEndChangedDuringGit(t *testing.T) {
 
 // A git that used up its time leaves the last look its own.
 func TestVoiceEndSlowGit(t *testing.T) {
-	hub, _, _, _ := endHub(t)
-	writeEndRecord(t, t.TempDir(), 1000)
+	hub, _, e, _ := endHub(t)
+	e.worksIn(t, t.TempDir(), 1000)
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)

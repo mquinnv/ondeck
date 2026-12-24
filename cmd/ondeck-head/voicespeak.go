@@ -115,6 +115,9 @@ func renderBrief(v voiceNextView) string {
 		fmt.Fprintf(&b, "CLOSING %s\n", v.Closing)
 	}
 	fmt.Fprintf(&b, "ASKS %s\n", spokenText(d.Body))
+	if v.Cut {
+		b.WriteString("CUT the start is missing; read it all with look\n")
+	}
 	if d.Note != "" {
 		fmt.Fprintf(&b, "NOTE %s\n", spokenText(d.Note))
 	}

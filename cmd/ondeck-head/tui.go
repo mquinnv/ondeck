@@ -2298,7 +2298,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastRecordAt = now
 			m.lastRecordState = statePublishValue(m.state)
 			m.lastRecordDefer = m.recordDeferKey()
-			cmds = append(cmds, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now))
+			cmds = append(cmds, m.heartbeatCmd(sessionRecordDir(), now))
 		}
 		if m.shouldAutoRestart(now) {
 			m.restart = true
@@ -4756,6 +4756,14 @@ func (m model) typedTeardownCommand() bool {
 
 // captureTeardownTarget records the directory the ready gate will watch, and
 // whether it is a linked worktree, for the teardown being armed right now.
+func (m *model) captureTeardownTarget() {
+	m.teardownWorkDir, m.teardownInWorktree = teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
+}
+
+// teardownTarget is the directory a teardown of the session is judged by, and
+// whether it is a linked worktree. The heartbeat records it too
+// (heartbeatCmd). workDir is the head's launch directory, launchInWorktree
+// whether that is a linked worktree, and mainCheckout its main checkout.
 //
 // The session's cwd is authoritative and the head's own cwd is only the
 // fallback — see the teardownWorkDir field for why they differ. The fallback
@@ -4774,21 +4782,19 @@ func (m model) typedTeardownCommand() bool {
 // wrap-up judged on that repo — a clean, pushed session held at "blocked
 // (dirty tree)" by a directory it had merely visited (AG-1482). A cwd that has
 // left the launch repo falls back to the launch directory, same as no cwd.
-func (m *model) captureTeardownTarget() {
-	wd := m.sessionCwd
+func teardownTarget(sessionCwd, workDir, mainCheckout string, launchInWorktree bool) (wd string, inWorktree bool) {
+	wd = sessionCwd
 	if wd == "" {
-		wd = m.workDir
+		wd = workDir
 	}
 	if resolved, err := filepath.EvalSymlinks(wd); err == nil {
 		wd = resolved
 	}
-	inWorktree := worktreeNameForCwd(wd) != ""
-	if cwdLeftLaunchRepo(wd, inWorktree, m.workDir, m.mainCheckout) {
-		wd = m.workDir
-		inWorktree = m.inWorktree
+	inWorktree = worktreeNameForCwd(wd) != ""
+	if cwdLeftLaunchRepo(wd, inWorktree, workDir, mainCheckout) {
+		return workDir, launchInWorktree
 	}
-	m.teardownWorkDir = wd
-	m.teardownInWorktree = inWorktree
+	return wd, inWorktree
 }
 
 // cwdLeftLaunchRepo reports whether cwd, the session's resolved working
@@ -4880,7 +4886,8 @@ func (m model) teardownProbeDue(now time.Time) bool {
 // only on the same evidence it demanded the first time, after that work's turn
 // ends, and esc still cancels.
 func (m model) reopenTeardownGate(now time.Time) model {
-	teardownLogf("reopen gate prompt=%q jsonl=%s", m.lastTyped, m.jsonlPath)
+	// The length alone: the prompt is his.
+	teardownLogf("reopen gate prompt_len=%d jsonl=%s", len([]rune(m.lastTyped)), m.jsonlPath)
 	m.teardown = teardownSent
 	m.teardownGen++
 	m.teardownAt = now

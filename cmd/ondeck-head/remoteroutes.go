@@ -74,12 +74,15 @@ type remoteHub struct {
 	// name (voicePriorityHis). markMu guards it.
 	askedFirst map[string]time.Time
 
-	suggest   suggestCache
-	texts     remoteTextCache
-	gather    func(swSession) (remoteInputs, error)                            // reads transcript and marker, captures the pane last
-	rio       func(pane string, rebuild func() (remoteDetail, error)) remoteIO // the sender's tmux calls, bound to pane
-	sum       *summarizerSource                                                // drafts the suggestions; its key may arrive later
-	suggestFn func(lastText string) ([]string, error)                          // set by tests, in place of sum
+	suggest suggestCache
+	texts   remoteTextCache
+	// transcriptFn finds the transcript of the claude in a pane
+	// (remoteTranscriptPath).
+	transcriptFn func(pane string) (string, bool)
+	gather       func(swSession) (remoteInputs, error)                            // reads transcript and marker, captures the pane last
+	rio          func(pane string, rebuild func() (remoteDetail, error)) remoteIO // the sender's tmux calls, bound to pane
+	sum          *summarizerSource                                                // drafts the suggestions; its key may arrive later
+	suggestFn    func(lastText string) ([]string, error)                          // set by tests, in place of sum
 	// voiceDeskFn sets (on) a session's priority mark (the lobby's p) with
 	// voiceDeskOption at its Since, which voice uses to put a desk-only
 	// session first in the desk's queue, or clears both (off).
@@ -146,6 +149,9 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		h.memory = &voiceMemory{path: filepath.Join(dir, voiceMemoryFile)}
 	}
 	h.gather = func(s swSession) (remoteInputs, error) { return gatherRemote(s, h.texts.get) }
+	h.transcriptFn = func(pane string) (string, bool) {
+		return remoteTranscriptPath(paneMapDir(), claudeProjectsPath(), pane)
+	}
 	return h
 }
 
@@ -531,7 +537,7 @@ func (h *remoteHub) serveFleet(w http.ResponseWriter, r *http.Request) {
 			State:    s.State,
 			Waiting:  isWaiting(s.State) && !voiceIdle(s),
 			Deferred: s.Deferred,
-			Closing:  voiceClosingText(s.Closing, s.State),
+			Closing:  h.voiceClosing(s),
 		})
 	}
 	writeRemoteJSON(w, http.StatusOK, v)

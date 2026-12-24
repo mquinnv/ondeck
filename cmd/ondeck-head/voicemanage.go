@@ -262,11 +262,13 @@ func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, ac
 // did not warn of. A turn goes from thinking to a tool and back all the time,
 // and is one thing to cut off.
 func voiceStateNews(was, now swSession) bool {
-	turn := func(s swSession) bool {
-		kind, _, _ := strings.Cut(s.State, ":")
-		return kind == "Thinking" || kind == "Tool" || kind == "Compacting"
-	}
-	return voiceUnwarned(voiceStateWarnings(was), voiceStateWarnings(now)) && !(turn(was) && turn(now))
+	return voiceUnwarned(voiceStateWarnings(was), voiceStateWarnings(now)) && !(voiceInTurn(was.State) && voiceInTurn(now.State))
+}
+
+// voiceInTurn reports whether a published state is that of a turn in progress.
+func voiceInTurn(state string) bool {
+	kind, _, _ := strings.Cut(state, ":")
+	return kind == "Thinking" || kind == "Tool" || kind == "Compacting"
 }
 
 // voiceTransferResult is how a transfer ended (swTransferResult). With both a
@@ -363,7 +365,8 @@ func (h *remoteHub) voiceMark(ctx context.Context, s swSession, done string, arg
 }
 
 // serveVoiceDefer defers a session with a reason, read as the phone's defer
-// reads it (remoteDeferArgs), or voiceDeferReason without one.
+// reads it (remoteDeferArgs), or voiceDeferReason without one. Without one, a
+// session that is deferred already keeps what it waits on.
 func (h *remoteHub) serveVoiceDefer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Session string `json:"session"`
@@ -384,10 +387,20 @@ func (h *remoteHub) serveVoiceDefer(w http.ResponseWriter, r *http.Request) {
 		writeVoiceRun(w, voiceRunResult{Result: refused})
 		return
 	}
-	if reason == "" {
-		reason = voiceDeferReason
+	target := swDeferTarget(s)
+	var args []string
+	switch {
+	case reason != "":
+		args = remoteDeferArgs(target, true, reason, time.Now())
+	case s.Deferred:
+		// Only the mark, as it is: the lobby's list may be a poll old, and
+		// the defer gone since.
+		value, _ := sleepEditMark(s)
+		args = []string{"set-option", "-t", target, deferOption, value}
+	default:
+		args = remoteDeferArgs(target, true, voiceDeferReason, time.Now())
 	}
-	res := h.voiceMark(r.Context(), s, "deferred", remoteDeferArgs(swDeferTarget(s), true, reason, time.Now()))
+	res := h.voiceMark(r.Context(), s, "deferred", args)
 	if res.Result == "deferred" {
 		h.mu.Lock()
 		h.voice.release(s.Name)
