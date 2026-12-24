@@ -573,6 +573,9 @@ type remoteSession struct {
 	// Resting: at its prompt with background work still running, so it takes
 	// a reply though it is not Waiting (remoteResting).
 	Resting bool `json:"resting,omitempty"`
+	// Turn names the turn a Resting session ended (session view only). A
+	// one-tap reply sends it back, see remoteSendReq.Turn.
+	Turn string `json:"turn,omitempty"`
 	// Dialog: a question or permission prompt is open, so the answer is a
 	// keypress (an option number), not a typed prompt.
 	Dialog bool `json:"dialog"`
@@ -746,15 +749,33 @@ func remoteResting(state string) bool {
 	return ok && (kind == StateBackground || kind == StateUnsure)
 }
 
-// restingAsIdle is a resting session as the suggestions see it: idle, with a
-// Since that stands for the turn that ended (its prompt and its last text). The
-// published Since is when the background work began, which stays put from turn
-// to turn, so drafts keyed on it would go stale.
-func restingAsIdle(s swSession, lastText string) swSession {
+// restingTurn stands for the turn a resting session ended: its prompt and its
+// last text. The published Since is when the background work began, which stays
+// put from turn to turn, so the episode can't tell one from the next.
+func restingTurn(s swSession, lastText string) uint32 {
 	h := fnv.New32a()
 	h.Write([]byte(s.Prompt + "\x00" + lastText))
-	s.State, s.Since = "Idle", time.Unix(int64(h.Sum32()), 0)
+	return h.Sum32()
+}
+
+// restingAsIdle is a resting session as the suggestions see it: idle since turn,
+// so that each turn is drafted for anew.
+func restingAsIdle(s swSession, turn uint32) swSession {
+	s.State, s.Since = "Idle", time.Unix(int64(turn), 0)
 	return s
+}
+
+// turnNow is restingTurn of s as its transcript stands, for the page to send
+// back with a one-tap reply; "" when s is not resting.
+func (r *webRemote) turnNow(s swSession) string {
+	if !remoteResting(s.State) {
+		return ""
+	}
+	text := ""
+	if r.convo != nil {
+		_, text, _ = r.convo.stamp(s.ClaudePane)
+	}
+	return strconv.FormatUint(uint64(restingTurn(s, text)), 16)
 }
 
 // webRemoteEpisode is the opaque episode id for s.
@@ -1245,7 +1266,9 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	// can, so it is drafted for as one.
 	sug := s
 	if remoteResting(s.State) {
-		sug = restingAsIdle(s, lastText)
+		turn := restingTurn(s, lastText)
+		v.Session.Turn = strconv.FormatUint(uint64(turn), 16)
+		sug = restingAsIdle(s, turn)
 	}
 	waiting := suggestWaiting(sug.State)
 	switch {
@@ -1258,7 +1281,9 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	case waiting && !captured:
 		v.Suggestions = remoteSuggestState{Status: suggestStatusError, Error: suggestErrNoScreen}
 	default:
-		if waiting {
+		// With the conversation unreadable for a moment, a resting turn has no
+		// name, and drafting would pay for it again under another.
+		if waiting && (v.ConversationError == "" || !remoteResting(s.State)) {
 			// Drafted from the unfiltered fleet on purpose: hide_private_orgs
 			// screens still go to the summary model, because the remote is
 			// token-gated and shows those sessions anyway.
@@ -1444,6 +1469,9 @@ type remoteSendReq struct {
 	Name    string `json:"name"`
 	Episode string `json:"episode"`
 	Text    string `json:"text"`
+	// Turn, when set, is the resting turn a one-tap reply was offered for:
+	// the episode alone can't tell it from a later one (restingTurn).
+	Turn string `json:"turn,omitempty"`
 	// Replace sends C-u first instead of refusing to type over a draft. C-u
 	// clears the current input line, so a multi-line draft may not be fully
 	// cleared. When Escape dismissed a dialog first, Replace is not honoured
@@ -1570,20 +1598,21 @@ func (r *webRemote) target(w http.ResponseWriter, name, episode string, send boo
 }
 
 // answeredHolds reports whether a send already landed in s's episode and s has
-// not moved on since. A newer prompt is a turn too short for pruneAnswered to
-// have seen (see there for why the episode alone can't tell).
+// not moved on since. Another turn (turnNow) is one too short for
+// pruneAnswered to have seen; see there for why the episode can't tell.
 func (r *webRemote) answeredHolds(s swSession) bool {
+	turn := r.turnNow(s)
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
 	a, ok := r.answered[s.Name]
-	return ok && time.Since(a.at) < remoteAnsweredHold && a.episode == webRemoteEpisode(s) && a.prompt == s.Prompt
+	return ok && time.Since(a.at) < remoteAnsweredHold && a.episode == webRemoteEpisode(s) && a.turn == turn
 }
 
-// remoteAnswered is one answered record: the episode, the session's last
-// prompt before the send, and when the send landed.
+// remoteAnswered is one answered record: the episode, the resting turn (""
+// for a session not resting), and when the send landed.
 type remoteAnswered struct {
 	episode string
-	prompt  string
+	turn    string
 	at      time.Time
 }
 
@@ -1595,13 +1624,13 @@ type remoteAnswered struct {
 const remoteAnsweredHold = 45 * time.Second
 
 // markAnswered records that a send landed in s's episode.
-func (r *webRemote) markAnswered(s swSession) {
+func (r *webRemote) markAnswered(s swSession, turn string) {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
 	if r.answered == nil {
 		r.answered = map[string]remoteAnswered{}
 	}
-	r.answered[s.Name] = remoteAnswered{episode: webRemoteEpisode(s), prompt: s.Prompt, at: time.Now()}
+	r.answered[s.Name] = remoteAnswered{episode: webRemoteEpisode(s), turn: turn, at: time.Now()}
 }
 
 // forgetAnswered drops name's record.
@@ -1784,12 +1813,17 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	if body.Turn != "" && body.Turn != r.turnNow(s) {
+		remoteError(w, http.StatusConflict, "moved", s.Name+" has moved on since you looked: there is a newer reply")
+		return
+	}
 	// A session published as Blocked on the account dialog is refused once
 	// the pane agrees or cannot be read (below, on the capture every send
 	// takes): a detection false positive must not lock the session out of
 	// every send. Blocked is not a remoteDialog state, so no Escape is pressed
 	// before that capture; the Escape of "dismiss and send" has its own pane
 	// read (below).
+	turn := r.turnNow(s) // before typing: a quick reply may end the next one
 	blockedReason, publishedAsBlocked := publishedBlocked(s.State)
 	refuseBlocked := func(reason, why string) {
 		// Not a dialog to dismiss: the account dialog's Esc exits Claude Code,
@@ -1979,7 +2013,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusBadGateway, "partial", "typed but not submitted: "+err.Error())
 		return
 	}
-	r.markAnswered(s)
+	r.markAnswered(s, turn)
 	teardownLogf("remote: sent %d chars to %s", len(text), s.Name)
 	remoteJSON(w, remoteOK{OK: true})
 }

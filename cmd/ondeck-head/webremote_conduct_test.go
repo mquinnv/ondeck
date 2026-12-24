@@ -166,7 +166,7 @@ func TestBuildRemoteFocusUnknownDialog(t *testing.T) {
 // moved the session on doesn't lock out a second one for good.
 func TestRemoteAnsweredLapses(t *testing.T) {
 	r, s := &webRemote{}, idleSession()
-	r.markAnswered(s)
+	r.markAnswered(s, "")
 	if !r.answeredHolds(s) {
 		t.Fatal("a fresh record does not hold")
 	}

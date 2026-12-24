@@ -325,7 +325,9 @@ func parsePaneDialog(capture string) paneDialog {
 			}
 			return paneDialog{Kind: dialogAskComplex, Prompt: prompt, Rows: out, Header: header}
 		}
-		if !second && !strings.HasPrefix(header, "☐ ") || !strings.Contains(foot, "↑/↓ to navigate") {
+		// The second layout's footer sheds hints to fit a narrow pane, this one
+		// first; its header is mark enough.
+		if !second && !(strings.HasPrefix(header, "☐ ") && strings.Contains(foot, "↑/↓ to navigate")) {
 			return unknown
 		}
 		// Option descriptions sit where wraps would, so they go to Desc and

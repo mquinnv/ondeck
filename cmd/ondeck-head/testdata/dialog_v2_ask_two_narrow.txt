@@ -1,0 +1,34 @@
+  background" completed (exit code 0)
+
+⏺ The background sleep 240 I started earlier
+  has finished with exit code 0. Nothing
+  else was running as part of it.
+
+✻ Worked for 1s · done 3:42 PM
+
+⏺ Background command "Sleep 240 seconds in
+  background" completed (exit code 0)
+
+⏺ The second background sleep 240 has also
+  finished with exit code 0.
+
+✻ Cogitated for 1s · done 3:43 PM
+
+❯ Use AskUserQuestion once with TWO
+  questions: "Which size?" (header Size;
+  Small, Large) and "Which crust?" (header
+  Crust; Thin, Thick). Then reply only ok.
+
+────────────────────────────────────────────
+  Ask  Size   Crust   Submit
+
+  Which size?
+  ❯ 1. Small
+       Small size
+    2. Large
+       Large size
+    3. Type something else
+
+  enter to select · esc to cancel
+
+─────────────────────────── zz-remote-test ─

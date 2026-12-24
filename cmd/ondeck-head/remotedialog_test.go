@@ -313,7 +313,18 @@ func TestParsePaneDialogSecondLayout(t *testing.T) {
 			t.Errorf("%s:\ngot  %+v\nwant %+v", name, got, want)
 		}
 	}
-	for name, kind := range map[string]dialogKind{"permit_bash": dialogPermit, "permit_write": dialogPermit, "plan": dialogPlan} {
+	// In a narrow pane the footer sheds hints and the closing rule ends in the
+	// session's name.
+	for name, kind := range map[string]dialogKind{"ask_two_narrow": dialogAskComplex, "ask_single_narrow": dialogAsk} {
+		if d := parsePaneDialog(readFixture(t, "dialog_v2_"+name+".txt")); d.Kind != kind || len(d.Rows) != 3 {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	shed := strings.Replace(readFixture(t, "dialog_v2_ask_single_narrow.txt"), "↑/↓ to navigate · ", "", 1)
+	if d := parsePaneDialog(shed); d.Kind != dialogAsk || len(d.Rows) != 3 {
+		t.Errorf("a shed footer: %+v", d)
+	}
+	for name, kind := range map[string]dialogKind{"permit_narrow": dialogPermit, "plan_narrow": dialogPlan, "permit_bash": dialogPermit, "permit_write": dialogPermit, "plan": dialogPlan} {
 		plain := readFixture(t, "dialog_v2_"+name+".txt")
 		d := parsePaneDialog(plain)
 		if d.Kind != kind || len(d.Rows) < 3 || !strings.HasPrefix(d.Rows[0].Label, "Yes") || dialogQuestion(plain) == "" {

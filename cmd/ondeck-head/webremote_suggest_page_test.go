@@ -18,7 +18,7 @@ N.prototype.querySelector = function (sel) { return this.querySelectorAll(sel)[0
 N.prototype.prepend = function (x) { this.insertBefore(x, this.childNodes[0] || null); };
 const WIDE = { matches: false };
 const S = { replies: ['go on'], suggestOn: true, detailError: '' };
-const sendWithUndo = () => {}, doKey = () => {}, doSend = () => {}, loadIntoComposer = () => {}, attachLongPress = () => {};
+const sent = [], sendWithUndo = (l, f) => f(), doKey = () => {}, doSend = (n, e, t, o) => sent.push([t, o && o.turn]), loadIntoComposer = () => {}, attachLongPress = () => {};
 `
 	for _, f := range []string{"termButton", "termNote", "answerNodes", "atPrompt", "liveChips", "markKeyChip", "svNumberChips", "suggestionChip", "offeredQuestion", "dialogFocusQuestion"} {
 		src += jsWhole(t, page, f) + "\n"
@@ -60,6 +60,13 @@ for (const wide of [false, true]) {
 // a turn runs, neither.
 const rest = { name: 'a', episode: 'e', waiting: false, resting: true };
 out.resting = [rest, { ...rest, resting: false }].map(s => { const q = draw(s, { kind: 'message', text: 'hi' }, ready('', [{ label: 'Go', text: 'go' }]), true); return [labels(q), classed(q, 'sugg').length]; });
+// Both kinds of one-tap reply carry the turn they were offered for.
+{
+  const d = { ...rest, turn: 't1' }, fc = { kind: 'message', text: 'hi' };
+  const root = el('div'); root.append(answerNodes(rest, { session: d, screen: 'x', focus: fc, ...ready('', [{ label: 'Go', text: 'go' }]) }, fc, false, true));
+  classed(root, 'sugg-send')[0].onclick(); classed(root, 'fixed')[0].onclick();
+  out.turns = sent;
+}
 // Blocked sessions still show no suggestions.
 const blocked = { name: 'a', episode: 'e', waiting: true, blocked: 'on a dialog' };
 const b = draw(blocked, permit, ready('', [{ label: 'x', text: 'x' }]), false);
@@ -68,6 +75,7 @@ console.log(JSON.stringify(out));
 `
 	got := runPageHarness(t, src)
 	want := map[string]any{"blocked": []any{false, 0.0},
+		"turns":   []any{[]any{"go", "t1"}, []any{"go on", "t1"}},
 		"resting": []any{[]any{[]any{"✦ Suggested", "Quick replies"}, 1.0}, []any{[]any{}, 0.0}}}
 	for _, w := range []string{"phone", "wide"} {
 		want[w+"Section"] = []any{[]any{"Answer"}, 0.0, 0.0, 0.0}

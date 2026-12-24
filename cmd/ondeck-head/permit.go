@@ -420,6 +420,9 @@ func quietOverride(s State, w quietWatch) State {
 	if w.dialog != quietPermissionDialog || !quietBusy(s) {
 		return s
 	}
+	if s.Kind == StateTool && s.ToolName == askToolName {
+		return s // the question's own footer: see permitOverride
+	}
 	name := ""
 	if s.Kind == StateTool {
 		name = s.ToolName

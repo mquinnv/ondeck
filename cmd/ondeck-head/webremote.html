@@ -1855,7 +1855,7 @@ function sendWithUndo(label, fn) {
 async function doSend(name, episode, text, opts = {}) {
   const pend = pendSend(name, text);
   try {
-    await api('/api/remote/send', { name, episode, text, replace: !!opts.replace, escape: !!opts.escape });
+    await api('/api/remote/send', { name, episode, text, turn: opts.turn || undefined, replace: !!opts.replace, escape: !!opts.escape });
     pendSettle(pend, true);
     afterAnswer(name, episode);
     if (opts.clearInput) { $('input').value = ''; autosize(); }
@@ -3298,7 +3298,7 @@ function renderDecision(ds, d) {
     const first = home.firstChild;
     DEC.box.forEach(n => home.insertBefore(n, first));
   }
-  const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, !!d, !!(d && d.screen), detailErr,
+  const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, d && d.session && d.session.turn, !!d, !!(d && d.screen), detailErr,
     fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies]);
   if (sig === DEC.sig) return res;
   DEC.sig = sig;
@@ -3312,6 +3312,8 @@ function renderDecision(ds, d) {
 function answerNodes(ds, d, fc, term, can) {
   const wide = WIDE.matches;
   const detailErr = !d && !!S.detailError;
+  // The resting turn the replies below are offered for: sent with them.
+  const turn = d && d.session ? d.session.turn : undefined;
   const after = document.createDocumentFragment();
   // Dialog: its choices as labelled buttons, then the raw keys, right under
   // what they answer.
@@ -3429,7 +3431,7 @@ function answerNodes(ds, d, fc, term, can) {
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      const { chips, stale, unread, noDialog } = liveChips(ds, fc, sg);
+      const { chips, stale, unread, noDialog } = liveChips(ds, fc, sg, turn);
       const shown = wide ? svNumberChips(chips, after) : chips;
       if (shown.length) box.append(...shown);
       if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
@@ -3446,7 +3448,7 @@ function answerNodes(ds, d, fc, term, can) {
     const row = el('div', 'fixed-row');
     S.replies.forEach(r => {
       const b = el('button', 'fixed', r);
-      b.onclick = () => sendWithUndo('Sending “' + r + '” to ' + ds.name, () => doSend(ds.name, ds.episode, r));
+      b.onclick = () => sendWithUndo('Sending “' + r + '” to ' + ds.name, () => doSend(ds.name, ds.episode, r, { turn }));
       attachLongPress(b, () => loadIntoComposer(r));
       row.append(b);
     });
@@ -3457,7 +3459,7 @@ function answerNodes(ds, d, fc, term, can) {
 
 // liveChips builds the chips for the drafted suggestions that still fit the
 // question in focus, and says why none do (stale, unread, noDialog).
-function liveChips(ds, fc, sg) {
+function liveChips(ds, fc, sg, turn) {
   // Drafted for another question (answered at the desk, say, or the
   // dialog has closed and the published state hasn't caught up): none of
   // them, text or key, fits this one. The lobby redrafts on its next
@@ -3480,7 +3482,7 @@ function liveChips(ds, fc, sg) {
   const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';
   const draftedForDialog = asked === '' && sg.items.some(it => it.key);
   const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
-  const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
+  const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question, turn)).filter(Boolean);
   return { chips, stale, unread, noDialog };
 }
 
@@ -3510,7 +3512,7 @@ function offeredQuestion(fc) {
 // row), is dropped (null). So is a chip drafted with no question once no
 // dialog is in focus (none, or a message): offeredQuestion would give it
 // no question, and the lobby would send its digit unchecked.
-function suggestionChip(s, it, fc, question) {
+function suggestionChip(s, it, fc, question, turn) {
   let offer;
   if (it.key) {
     if ((question || '') !== dialogFocusQuestion(fc)) return null;
@@ -3534,7 +3536,7 @@ function suggestionChip(s, it, fc, question) {
   } else {
     send.append(el('div', 'sugg-label', it.label));
     if (it.text && it.text !== it.label) send.append(el('div', 'sugg-text', it.text));
-    send.onclick = () => sendWithUndo('Sending “' + it.label + '” to ' + s.name, () => doSend(s.name, s.episode, it.text));
+    send.onclick = () => sendWithUndo('Sending “' + it.label + '” to ' + s.name, () => doSend(s.name, s.episode, it.text, { turn }));
     const edit = el('button', 'sugg-edit', '✎');
     edit.setAttribute('aria-label', 'Edit before sending');
     edit.onclick = () => loadIntoComposer(it.text);

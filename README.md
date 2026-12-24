@@ -1488,7 +1488,8 @@ For each waiting session it shows:
   from the bottom of the session's screen, with the same API key as the summaries. On a question or a
   permission prompt, the suggested pick is marked ✦ on its answer button (with
   "suggested: ...") or on its bare key. There is no separate list, and typed suggestions aren't offered
-  over a dialog. When the session is waiting at its prompt, they're the next things
+  over a dialog. When the session is at its prompt (waiting for you, or resting there while
+  background work it started runs on), they're the next things
   you'd likely type, listed under Suggested. Tap one to send it.
   You get about two seconds to undo it, since a mis-tap on a phone is easy.
   Tap ✎ on a typed suggestion to load it into the keyboard and edit it first. There's at most one

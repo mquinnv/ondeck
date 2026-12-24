@@ -273,6 +273,12 @@ func askOverride(s State, events []Event, markerTime time.Time) State {
 	switch {
 	case s.Kind == StateIdle, s.Kind == StateThinking, s.Kind == StateBackground, s.Kind == StateUnsure:
 	case s.Kind == StateTool && s.ToolName == askToolName:
+		// Unresolved, so still open whatever another tool wrote since: the
+		// marker only has to be this question's, not an earlier one's.
+		if s.Since.After(markerTime) {
+			return s
+		}
+		return State{Kind: StateAsking, Since: markerTime}
 	default:
 		return s
 	}

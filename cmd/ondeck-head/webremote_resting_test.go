@@ -42,7 +42,7 @@ func TestRemoteRestingSessionSuggests(t *testing.T) {
 	if remoteResting("Thinking") || remoteResting("Idle") || remoteResting("") {
 		t.Error("a working, idle or unpublished session reads as resting")
 	}
-	if a, b := restingAsIdle(restingSession(), "one"), restingAsIdle(restingSession(), "two"); a.Since.Equal(b.Since) {
+	if a, b := restingTurn(restingSession(), "one"), restingTurn(restingSession(), "two"); a == b {
 		t.Error("two replies to one prompt share an episode")
 	}
 }
@@ -122,6 +122,15 @@ func TestOpenQuestionStaysOneState(t *testing.T) {
 	if before != after || after.Kind != StateAsking {
 		t.Errorf("the question went from %+v to %+v", before, after)
 	}
+	// Nor does another tool finishing beside it, or the quiet watch, move it.
+	other := append(events, Event{Type: "user", Timestamp: asked.Add(9 * time.Second).Format(time.RFC3339Nano), ToolResults: []ToolResult{{ToolUseID: "other"}}})
+	if s := askOverride(classifyState(other, 0, time.Time{}, 0, time.Now()), other, mark); s != before {
+		t.Errorf("beside another tool: %+v, want %+v", s, before)
+	}
+	q := classifyState(events, 0, time.Time{}, 0, time.Now())
+	if s := quietOverride(q, quietWatch{up: true, dialog: quietPermissionDialog, upSince: time.Now()}); s != q {
+		t.Errorf("the quiet watch made it %+v", s)
+	}
 	// With no marker the tool call still stands for the question.
 	if s := permitOverride(classifyState(events, 0, time.Time{}, 0, time.Now()), permit, true); s.ToolName != askToolName || s.Kind != StateTool {
 		t.Errorf("without a marker: %+v", s)
@@ -129,5 +138,32 @@ func TestOpenQuestionStaysOneState(t *testing.T) {
 	// A leftover marker from an earlier question is not this one's.
 	if s := askOverride(classifyState(events, 0, time.Time{}, 0, time.Now()), events, asked.Add(-time.Hour)); s.Kind != StateTool {
 		t.Errorf("a stale marker applied: %+v", s)
+	}
+}
+
+// A one-tap reply drafted for one turn of a resting session is refused once
+// another turn has ended, though the episode is the same.
+func TestRemoteRestingReplyIsForItsTurn(t *testing.T) {
+	s := restingSession()
+	fleet := testFleet(s)
+	_, ft, h := newTestRemote(t, fleet, nil)
+	ft.screens["%1"] = idleScreen("")
+	turn := decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil)).Session.Turn
+	if turn == "" {
+		t.Fatal("a resting session's view names no turn")
+	}
+	tap := func() int {
+		return remoteDo(t, h, "POST", "/api/remote/send", testRemoteToken,
+			remoteSendReq{Name: "a", Episode: webRemoteEpisode(s), Text: "yes", Turn: turn}).Code
+	}
+	next := s
+	next.Prompt = "from the desk"
+	fleet.publish(swSnapshot{Sessions: []swSession{next}}, RateLimits{}, false, nil, rt0)
+	if c := tap(); c != http.StatusConflict || len(ft.log()) != 0 {
+		t.Errorf("a reply for an earlier turn: %d, calls %q", c, ft.log())
+	}
+	fleet.publish(swSnapshot{Sessions: []swSession{s}}, RateLimits{}, false, nil, rt0)
+	if c := tap(); c != http.StatusOK {
+		t.Errorf("a reply for this turn: %d", c)
 	}
 }
