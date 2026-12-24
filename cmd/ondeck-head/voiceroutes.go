@@ -18,7 +18,8 @@ import (
 // the user has spoken.
 
 const (
-	// voiceDeferReason is the blocker recorded for a defer by voice.
+	// voiceDeferReason is the blocker recorded for a defer by voice that gave
+	// none.
 	voiceDeferReason = "deferred by voice"
 	// voiceTextMax caps free text spoken into an idle prompt, in runes.
 	voiceTextMax = 1000
@@ -139,7 +140,7 @@ func voiceUnpassed(sessions []swSession, passed map[string]bool) []swSession {
 // back later. When that write fails sess is not hidden, so the next call
 // tries again, and false is returned.
 func (h *remoteHub) moveToDesk(sess swSession, d remoteDetail) bool {
-	if !sess.Priority {
+	if !sess.Priority && !h.voicePriorityHis(sess.Name) {
 		if err := h.voiceDeskFn(sess, true); err != nil {
 			teardownLogf("remote: voice prioritizing %s: %v", sess.Name, err)
 			return false
@@ -157,7 +158,7 @@ func (h *remoteHub) moveToDesk(sess swSession, d remoteDetail) bool {
 // without the option is the user's own and is never touched.
 func (h *remoteHub) clearVoiceDesk(sessions []swSession) []swSession {
 	for i, s := range sessions {
-		if s.VoiceDesk == "" {
+		if s.VoiceDesk == "" || h.voicePriorityHis(s.Name) {
 			continue
 		}
 		since, err := time.Parse(time.RFC3339Nano, s.VoiceDesk)
@@ -325,8 +326,4 @@ func hasRemoteOption(d remoteDetail, id string) bool {
 
 func (h *remoteHub) serveVoiceSkip(w http.ResponseWriter, r *http.Request) {
 	h.skip(w, r, &h.voice.remoteCursor)
-}
-
-func (h *remoteHub) serveVoiceDefer(w http.ResponseWriter, r *http.Request) {
-	h.deferSession(w, r, &h.voice.remoteCursor, voiceDeferReason)
 }

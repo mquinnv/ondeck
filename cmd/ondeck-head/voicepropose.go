@@ -64,6 +64,9 @@ var voiceProposalKinds = map[string]func(h *remoteHub, ctx context.Context, args
 	"remember": (*remoteHub).proposeRemember,
 	"new":      (*remoteHub).proposeNew,
 	"end":      (*remoteHub).proposeEnd,
+	// voicemanage.go
+	"sleep":    (*remoteHub).proposeSleep,
+	"transfer": (*remoteHub).proposeTransfer,
 }
 
 // voiceProposals holds the one proposal that may be run. The zero value is
@@ -168,6 +171,11 @@ var voiceRefusals = map[string]int{
 	"desk":          http.StatusConflict,
 	"draft":         http.StatusConflict,
 	"not_ready":     http.StatusConflict,
+	"which_account": http.StatusConflict,
+	"codex":         http.StatusConflict,
+	"awake":         http.StatusConflict,
+	"not_deferred":  http.StatusConflict,
+	"unsafe":        http.StatusBadRequest,
 }
 
 func writeVoiceRun(w http.ResponseWriter, r voiceRunResult) {
@@ -227,8 +235,8 @@ func (h *remoteHub) serveVoicePropose(w http.ResponseWriter, r *http.Request) {
 // by then its client has given up. A variable for the tests.
 var voiceActLimit = voiceRunClientTimeout
 
-// beginVoiceAct marks a run, a brief or a wrap-up request as in flight until
-// the returned func is called, or until voiceActLimit has passed: one that
+// beginVoiceAct marks a run, a brief, a wrap-up request, a wake or a transfer
+// as in flight until the returned func is called, or until voiceActLimit has passed: one that
 // hangs must not hold the restart for good.
 func (h *remoteHub) beginVoiceAct() (end func()) {
 	h.acts.Add(1)
@@ -237,9 +245,8 @@ func (h *remoteHub) beginVoiceAct() (end func()) {
 	return func() { limit.Stop(); once() }
 }
 
-// voiceActing reports whether a run, a brief or a wrap-up request is in
-// flight. It takes no lock: the lobby's Update asks it. Nil-safe, like
-// setDeferFn.
+// voiceActing reports whether anything beginVoiceAct marks is in flight. It
+// takes no lock: the lobby's Update asks it. Nil-safe, like setDeferFn.
 func (h *remoteHub) voiceActing() bool { return h != nil && h.acts.Load() > 0 }
 
 // serveVoiceCancel drops the proposal after a no. Any speech lets a run through,
@@ -311,12 +318,13 @@ func voiceRunID(ctx context.Context) string {
 // voiceRunLogText is what the log says of p: what was read back, but never
 // his words: of a clear only the target and the number of rows, of a new
 // session only the project, of a remember only the kind, of an end only the
-// target and whether it is forced, and of a tmux command no warnings, which
+// target and whether it is forced, of a sleep only the target, of a transfer
+// also where to, and of a tmux command no warnings, which
 // can quote his unsent text or a dialog.
 func voiceRunLogText(p voiceProposal) string {
 	lines := p.Lines
 	switch p.Kind {
-	case "clear", "end":
+	case "clear", "end", "sleep", "transfer":
 		lines = lines[:min(len(lines), 2)]
 	case "remember", "new":
 		lines = lines[:min(len(lines), 1)]

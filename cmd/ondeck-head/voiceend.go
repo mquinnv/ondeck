@@ -53,22 +53,11 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 	if refused := voiceEndRefusal(s, force); refused != "" {
 		return voiceDraft{}, refused
 	}
-	sid, refused := h.findSession(ctx, s.Name)
+	sid, refused := h.voiceSessionOf(ctx, s)
 	if refused != "" {
 		return voiceDraft{}, refused
 	}
-	// The lobby's list is as old as its last poll: after a rename its head
-	// can be that of another session than the one now of this name.
-	head, found, err := h.voiceTmuxFacts(ctx, s.HeadPane)
-	if err != nil {
-		teardownLogf("remote: voice end %s: looking up its head: %v", s.Name, err)
-		return voiceDraft{}, "error"
-	}
-	if !found || head.sid != sid {
-		return voiceDraft{}, "changed"
-	}
-	name := stripControls(s.Name)
-	lines := []string{fmt.Sprintf("TARGET %s (%s)", name, spokenName(name)), voiceEndClean}
+	lines := []string{voiceTargetLine(s), voiceEndClean}
 	if force {
 		lines[1] = voiceEndForced
 	}
@@ -78,12 +67,42 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 		check = h.endWarnings
 	}
 	warns := check(ctx, s)
+	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
+		return h.runVoiceEnd(ctx, s, sid, warns, force)
+	}}, ""
+}
+
+// voiceTargetLine names the session a proposal would close.
+func voiceTargetLine(s swSession) string {
+	name := stripControls(s.Name)
+	return fmt.Sprintf("TARGET %s (%s)", name, spokenName(name))
+}
+
+// voiceWarnLines is lines and then warns, as they are read out.
+func voiceWarnLines(lines, warns []string) []string {
 	for _, w := range warns {
 		lines = append(lines, "WARN "+w)
 	}
-	return voiceDraft{lines: lines, run: func(ctx context.Context) voiceRunResult {
-		return h.runVoiceEnd(ctx, s, sid, warns, force)
-	}}, ""
+	return lines
+}
+
+// voiceSessionOf is the tmux ID of the session s in the lobby's list. That list
+// is as old as its last poll: after a rename its head can be that of another
+// session than the one now of this name, which is "changed".
+func (h *remoteHub) voiceSessionOf(ctx context.Context, s swSession) (sid, refused string) {
+	sid, refused = h.findSession(ctx, s.Name)
+	if refused != "" || s.HeadPane == "" {
+		return sid, refused
+	}
+	head, found, err := h.voiceTmuxFacts(ctx, s.HeadPane)
+	switch {
+	case err != nil:
+		teardownLogf("remote: voice looking up the head of %s: %v", s.Name, err)
+		return "", "error"
+	case !found || head.sid != sid:
+		return "", "changed"
+	}
+	return sid, ""
 }
 
 // voiceEndRefusal is why s is not one to end, "" when it is. It judges the
@@ -329,26 +348,44 @@ func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string
 		warns = endWorkWarnings(slow, now)
 		cancel()
 	}
-	ctx, cancel := context.WithTimeout(ctx, voiceEndRecheckBudget)
-	defer cancel()
-	if refused := h.sessionChanged(ctx, was.Name, sid); refused != "" {
-		return refused
-	}
-	warns = append(warns, h.voiceDraftWarnings(ctx, was)...)
-	now, ok := h.lookup(was.Name)
-	if !ok || now.HeadPane != was.HeadPane {
-		return "changed"
-	}
-	if refused := voiceEndRefusal(now, force); refused != "" {
+	now, refused := h.checkVoiceClose(ctx, was, sid, warned, func(s swSession) string { return voiceEndRefusal(s, force) })
+	if refused != "" {
 		return refused
 	}
 	if force {
 		warns = append(warns, endStateWarnings(now)...)
 	}
-	for _, w := range warns {
-		if !slices.Contains(warned, w) {
-			return "changed"
-		}
+	if voiceUnwarned(warned, warns) {
+		return "changed"
 	}
 	return ""
+}
+
+// checkVoiceClose is the last look at a session before something closes it:
+// that it is the one read out, that refuse still has nothing against it, and
+// that its prompt holds no text he was not warned of. now is the session as
+// the lobby has it.
+func (h *remoteHub) checkVoiceClose(ctx context.Context, was swSession, sid string, warned []string, refuse func(swSession) string) (now swSession, refused string) {
+	ctx, cancel := context.WithTimeout(ctx, voiceEndRecheckBudget)
+	defer cancel()
+	if refused := h.sessionChanged(ctx, was.Name, sid); refused != "" {
+		return now, refused
+	}
+	draft := h.voiceDraftWarnings(ctx, was)
+	now, ok := h.lookup(was.Name)
+	if !ok || now.HeadPane != was.HeadPane {
+		return now, "changed"
+	}
+	if refused := refuse(now); refused != "" {
+		return now, refused
+	}
+	if voiceUnwarned(warned, draft) {
+		return now, "changed"
+	}
+	return now, ""
+}
+
+// voiceUnwarned reports whether warns has one that was not read out.
+func voiceUnwarned(warned, warns []string) bool {
+	return slices.ContainsFunc(warns, func(w string) bool { return !slices.Contains(warned, w) })
 }

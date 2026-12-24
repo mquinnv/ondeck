@@ -35,7 +35,9 @@ const (
 	voiceErrMemoryNoAnswer = "ondeck voice: the lobby didn't answer; the memory may have changed, so check with voice memory before trying again"
 	// voiceErrWrapNoAnswer is the same for a wrap-up.
 	voiceErrWrapNoAnswer = "ondeck voice: the lobby didn't answer; the wrap-up may have started, so check with list"
-	voiceErrBadReply     = "ondeck voice: the lobby sent something unreadable"
+	// voiceErrActNoAnswer is the same for the rest.
+	voiceErrActNoAnswer = "ondeck voice: the lobby didn't answer; it may have been done, so check before trying again"
+	voiceErrBadReply    = "ondeck voice: the lobby sent something unreadable"
 
 	voiceRunPath      = "/remote/voice/run"
 	voiceBriefPath    = "/remote/voice/brief"
@@ -43,6 +45,10 @@ const (
 	voiceFinishPath   = "/remote/voice/finish"
 	voiceForgetPath   = "/remote/voice/forget"
 	voiceWrapPath     = "/remote/voice/wrap"
+	voiceWakePath     = "/remote/voice/wake"
+	voiceDeferPath    = "/remote/voice/defer"
+	voiceUndeferPath  = "/remote/voice/undefer"
+	voicePriorityPath = "/remote/voice/priority"
 )
 
 // voiceLostReply is what to say when a request may have been carried out but
@@ -54,6 +60,10 @@ var voiceLostReply = map[string]string{
 	voiceFinishPath:   voiceErrMemoryNoAnswer,
 	voiceForgetPath:   voiceErrMemoryNoAnswer,
 	voiceWrapPath:     voiceErrWrapNoAnswer,
+	voiceWakePath:     voiceErrActNoAnswer,
+	voiceDeferPath:    voiceErrActNoAnswer,
+	voiceUndeferPath:  voiceErrActNoAnswer,
+	voicePriorityPath: voiceErrActNoAnswer,
 }
 
 // voiceClient talks to the lobby. base is e.g. "http://100.1.2.3:7474".
@@ -173,7 +183,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose end NAME [--force] | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME ['REASON'] | undefer NAME | wake NAME | priority NAME [--off] | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose end NAME [--force] | propose sleep NAME ['REASON'] | propose transfer NAME ACCOUNT | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -204,12 +214,12 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return runVoiceMemory(all, stdout, stderr)
 	}
-	need := map[string]int{"done": 1, "drop": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "defer": 1, "wrap": 1, "answer": 3, "release": 0, "run": 1, "cancel": 0, "brief": 1}
+	need := map[string]int{"done": 1, "drop": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "undefer": 1, "wake": 1, "wrap": 1, "answer": 3, "release": 0, "run": 1, "cancel": 0, "brief": 1}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	least := map[string]int{"say": 3, "look": 1, "propose": 2, "remember": 2}
+	least := map[string]int{"defer": 1, "priority": 1, "say": 3, "look": 1, "propose": 2, "remember": 2}
 	if n, ok := least[verb]; ok && len(rest) < n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
@@ -218,12 +228,9 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	if verb == "propose" && rest[0] == "end" {
-		// A flag in the name's place means that the name was left out.
-		if forced := len(rest) == 3 && rest[2] == "--force"; len(rest) != 2 && !forced || strings.HasPrefix(rest[1], "-") {
-			fmt.Fprintln(stderr, voiceUsage)
-			return 2
-		}
+	if !voiceManageArgsOK(verb, rest) {
+		fmt.Fprintln(stderr, voiceUsage)
+		return 2
 	}
 	var remembered []string
 	switch {
@@ -251,6 +258,29 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		return voiceFail(stderr, err)
 	}
 	return c.run(context.Background(), verb, rest, stdout, stderr)
+}
+
+// voiceManageArgsOK checks the arguments of the commands on a session that take
+// one more, which may be left out for some: true for any other command. A flag
+// in the place of a name means that the name was left out.
+func voiceManageArgsOK(verb string, a []string) bool {
+	flag := func(s string) bool { return strings.HasPrefix(s, "-") }
+	switch verb {
+	case "defer":
+		return len(a) <= 2
+	case "priority":
+		return !flag(a[0]) && (len(a) == 1 || len(a) == 2 && a[1] == "--off")
+	case "propose":
+		switch a[0] {
+		case "end":
+			return !flag(a[1]) && (len(a) == 2 || len(a) == 3 && a[2] == "--force")
+		case "sleep":
+			return !flag(a[1]) && len(a) <= 3
+		case "transfer":
+			return !flag(a[1]) && len(a) == 3 && !flag(a[2])
+		}
+	}
+	return true
 }
 
 func voiceFail(stderr io.Writer, err error) int {
@@ -289,7 +319,17 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 	case "skip":
 		err = c.act(ctx, stdout, "/remote/voice/skip", map[string]string{"session": a[0]})
 	case "defer":
-		err = c.act(ctx, stdout, "/remote/voice/defer", map[string]string{"session": a[0]})
+		body := map[string]string{"session": a[0]}
+		if len(a) > 1 {
+			body["reason"] = a[1]
+		}
+		err = c.act(ctx, stdout, voiceDeferPath, body)
+	case "undefer":
+		return c.runLong(ctx, stdout, stderr, voiceUndeferPath, map[string]string{"session": a[0]})
+	case "wake":
+		return c.runLong(ctx, stdout, stderr, voiceWakePath, map[string]string{"session": a[0]})
+	case "priority":
+		return c.runLong(ctx, stdout, stderr, voicePriorityPath, map[string]any{"session": a[0], "off": len(a) > 1})
 	case "wrap":
 		return c.runLong(ctx, stdout, stderr, voiceWrapPath, map[string]string{"session": a[0]})
 	case "screen":

@@ -20,7 +20,10 @@ ondeck-head voice show NAME                     one session's brief
 ondeck-head voice answer NAME EPISODE OPTION    pick an option
 ondeck-head voice say NAME EPISODE 'TEXT'       type free text, in single quotes
 ondeck-head voice skip NAME                     pass over it for now
-ondeck-head voice defer NAME                    park it until later
+ondeck-head voice defer NAME ['REASON']         park it until later; 'until 3pm' brings it back then
+ondeck-head voice undefer NAME                  clear a defer; a sleeping session is woken
+ondeck-head voice wake NAME                     wake a sleeping session
+ondeck-head voice priority NAME [--off]         put it first in line, or not
 ondeck-head voice wrap NAME                     have it run its wrap-up; ends nothing by itself
 ondeck-head voice screen NAME [CLIENT]          put a session on his screen and hold it there
 ondeck-head voice release                       end that hold
@@ -28,6 +31,8 @@ ondeck-head voice look ARGS...                  a tmux command that only reads
 ondeck-head voice propose tmux ARGS...          prepare any one tmux command
 ondeck-head voice propose clear NAME            prepare clearing a prompt's unsent text
 ondeck-head voice propose end NAME [--force]    prepare ending a session whose wrap-up finished clean; --force ends it without one
+ondeck-head voice propose sleep NAME ['REASON'] prepare closing a session at rest so that it can be woken later
+ondeck-head voice propose transfer NAME ACCOUNT prepare moving a session to another account, or to codex
 ondeck-head voice propose new PROJECT 'BRIEF'   prepare a new session with a brief
 ondeck-head voice run ID                        do what was proposed, after his yes
 ondeck-head voice cancel                        drop what was proposed, after his no
@@ -148,6 +153,10 @@ Refusals (`ondeck voice: refused (<result>)`, exit 1) mean nothing was done:
 | `needs_yes` | `look` won't run that. Propose it if he wants it |
 | `asleep` | the session is asleep |
 | `not_ready` | its wrap-up has not finished clean, or it is not at rest. Check with `list` |
+| `awake`, `not_deferred` | there is nothing to wake, or no defer to clear |
+| `which_account` | it can't go there. The `ACCOUNT` lines are where it can; ask which |
+| `codex` | Codex sessions can't be transferred |
+| `unsafe`, `long` | the reason has control characters, or is over 200 characters |
 | `busy` | something else is being sent there, or another session is starting. Say so |
 | `empty`, `unreadable` | see Clearing a prompt |
 | `no_project`, `which_project` | see Starting a session |

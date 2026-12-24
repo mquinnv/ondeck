@@ -40,10 +40,11 @@ const (
 )
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
-// model. mu guards cursor, voice, busy, pending, answered, deferFn and
-// screenFn. suggest, sum, texts and proposals carry their own locks. gather, rio,
-// suggestFn, voiceDeskFn, spokeFn and tmuxFn are set once at construction
-// (tests replace them before serving).
+// model. mu guards cursor, voice, busy, pending, answered, deferFn, screenFn,
+// sleepSessionFn, wakeSessionFn and askedFirst. suggest, sum, texts and
+// proposals carry their own locks. gather, rio, suggestFn, voiceDeskFn, spokeFn,
+// tmuxFn and transferFn are set once at construction (tests replace them before
+// serving).
 type remoteHub struct {
 	fleet *webFleet
 	cfg   RemoteConfig
@@ -60,6 +61,13 @@ type remoteHub struct {
 	answered map[string]time.Time // session name -> the Since it was last answered in
 	deferFn  func(swSession, string) error
 	screenFn func(session, client string, release bool) voiceScreenResult // voicescreen.go
+	// sleepSessionFn and wakeSessionFn are the lobby's sleep and wake
+	// (setSleepWakeFns), as webRemote has them.
+	sleepSessionFn func(name, reason string, edit bool) error
+	wakeSessionFn  func(name, note string, undefer bool) error
+	// askedFirst is when he last had voice put a session first in line, by
+	// name (voicePriorityHis).
+	askedFirst map[string]time.Time
 
 	suggest   suggestCache
 	texts     remoteTextCache
@@ -77,7 +85,7 @@ type remoteHub struct {
 	// anything to the conductor, after a time (voiceyes.go).
 	spokeFn func(after time.Time) (bool, error)
 	tmuxFn  voiceTmuxFn  // runs what voice proposes and looks at (voicetmux.go)
-	acts    atomic.Int32 // voice runs, briefs and wrap-up requests in flight (voiceActing)
+	acts    atomic.Int32 // voice actions in flight (voiceActing)
 	// memory is the conductor's store (voicememory.go), one for the hub since
 	// its lock is per value. Nil when the state directory can't be told.
 	memory *voiceMemory
@@ -92,6 +100,11 @@ type remoteHub struct {
 	nowFn       func() time.Time
 	sleepFn     func(time.Duration)
 	briefs      voiceBriefs // has its own lock
+
+	// For a transfer by voice (voicemanage.go). claude, the accounts there
+	// are, is set before serving.
+	claude     ClaudeConfig
+	transferFn func(name, account string, codex bool, client string) (string, error)
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
@@ -111,6 +124,7 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		busy:        map[string]bool{},
 		pending:     map[string]bool{},
 		answered:    map[string]time.Time{},
+		askedFirst:  map[string]time.Time{},
 		voice:       voiceCursor{desk: map[string]voiceDeskEntry{}},
 		texts:       remoteTextCache{read: lastAssistantText},
 		rio:         liveRemoteIO,
@@ -120,6 +134,7 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		launchFn:    runLauncher,
 		nowFn:       time.Now,
 		sleepFn:     time.Sleep,
+		transferFn:  swTransferRun,
 	}
 	h.spokeFn = h.conductorSpokeAfter
 	if dir, err := voiceStateDir(); err == nil {
@@ -154,6 +169,17 @@ func (h *remoteHub) setDeferFn(fn func(swSession, string) error) {
 	h.deferFn = fn
 }
 
+// setSleepWakeFns installs the lobby's sleep and wake paths, as setDeferFn does
+// its defer.
+func (h *remoteHub) setSleepWakeFns(sleep func(name, reason string, edit bool) error, wake func(name, note string, undefer bool) error) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sleepSessionFn, h.wakeSessionFn = sleep, wake
+}
+
 // remoteDeferMsg asks the lobby's Update to defer sess; the result goes to
 // done, which must be buffered.
 type remoteDeferMsg struct {
@@ -179,11 +205,11 @@ func remoteDeferVia(send func(tea.Msg), timeout time.Duration) func(swSession, s
 	}
 }
 
-// remoteDeferCmd is Update's handling of remoteDeferMsg: the same toggle the
-// lobby's own defer key writes, reported on done.
+// remoteDeferCmd is Update's handling of remoteDeferMsg: the same write as the
+// phone's defer, reported on done.
 func remoteDeferCmd(msg remoteDeferMsg) tea.Cmd {
 	return func() tea.Msg {
-		setDeferCmd(swDeferTarget(msg.sess), true, msg.reason)()
+		deferWriteCmd(remoteDeferArgs(swDeferTarget(msg.sess), true, msg.reason, time.Now()))()
 		msg.done <- nil
 		return nil
 	}
@@ -235,6 +261,9 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/answer", h.serveVoiceAnswer)
 	mux.HandleFunc("POST /remote/voice/skip", h.serveVoiceSkip)
 	mux.HandleFunc("POST /remote/voice/defer", h.serveVoiceDefer)
+	mux.HandleFunc("POST /remote/voice/undefer", h.serveVoiceUndefer)
+	mux.HandleFunc("POST /remote/voice/wake", h.serveVoiceWake)
+	mux.HandleFunc("POST /remote/voice/priority", h.serveVoicePriority)
 	mux.HandleFunc("POST /remote/voice/wrap", h.serveVoiceWrap)
 	mux.HandleFunc("POST /remote/voice/screen", h.serveVoiceScreen)
 	mux.HandleFunc("POST /remote/voice/remember", h.serveVoiceRemember)
@@ -642,12 +671,6 @@ func (h *remoteHub) skip(w http.ResponseWriter, r *http.Request, cur *remoteCurs
 }
 
 func (h *remoteHub) serveDefer(w http.ResponseWriter, r *http.Request) {
-	h.deferSession(w, r, &h.cursor, remoteDeferReason)
-}
-
-// deferSession defers the named session with reason as its blocker, then
-// lets cur (which mu guards) go of it if it was opened.
-func (h *remoteHub) deferSession(w http.ResponseWriter, r *http.Request, cur *remoteCursor, reason string) {
 	var req remoteSessionReq
 	if !decodeRemoteBody(w, r, &req) {
 		return
@@ -656,7 +679,13 @@ func (h *remoteHub) deferSession(w http.ResponseWriter, r *http.Request, cur *re
 		writeRemoteJSON(w, http.StatusBadRequest, remoteResult{"bad request"})
 		return
 	}
-	sess, ok := h.lookup(req.Session)
+	h.deferNamed(w, req.Session, &h.cursor, remoteDeferReason)
+}
+
+// deferNamed defers the session name with reason as its blocker, then lets cur
+// (which mu guards) go of it if it was opened.
+func (h *remoteHub) deferNamed(w http.ResponseWriter, name string, cur *remoteCursor, reason string) {
+	sess, ok := h.lookup(name)
 	if !ok {
 		writeRemoteJSON(w, http.StatusNotFound, remoteResult{"gone"})
 		return
