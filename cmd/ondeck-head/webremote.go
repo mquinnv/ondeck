@@ -853,6 +853,8 @@ type remoteQueueView struct {
 	Queue    []string `json:"queue"`
 	Replies  []string `json:"replies"`
 	Suggest  bool     `json:"suggest"`
+	// SuggestOff is why Suggest is false, in words for the page.
+	SuggestOff string `json:"suggest_off,omitempty"`
 	// Banner is conductor.banner: scoreboard, train or none. The page's own
 	// conductor shows the arrival card it names.
 	Banner string `json:"banner"`
@@ -878,6 +880,9 @@ func (r *webRemote) queueView() remoteQueueView {
 	q := conductQueue(all)
 	pos := map[string]int{}
 	v := remoteQueueView{Sessions: []remoteSession{}, Queue: []string{}, Replies: r.replies, Suggest: r.suggest.enabled(), Banner: r.banner, DoneCommand: r.doneCommand}
+	if !v.Suggest {
+		v.SuggestOff = r.suggest.offReason()
+	}
 	v.Budget, v.Accounts = r.fleet.budgetView()
 	v.Headless = r.fleet.headless()
 	for i, s := range q {

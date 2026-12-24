@@ -78,11 +78,11 @@ const summaryRetryFloor = 30 * time.Second
 const summaryGrowthMin = 3
 
 // summarizerAcquireFloor / summarizerAcquireMax pace and cap re-attempts at
-// constructing the summarizer after a keyless startup. Each attempt against a
-// writerless FIFO parks up to 2 goroutines for the life of the process (see
-// readEnvFileValue), so attempts cannot be unbounded: 120 attempts a minute
-// apart covers a two-hour lock at a worst case of ~240 parked goroutines,
-// after which the feature stays off until the head restarts.
+// constructing the summarizer after a keyless startup. 120 attempts a minute
+// apart covers a two-hour lock, after which the feature stays off until the
+// head restarts: with many heads open, each one's attempts contend for the
+// FIFO with everyone else's. (A timed-out attempt costs one blocked read, which
+// the next attempt takes over; see parkedEnvReads.)
 const (
 	summarizerAcquireFloor = time.Minute
 	summarizerAcquireMax   = 120

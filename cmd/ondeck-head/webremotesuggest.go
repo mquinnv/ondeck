@@ -527,7 +527,10 @@ func screenSig(screen string) string {
 // remoteSuggestions caches one entry per session, for its current episode,
 // and runs at most suggestMaxInFlight calls at once.
 type remoteSuggestions struct {
-	gen     remoteSuggester
+	gen remoteSuggester // fixed at construction; nil: ask sum
+	// sum is the lobby's summarizer, whose key may arrive later. Set before
+	// serving.
+	sum     *summarizerSource
 	mu      sync.Mutex
 	entries map[string]*remoteSuggestEntry
 	sem     chan struct{}
@@ -544,7 +547,33 @@ func newRemoteSuggestions(gen remoteSuggester) *remoteSuggestions {
 	}
 }
 
-func (c *remoteSuggestions) enabled() bool { return c != nil && c.gen != nil }
+// suggester is what drafts replies, or nil while nothing can. A nil
+// *Summarizer must come out as a nil interface, or suggestions would look on
+// and call through a nil client.
+func (c *remoteSuggestions) suggester() remoteSuggester {
+	if c == nil {
+		return nil
+	}
+	if c.gen != nil {
+		return c.gen
+	}
+	if s := c.sum.get(); s != nil {
+		return s
+	}
+	return nil
+}
+
+// enabled can go from false to true while the lobby runs, never back.
+func (c *remoteSuggestions) enabled() bool { return c.suggester() != nil }
+
+// offReason is why suggestions are off, for the page, or "" when they are on
+// or nothing is known.
+func (c *remoteSuggestions) offReason() string {
+	if c == nil || c.gen != nil {
+		return ""
+	}
+	return c.sum.offReason()
+}
 
 // get is the state for sess's current episode.
 func (c *remoteSuggestions) get(sess swSession) remoteSuggestState {
@@ -691,7 +720,8 @@ func (c *remoteSuggestions) ensureScreen(sess swSession, fixed []string, screen,
 // (tests call it directly). screen is called only once a call has started,
 // in its goroutine after it gets a call slot.
 func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen func() string, sig, question string) {
-	if !c.enabled() || !suggestWaiting(sess.State) {
+	gen := c.suggester()
+	if gen == nil || !suggestWaiting(sess.State) {
 		return
 	}
 	ep := webRemoteEpisode(sess)
@@ -739,7 +769,7 @@ func (c *remoteSuggestions) ensureSig(sess swSession, fixed []string, screen fun
 			e.sig = screenSig(scr)
 		}
 		c.mu.Unlock()
-		items, err := c.gen.SuggestWebReplies(ctx, sess, scr, fixed)
+		items, err := gen.SuggestWebReplies(ctx, sess, scr, fixed)
 		c.finishCall(sess.Name, ep, call, items, err)
 	}()
 }

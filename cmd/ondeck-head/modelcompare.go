@@ -101,12 +101,17 @@ func runModelCompare(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "config: %v\n", err)
 		return 1
 	}
-	opts := summarizerEnvOptions(cfg.Summary)
-	if opts == nil {
+	creds, how := lookupSummarizerCreds(cfg.Summary.APIKeyFile)
+	if how == envUnreadable {
+		fmt.Fprintf(stderr, "Couldn't read the API key and base URL from %s (is 1Password locked?).\n", cfg.Summary.APIKeyFile)
+		return 1
+	}
+	if how != envFound {
 		fmt.Fprintf(stderr, "No API key found: set ANTHROPIC_API_KEY, or put it in %s (summary.api_key_file), the way ondeck reads it.\n", cfg.Summary.APIKeyFile)
 		return 1
 	}
-	baseURL := configValue(cfg.Summary.APIKeyFile, "ANTHROPIC_BASE_URL")
+	opts := creds.options()
+	baseURL := creds.base
 	if baseURL == "" {
 		baseURL = "https://api.anthropic.com"
 	}
