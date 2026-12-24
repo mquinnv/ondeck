@@ -1379,10 +1379,10 @@ type usageMsg struct {
 // usageQuietPeriod is how long a pane stays off the SPAWN path after an answer
 // that can produce nothing to render.
 //
-// A spawn is not free: ~2.2s of Claude Code plus every SessionStart hook the
-// user has installed. Repeating that every usageTTL forever, to be told the
-// same nothing, is the cost this window exists to cap — six hours takes it
-// from 96 spawns a day to four. It is a delay and never a latch:
+// A spawn is not free: it is a few seconds of Claude Code. Repeating that every
+// usageTTL forever, to be told the same nothing, is the cost this window exists
+// to cap — six hours takes it from 96 spawns a day to four. It is a delay and
+// never a latch:
 // rate_limits_available:false can be fixed by a `claude login`, and a plan can
 // gain a model-scoped window, neither of which restarts this process. The
 // cache half of the loop keeps running throughout at zero spawn cost, so rows
