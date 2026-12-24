@@ -1316,12 +1316,16 @@ answered or changes, voice takes the priority mark back off; a mark you set
 yourself with `p` stays. A pane voice can't read right now is not sent to the
 desk: the conductor says so and skips it.
 
-Before every answer the conductor reads back which session it is going to and
-exactly what it will send, and waits for you to say yes. For `voice answer` and
-`voice say` that is a rule in the `ondeck-voice` skill, not in code; the limits
-above are what the lobby enforces. When an idle session
-asks in prose ("want me to merge thirteen oh six?"), a spoken reply goes like
-any other, and the read-back is the only check.
+A message you ask for, a suggested message you take up or change, and a clear
+answer to a session's question go straight out, and the conductor then says what
+it sent. It reads back the session and the exact text first, and waits for your
+yes, when the target or meaning is unclear, or when the message would approve a
+merge, a deploy, a production write, a deletion, or anything sent to people
+outside the sessions. For `voice answer` and `voice say` that is a rule in the
+`ondeck-voice` skill, not in code; the limits above are what the lobby enforces.
+When an idle session asks in prose ("want me to merge thirteen oh six?"), the
+lobby can't tell that a "yes" approves a merge, so that read-back is the only
+check.
 
 Each answer carries the session and the question it was meant for. As with the
 glasses, the lobby re-reads the pane first, and if the session has moved on,
