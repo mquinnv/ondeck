@@ -245,6 +245,9 @@ func bgOverride(s State, count int, oldest time.Time, unsure int) State {
 	return s
 }
 
+// askToolName is the tool that asks the human a question.
+const askToolName = "AskUserQuestion"
+
 // askOverride upgrades s to Asking when the ask-marker says an
 // AskUserQuestion is pending and the transcript has produced nothing newer.
 // markerTime is the marker file's mtime (zero when there is no marker).
@@ -255,7 +258,11 @@ func bgOverride(s State, count int, oldest time.Time, unsure int) State {
 // interrupted turn — either way the transcript overtakes the marker and the
 // override stops applying, even if the hook's cleanup never ran.
 //
-// Only the not-actively-working verdicts are overridden. An unresolved
+// Only the not-actively-working verdicts are overridden, and the question's
+// own tool_use: newer Claude Code versions write that to the transcript while
+// the question is still open, and one question must stay one state with one
+// Since, or an answer sent from a page that saw it earlier is refused as being
+// for another. Any other unresolved
 // foreground tool_use (StateTool) means the marker is stale by construction —
 // a question can't be pending while another tool runs — and Error/Compacting
 // are more specific truths.
@@ -263,8 +270,9 @@ func askOverride(s State, events []Event, markerTime time.Time) State {
 	if markerTime.IsZero() {
 		return s
 	}
-	switch s.Kind {
-	case StateIdle, StateThinking, StateBackground, StateUnsure:
+	switch {
+	case s.Kind == StateIdle, s.Kind == StateThinking, s.Kind == StateBackground, s.Kind == StateUnsure:
+	case s.Kind == StateTool && s.ToolName == askToolName:
 	default:
 		return s
 	}

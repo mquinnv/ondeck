@@ -1,0 +1,20 @@
+     │ Context: add notes.txt in the working directory, containing one line.     │
+     │ Plan: create it with the Write tool, then verify it has exactly one line. │
+     ╰───────────────────────────────────────────────────────────────────────────╯
+
+❯ Use the AskUserQuestion tool to ask me one question, "Pick a fruit?", with options Apple and Pear. After I answer reply only: ok.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Planning: /Users/dev/.claude/plans/plan-add-a-file-zazzy-kernighan-of-b6987529-8e8b-4a7a-8ea4-34ef34bb6382.md
+
+  Ask · Fruit
+
+  Pick a fruit?
+  ❯ 1. Apple
+       Choose apple
+    2. Pear
+       Choose pear
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── zz-remote-test ─

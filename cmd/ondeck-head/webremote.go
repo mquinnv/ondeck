@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"os"
 	"os/exec"
@@ -96,6 +97,10 @@ const (
 	// remoteEscapeSettle is the pause after an Esc that closes a dialog,
 	// before typing into the prompt it reveals.
 	remoteEscapeSettle = 400 * time.Millisecond
+	// remoteEscapePolls more looks, remoteEscapePoll apart, are taken when
+	// the prompt has not been drawn by then.
+	remoteEscapePolls = 8
+	remoteEscapePoll  = 250 * time.Millisecond
 )
 
 // defaultWebReplies are the canned answers when web.replies is unset.
@@ -565,6 +570,9 @@ type remoteSession struct {
 	State      string `json:"state"`
 	StateEmoji string `json:"state_emoji,omitempty"`
 	Waiting    bool   `json:"waiting"`
+	// Resting: at its prompt with background work still running, so it takes
+	// a reply though it is not Waiting (remoteResting).
+	Resting bool `json:"resting,omitempty"`
 	// Dialog: a question or permission prompt is open, so the answer is a
 	// keypress (an option number), not a typed prompt.
 	Dialog bool `json:"dialog"`
@@ -729,6 +737,26 @@ func remoteDialog(state string) bool {
 	return state == "Asking" || state == "Tool:AskUserQuestion" || state == "Awaiting"
 }
 
+// remoteResting reports a published state whose turn is over while work it
+// launched still runs (or can't be told to have ended). The session sits at
+// its prompt and takes a reply like an idle one, but isWaiting stays false:
+// nothing needs the human, so the conductor does not go there.
+func remoteResting(state string) bool {
+	kind, ok := publishedStateKind(state)
+	return ok && (kind == StateBackground || kind == StateUnsure)
+}
+
+// restingAsIdle is a resting session as the suggestions see it: idle, with a
+// Since that stands for the turn that ended (its prompt and its last text). The
+// published Since is when the background work began, which stays put from turn
+// to turn, so drafts keyed on it would go stale.
+func restingAsIdle(s swSession, lastText string) swSession {
+	h := fnv.New32a()
+	h.Write([]byte(s.Prompt + "\x00" + lastText))
+	s.State, s.Since = "Idle", time.Unix(int64(h.Sum32()), 0)
+	return s
+}
+
 // webRemoteEpisode is the opaque episode id for s.
 func webRemoteEpisode(s swSession) string {
 	return s.State + "@" + s.Since.UTC().Format(time.RFC3339Nano)
@@ -740,6 +768,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		Emoji:       s.Emoji,
 		State:       webStateWord(s.State),
 		Waiting:     isWaiting(s.State),
+		Resting:     remoteResting(s.State),
 		Dialog:      remoteDialog(s.State),
 		Episode:     webRemoteEpisode(s),
 		Since:       webTime(s.Since),
@@ -889,10 +918,10 @@ func (r *webRemote) queueView() remoteQueueView {
 		pos[s.Name] = i + 1
 		v.Queue = append(v.Queue, s.Name)
 	}
-	names := map[string]bool{}
+	names, episodes := map[string]bool{}, map[string]string{}
 	kids := remoteChildren(all)
 	for _, s := range all {
-		names[s.Name] = true
+		names[s.Name], episodes[s.Name] = true, webRemoteEpisode(s)
 		rs := toRemoteSession(s, pos[s.Name])
 		rs.Account = r.rowAccount(s)
 		rs.AccountLabel = r.rowAccountLabel(rs.Account)
@@ -900,7 +929,7 @@ func (r *webRemote) queueView() remoteQueueView {
 		v.Sessions = append(v.Sessions, rs)
 	}
 	r.suggest.prune(names)
-	r.pruneAnswered(names)
+	r.pruneAnswered(episodes)
 	return v
 }
 
@@ -1185,8 +1214,8 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	}
 	captured := false
 	question := "" // dialogQuestion of the captured screen
+	lastText := "" // the newest assistant text
 	if s.ClaudePane != "" {
-		lastText := ""
 		if r.convo != nil && !preview {
 			switch st, text, err := r.convo.stampErr(s.ClaudePane); {
 			case err == nil:
@@ -1212,7 +1241,13 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	// so one with no pane or no screen is "off" like any other blocked one,
 	// not an error about replies that were never coming. The next stop's
 	// prefetch (below) is not this session's drafting, so it keeps isWaiting.
-	waiting := suggestWaiting(s.State)
+	// A resting one (see remoteResting) can be replied to just as an idle one
+	// can, so it is drafted for as one.
+	sug := s
+	if remoteResting(s.State) {
+		sug = restingAsIdle(s, lastText)
+	}
+	waiting := suggestWaiting(sug.State)
 	switch {
 	case preview:
 		v.Suggestions = remoteSuggestState{Status: suggestStatusOff}
@@ -1227,7 +1262,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			// Drafted from the unfiltered fleet on purpose: hide_private_orgs
 			// screens still go to the summary model, because the remote is
 			// token-gated and shows those sessions anyway.
-			r.suggest.ensureScreen(s, r.replies, v.Screen, question)
+			r.suggest.ensureScreen(sug, r.replies, v.Screen, question)
 		}
 		if isWaiting(s.State) {
 			// Conduction is a walk down the queue, so draft the next stop's
@@ -1236,7 +1271,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 				r.prefetch(next)
 			}
 		}
-		v.Suggestions = r.suggest.get(s)
+		v.Suggestions = r.suggest.get(sug)
 	}
 	remoteJSON(w, v)
 }
@@ -1527,27 +1562,28 @@ func (r *webRemote) target(w http.ResponseWriter, name, episode string, send boo
 		remoteError(w, http.StatusConflict, "moved", name+" has moved on since you looked: now "+webStateWord(s.State))
 		return s, false
 	}
-	if send && episode != "" && r.answeredEpisode(name) == episode {
+	if send && episode != "" && r.answeredHolds(s) {
 		remoteError(w, http.StatusConflict, "moved", "already answered; waiting for the session to move on")
 		return s, false
 	}
 	return s, true
 }
 
-// answeredEpisode is the episode a send last landed in for name, or "".
-func (r *webRemote) answeredEpisode(name string) string {
+// answeredHolds reports whether a send already landed in s's episode and s has
+// not moved on since. A newer prompt is a turn too short for pruneAnswered to
+// have seen (see there for why the episode alone can't tell).
+func (r *webRemote) answeredHolds(s swSession) bool {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
-	a, ok := r.answered[name]
-	if !ok || time.Since(a.at) >= remoteAnsweredHold {
-		return ""
-	}
-	return a.episode
+	a, ok := r.answered[s.Name]
+	return ok && time.Since(a.at) < remoteAnsweredHold && a.episode == webRemoteEpisode(s) && a.prompt == s.Prompt
 }
 
-// remoteAnswered is one answered record: the episode and when the send landed.
+// remoteAnswered is one answered record: the episode, the session's last
+// prompt before the send, and when the send landed.
 type remoteAnswered struct {
 	episode string
+	prompt  string
 	at      time.Time
 }
 
@@ -1558,14 +1594,14 @@ type remoteAnswered struct {
 // hold to its conduction (ANSWERED_HOLD_MS).
 const remoteAnsweredHold = 45 * time.Second
 
-// markAnswered records that a send landed in name's episode.
-func (r *webRemote) markAnswered(name, episode string) {
+// markAnswered records that a send landed in s's episode.
+func (r *webRemote) markAnswered(s swSession) {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
 	if r.answered == nil {
 		r.answered = map[string]remoteAnswered{}
 	}
-	r.answered[name] = remoteAnswered{episode: episode, at: time.Now()}
+	r.answered[s.Name] = remoteAnswered{episode: webRemoteEpisode(s), prompt: s.Prompt, at: time.Now()}
 }
 
 // forgetAnswered drops name's record.
@@ -1575,12 +1611,16 @@ func (r *webRemote) forgetAnswered(name string) {
 	delete(r.answered, name)
 }
 
-// pruneAnswered drops records for sessions that no longer exist.
-func (r *webRemote) pruneAnswered(names map[string]bool) {
+// pruneAnswered drops records for sessions that no longer exist or have left
+// the episode answered; episodes is the fleet's, by name. A session with
+// background work comes back to the same episode after its turn (its Since is
+// the work's start), so a record kept past the turn would refuse the next
+// reply as "already answered".
+func (r *webRemote) pruneAnswered(episodes map[string]string) {
 	r.answeredMu.Lock()
 	defer r.answeredMu.Unlock()
-	for name := range r.answered {
-		if !names[name] {
+	for name, a := range r.answered {
+		if episodes[name] != a.episode {
 			delete(r.answered, name)
 		}
 	}
@@ -1837,6 +1877,19 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		teardownLogf("remote: send to %s: published %s but no such dialog is on the pane; going on", s.Name, s.State)
 	}
 	empty, code := remotePromptState(raw, r.vimMode)
+	for i := 0; done != "" && code == "unrecognized" && i < remoteEscapePolls; i++ {
+		// The dialog has been told to close, but a busy session can take
+		// longer to draw its prompt again. Only looking: nothing is typed
+		// until a prompt is recognised.
+		r.sleep(remoteEscapePoll)
+		again, err := r.tmux.capture(pane, true, 0)
+		if err != nil {
+			fail("capture", err)
+			return
+		}
+		raw = again
+		empty, code = remotePromptState(raw, r.vimMode)
+	}
 	insertNote := ""
 	if code == "vim_normal" && r.vimInsertable(raw) {
 		// Known vim mode and an empty box: one "i" is harmless, so press it
@@ -1926,7 +1979,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusBadGateway, "partial", "typed but not submitted: "+err.Error())
 		return
 	}
-	r.markAnswered(s.Name, body.Episode)
+	r.markAnswered(s)
 	teardownLogf("remote: sent %d chars to %s", len(text), s.Name)
 	remoteJSON(w, remoteOK{OK: true})
 }

@@ -204,7 +204,7 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
 func TestWebRemoteDecisionNeverBlind(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConvoJS) + fakeDOM
-	for _, f := range []string{"inlineNodes", "mdNodes", "convoStale", "askNodes", "termButton", "termNote", "renderDecision", "answerNodes",
+	for _, f := range []string{"inlineNodes", "mdNodes", "convoStale", "askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "atPrompt",
 		"offeredQuestion", "dialogFocusQuestion"} {
 		src += jsFunction(t, page, f) + "\n"
 	}
@@ -368,7 +368,7 @@ func placingSource(t *testing.T, more ...string) string {
 	src := ""
 	for _, f := range append(more, "renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
 		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "typing", "renderConvo", "convoState", "convoTail",
-		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips", "markKeyChip") {
+		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "atPrompt", "offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips", "markKeyChip") {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsLine(t, page, "FIT") + "\n" + jsLine(t, page, "CONVO_NEAR_PX") + "\n" + jsLine(t, page, "CUT_MSG") + "\n" +

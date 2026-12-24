@@ -20,7 +20,7 @@ const WIDE = { matches: false };
 const S = { replies: ['go on'], suggestOn: true, detailError: '' };
 const sendWithUndo = () => {}, doKey = () => {}, doSend = () => {}, loadIntoComposer = () => {}, attachLongPress = () => {};
 `
-	for _, f := range []string{"termButton", "termNote", "answerNodes", "liveChips", "markKeyChip", "svNumberChips", "suggestionChip", "offeredQuestion", "dialogFocusQuestion"} {
+	for _, f := range []string{"termButton", "termNote", "answerNodes", "atPrompt", "liveChips", "markKeyChip", "svNumberChips", "suggestionChip", "offeredQuestion", "dialogFocusQuestion"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	src += `
@@ -56,6 +56,10 @@ for (const wide of [false, true]) {
   const p = draw(plain, { kind: 'message', text: 'hi' }, ready('', [{ label: 'Continue', text: 'continue please' }]), wide);
   out[w + 'Plain'] = [labels(p), classed(p, 'sugg').length, classed(p, 'fixed').length];
 }
+// At its prompt with background work running, a session is offered both; while
+// a turn runs, neither.
+const rest = { name: 'a', episode: 'e', waiting: false, resting: true };
+out.resting = [rest, { ...rest, resting: false }].map(s => { const q = draw(s, { kind: 'message', text: 'hi' }, ready('', [{ label: 'Go', text: 'go' }]), true); return [labels(q), classed(q, 'sugg').length]; });
 // Blocked sessions still show no suggestions.
 const blocked = { name: 'a', episode: 'e', waiting: true, blocked: 'on a dialog' };
 const b = draw(blocked, permit, ready('', [{ label: 'x', text: 'x' }]), false);
@@ -63,7 +67,8 @@ out.blocked = [labels(b).includes('Suggested'), classed(b, 'sugg').length];
 console.log(JSON.stringify(out));
 `
 	got := runPageHarness(t, src)
-	want := map[string]any{"blocked": []any{false, 0.0}}
+	want := map[string]any{"blocked": []any{false, 0.0},
+		"resting": []any{[]any{[]any{"✦ Suggested", "Quick replies"}, 1.0}, []any{[]any{}, 0.0}}}
 	for _, w := range []string{"phone", "wide"} {
 		want[w+"Section"] = []any{[]any{"Answer"}, 0.0, 0.0, 0.0}
 		want[w+"Marked"] = []any{[]any{"1:Suggested: Approve it"}, 1.0, 1.0, true}

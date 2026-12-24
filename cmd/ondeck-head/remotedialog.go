@@ -2,6 +2,7 @@ package main
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -55,7 +56,52 @@ var dialogBoxRe = regexp.MustCompile(`^\[[^\]]?\]\s+`)
 const (
 	dialogPlanFooter   = "ctrl+g to edit in Vim · "
 	dialogPlanQuestion = "Claude has written up a plan and is ready to execute"
+	// dialogPlanAsk is all of the question the second layout has left.
+	dialogPlanAsk = "Would you like to proceed?"
 )
+
+// Claude Code 2.1.358 draws its dialogs in a second layout: the footer is in
+// lower case with "esc to cancel" last, a full-width rule closes the dialog
+// under it, an ask's header starts with "Ask" and its rows end at "Type
+// something else" with no "Chat about this". Sessions keep the version they
+// started on, so both layouts are read.
+
+// dialogFooter is the index of the dialog's footer in lines (each without
+// trailing blanks): the last non-blank line, or, when that is the second
+// layout's closing rule, the footer above it. -1 for a blank capture.
+func dialogFooter(lines []string) int {
+	prev := func(i int) int {
+		for i >= 0 && lines[i] == "" {
+			i--
+		}
+		return i
+	}
+	last := prev(len(lines) - 1)
+	if last < 0 || !isRuleLine(lines[last]) {
+		return last
+	}
+	if up := prev(last - 1); up >= 0 {
+		foot := strings.ToLower(strings.TrimSpace(lines[up]))
+		if strings.Contains(foot, "esc to cancel") || strings.Contains(foot, "enter to select") ||
+			strings.HasPrefix(foot, strings.ToLower(dialogPlanFooter)) {
+			return up
+		}
+	}
+	return last
+}
+
+// askHeader splits the second layout's ask header, "Ask · Colour" or, for
+// several questions, the tabs "Ask  Size ✔   Crust   Submit", into what
+// follows "Ask" and whether that is tabs. ok is false for any other line.
+func askHeader(h string) (rest string, tabs, ok bool) {
+	if r, found := strings.CutPrefix(h, "Ask · "); found {
+		return strings.TrimSpace(r), false, true
+	}
+	if r, found := strings.CutPrefix(h, "Ask  "); found {
+		return strings.TrimSpace(r), true, true
+	}
+	return "", false, false
+}
 
 // parsePaneDialog reads the dialog at the bottom of a plain tmux capture
 // (no -e). Its result decides which keys a remote device may press, so every
@@ -68,26 +114,26 @@ func parsePaneDialog(capture string) paneDialog {
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(l, " \t\r")
 	}
-	footer := len(lines) - 1
-	for footer >= 0 && lines[footer] == "" {
-		footer--
-	}
+	footer := dialogFooter(lines)
 	if footer < 0 {
 		return paneDialog{}
 	}
-	foot := strings.TrimSpace(lines[footer])
+	foot := strings.ToLower(strings.TrimSpace(lines[footer]))
+	cancel := strings.Contains(foot, "esc to cancel")
 
 	var kind dialogKind
 	switch {
-	case strings.HasPrefix(foot, dialogPlanFooter):
+	case strings.HasPrefix(foot, strings.ToLower(dialogPlanFooter)):
 		kind = dialogPlan
-	case strings.Contains(foot, "Esc to cancel") && strings.Contains(foot, "Enter to select"):
+	case cancel && (strings.Contains(foot, "enter to select") || strings.Contains(foot, "space to toggle")):
 		kind = dialogAsk
-	case strings.HasPrefix(foot, "Esc to cancel") && strings.Contains(foot, "Tab to amend"):
+	case cancel && (strings.HasPrefix(foot, "esc to cancel") && strings.Contains(foot, "tab to amend") ||
+		strings.HasPrefix(foot, "tab to amend")):
 		// Without "· Tab to amend" a row has been Tab-amended into a text
 		// field, where what a digit does was never measured.
 		kind = dialogPermit
-	case strings.Contains(foot, "Esc to cancel"), strings.Contains(foot, "Enter to select"):
+	case strings.Contains(lines[footer], "Esc to cancel"), strings.Contains(foot, "enter to select"),
+		cancel && slices.ContainsFunc(lines[footer+1:], isRuleLine): // the second layout's closing rule
 		return paneDialog{Kind: dialogUnknown}
 	default:
 		return paneDialog{}
@@ -229,11 +275,37 @@ func parsePaneDialog(capture string) paneDialog {
 
 	switch kind {
 	case dialogAsk:
+		// In plan mode the second layout names the plan file first, on as many
+		// lines as its path takes.
+		if len(head) > 0 && strings.HasPrefix(head[0], "Planning: ") {
+			for k, h := range head {
+				if _, _, ok := askHeader(h); ok {
+					head = head[k:]
+					break
+				}
+			}
+		}
 		if len(head) < 2 {
 			return unknown
 		}
 		header := head[0]
-		complex := strings.Contains(header, "←") || strings.Contains(header, "→") ||
+		rest, tabs, second := askHeader(header)
+		if second {
+			header = rest
+		}
+		// freeRows reports whether rows end as the layout's asks do, with the
+		// row to type in (and in the first layout one to chat).
+		freeRows := func(out []dialogRow) bool {
+			n := len(out) - 1
+			if !second {
+				if n < 0 || !strings.HasPrefix(out[n].Label, "Chat about this") {
+					return false
+				}
+				n--
+			}
+			return n >= 1 && strings.HasPrefix(dialogBoxRe.ReplaceAllString(out[n].Label, ""), "Type something")
+		}
+		complex := tabs || strings.Contains(header, "←") || strings.Contains(header, "→") ||
 			strings.Contains(header, "✔ Submit")
 		for _, r := range rows {
 			if strings.HasPrefix(r.label, "[") {
@@ -244,26 +316,22 @@ func parsePaneDialog(capture string) paneDialog {
 		if complex {
 			// Display rows only, and only for the layout recorded in the
 			// fixtures, as strictly as a single ask: options, then "Type
-			// something" (checkbox stripped), then "Chat about this". Anything
-			// else (the Submit tab, a redraw, a typed-into free row) keeps
+			// something" (checkbox stripped), then, in the first layout, "Chat
+			// about this". Anything else (the Submit tab, a redraw, a typed-into free row) keeps
 			// the prompt and no rows, so the page falls back to bare keys.
 			out := build(false)
-			if len(out) < 3 ||
-				!strings.HasPrefix(dialogBoxRe.ReplaceAllString(out[len(out)-2].Label, ""), "Type something") ||
-				!strings.HasPrefix(out[len(out)-1].Label, "Chat about this") {
+			if !freeRows(out) {
 				out = nil
 			}
 			return paneDialog{Kind: dialogAskComplex, Prompt: prompt, Rows: out, Header: header}
 		}
-		if !strings.HasPrefix(header, "☐ ") || !strings.Contains(foot, "↑/↓ to navigate") {
+		if !second && !strings.HasPrefix(header, "☐ ") || !strings.Contains(foot, "↑/↓ to navigate") {
 			return unknown
 		}
 		// Option descriptions sit where wraps would, so they go to Desc and
 		// stay out of the label.
 		out := build(false)
-		if len(out) < 3 ||
-			!strings.HasPrefix(out[len(out)-2].Label, "Type something") ||
-			!strings.HasPrefix(out[len(out)-1].Label, "Chat about this") {
+		if !freeRows(out) {
 			return unknown
 		}
 		return paneDialog{Kind: dialogAsk, Prompt: prompt, Rows: out, Header: header}
@@ -299,7 +367,7 @@ func parsePaneDialog(capture string) paneDialog {
 	default: // dialogPlan
 		q := -1
 		for k, h := range head {
-			if strings.HasPrefix(h, dialogPlanQuestion) {
+			if strings.HasPrefix(h, dialogPlanQuestion) || h == dialogPlanAsk {
 				q = k
 			}
 		}

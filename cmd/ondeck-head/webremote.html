@@ -1975,6 +1975,9 @@ function afterAnswer(name, episode) {
 function voiceIdle(s) { return !!(s.voice && !s.dialog && !s.blocked); }
 // IS_BUSY is who the empty screen counts as working.
 const IS_BUSY = s => !s.waiting || (s.voice && !s.deferred);
+// atPrompt is a session a typed reply suits: waiting at its prompt, or
+// resting there while work it launched runs on (never conducted to).
+function atPrompt(s) { return !!((s.waiting || s.resting) && !s.dialog && !s.blocked); }
 function stateClass(s) {
   if (s.sleeping) return 'sleep';
   if (s.deferred) return 'defer';
@@ -3295,7 +3298,7 @@ function renderDecision(ds, d) {
     const first = home.firstChild;
     DEC.box.forEach(n => home.insertBefore(n, first));
   }
-  const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, !!d, !!(d && d.screen), detailErr,
+  const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, !!d, !!(d && d.screen), detailErr,
     fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies]);
   if (sig === DEC.sig) return res;
   DEC.sig = sig;
@@ -3386,7 +3389,7 @@ function answerNodes(ds, d, fc, term, can) {
   }
 
   // Summary-model suggestions (outside a dialog: a plain waiting prompt).
-  if (ds.waiting && !ds.blocked && !ds.dialog) {
+  if (atPrompt(ds)) {
     const lab = el('div', 'section-label');
     lab.append(el('span', 'spark', '✦'), document.createTextNode(' Suggested'));
     after.append(lab);
@@ -3437,8 +3440,8 @@ function answerNodes(ds, d, fc, term, can) {
     }
     after.append(box);
   }
-  // Fixed replies: always available while waiting at a prompt.
-  if (ds.waiting && !ds.dialog && !ds.blocked && S.replies.length) {
+  // Fixed replies: always available at a prompt.
+  if (atPrompt(ds) && S.replies.length) {
     after.append(el('div', 'section-label', 'Quick replies'));
     const row = el('div', 'fixed-row');
     S.replies.forEach(r => {
@@ -3566,7 +3569,7 @@ function renderComposer(s) {
   $('inputRow').classList.toggle('hidden', !!s.blocked);
   if (s.blocked) warn('blocked: nothing can be typed into this dialog');
   else if (s.dialog) warn('question open: sending will offer to dismiss it');
-  else if (!s.waiting) warn('busy: your message queues behind the turn');
+  else if (!s.waiting && !s.resting) warn('busy: your message queues behind the turn');
   tgt.classList.toggle('hidden', !tgt.textContent);
   // Skip on a conductor-driven view, Back to queue on one you opened: both
   // go to the switchboard, where the conductor takes the view on.
