@@ -39,6 +39,7 @@ func wantHarness(t *testing.T, got, want map[string]any) {
 // conductor, against stub views.
 const svEscHarness = `
 const LOBBY = WebConductor.LOBBY;
+const composerDraft = () => els.input.value.trim();
 const els = { input: { value: '' }, escBtn: { classList: { contains: () => true }, click() {} } };
 const $ = id => els[id];
 const sessions = {

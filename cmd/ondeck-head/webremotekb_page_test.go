@@ -228,7 +228,7 @@ func TestWebRemoteComposerLine(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := fakeDOM + `
 const WIDE = { matches: false }, ids = {}, $ = id => ids[id] = ids[id] || el('div');
-const S = { viewByConductor: true, doneCommand: '' }, renderEndBtn = () => {}, svChips = () => {}, setComposerHeight = () => {};
+const S = { viewByConductor: true, doneCommand: '' }, renderEndBtn = () => {}, svChips = () => {}, setComposerHeight = () => {}, noImages = () => '', renderThumbs = () => {};
 const hid = id => $(id).classList.contains('hidden');
 ` + jsWhole(t, page, "renderComposer") + `
 const look = s => { $('composer').classList.toggle('hidden', false); renderComposer({ name: 'a', ...s }); return [hid('target'), $('target').textContent, hid('escBtn'), hid('escNear'), $('escNear').textContent]; };

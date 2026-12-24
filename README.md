@@ -1509,9 +1509,17 @@ For each waiting session it shows:
   again right after a run. Their safety filter runs first, so a slash-form
   review (`/code-review`) or a `/pr-loop 3` from the model is dropped, not
   converted; only a bare `/pr-loop` gets through.
+- **Images** can go with a message to a Claude session: paste one, drop it on the
+  page, or tap ＋ (on a phone that offers photos and the camera). PNG, JPEG, GIF
+  and WebP, up to 10 MB each and five to a message. They show above the message box with a
+  × to remove them, and the session gets nothing until you press Send. Each is
+  uploaded to the lobby as you add it, kept in `~/.local/state/ondeck/images`
+  (readable only by you) and deleted after 7 days. Not for Codex sessions yet, and not while
+  a question is open. On a Mac, Ctrl+V works too, but only over https; elsewhere
+  press ⌘V.
 - **Quick replies**, the canned answers in `web.replies` (default
   `yes, go ahead`, `continue`, `commit and push`), shown when the session is
-  waiting at its prompt (not on an open question or a busy session). Long-press one to edit it
+  at its prompt, background work or not (not on an open question or a busy session). Long-press one to edit it
   before sending.
 - **Answer keys** when a question is open: `1`–`4`, Up/Down, Enter and Esc.
   The number keys get the same undo window; Up/Down, Enter and Esc go

@@ -475,6 +475,18 @@ body.kb-open { --safe-b: 0px; }
 /* Force end skips the wrap-up check: it reads as destructive. */
 .act.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--chip-line)); }
 .inputrow { display: flex; gap: 8px; align-items: flex-end; }
+.attach { flex: none; height: 44px; width: 44px; border-radius: 22px; background: var(--chip); border: 1px solid var(--chip-line); color: var(--dim); font-size: 20px; }
+.attach:disabled { opacity: .4; }
+.thumbs { display: flex; gap: 10px; padding: 6px 4px 10px; overflow-x: auto; }
+.thumb { position: relative; flex: none; width: 60px; height: 60px; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.thumb.up img { opacity: .45; }
+.thumb.bad img { opacity: .45; border-color: var(--bad); }
+.thumb .thumb-state { position: absolute; inset: auto 0 4px; text-align: center; font-size: 10px; font-weight: 700; color: var(--text); }
+.thumb.bad .thumb-state { color: var(--bad); }
+/* The hit area is bigger than the mark: thumbs are for thumbs. */
+.thumb button { position: absolute; top: -8px; right: -8px; width: 28px; height: 28px; padding: 0; border-radius: 14px; background: var(--text); color: var(--bg); font: 14px/1 system-ui, sans-serif; border: 3px solid var(--bg); box-sizing: border-box; display: grid; place-items: center; }
+body.dropping .composer { outline: 2px dashed var(--accent); outline-offset: -4px; }
 textarea {
   flex: 1; resize: none; min-height: 44px; max-height: 160px;
   font: 16px/1.35 -apple-system, system-ui, sans-serif; /* 16px: iOS won't zoom */
@@ -1022,6 +1034,8 @@ body.chat.kb-open .esc-near { display: block; }
   }
   body.sv .send { height: auto; min-width: 0; border-radius: 0; background: none; color: var(--sw-faint); font: inherit; padding: 0 1ch; }
   body.sv .send:hover { color: var(--sw-fg); }
+  body.sv .attach { height: auto; width: auto; border: 0; border-radius: 0; background: none; color: var(--sw-faint); font: inherit; padding: 0 1ch 0 0; }
+  body.sv .attach:hover:not(:disabled) { color: var(--sw-fg); }
   /* It wraps rather than cut a key off on a narrower window. */
   body.sv .sv-footer { display: block; color: var(--sw-faint); padding: 4px 1ch 0; font-size: 12px; }
   .sv-footer .sw-key { white-space: nowrap; }
@@ -1107,7 +1121,10 @@ body.chat.kb-open .esc-near { display: block; }
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
     </div>
     <div class="target" id="target"></div>
+    <div class="thumbs hidden" id="thumbs" role="group" aria-label="Images to send"></div>
     <div class="inputrow" id="inputRow">
+      <button class="attach" id="attachBtn" aria-label="Attach images" title="Attach images (or paste or drop them)">＋</button>
+      <input type="file" id="imageFile" class="hidden" accept="image/png,image/jpeg,image/gif,image/webp" multiple tabindex="-1" aria-hidden="true">
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="esc-near" id="escNear">Esc</button>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
@@ -1226,6 +1243,7 @@ const S = {
   // current is the session on screen, derived from view (null on LOBBY):
   // the send path targets it. Change it only through goView.
   get current() { return this.view === WebConductor.LOBBY ? null : this.view; },
+  images: new Map(),  // name -> images added to its composer (addImages)
   answered: new Map(),// name -> { ep, at }: the episode we just answered, and when
   detail: null,       // last /session payload for current
   detailError: '',    // why the last /session poll failed, if it did
@@ -1275,9 +1293,9 @@ class ApiError extends Error {
 }
 const API_TIMEOUT_MS = 10000;
 const SIGNED_OUT_MSG = 'Signed out. Reload to sign in again.';
-async function api(path, body, timeoutMs) {
+async function api(path, body, timeoutMs, ctl = new AbortController()) {
+  const blob = body instanceof Blob;
   const isPost = body !== undefined;
-  const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs || API_TIMEOUT_MS);
   // redirect: 'manual' keeps a Cloudflare Access login redirect from being
   // followed across origins; it comes back as an opaque redirect instead.
@@ -1287,8 +1305,8 @@ async function api(path, body, timeoutMs) {
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   if (isPost) {
     opts.method = 'POST';
-    opts.headers['Content-Type'] = 'application/json';
-    opts.body = JSON.stringify(body);
+    opts.headers['Content-Type'] = blob ? body.type : 'application/json';
+    opts.body = blob ? body : JSON.stringify(body);
   }
   // A POST that timed out or lost the network may still have landed: it
   // is "unconfirmed", not "offline", so nobody retries it blind.
@@ -1371,6 +1389,7 @@ function goView(v, opts) {
     S.detail = null; S.detailError = '';
     openConvo(v);
     restoreDraft(v);
+    renderThumbs();
     pollDetail();
   }
   S.viewByConductor = byConductor;
@@ -1397,6 +1416,11 @@ function pruneDrafts() {
     S.drafts.delete(name);
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
+  for (const [name, list] of [...S.images]) {
+    if (byName(name) || S.headless.includes(name)) continue;
+    dropImages(name, list);
+    toast(name + ' ended; its unsent image' + (list.length > 1 ? 's are' : ' is') + ' gone' + ($('input').value.trim() ? ', your text is kept' : ''), { err: true, duration: 8000 });
+  }
 }
 
 // conductTick runs the browser's conductor (the lobby's rules, in
@@ -1411,7 +1435,7 @@ function pruneDrafts() {
 // hold it too (palHolds). The move is applied (goView) before anything steps
 // again, so the conductor never mistakes its own move for a walk-away.
 function conductTick() {
-  const draft = $('input').value;
+  const draft = composerDraft();
   if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: palHolds() })) return;
   const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
@@ -1522,7 +1546,8 @@ function awaitNewTick() {
   if (!S.awaitNew) return;
   const draft = $('input').value;
   const drafting = draft.trim() !== '';
-  const held = palHolds() || (drafting && (S.sending || draft !== S.awaitNew.draft));
+  // Images stay with their session, so only a send of them holds the switch.
+  const held = palHolds() || (S.sending && composerDraft() !== '') || (drafting && draft !== S.awaitNew.draft);
   const listed = byName(S.awaitNew.name);
   // A woken sleeper (enter on its row) is listed asleep until it is up.
   if (listed && !listed.sleeping && !held) {
@@ -1853,12 +1878,19 @@ function sendWithUndo(label, fn) {
 }
 
 async function doSend(name, episode, text, opts = {}) {
-  const pend = pendSend(name, text);
+  const images = opts.images || [];
+  const pend = pendSend(name, images.map(() => '[image] ').join('') + text, images.length);
   try {
-    await api('/api/remote/send', { name, episode, text, turn: opts.turn || undefined, replace: !!opts.replace, escape: !!opts.escape });
+    await api('/api/remote/send', { name, episode, text, turn: opts.turn || undefined, replace: !!opts.replace, escape: !!opts.escape, images: images.length ? images.map(i => i.id) : undefined }, images.length ? IMAGE_SEND_MS : undefined);
     pendSettle(pend, true);
     afterAnswer(name, episode);
-    if (opts.clearInput) { $('input').value = ''; autosize(); }
+    if (images.length) dropImages(name, images);
+    // Only what was sent: images take a while, and you may have typed on, or
+    // gone to another session, since.
+    if (opts.clearInput) {
+      if ($('input').value.trim() === text) { $('input').value = ''; autosize(); }
+      if ((S.drafts.get(name) || '').trim() === text) S.drafts.delete(name);
+    }
     toast('Sent to ' + name, { duration: 1400 });
     // onSent runs once the text has landed, on whichever path sent it (the
     // Replace and Dismiss confirms carry opts on).
@@ -1896,6 +1928,8 @@ async function doSend(name, episode, text, opts = {}) {
       // typed, and no Replace or Dismiss offer. Refresh so the page shows
       // the blocked card instead of the composer it sent from.
       toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail();
+    } else if (e.code === 'image') {
+      toast(e.message, { err: true, duration: 6000 }); pollDetail();
     } else if (e.code === 'partial') {
       // The session was changed before the failure: show how, and refresh
       // so the screen matches what actually landed.
@@ -2370,7 +2404,7 @@ function nextBar(m, cur) {
   if (cur.waiting && !cur.deferred && !voiceIdle(cur)) return;
   // A conductor-driven view with nothing holding it moves on by itself; a
   // draft in the composer holds it, so say who is waiting then too.
-  if (S.viewByConductor && S.conduct && $('input').value.trim() === '') return;
+  if (S.viewByConductor && S.conduct && composerDraft() === '') return;
   const nx = nextWaiting();
   if (!nx) return;
   const bar = el('div', 'next-bar');
@@ -2851,9 +2885,9 @@ async function earlierConvo() {
 // how that went: true, false, or 'unconfirmed' (it may have landed). A send
 // that fails is removed; one sent, or unconfirmed, stays until it turns up
 // there (WebConvo.settlePending).
-function pendSend(name, text) {
+function pendSend(name, text, images) {
   const held = CV.cv.name === name && CV.cv.id;
-  const p = { key: ++CV.keys, name, text, id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
+  const p = { key: ++CV.keys, name, text, images: images || 0, id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
   CV.pending.push(p);
   drawSends(name);
   return p;
@@ -3573,6 +3607,10 @@ function renderComposer(s) {
   else if (s.dialog) warn('question open: sending will offer to dismiss it');
   else if (!s.waiting && !s.resting) warn('busy: your message queues behind the turn');
   tgt.classList.toggle('hidden', !tgt.textContent);
+  const why = noImages(s);
+  $('attachBtn').disabled = !!why;
+  $('attachBtn').title = why || 'Attach images (or paste or drop them)';
+  renderThumbs();
   // Skip on a conductor-driven view, Back to queue on one you opened: both
   // go to the switchboard, where the conductor takes the view on.
   $('skipBtn').classList.toggle('hidden', !S.viewByConductor || !s.waiting);
@@ -5140,7 +5178,7 @@ async function sendTyped() {
   if (S.sending) return;
   const s = byName(S.current);
   const text = input.value.trim();
-  if (!text) return;
+  if (!text && !imagesOf(S.current).length) return;
   // No session targeted (one vanished under a draft, or none is up):
   // never guess where the text should go.
   if (!s) {
@@ -5157,16 +5195,149 @@ async function sendTyped() {
   if (s.sleeping) { toast(s.name + ' is asleep — wake it first. Your draft is kept.', { err: true, duration: 6000 }); return; }
   S.sending = true; $('sendBtn').disabled = true;
   try {
+    // Images still on their way go with the message they were added to.
+    const images = imagesOf(s.name).slice();
+    if (images.length) {
+      const why = noImages(s);
+      if (why) { toast(why + ' Your draft is kept.', { err: true, duration: 6000 }); return; }
+      await Promise.all(images.map(i => i.done));
+      if (S.current !== s.name) { toast('Not sent: you left ' + s.name + ' while its images were uploading. They are kept there.', { err: true, duration: 6000 }); return; }
+      const now = imagesOf(s.name);
+      if (now.length !== images.length || now.some((i, n) => i !== images[n])) { toast('The images changed while uploading; nothing was sent.', { err: true, duration: 5000 }); return; }
+      if (images.some(i => i.state !== 'ready')) { toast('An image did not upload; remove it or add it again. Nothing was sent.', { err: true, duration: 6000 }); return; }
+      if (input.value.trim() !== text) { toast('Your message changed while uploading; nothing was sent. Press Send again.', { err: true, duration: 5000 }); return; }
+    }
     // Typed text has already been read and edited: no undo window.
-    await doSend(s.name, s.episode, text, { clearInput: true, escape: false });
+    await doSend(s.name, s.episode, text, { clearInput: true, escape: false, images });
   } finally {
     S.sending = false; $('sendBtn').disabled = false;
   }
 }
 
+// ---------- images in the composer ----------
+// Each session has its own (S.images), so one added here can't be sent
+// elsewhere. An image goes up to the lobby as it is added and waits there; a
+// session sees nothing until Send. state is up, ready (id is the lobby's name
+// for it) or bad; done settles once it is no longer up.
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMAGE_MAX = 5, IMAGE_BYTES = 10 * 1024 * 1024, IMAGE_UP_MS = 120000, IMAGE_SEND_MS = 45000;
+function imagesOf(name) { return S.images.get(name) || []; }
+// composerDraft is what is waiting to be sent to the session on screen, ''
+// for nothing: images hold the view just as typed text does.
+function composerDraft() { return $('input').value.trim() || (imagesOf(S.current).length ? '[image]' : ''); }
+// noImages is why s takes no images now, or ''.
+function noImages(s) {
+  if (!s) return 'Open a session first.';
+  if (s.codex) return 'Images can’t be sent to a Codex session yet.';
+  if (s.dialog) return 'Answer the open question before sending images.';
+  if (s.blocked || s.sleeping || !s.pane) return 'This session can’t take images now.';
+  return '';
+}
+function addImages(files) {
+  const s = byName(S.current), why = noImages(s);
+  if (why) { toast(why, { err: true, duration: 4000 }); return; }
+  const list = imagesOf(s.name).slice();
+  let refused = '';
+  for (const f of files) {
+    if (!IMAGE_TYPES.includes(f.type)) refused = 'Only PNG, JPEG, GIF and WebP images can be sent.';
+    else if (f.size > IMAGE_BYTES) refused = 'That image is over 10 MB.';
+    else if (list.length >= IMAGE_MAX) refused = 'At most ' + IMAGE_MAX + ' images fit in one message.';
+    else list.push(startImage(f));
+  }
+  if (refused) toast(refused, { err: true, duration: 4000 });
+  if (list.length) S.images.set(s.name, list);
+  renderThumbs();
+}
+function startImage(file) {
+  const im = { file: file.name || 'image', url: '', id: '', state: 'up', ctl: new AbortController() };
+  const rd = new FileReader();
+  rd.onload = () => { im.url = rd.result; renderThumbs(); };
+  rd.readAsDataURL(file);
+  im.done = api('/api/remote/image', file, IMAGE_UP_MS, im.ctl).then(r => { im.id = r.id; im.state = 'ready'; }, e => {
+    im.state = 'bad';
+    if (im.gone) return;
+    // A lost answer is worded for a message; nothing reached a session here.
+    toast(e.code === 'unconfirmed' ? 'The image did not upload.' : e.message, { err: true, duration: 5000 });
+  }).then(renderThumbs);
+  return im;
+}
+function dropImages(name, gone) {
+  const left = imagesOf(name).filter(i => !gone.includes(i));
+  // One removed while uploading stops there, so a Send waiting for it goes on.
+  for (const i of gone) if (i.state === 'up') { i.gone = true; i.ctl.abort(); }
+  if (left.length) S.images.set(name, left); else S.images.delete(name);
+  renderThumbs();
+}
+function renderThumbs() {
+  const box = $('thumbs'), name = S.current, list = imagesOf(name);
+  const sig = JSON.stringify([name, list.map(i => [i.file, i.state, i.url.length])]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.classList.toggle('hidden', !list.length);
+  box.replaceChildren(...list.map((im, n) => {
+    const t = el('div', 'thumb ' + im.state);
+    const pic = el('img'); if (im.url) pic.src = im.url; pic.alt = im.file;
+    const x = el('button', null, '×');
+    x.setAttribute('aria-label', 'Remove image ' + (n + 1));
+    x.onclick = () => dropImages(name, [im]);
+    t.append(pic, x);
+    if (im.state !== 'ready') t.append(el('span', 'thumb-state', im.state === 'up' ? 'Uploading' : 'Failed'));
+    return t;
+  }));
+  setComposerHeight();
+}
+$('attachBtn').onclick = () => $('imageFile').click();
+$('imageFile').onchange = () => { addImages([...$('imageFile').files]); $('imageFile').value = ''; };
+// imagesIn is the images of a paste or a drop. A paste with text too (a
+// spreadsheet's cells come as both) is left to be pasted as text.
+function imagesIn(dt) { return [...(dt && dt.files || [])].filter(f => f.type.startsWith('image/')); }
+const composing = () => !$('composer').classList.contains('hidden') && !!byName(S.current);
+const elsewhere = t => t !== input && t instanceof Element && !!t.closest('input, textarea, [contenteditable]');
+document.addEventListener('paste', e => {
+  if (!composing() || elsewhere(e.target)) return;
+  const imgs = imagesIn(e.clipboardData);
+  // A file copied in the Finder comes with its name as the text.
+  const words = e.clipboardData.getData('text/plain').split(/[\r\n]+/).filter(Boolean);
+  if (!imgs.length || words.some(t => !imgs.some(f => t.endsWith(f.name)))) return;
+  e.preventDefault();
+  addImages(imgs);
+});
+// On a Mac, Ctrl+V is not the browser's paste, though it is how the terminal
+// takes an image. Reading the clipboard needs a secure page (https).
+input.addEventListener('keydown', async e => {
+  if (e.key !== 'v' || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !/Mac/.test(navigator.platform)) return;
+  e.preventDefault();
+  if (!navigator.clipboard || !navigator.clipboard.read) { toast('Press ⌘V to paste here.', { duration: 3000 }); return; }
+  const at = S.current, files = [];
+  try {
+    for (const it of await navigator.clipboard.read()) {
+      const type = it.types.find(t => IMAGE_TYPES.includes(t));
+      if (type) files.push(await it.getType(type));
+    }
+  } catch (err) { console.error('reading the clipboard failed:', err); toast('The browser didn’t allow that; press ⌘V instead.', { err: true, duration: 4000 }); return; }
+  if (S.current !== at) return;
+  if (files.length) addImages(files); else toast('No image on the clipboard.', { duration: 2500 });
+});
+// A dropped file never navigates the page away, wherever it lands.
+const dragsFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+document.addEventListener('dragover', e => {
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  const ok = composing() && !noImages(byName(S.current));
+  e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+  document.body.classList.toggle('dropping', ok);
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+document.addEventListener('drop', e => {
+  document.body.classList.remove('dropping');
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  if (composing()) addImages([...e.dataTransfer.files]);
+});
+
 // draftHolds says so when a typed draft keeps the view where it is.
 function draftHolds() {
-  if ($('input').value.trim() === '') return false;
+  if (composerDraft() === '') return false;
   toast('Send or clear your draft first; it holds this session', { err: true, duration: 4000 });
   return true;
 }
@@ -5185,7 +5356,7 @@ function backToQueue() {
 }
 $('skipBtn').onclick = () => {
   if (!byName(S.current)) return;
-  input.value = ''; autosize();
+  input.value = ''; S.images.delete(S.current); renderThumbs(); autosize();
   backToQueue();
 };
 $('queueBtn').onclick = backToQueue;
@@ -5838,7 +6009,7 @@ function svEsc() {
   skipSession(cur);
 }
 function skipSession(cur) {
-  if (S.conduct && cur && $('input').value.trim() === '' && !answeredHeld(cur)) WebConductor.snooze(S.cond, cur, Date.now());
+  if (S.conduct && cur && composerDraft() === '' && !answeredHeld(cur)) WebConductor.snooze(S.cond, cur, Date.now());
   backToQueue();
 }
 

@@ -126,6 +126,8 @@ type remoteTmux interface {
 	capture(pane string, escapes bool, scrollback int) (string, error)
 	// typeText types text into the pane WITHOUT submitting it.
 	typeText(pane, text string) error
+	// pasteText puts text into the pane as one bracketed paste, unsubmitted.
+	pasteText(pane, text string) error
 	// keys presses tmux key names, in order.
 	keys(pane string, keys ...string) error
 	// run runs an arbitrary prepared tmux argv (the defer toggle).
@@ -183,6 +185,10 @@ func (t execRemoteTmux) typeText(pane, text string) error {
 		}
 		return t.run(args)
 	}
+	return t.pasteText(pane, text)
+}
+
+func (t execRemoteTmux) pasteText(pane, text string) error {
 	buf := fmt.Sprintf("ondeck-remote-%d", time.Now().UnixNano())
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
@@ -227,6 +233,10 @@ func (execRemoteTmux) run(args []string) error {
 // tmux, and the suggestion cache.
 type webRemote struct {
 	fleet *webFleet
+	// imageSem bounds the uploads held in memory at once.
+	imageSem chan struct{}
+	// stopSweep, when closed, ends the clean-up of old images (sweepImages).
+	stopSweep chan struct{}
 	// secret is the bearer token, shared with the glasses (remotesecret.go).
 	// It may still be loading: until it arrives the API answers the setup
 	// 503 (or, with web.control_users, accepts sign-in only).
@@ -391,6 +401,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 	}
 	return &webRemote{
 		fleet:        fleet,
+		imageSem:     make(chan struct{}, 2),
 		secret:       &remoteSecret{tok: token},
 		controlUsers: controlUserSet(cfg.Web.ControlUsers),
 		accessHost:   cfg.Web.CloudflareAccess.Hostname,
@@ -476,7 +487,7 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 		w.Header().Set("X-Frame-Options", webFrameOptions)
 		remoteJSON(w, r.access(req))
 	})
-	api := func(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	apiOf := func(pattern, bodyType, want string, h func(http.ResponseWriter, *http.Request)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -490,13 +501,19 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 				remoteError(w, status, code, msg)
 				return
 			}
-			if req.Method == http.MethodPost && !strings.HasPrefix(req.Header.Get("Content-Type"), "application/json") {
-				remoteError(w, http.StatusUnsupportedMediaType, "type", "send JSON")
+			if req.Method == http.MethodPost && !strings.HasPrefix(req.Header.Get("Content-Type"), bodyType) {
+				remoteError(w, http.StatusUnsupportedMediaType, "type", want)
 				return
 			}
 			h(w, req)
 		})
 	}
+	api := func(pattern string, h func(http.ResponseWriter, *http.Request)) {
+		apiOf(pattern, "application/json", "send JSON", h)
+	}
+	// Not a type a plain form can send, so another site can't post here
+	// without a preflight, as with JSON.
+	apiOf("POST /api/remote/image", "image/", "send an image", r.handleImage)
 	api("GET /api/remote/queue", r.handleQueue)
 	api("GET /api/remote/session", r.handleSession)
 	api("GET /api/remote/conversation", r.handleConversation)
@@ -619,6 +636,8 @@ type remoteSession struct {
 	// Queue is the 1-based place in the conduct queue, 0 when not queued.
 	Queue int  `json:"queue"`
 	Pane  bool `json:"pane"`
+	// Codex: a Codex session, which takes no images from here.
+	Codex bool `json:"codex,omitempty"`
 	// PR is the session's active pull request as "#N", PRURL its GitHub
 	// link, PRState its state from the heads' shared cache ("open",
 	// "draft", "merged", "closed"; omitted while unknown) and PRChecks its
@@ -766,14 +785,17 @@ func restingAsIdle(s swSession, turn uint32) swSession {
 }
 
 // turnNow is restingTurn of s as its transcript stands, for the page to send
-// back with a one-tap reply; "" when s is not resting.
+// back with a one-tap reply; "" when s is not resting, or can't be read.
 func (r *webRemote) turnNow(s swSession) string {
 	if !remoteResting(s.State) {
 		return ""
 	}
 	text := ""
 	if r.convo != nil {
-		_, text, _ = r.convo.stamp(s.ClaudePane)
+		var err error
+		if _, text, err = r.convo.stampErr(s.ClaudePane); err != nil && !errors.Is(err, errNoConvo) {
+			return ""
+		}
 	}
 	return strconv.FormatUint(uint64(restingTurn(s, text)), 16)
 }
@@ -802,6 +824,7 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 		Closing:     s.Closing,
 		Queue:       queue,
 		Pane:        s.ClaudePane != "",
+		Codex:       s.Codex,
 		PR:          swPRText(s),
 		PRURL:       prURL(s.PRRepo, s.PRNumber),
 		PRState:     prStateWord(s.PRStatus, s.PRStatusKnown && s.PRNumber > 0),
@@ -1267,7 +1290,9 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	sug := s
 	if remoteResting(s.State) {
 		turn := restingTurn(s, lastText)
-		v.Session.Turn = strconv.FormatUint(uint64(turn), 16)
+		if v.ConversationError == "" {
+			v.Session.Turn = strconv.FormatUint(uint64(turn), 16)
+		}
 		sug = restingAsIdle(s, turn)
 	}
 	waiting := suggestWaiting(sug.State)
@@ -1483,6 +1508,9 @@ type remoteSendReq struct {
 	// normal prompt instead. If the prompt behind the dialog holds a draft,
 	// the answer is dismissed_draft (see Replace).
 	Escape bool `json:"escape"`
+	// Images are ids handleImage answered, attached ahead of the text (which
+	// may then be empty).
+	Images []string `json:"images,omitempty"`
 }
 
 type remoteKeyReq struct {
@@ -1782,7 +1810,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	text := strings.TrimRight(strings.ReplaceAll(body.Text, "\r\n", "\n"), "\n \t")
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" && len(body.Images) == 0 {
 		remoteError(w, http.StatusBadRequest, "empty", "nothing to send")
 		return
 	}
@@ -1813,8 +1841,20 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	if body.Turn != "" && body.Turn != r.turnNow(s) {
+	if now := r.turnNow(s); body.Turn != "" && now != "" && body.Turn != now {
 		remoteError(w, http.StatusConflict, "moved", s.Name+" has moved on since you looked: there is a newer reply")
+		return
+	}
+	images, complaint := remoteImagePaths(body.Images)
+	switch {
+	case complaint != "":
+	case len(images) > 0 && s.Codex:
+		complaint = "images can't be sent to a Codex session yet"
+	case len(images) > 0 && remoteDialog(s.State):
+		complaint = "a question is open in " + s.Name + "; answer it before sending images"
+	}
+	if complaint != "" {
+		remoteError(w, http.StatusConflict, "image", complaint)
 		return
 	}
 	// A session published as Blocked on the account dialog is refused once
@@ -1994,7 +2034,27 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if err := r.tmux.typeText(pane, text); err != nil {
+	if len(images) > 0 {
+		// Five slow attachments can outlast the server's write timeout, and the
+		// page must hear how it went.
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(remoteImageSendTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			teardownLogf("remote: send to %s: write deadline: %v", s.Name, err)
+		}
+		if err := r.attachImages(pane, images); err != nil {
+			teardownLogf("remote: send to %s stopped: attaching %d images (after %q): %v", s.Name, len(images), done, err)
+			// Take out what went in, so a retry finds the prompt as it was.
+			left := "; check its prompt before retrying"
+			if r.clearImages(pane) {
+				left = "; its prompt was cleared again"
+			}
+			remoteError(w, http.StatusBadGateway, "partial", "the images could not be attached in "+s.Name+", so nothing was sent"+left)
+			return
+		}
+		done = "images attached"
+	}
+	if text == "" {
+		// Only images: nothing to type.
+	} else if err := r.tmux.typeText(pane, text); err != nil {
 		if done == "" {
 			// typeText may have written some of the text before failing, so
 			// the prompt is no longer known to be untouched.
@@ -2014,7 +2074,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.markAnswered(s, turn)
-	teardownLogf("remote: sent %d chars to %s", len(text), s.Name)
+	teardownLogf("remote: sent %d chars and %d images to %s", len(text), len(images), s.Name)
 	remoteJSON(w, remoteOK{OK: true})
 }
 
