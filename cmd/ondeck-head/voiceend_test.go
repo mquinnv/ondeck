@@ -226,7 +226,7 @@ func TestVoiceEndLines(t *testing.T) {
 		{name: "directory gone", dir: filepath.Join(origin, "gone"), clean: []string{}, forced: []string{warnUnchecked}},
 		{name: "worktree gone, directory left", dir: leftover, clean: []string{}, forced: []string{warnUnchecked}},
 		{name: "no record", clean: []string{}, forced: []string{warnUnchecked}},
-		{name: "a record from before this session", dir: clean, sess: func(s *swSession) { s.Created = 2000 }, clean: []string{}, forced: []string{warnUnchecked}},
+		{name: "a record from before this session", dir: clean, sess: func(s *swSession) { s.Created = time.Now().Unix() + 60 }, clean: []string{}, forced: []string{warnUnchecked}},
 		{name: "draft", dir: clean, rows: "half a thought", clean: []string{warnDraft}, forced: []string{warnDraft}},
 		{name: "no prompt", dir: clean, screen: "$ ", clean: []string{warnNoPrompt}, forced: []string{warnNoPrompt}},
 		{name: "open PR", dir: clean, sess: pr("OPEN", true), clean: []string{}, forced: []string{"Its pull request 1306 is still open."}},
@@ -248,7 +248,7 @@ func TestVoiceEndLines(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			hub, h, e, b := endHub(t)
 			if c.dir != "" {
-				e.worksIn(t, c.dir, 1000)
+				e.worksIn(t, c.dir, time.Now().Unix())
 			}
 			s := endSess()
 			if c.sess != nil {
@@ -280,7 +280,7 @@ func TestVoiceEndLines(t *testing.T) {
 // Cut off by the time limit, git's failure is no answer about an upstream.
 func TestVoiceEndGitOutOfTime(t *testing.T) {
 	hub, _, e, _ := endHub(t)
-	e.worksIn(t, t.TempDir(), 1000)
+	e.worksIn(t, t.TempDir(), time.Now().Unix())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if got := hub.endWarnings(ctx, endSess(), hub.readVoicePrompt(ctx, endSess())); !reflect.DeepEqual(got, []string{warnUnchecked, warnNoPrompt}) {
@@ -487,7 +487,7 @@ func TestVoiceEndChangedDuringGit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			hub, h, e, b := endHub(t)
-			e.worksIn(t, dir, 1000)
+			e.worksIn(t, dir, time.Now().Unix())
 			id, _ := proposeID(t, h, "end", "web", "--force")
 
 			// A git that leaves a mark when it has run.
@@ -520,7 +520,7 @@ func TestVoiceEndChangedDuringGit(t *testing.T) {
 // A git that used up its time leaves the last look its own.
 func TestVoiceEndSlowGit(t *testing.T) {
 	hub, _, e, _ := endHub(t)
-	e.worksIn(t, t.TempDir(), 1000)
+	e.worksIn(t, t.TempDir(), time.Now().Unix())
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)

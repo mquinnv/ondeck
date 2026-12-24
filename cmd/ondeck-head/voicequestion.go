@@ -9,32 +9,29 @@ import (
 // has finished, and only its last message tells the two apart: /done asks this
 // way before it deletes anything.
 
-// voiceQuestionLines is how many of a message's last lines may hold its
-// question: the line itself and a few choices or a hint under it. A question
-// that was answered this close to the end is taken for an open one, which costs
-// a look; the other mistake costs work.
-const voiceQuestionLines = 4
+// voiceQuestionLines is how many of a message's last lines are searched for a
+// question. The choices may follow it in a sentence or in a list, in any words,
+// so all of them count, a question that was answered there too: a false warning
+// costs a look, and a missed one costs work.
+const voiceQuestionLines = 10
 
 var (
-	codeFence = regexp.MustCompile("^(?:`{3,}|~{3,})[\\w-]*$")
-	// openQuestion is a line that ends in a question mark, or in one and a
-	// bracketed list of choices, "(yes / no)", with room for markdown, quotes
-	// and brackets around it.
-	openQuestion = regexp.MustCompile("\\?[*_`\"'”’)\\]]*" +
-		`(?:\s*[(\[](?:[^()\[\]]|[(\[][^()\[\]]*[)\]])*[)\]])?` +
-		"[*_`\"'”’)\\].:]*$")
+	codeFence  = regexp.MustCompile("^(?:`{3,}|~{3,})[\\w-]*$")
+	inlineCode = regexp.MustCompile("`[^`]*`")
+	// questionMark is one that ends a word, not one inside an address.
+	questionMark = regexp.MustCompile(`\?(?:[\s"'”’»)\]}>*_~]|$)`)
 )
 
-// endsInQuestion reports whether a message ends with a question that is still
-// open.
-func endsInQuestion(text string) bool {
+// mayAsk reports whether a message has a question near its end, which may still
+// be open.
+func mayAsk(text string) bool {
 	lines := strings.Split(text, "\n")
 	for i, seen := len(lines)-1, 0; i >= 0 && seen < voiceQuestionLines; i-- {
 		line := strings.TrimSpace(lines[i])
 		if line == "" || codeFence.MatchString(line) {
 			continue
 		}
-		if openQuestion.MatchString(line) {
+		if questionMark.MatchString(inlineCode.ReplaceAllString(line, "")) {
 			return true
 		}
 		seen++
@@ -54,13 +51,13 @@ func (h *remoteHub) voiceLastText(s swSession) string {
 	return strings.TrimSpace(h.texts.get(path))
 }
 
-// questionWarnings says that s is asking something in plain text.
+// questionWarnings says that s may be asking something in plain text.
 func (h *remoteHub) questionWarnings(s swSession) []string {
 	switch text := h.voiceLastText(s); {
 	case text == "":
 		return []string{"Whether it is asking something couldn't be checked."}
-	case endsInQuestion(text):
-		return []string{"Its last message ends with a question, which nobody has answered."}
+	case mayAsk(text):
+		return []string{"Its last message has a question in it, which may still be open."}
 	}
 	return nil
 }
@@ -70,5 +67,5 @@ func (h *remoteHub) questionWarnings(s swSession) []string {
 // the one that was just answered.
 func (h *remoteHub) voiceClosing(s swSession) string {
 	resting := (s.Closing == "ready" || s.Closing == "blocked") && !voiceInTurn(s.State)
-	return voiceClosingText(s.Closing, s.State, resting && endsInQuestion(h.voiceLastText(s)))
+	return voiceClosingText(s.Closing, s.State, resting && mayAsk(h.voiceLastText(s)))
 }

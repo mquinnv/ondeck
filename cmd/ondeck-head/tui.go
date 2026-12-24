@@ -4757,11 +4757,12 @@ func (m model) typedTeardownCommand() bool {
 // captureTeardownTarget records the directory the ready gate will watch, and
 // whether it is a linked worktree, for the teardown being armed right now.
 func (m *model) captureTeardownTarget() {
-	m.teardownWorkDir, m.teardownInWorktree = teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
+	m.teardownWorkDir, m.teardownInWorktree, _ = teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
 }
 
 // teardownTarget is the directory a teardown of the session is judged by, and
-// whether it is a linked worktree. The heartbeat records it too
+// whether it is a linked worktree. guess says that it is the fallback below, not
+// where the session is known to be; the heartbeat records any other
 // (heartbeatCmd). workDir is the head's launch directory, launchInWorktree
 // whether that is a linked worktree, and mainCheckout its main checkout.
 //
@@ -4782,19 +4783,19 @@ func (m *model) captureTeardownTarget() {
 // wrap-up judged on that repo — a clean, pushed session held at "blocked
 // (dirty tree)" by a directory it had merely visited (AG-1482). A cwd that has
 // left the launch repo falls back to the launch directory, same as no cwd.
-func teardownTarget(sessionCwd, workDir, mainCheckout string, launchInWorktree bool) (wd string, inWorktree bool) {
+func teardownTarget(sessionCwd, workDir, mainCheckout string, launchInWorktree bool) (wd string, inWorktree, guess bool) {
 	wd = sessionCwd
 	if wd == "" {
-		wd = workDir
+		wd, guess = workDir, true
 	}
 	if resolved, err := filepath.EvalSymlinks(wd); err == nil {
 		wd = resolved
 	}
 	inWorktree = worktreeNameForCwd(wd) != ""
 	if cwdLeftLaunchRepo(wd, inWorktree, workDir, mainCheckout) {
-		return workDir, launchInWorktree
+		return workDir, launchInWorktree, true
 	}
-	return wd, inWorktree
+	return wd, inWorktree, guess
 }
 
 // cwdLeftLaunchRepo reports whether cwd, the session's resolved working

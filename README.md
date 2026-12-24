@@ -1352,7 +1352,7 @@ Beyond the queue, the conductor can do these things when you ask:
 - **End a session** (`voice propose end NAME`), once its wrap-up has finished
   clean. `--force` ends it without that. The conductor first reads out what may
   be lost: uncommitted or unpushed work, an open pull request, unsent text, a
-  question nobody has answered. Codex sessions are ended at the desk.
+  question that may still be open. Codex sessions are ended at the desk.
 - **Put a session to sleep, or move it to another account or to Codex**
   (`voice propose sleep NAME ['REASON']`, `voice propose transfer NAME ACCOUNT`).
 - **Wake, defer or prioritise a session** (`voice wake`, `voice defer NAME

@@ -230,16 +230,19 @@ func voicePushWarnings(ctx context.Context, reason, unknown string) []string {
 // that can't be told or is not a checkout any more. One that is gone altogether
 // is left to git, which fails there.
 //
-// The head falls back to its launch directory, which for a worktree session is
-// the main checkout, clean or not. So the directory must be the one that the
-// transcript is filed under, or one inside it: a session that enters a worktree
-// can leave its transcript with the main checkout.
+// The session can have moved since: into a worktree from a main checkout that is
+// clean. So an old record says nothing, and the directory must be the one that
+// the transcript is filed under, or one inside it, since a session that enters a
+// worktree can leave its transcript with the main checkout.
 func (h *remoteHub) voiceWorkDir(s swSession) string {
-	dir := ""
+	dir, stale := "", time.Now().Add(-sessionRecordStale).Unix()
 	for _, r := range readSessionRecords(heartbeatDirFn()) {
 		// A record outlives a session that was killed, and may be of an
 		// earlier one of this name.
 		if r.Rec.SessionName == s.Name && r.Rec.LastSeen >= s.Created {
+			if r.Rec.LastSeen < stale {
+				return ""
+			}
 			// "" from an older head, whose ClaudeCwd can be the main checkout
 			// of a worktree session with nothing to tell.
 			dir = r.Rec.WorkDir

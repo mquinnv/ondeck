@@ -199,15 +199,16 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 
 1. **Wrap up.** When he asks to wrap up or `/done` a session, run `wrap NAME`. His request is the go-ahead for that only: not a yes to the question it asks, nor to ending the session.
 2. **Relay its question.** The wrap-up usually asks before it deletes anything. Bring it up with `show NAME`, then always read the whole message (see Reading a whole message), with or without a `CUT` line. Read out everything that will be deleted, pushed or merged, then the question. Read back an answer that approves any of it, and wait for his yes.
-3. **Check.** Only `ready to end` means finished and clean.
+3. **Check.** Only `ready to end` means finished and clean. Before `propose end`, look with `show` that no question is open: it may ask without a question mark, "say yes to go on", and then nothing warns of it.
 4. **End.** `propose end NAME`, read back, his yes, `run`. It can take over a minute, so say that you're starting. His yes to the wrap-up's question is not a yes to end the session.
 
 | `CLOSING` | What to do |
 |---|---|
 | `wrapping up` | wait |
 | `its wrap-up is asking something` | relay it |
+| `its wrap-up may be asking something; show says what` | `show` it. A question: relay it. One that was settled: go on to step 4 if the rest is finished |
 | `its wrap-up stopped before it was clean; show says why` | `show` it, then see below |
-| `wrap-up finished, ready to end` | offer to end it |
+| `wrap-up finished, ready to end` | check as in step 3, then offer to end it |
 | `ending` | leave it; check `list` again |
 | `waiting for a second X at the desk` | someone is closing it at the keyboard; leave it |
 | nothing any more, and it hasn't ended | the wrap-up was not submitted, or was cancelled. `show` it before you ask for another |

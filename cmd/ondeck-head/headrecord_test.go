@@ -94,16 +94,25 @@ func TestRecordDue(t *testing.T) {
 	for name, mm := range map[string]model{
 		"no pane":    {sessionID: "abc"},
 		"no session": {selfPane: "%1"},
-		"teardown":   {selfPane: "%1", sessionID: "abc", teardown: teardownExiting},
+		"ready":      {selfPane: "%1", sessionID: "abc", teardown: teardownReady},
+		"exiting":    {selfPane: "%1", sessionID: "abc", teardown: teardownExiting},
+		"direct":     {selfPane: "%1", sessionID: "abc", teardown: teardownDirect},
 	} {
 		if mm.recordDue(now) {
 			t.Errorf("%s: want not due", name)
 		}
 	}
+	// A wrap-up can take many minutes, and can move to a worktree in that time.
+	m = base
+	m.teardown, m.lastRecordAt, m.lastRecordState = teardownSent, now.Add(-30*time.Second), "Idle"
+	if !m.recordDue(now) {
+		t.Error("wrapping up, 30s since write: want due")
+	}
 }
 
 // The heartbeat names the checkout the session's own gate would judge: a
-// session that entered a worktree keeps its transcript under the main one.
+// session that entered a worktree keeps its transcript under the main one. The
+// launch directory the gate falls back to is a guess, and is not recorded.
 func TestHeartbeatNamesTheWorkDir(t *testing.T) {
 	main := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(main); err == nil {
@@ -122,8 +131,9 @@ func TestHeartbeatNamesTheWorkDir(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, c := range []struct{ name, cwd, want string }{
 		{"in the worktree", tree, tree},
-		{"not known yet", "", main},
-		{"off in another repository", other, main},
+		{"not known yet", "", ""},
+		{"in the main checkout", main, main},
+		{"off in another repository", other, ""},
 	} {
 		dir := t.TempDir()
 		m := model{selfPane: "%1", sessionID: "abc", sessionCwd: c.cwd, workDir: main, mainCheckout: main,

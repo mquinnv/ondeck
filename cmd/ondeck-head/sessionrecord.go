@@ -35,8 +35,8 @@ type sessionRecord struct {
 	ClaudeCwd   string `json:"claude_cwd"`
 	// WorkDir is the checkout that holds the session's work, as its own
 	// teardown gate judges it (teardownTarget). Unlike ClaudeCwd, which says
-	// where to resume, it follows a session into a worktree. "" from a head
-	// that did not know it.
+	// where to resume, it follows a session into a worktree. "" when the head
+	// did not know it.
 	WorkDir  string `json:"work_dir,omitempty"`
 	State    string `json:"state"`
 	Topic    string `json:"topic,omitempty"`

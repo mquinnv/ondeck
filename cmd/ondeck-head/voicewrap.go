@@ -186,13 +186,17 @@ func (h *remoteHub) headOption(ctx context.Context, headPane, option string) (st
 
 // voiceClosingText says a head's published phase (closingPublishValue) to
 // someone who is not at the desk, "" when nothing is closing. state is the
-// session's published state, question whether it rests on one in plain text.
+// session's published state, question whether its last message may hold one.
 func voiceClosingText(closing, state string, question bool) string {
 	// A wrap-up resting on its own question is published as blocked in a
-	// worktree and as wrapup outside one. On one in plain text it is blocked
-	// as well, or ready where the tree is already clean.
-	if swCloseAsking(closing, state) || question {
+	// worktree and as wrapup outside one.
+	if swCloseAsking(closing, state) {
 		return "its wrap-up is asking something"
+	}
+	// On one in plain text it is blocked as well, or ready where the tree is
+	// already clean. That one is a guess (mayAsk).
+	if question {
+		return "its wrap-up may be asking something; show says what"
 	}
 	switch closing {
 	case "":

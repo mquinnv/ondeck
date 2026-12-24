@@ -7,19 +7,20 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
-	warnQuestion    = "Its last message ends with a question, which nobody has answered."
+	warnQuestion    = "Its last message has a question in it, which may still be open."
 	warnNoQuestion  = "Whether it is asking something couldn't be checked."
-	closingAsks     = "its wrap-up is asking something"
+	closingAsks     = "its wrap-up may be asking something; show says what"
 	closingReady    = "wrap-up finished, ready to end"
 	closingNotClean = "its wrap-up stopped before it was clean; show says why"
 
 	donePlan = "Here is the plan.\n\n```\nDELETE  worktree  web\nDELETE  branch    web\n\nRun it? (yes / pick subset / no)\n```"
 )
 
-func TestEndsInQuestion(t *testing.T) {
+func TestMayAsk(t *testing.T) {
 	for _, c := range []struct {
 		name, text string
 		want       bool
@@ -38,13 +39,22 @@ func TestEndsInQuestion(t *testing.T) {
 		{"in brackets", "Done. (Shall I push it?)", true},
 		{"quoted", "> Remove it?\n", true},
 		{"windows line ends", "Remove it?\r\n\r\n", true},
-		{"answered on its line", "Was it merged? Yes, on Monday.", false},
-		{"choices, then more", "Was it ok? (yes) It was.", false},
-		{"in a sentence", "I asked whether it was ready? and it was.", false},
-		{"followed by a report", "Did the tests pass?\nThey did.\nI pushed the branch.\nI opened a pull request.\nNothing is left to do.", false},
+		{"choices in a sentence", "Run it? Answer yes, pick a subset, or no.", true},
+		{"choices with a comma", "Run it? Reply yes, yes plus the ticket, or no.", true},
+		{"what he can say", "Shall I run it? You can say yes, pick a subset, or no.", true},
+		{"a sentence after its choices", "Run it? (yes / pick subset / no). Say \"Done\" if you want the ticket closed now instead.", true},
+		{"seven lines after it", "Run it?" + strings.Repeat("\n\n- a choice", 7), true},
+		{"nine lines after it", "Run it?" + strings.Repeat("\n- a choice", 9), true},
+		{"ten lines after it", "Run it?" + strings.Repeat("\n- a line", 10), false},
+		{"fences are not lines", "Run it?\n```sh" + strings.Repeat("\n- a choice", 9) + "\n```", true},
+		{"answered, but near the end", "Was it merged? Yes, on Monday.", true},
+		{"after inline code", "Run `git push`?", true},
+		{"curly quotes", "It asks \u201cRun it?\u201d now.", true},
+		{"in an address", "See https://example.com/pr?id=3 for it.", false},
+		{"in inline code", "It now matches `a ? b` and `c?`.", false},
 		{"early in a long message", "What was wrong?\n\n" + strings.Repeat("The cache was stale.\n\n", 30) + "It is fixed.", false},
 	} {
-		if got := endsInQuestion(c.text); got != c.want {
+		if got := mayAsk(c.text); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -232,9 +242,42 @@ func TestVoiceEndNeverJudgesTheMainCheckout(t *testing.T) {
 			c.want = append(c.want, warnNoQuestion)
 		}
 		if err := writeSessionRecord(heartbeatDirFn(), sessionRecord{SessionName: "web", SessionID: "abc",
-			ClaudeCwd: c.claudeCwd, WorkDir: c.workDir, LastSeen: 1000}); err != nil {
+			ClaudeCwd: c.claudeCwd, WorkDir: c.workDir, LastSeen: time.Now().Unix()}); err != nil {
 			t.Fatal(err)
 		}
+		showWrap(hub, endSess())
+		if _, lines := proposeID(t, h, "end", "web", "--force"); !slices.Equal(voiceWarns(lines), c.want) {
+			t.Errorf("%s: %q, want %q", c.name, voiceWarns(lines), c.want)
+		}
+	}
+}
+
+// A head that stops writing may have gone on into a worktree: what its last
+// record names is then no word on where the work is.
+func TestVoiceEndDoesNotTrustAnOldRecord(t *testing.T) {
+	origin, main := t.TempDir(), t.TempDir()
+	runGitTest(t, origin, "init", "-q", "-b", "main")
+	runGitTest(t, origin, "commit", "-q", "--allow-empty", "-m", "c")
+	runGitTest(t, "", "clone", "-q", origin, main)
+	tree := filepath.Join(main, ".claude", "worktrees", "w")
+	runGitTest(t, main, "worktree", "add", "-q", "--track", "-b", "w", tree, "origin/main")
+	if err := os.WriteFile(filepath.Join(tree, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(main, ".git", "info", "exclude"), []byte(".claude\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		age  time.Duration
+		want []string
+	}{
+		{"fresh", 0, nil},
+		{"two beats missed", 80 * time.Second, nil},
+		{"old", 95 * time.Second, []string{warnUnchecked}},
+	} {
+		hub, h, e, _ := endHub(t)
+		e.worksIn(t, main, time.Now().Add(-c.age).Unix())
 		showWrap(hub, endSess())
 		if _, lines := proposeID(t, h, "end", "web", "--force"); !slices.Equal(voiceWarns(lines), c.want) {
 			t.Errorf("%s: %q, want %q", c.name, voiceWarns(lines), c.want)

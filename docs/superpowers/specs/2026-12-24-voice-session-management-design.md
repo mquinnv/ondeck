@@ -79,12 +79,14 @@ prompt again, and is refused as `changed` if it holds other text by then.
 ### Questions in plain text
 
 `/done` usually asks in plain text, and such a session is as idle as one that has
-finished. So the lobby looks at the last message: it holds an open question when
-one of its last few lines ends in `?`, or in `?` and a bracketed list of choices.
+finished. So the lobby looks at the last message: a `?` that ends a word in its
+last ten lines counts as an open question. That is a guess on the safe side. A
+question answered there counts too, and only a request without a question mark
+("say yes to go on") is missed, so the conductor also looks with `show`.
 
-- `propose end`, with or without `--force`, warns of it, or that it couldn't be
+- `propose end`, with or without `--force`, warns that one may be open, or that it couldn't be
   checked. The run is refused as `changed` if that warning is new.
-- A wrap-up at rest on one says that it is asking something. `list` reads the
+- A wrap-up at rest on one says that it may be asking something. `list` reads the
   last message only of sessions that are closing.
 - `show` and `next` give the last 400 characters of a message. When there was
   more they add a `CUT` line. The conductor reads the whole message with `look`
@@ -101,11 +103,14 @@ to warn of that was not read out.
 
 The work is looked at in the directory that the head's own gate judges, which its
 heartbeat records (`work_dir`). The lobby uses it only when the session's
-transcript is filed under that directory or one above it. The head falls back to
-its launch directory, and for a worktree session that is the main checkout,
-which may be clean while the worktree is not. The transcript's folder alone can't
-tell: a session that enters a worktree can leave its transcript with the main
-checkout. With no such record, as from an older head, the work is unknown.
+transcript is filed under that directory or one above it. The transcript's folder
+alone can't tell: a session that enters a worktree can leave its transcript with
+the main checkout, which may be clean while the worktree is not.
+
+Otherwise the work is unknown: with a record from an older head, with one older
+than three heartbeats, and when the head's gate has fallen back to its launch
+directory, which the head leaves out of the record. A head goes on writing while a
+wrap-up is at work, which can move to a worktree, and stops once it is ready.
 
 ### Sleep and transfer
 
@@ -117,9 +122,9 @@ seconds carries on by itself, and the run says `STARTED, NOT FINISHED`.
 ### Progress
 
 `list`, `show` and `next` say when a session is wrapping up, is asking something
-in a dialog or in plain text, has stopped short of clean, or is ready to end. If
-the last message can't be read, one that asks in plain text reads as stopped, or
-as ready where the tree is already clean.
+in a dialog, may be asking in plain text, has stopped short of clean, or is ready
+to end. If the last message can't be read, one that asks in plain text reads as
+stopped, or as ready where the tree is already clean.
 
 ### kill-session
 
