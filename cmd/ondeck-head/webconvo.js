@@ -555,14 +555,19 @@ const WebConvo = (() => {
     return { ...cv, rev: page.rev, items: merge(cv.items, items, true), open: page.open || [], queued: page.queued || [] };
   }
 
+  // colorCommand: whether item is the /color command, which the launcher sends
+  // at every start and resume. It is housekeeping, so rows leaves it out; it
+  // stays in cv.items, where settlePending finds one sent from the page.
+  const colorCommand = (item) => item.kind === 'prompt' && !item.from && /^\/color(\s+\S+)?\s*$/.test(item.text || '');
+
   // rows folds consecutive tool items into one row, keyed by its first item so
   // a run the reader opened stays open as it grows. Items in `hidden` (a Set
-  // of ids) are left out first.
+  // of ids) and /color commands are left out first.
   function rows(items, hidden) {
     const out = [];
     let run = null;
     for (const item of items) {
-      if (hidden && hidden.has(item.id)) continue;
+      if ((hidden && hidden.has(item.id)) || colorCommand(item)) continue;
       if (item.kind !== 'tool') { run = null; out.push({ id: item.id, kind: item.kind, item }); continue; }
       if (run) { run.items.push(item); continue; }
       run = { id: item.id, kind: 'tools', items: [item], label: '' };

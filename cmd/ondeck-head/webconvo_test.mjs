@@ -463,6 +463,24 @@ test('rows: hidden ids are not drawn, and a missing hidden set draws all', () =>
   assert.deepEqual(rows([]), []);
 });
 
+test('rows: /color is not drawn and does not split a tool run', () => {
+  const p = (id, text, from) => ({ id, kind: 'prompt', text, ...(from ? { from } : {}) });
+  const t = (id) => ({ id, kind: 'tool', tool: 'Bash' });
+  assert.deepEqual(rows([p('1-0', '/color purple'), p('2-0', '/color'), p('3-0', '/color red\n')]), []);
+  assert.deepEqual(rows([t('1-0'), p('2-0', '/color red'), t('3-0')]).map((r) => r.items.length), [2]);
+  // Anything else that mentions it is a message like any other.
+  const kept = [p('1-0', '/colors'), p('2-0', '/color is broken here'), p('3-0', 'use /color red'),
+    p('4-0', '/color red', 'sess'), p('5-0', '/review'), { id: '6-0', kind: 'text', text: '/color red' }];
+  assert.deepEqual(rows(kept).map((r) => r.id), kept.map((i) => i.id));
+});
+
+test('settlePending: a /color sent from the page still settles, though it is not drawn', () => {
+  const cv = { ...create('s'), id: 'c', rev: 20, items: [{ id: '10-0', kind: 'prompt', text: '/color red' }] };
+  const sent = { key: 1, name: 's', text: '/color red', id: 'c', rev: 5, state: 'sent', at: 0 };
+  assert.equal(settlePending([sent], cv, 1000)[0].state, 'seen');
+  assert.deepEqual(rows(cv.items), []);
+});
+
 test('heldBack: while a dialog is open, the open question and plan items', () => {
   const cv = frozen({ ...create('a'), open: ['tq', 'tp'], items: [qn('1-0', 'tq'), pl('2-0', 'tp', 'x'), qn('3-0', 'old'), tx('4-0', 'k')] });
   assert.deepEqual([...heldBack(cv, true)].sort(), ['1-0', '2-0']);
