@@ -225,9 +225,9 @@ func (h *remoteHub) serveVoicePropose(w http.ResponseWriter, r *http.Request) {
 // by then its client has given up. A variable for the tests.
 var voiceActLimit = voiceRunClientTimeout
 
-// beginVoiceAct marks a run, a brief or a wrap-up request as in flight until the returned func is
-// called, or until voiceActLimit has passed: one that hangs must not hold the
-// restart for good.
+// beginVoiceAct marks a run, a brief or a wrap-up request as in flight until
+// the returned func is called, or until voiceActLimit has passed: one that
+// hangs must not hold the restart for good.
 func (h *remoteHub) beginVoiceAct() (end func()) {
 	h.acts.Add(1)
 	once := sync.OnceFunc(func() { h.acts.Add(-1) })
@@ -235,8 +235,9 @@ func (h *remoteHub) beginVoiceAct() (end func()) {
 	return func() { limit.Stop(); once() }
 }
 
-// voiceActing reports whether a run, a brief or a wrap-up request is in flight. It takes no lock:
-// the lobby's Update asks it. Nil-safe, like setDeferFn.
+// voiceActing reports whether a run, a brief or a wrap-up request is in
+// flight. It takes no lock: the lobby's Update asks it. Nil-safe, like
+// setDeferFn.
 func (h *remoteHub) voiceActing() bool { return h != nil && h.acts.Load() > 0 }
 
 // serveVoiceCancel drops the proposal after a no. Any speech lets a run through,

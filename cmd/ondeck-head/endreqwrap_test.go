@@ -1,9 +1,14 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // The switcher's wrap request is the first `x`, decided by the head: it arms
@@ -214,4 +219,157 @@ func TestHandleEndRequestEndClean(t *testing.T) {
 			}
 		}
 	}
+}
+
+// wrapCleanArmed is a head outside a worktree that has just taken a wrapclean
+// stamped now, and the commands that came with it.
+func wrapCleanArmed(t *testing.T, now time.Time, verb endVerb) (model, tea.Cmd) {
+	t.Helper()
+	m := teardownTestModel()
+	m.paneDir = t.TempDir()
+	m.startedAt = now.Add(-time.Minute)
+	m.sessionCwd, m.teardownInWorktree = "/tmp/repo", false
+	m, cmd := m.handleEndRequest(endRequestValue(verb, now), now)
+	if m.teardown != teardownSent || m.teardownSubmitted {
+		t.Fatalf("phase %v submitted %v, want a wrap-up on its way", m.teardown, m.teardownSubmitted)
+	}
+	return m, cmd
+}
+
+// step is one update without Update's flush, so queued verdicts can be read.
+func step(m model, msg tea.Msg) model {
+	next, _ := m.update(msg)
+	return next.(model)
+}
+
+// The head has taken the request by the time its send fails, so the failure
+// is published under the request's stamp. Once the command is submitted, or
+// for anyone else's wrap-up, an abort is no answer to it.
+func TestWrapCleanPublishesFailure(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name   string
+		verb   endVerb
+		do     func(m model) model
+		reason string // "" for no verdict
+	}{
+		{"send refused", endVerbWrapClean, func(m model) model {
+			return step(m, teardownSentMsg{note: "no claude pane", gen: m.teardownGen})
+		}, "no claude pane"},
+		{"never submitted", endVerbWrapClean, func(m model) model {
+			m = step(m, teardownSentMsg{pane: "%2", sent: "/done", gen: m.teardownGen})
+			return step(m, tickMsg(time.Now().Add(teardownSubmitTimeout+time.Second)))
+		}, "wrap-up didn't submit"},
+		{"esc", endVerbWrapClean, func(m model) model {
+			return step(m, tea.KeyMsg{Type: tea.KeyEsc})
+		}, "cancelled at the status pane"},
+		{"esc once submitted", endVerbWrapClean, func(m model) model {
+			m.lastTyped = "/done"
+			m = step(m, tickMsg(now))
+			if !m.teardownSubmitted {
+				t.Error("not submitted")
+			}
+			return step(m, tea.KeyMsg{Type: tea.KeyEsc})
+		}, ""},
+		{"a stale answer", endVerbWrapClean, func(m model) model {
+			return step(m, teardownSentMsg{note: "no claude pane", gen: m.teardownGen - 1})
+		}, ""},
+		{"the phone's wrap", endVerbWrap, func(m model) model {
+			return step(m, teardownSentMsg{note: "no claude pane", gen: m.teardownGen})
+		}, ""},
+	} {
+		m, _ := wrapCleanArmed(t, now, c.verb)
+		m = c.do(m)
+		var want []string
+		if c.reason != "" {
+			want = []string{endResultValue(now, endVerdictFailed, c.reason)}
+		}
+		if !reflect.DeepEqual(m.endResults, want) {
+			t.Errorf("%s: verdicts %q, want %q", c.name, m.endResults, want)
+		}
+		// Whatever is armed next is not that request's.
+		m.endResults = nil
+		m = m.abortTeardown("", now)
+		m, _ = m.teardownKey()
+		if m = m.abortTeardown("no claude pane", now); c.name != "a stale answer" && len(m.endResults) != 0 {
+			t.Errorf("%s: a later abort published %q", c.name, m.endResults)
+		}
+	}
+}
+
+// runBatch runs a command and those of a batch, and returns their messages.
+func runBatch(cmd tea.Cmd) (out []tea.Msg) {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		return []tea.Msg{msg}
+	}
+	for _, c := range batch {
+		out = append(out, runBatch(c)...)
+	}
+	return out
+}
+
+// Nobody at the desk asked for a wrapclean, so it types only into a prompt it
+// can read and finds empty. Every other wrap-up clears the prompt as before.
+func TestWrapCleanKeepsADraft(t *testing.T) {
+	const draft, unread = "there is unsent text in its prompt", "its prompt couldn't be read"
+	normalDraft := strings.Replace(boxScreen("❯\u00a0half a thought"), "-- INSERT --", "", 1)
+	for _, c := range []struct {
+		name, screen string
+		vim          bool
+		reason       string // "" when it types
+	}{
+		{"bare", testCapture(t, "prompt_bare.txt"), false, ""},
+		{"placeholder", testCapture(t, "prompt_empty.txt"), false, ""},
+		{"suggestion", testCapture(t, "prompt_suggestion.txt"), false, ""},
+		{"grey suggestion", testCapture(t, "prompt_suggestion_grey.txt"), false, ""},
+		{"draft", testCapture(t, "prompt_draft.txt"), false, draft},
+		{"draft like the placeholder", testCapture(t, "prompt_trydraft.txt"), false, draft},
+		{"two rows", boxScreen("❯\u00a0one", "  two"), false, draft},
+		{"draft in vim normal mode", normalDraft, true, draft},
+		{"tall draft", testCapture(t, "prompt_tall_mid.txt"), false, unread},
+		{"question", testCapture(t, "prompt_asking.txt"), false, unread},
+		{"no box", "$ \n", false, unread},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			was := remoteExitVimMode
+			remoteExitVimMode = func() (bool, bool, error) { return c.vim, false, nil }
+			t.Cleanup(func() { remoteExitVimMode = was })
+			file := filepath.Join(t.TempDir(), "screen")
+			if err := os.WriteFile(file, []byte(c.screen), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			calls := fakeWrapUpTmux(t, file)
+			now := time.Now()
+			m, cmd := wrapCleanArmed(t, now, endVerbWrapClean)
+			for _, msg := range runBatch(cmd) {
+				if msg, ok := msg.(teardownSentMsg); ok {
+					m = step(m, msg)
+				}
+			}
+			typed := strings.Contains(calls(), "send-keys")
+			if c.reason == "" {
+				if !typed || m.teardown != teardownSent || len(m.endResults) != 0 {
+					t.Errorf("typed %v, phase %v, verdicts %q; want the wrap-up typed", typed, m.teardown, m.endResults)
+				}
+				return
+			}
+			want := []string{endResultValue(now, endVerdictFailed, c.reason)}
+			if typed || m.teardown != teardownIdle || !reflect.DeepEqual(m.endResults, want) {
+				t.Errorf("typed %v, phase %v, verdicts %q; want nothing typed and %q", typed, m.teardown, m.endResults, want)
+			}
+		})
+	}
+	t.Run("the phone's wrap", func(t *testing.T) {
+		calls := fakeWrapUpTmux(t, "prompt_draft.txt")
+		_, cmd := wrapCleanArmed(t, time.Now(), endVerbWrap)
+		runBatch(cmd)
+		if log := calls(); !strings.Contains(log, "C-u") || !strings.Contains(log, "/done") || strings.Contains(log, "capture-pane -e") {
+			t.Errorf("it no longer does as x does:\n%s", log)
+		}
+	})
 }

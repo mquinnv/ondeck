@@ -578,6 +578,11 @@ type model struct {
 	// Set only by handleEndRequest and cleared by abortTeardown, the one way
 	// back to idle.
 	teardownAsked bool
+	// wrapCleanAt is the stamp of the wrapclean request whose command is on
+	// its way into claude, zero otherwise. An abort before the command is
+	// submitted is published as a failed verdict under it (abortTeardown);
+	// from then on the wrap-up is no longer that request's to fail.
+	wrapCleanAt time.Time
 	// teardownWorkDir / teardownInWorktree are the ready gate's target,
 	// captured from the SESSION's cwd when `x` first arms a teardown — not
 	// from workDir below. The head process is started by bin/ondeck with
@@ -2318,6 +2323,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				(m.lastTyped != m.teardownPrompt ||
 					(!teardownTurnEnded(m.state.Kind) && !m.teardownArmedBusy)) {
 				m.teardownSubmitted = true
+				m.wrapCleanAt = time.Time{}
 			}
 			if !m.teardownSubmitted && now.Sub(m.teardownAt) >= teardownSubmitTimeout {
 				return m.abortTeardown("wrap-up didn't submit", now), tea.Batch(cmds...)
@@ -4942,6 +4948,9 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 // already happened is undone — the wrap-up command has run, and only this
 // program's own sequencing stops.
 //
+// A wrap-up asked for by wrapclean that aborts before its command was
+// submitted (wrapCleanAt set) is published as a failed verdict too.
+//
 // An exit committed by a remote end request (endRemoteAt set) that aborts is
 // also published back to the phone as a failed verdict with this note as its
 // reason, and written to the warning log; the phone otherwise only sees the
@@ -5020,6 +5029,14 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 		m = m.publishEndResult(m.endRemoteAt, endVerdictFailed, reason)
 	}
 	m.endRemoteAt = time.Time{}
+	if !m.wrapCleanAt.IsZero() {
+		reason := note
+		if reason == "" {
+			reason = "cancelled at the status pane" // esc at the pane
+		}
+		m = m.publishEndResult(m.wrapCleanAt, endVerdictFailed, reason)
+		m.wrapCleanAt = time.Time{}
+	}
 	m.teardown = teardownIdle
 	m.teardownBlocked = false
 	m.teardownBlockReason = ""

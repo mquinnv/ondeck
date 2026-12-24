@@ -201,7 +201,8 @@ func endRequestClearCmd(pane, raw string) tea.Cmd {
 // request's verdict from an older one. refused: the head declined the request
 // as it stood. failed: it committed, and the exit then aborted, for example
 // because the screen check refused, /exit could not be typed or submitted,
-// claude did not exit in time, or someone pressed esc at the status pane.
+// claude did not exit in time, or someone pressed esc at the status pane. A
+// wrapclean fails the same way when its command is never submitted.
 // Nothing is written on success, since the session is then gone. The
 // requests that get no verdict at all (unreadable, far out of the window, no
 // pane to write to) are listed once, on handleEndRequest, which decides them.
@@ -1460,6 +1461,12 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		m, arm = m.teardownKey()
 		if verb == endVerbWrapClean {
 			m.teardownAuto, m.teardownAsked = true, true
+			if m.teardown == teardownSent && !m.teardownSubmitted {
+				// In place of the key's own send, which clears a draft. Until
+				// the command is submitted, a failure answers this request.
+				arm = tagTeardownSent(m.teardownGen, teardownWrapCleanCmd(m.selfPane, m.paneDir, m.teardownCmdText))
+				m.wrapCleanAt = at
+			}
 		}
 		return m, tea.Batch(consume, arm)
 	case endVerbForce:

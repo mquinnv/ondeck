@@ -172,6 +172,18 @@ func TestVoiceWrapAnswers(t *testing.T) {
 		{name: "refused", answer: verdict(endVerdictRefused, "claude is still starting"), result: "failed", note: "claude is still starting"},
 		{name: "refused while under way", before: "blocked", answer: verdict(endVerdictRefused, "a wrap-up is already under way"),
 			result: "failed", note: "a wrap-up is already under way"},
+		// The head takes the request, then its typing fails.
+		{name: "failed while the phase moved", answer: func(w *wrapTmux, stamp string) {
+			w.options[closingOption] = "wrapup"
+			w.options[endResultOption] = stamp + " failed there is unsent text in its prompt"
+		}, result: "failed", note: "there is unsent text in its prompt"},
+		{name: "failed between the reads", onRead: func(w *wrapTmux) {
+			if w.reads == 2 {
+				_, stamp, _ := strings.Cut(w.writes[0][len(w.writes[0])-1], " ")
+				w.options[closingOption] = "wrapup"
+				w.options[endResultOption] = stamp + " failed no claude pane"
+			}
+		}, result: "failed", note: "no claude pane"},
 		{name: "an older verdict", answer: func(w *wrapTmux, _ string) {
 			w.options[endResultOption] = "1754700000000000000 refused not ready"
 		}, result: "not confirmed", note: silent},
@@ -278,6 +290,12 @@ func TestVoiceClosingText(t *testing.T) {
 	for _, c := range []struct{ closing, state, want string }{
 		{"", "Idle", ""},
 		{"wrapup", "Thinking", "wrapping up"},
+		{"wrapup", "Asking", "its wrap-up is asking something"},
+		{"wrapup", "Awaiting", "its wrap-up is asking something"},
+		{"wrapup", "Tool:AskUserQuestion", "its wrap-up is asking something"},
+		{"wrapup", "Tool:Bash", "wrapping up"},
+		{"ready", "Asking", "wrap-up finished, ready to end"},
+		{"blocked", "Tool:AskUserQuestion", "its wrap-up is asking something"},
 		{"blocked", "Asking", "its wrap-up is asking something"},
 		{"blocked", "Awaiting", "its wrap-up is asking something"},
 		{"blocked", "Idle", "its wrap-up stopped, and it isn't clean"},

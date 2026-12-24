@@ -47,7 +47,10 @@ func (h *remoteHub) serveVoiceWrap(w http.ResponseWriter, r *http.Request) {
 }
 
 // voiceWrap asks the head of the session name to wrap it up, and waits for its
-// answer for as long as ctx and voiceWrapWait allow.
+// answer for as long as ctx and voiceWrapWait allow. "wrapping up" means that
+// the head took the request, not that the command is in: its typing can still
+// fail, up to teardownSubmitTimeout later. The head publishes that as a failed
+// verdict, which is reported only when it is there by the time of the answer.
 func (h *remoteHub) voiceWrap(ctx context.Context, name string) voiceRunResult {
 	failed := func(note string) voiceRunResult { return voiceRunResult{Result: "failed", Note: note} }
 	sess, ok := h.lookup(name)
@@ -103,16 +106,17 @@ func (h *remoteHub) voiceWrap(ctx context.Context, name string) voiceRunResult {
 	tick := time.NewTicker(voiceWrapPoll)
 	defer tick.Stop()
 	for {
-		// The verdict first: with one, a phase that moved is someone else's
-		// doing.
+		taken := false
+		if now, err := h.headOption(wait, sess.HeadPane, closingOption); err == nil {
+			taken, closing = voiceWrapTaken(closing, now), now
+		}
+		// Read after the phase, and it wins: the head may have taken the
+		// request and then failed to type.
 		if _, reason, ok := h.endVerdictFor(wait, sess.HeadPane, stamp); ok {
 			return failed(reason)
 		}
-		if now, err := h.headOption(wait, sess.HeadPane, closingOption); err == nil {
-			if voiceWrapTaken(closing, now) {
-				return voiceRunResult{Result: "wrapping up"}
-			}
-			closing = now
+		if taken {
+			return voiceRunResult{Result: "wrapping up"}
 		}
 		select {
 		case <-wait.Done():
@@ -184,16 +188,17 @@ func (h *remoteHub) headOption(ctx context.Context, headPane, option string) (st
 // someone who is not at the desk, "" when nothing is closing. state is the
 // session's published state.
 func voiceClosingText(closing, state string) string {
+	// A wrap-up resting on its own question is published as blocked in a
+	// worktree and as wrapup outside one.
+	if swCloseAsking(closing, state) {
+		return "its wrap-up is asking something"
+	}
 	switch closing {
 	case "":
 		return ""
 	case "wrapup":
 		return "wrapping up"
 	case "blocked":
-		// A wrap-up resting on its own question is published as blocked too.
-		if state == "Asking" || state == "Awaiting" {
-			return "its wrap-up is asking something"
-		}
 		return "its wrap-up stopped, and it isn't clean"
 	case "ready":
 		return "wrap-up finished, ready to end"
