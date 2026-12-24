@@ -216,7 +216,7 @@ func TestVoiceSleepRuns(t *testing.T) {
 		sess         func(*swSession)
 		reason       []string
 		err          error
-		stays        bool // tmux has the session whatever the lobby says
+		there        func(int) (voiceTmuxOut, error) // what tmux says of the session after it
 		asked        string
 		result, note string
 	}{
@@ -230,7 +230,9 @@ func TestVoiceSleepRuns(t *testing.T) {
 		{name: "refused", err: &remoteLobbyError{code: "sleep", msg: "not slept: no session record yet"}, asked: "sleep|web||",
 			result: "failed", note: "not slept: no session record yet"},
 		{name: "another error", err: errors.New("no disk"), asked: "sleep|web||", result: "failed", note: "no disk"},
-		{name: "not killed", stays: true, asked: "sleep|web||", result: "not confirmed", note: voiceStillThere},
+		{name: "not killed", there: func(int) (voiceTmuxOut, error) { return voiceTmuxOut{}, nil }, asked: "sleep|web||", result: "not confirmed", note: voiceStillThere},
+		{name: "tmux silent after it", there: func(int) (voiceTmuxOut, error) { return voiceTmuxOut{}, errors.New("no tmux") },
+			asked: "sleep|web||", result: "not confirmed", note: voiceEndSilent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub, h, e, _, c := manageHub(t)
@@ -240,9 +242,7 @@ func TestVoiceSleepRuns(t *testing.T) {
 				tc.sess(&s)
 			}
 			showWrap(hub, s)
-			if tc.stays {
-				e.there = func(int) (voiceTmuxOut, error) { return voiceTmuxOut{}, nil }
-			}
+			e.there = tc.there
 			id, _ := proposeID(t, h, "sleep", append([]string{"web"}, tc.reason...)...)
 			if code, r := runVoiceID(h, id); code != 200 || r != (voiceRunResult{Result: tc.result, Note: tc.note}) {
 				t.Errorf("%d %+v, want %s %q", code, r, tc.result, tc.note)
@@ -279,8 +279,11 @@ func TestVoiceSleepAndTransferChanged(t *testing.T) {
 			showWrap(hub, wrapSessWith(func(s *swSession) { s.HeadPane = "%6" }))
 		}},
 		{"off the list", "changed", "changed", func(hub *remoteHub, _ *endTmux, _ *fakeBox) { showWrap(hub) }},
+		{"a question since", "busy", "changed", func(hub *remoteHub, _ *endTmux, _ *fakeBox) {
+			showWrap(hub, wrapSessWith(func(s *swSession) { s.State = "Asking" }))
+		}},
 		{"a draft since", "changed", "changed", func(_ *remoteHub, _ *endTmux, b *fakeBox) { b.rows = []string{"wait"} }},
-		{"working since", "busy", "transferred", func(hub *remoteHub, _ *endTmux, _ *fakeBox) {
+		{"working since", "busy", "changed", func(hub *remoteHub, _ *endTmux, _ *fakeBox) {
 			showWrap(hub, wrapSessWith(func(s *swSession) { s.State = "Thinking" }))
 		}},
 		{"on that account since", "asleep now", "changed", func(hub *remoteHub, _ *endTmux, _ *fakeBox) {
@@ -318,6 +321,56 @@ func TestVoiceSleepAndTransferChanged(t *testing.T) {
 	}
 }
 
+// A draft that was read out as there may hold more by the time of the run.
+func TestVoiceCloseDraftChanged(t *testing.T) {
+	for _, args := range [][]string{{"end", "web"}, {"end", "web", "--force"}, {"sleep", "web"}, {"transfer", "web", "work"}} {
+		for _, after := range []string{"half a thought, and more", "something else"} {
+			hub, h, e, b, c := manageHub(t)
+			if args[0] == "end" {
+				showWrap(hub, endSess())
+			}
+			b.rows = []string{"half a thought"}
+			id, lines := proposeID(t, h, args[0], args[1:]...)
+			if strings.Contains(strings.Join(lines, " "), "thought") {
+				t.Errorf("%q reads out the draft: %q", args, lines)
+			}
+			b.rows = []string{after}
+			if _, r := runVoiceID(h, id); r != (voiceRunResult{Result: "changed"}) || len(c.got()) != 0 || len(e.writes) != 0 {
+				t.Errorf("%q, then %q: %+v, asked %q, wrote %q", args, after, r, c.got(), e.writes)
+			}
+		}
+	}
+}
+
+// Transfer closes a session in the middle of a turn, so that is read out.
+func TestVoiceTransferState(t *testing.T) {
+	const thinking, bash, asking = "It is thinking.", "It is running Bash.", "It is asking a question."
+	for _, tc := range []struct{ state, warn, then, want string }{
+		{"Idle", "", "Idle", "transferred"},
+		{"Idle", "", "Thinking", "changed"},
+		{"Thinking", thinking, "Thinking", "transferred"},
+		{"Thinking", thinking, "Idle", "transferred"},
+		// The turn he was told of, a step further on.
+		{"Thinking", thinking, "Tool:Bash", "transferred"},
+		{"Tool:Bash", bash, "Compacting", "transferred"},
+		{"Thinking", thinking, "Asking", "changed"},
+		{"Asking", asking, "Thinking", "changed"},
+		{"", "It is unknown.", "", "transferred"},
+	} {
+		hub, h, _, _, _ := manageHub(t)
+		in := func(state string) { showWrap(hub, wrapSessWith(func(s *swSession) { s.State = state })) }
+		in(tc.state)
+		id, lines := proposeID(t, h, "transfer", "web", "work")
+		if got := strings.Join(voiceWarns(lines), "|"); got != tc.warn {
+			t.Errorf("%s: warned %q, want %q", tc.state, got, tc.warn)
+		}
+		in(tc.then)
+		if _, r := runVoiceID(h, id); r.Result != tc.want {
+			t.Errorf("%s, then %s: %+v, want %s", tc.state, tc.then, r, tc.want)
+		}
+	}
+}
+
 func TestVoiceTransferRuns(t *testing.T) {
 	const line = "transferred web → web (work)"
 	for _, tc := range []struct {
@@ -352,8 +405,9 @@ func TestVoiceTransferRuns(t *testing.T) {
 // One that outlasts the run carries on, and keeps the session to itself.
 func TestVoiceTransferStillGoing(t *testing.T) {
 	was := voiceTransferWait
-	voiceTransferWait = 50 * time.Millisecond
-	t.Cleanup(func() { voiceTransferWait = was })
+	limit := voiceActLimit
+	voiceTransferWait, voiceActLimit = 50*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { voiceTransferWait, voiceActLimit = was, limit })
 	hub, h, _, _, c := manageHub(t)
 	c.transGate = make(chan struct{})
 	id, _ := proposeID(t, h, "transfer", "web", "work")
@@ -368,6 +422,11 @@ func TestVoiceTransferStillGoing(t *testing.T) {
 		if _, r := runVoiceID(h, id); r.Result != "busy" {
 			t.Errorf("%s meanwhile: %+v", args[0], r)
 		}
+	}
+	// Other actions stop holding the restart long before a transfer must end.
+	time.Sleep(3 * voiceActLimit)
+	if !hub.voiceActing() {
+		t.Error("a slow transfer let go of the restart")
 	}
 	close(c.transGate)
 	free := false
@@ -388,6 +447,9 @@ func TestVoiceTransferFitsTheRun(t *testing.T) {
 	}
 	if voiceRunClientTimeout <= remoteWakeWriteDeadline {
 		t.Error("the client gives up before a wake can answer")
+	}
+	if voiceTransferActLimit <= swTransferTimeout+swLaunchWaitDelay {
+		t.Errorf("the restart is held for %v, less than a transfer may take", voiceTransferActLimit)
 	}
 }
 
@@ -433,53 +495,66 @@ func TestVoiceWake(t *testing.T) {
 }
 
 func TestVoiceDeferReason(t *testing.T) {
-	f := newFakeRemote()
-	conductor, nap := waitingSess("voice", "%2", remoteT0), waitingSess("nap", "%3", remoteT0)
-	conductor.VoiceConductor, nap.Sleeping = true, true
-	_, h, _ := voiceTestHub(t, []swSession{waitingSess("a", "%1", remoteT0), conductor, nap}, f)
 	atCap := strings.Repeat("é", remoteDeferReasonMaxRunes)
-	for _, tc := range []struct {
-		session, reason string
-		code            int
-		result, defers  string
-	}{
-		{"a", "until 3pm · on Ana", 200, "deferred", "a|until 3pm · on Ana"},
-		{"a", " \t", 200, "deferred", "a|" + voiceDeferReason},
-		{"a", atCap, 200, "deferred", "a|" + atCap},
-		{"a", atCap + "é", 409, "long", ""},
-		{"a", "x\x1b[1m", 400, "unsafe", ""},
-		{"nap", "x", 409, "asleep", ""},
-		{"voice", "x", 409, "desk", ""},
-		{"zzz", "x", 404, "gone", ""},
-		{"", "x", 400, "bad request", ""},
-	} {
-		f.defers = nil
-		code, r := postManage(t, h, "defer", map[string]any{"session": tc.session, "reason": tc.reason})
-		if code != tc.code || r.Result != tc.result || strings.Join(f.defers, ",") != tc.defers {
-			t.Errorf("%s %q: %d %+v, defers %q", tc.session, tc.reason, code, r, f.defers)
-		}
+	refused := func() (voiceTmuxOut, error) { return voiceTmuxOut{Exit: 1, Err: "no such pane"}, nil }
+	cutOff := func() (voiceTmuxOut, error) { return voiceTmuxOut{}, context.DeadlineExceeded }
+	plain := func(reason string) func([]string) bool {
+		return func(got []string) bool { return reflect.DeepEqual(got, deferArgs("%9", true, reason)) }
 	}
-	f.deferErr = errors.New("no")
-	if code, r := postManage(t, h, "defer", map[string]any{"session": "a"}); code != 500 || r.Result != "error" {
-		t.Errorf("failed: %d %+v", code, r)
+	for _, tc := range []struct {
+		name, reason string
+		sess         func(*swSession)
+		write        func() (voiceTmuxOut, error)
+		code         int
+		result, note string
+		wrote        func([]string) bool // nil for nothing
+	}{
+		{name: "none", code: 200, result: "deferred", wrote: plain(voiceDeferReason)},
+		{name: "blank", reason: " \t", code: 200, result: "deferred", wrote: plain(voiceDeferReason)},
+		{name: "text", reason: "until Ana replies", code: 200, result: "deferred", wrote: plain("until Ana replies")},
+		{name: "a time", reason: "until 3pm · on Ana", code: 200, result: "deferred", wrote: func(got []string) bool {
+			i := slices.Index(got, deferReasonOption)
+			return i > 0 && strings.HasPrefix(got[i+1], "until ") && strings.HasSuffix(got[i+1], "3:00 PM · on Ana") && slices.Contains(got, deferEventOption)
+		}},
+		{name: "at the cap", reason: atCap, code: 200, result: "deferred", wrote: plain(atCap)},
+		{name: "over it", reason: atCap + "é", code: 409, result: "long"},
+		{name: "controls", reason: "x\x1b[1m", code: 400, result: "unsafe"},
+		{name: "asleep", sess: func(s *swSession) { s.Sleeping = true }, code: 409, result: "asleep"},
+		{name: "the conductor", sess: func(s *swSession) { s.VoiceConductor = true }, code: 409, result: "desk"},
+		{name: "unknown", sess: func(s *swSession) { s.Name = "other" }, code: 404, result: "gone"},
+		{name: "not written", write: refused, code: 200, result: "failed", note: voiceNotAskedNote, wrote: plain(voiceDeferReason)},
+		{name: "cut off", write: cutOff, code: 200, result: "not confirmed", note: briefTmuxSilent, wrote: plain(voiceDeferReason)},
+	} {
+		hub, h, e, _, _ := manageHub(t)
+		s := wrapSess()
+		if tc.sess != nil {
+			tc.sess(&s)
+		}
+		showWrap(hub, s)
+		hub.voice.open("web")
+		e.write = tc.write
+		code, r := postManage(t, h, "defer", map[string]any{"session": "web", "reason": tc.reason})
+		if code != tc.code || r != (voiceRunResult{Result: tc.result, Note: tc.note}) {
+			t.Errorf("%s: %d %+v", tc.name, code, r)
+		}
+		if tc.wrote == nil && len(e.writes) != 0 || tc.wrote != nil && (len(e.writes) != 1 || !tc.wrote(e.writes[0])) {
+			t.Errorf("%s: wrote %q", tc.name, e.writes)
+		}
+		if released := !hub.voice.opened; released != (tc.result == "deferred") {
+			t.Errorf("%s: let go of it: %v", tc.name, released)
+		}
 	}
 }
 
-// The lobby writes a reason as the phone's defer does.
-func TestRemoteDeferMsgReadsUntil(t *testing.T) {
-	var got []string
-	old := deferTmuxRun
-	deferTmuxRun = func(args []string) { got = slices.Clone(args) }
-	defer func() { deferTmuxRun = old }()
-	done := make(chan error, 1)
-	remoteDeferCmd(remoteDeferMsg{sess: swSession{Name: "a", HeadPane: "%7"}, reason: "until 3pm · on Ana", done: done})()
-	i := slices.Index(got, deferReasonOption)
-	if i < 0 || !strings.HasPrefix(got[i+1], "until ") || !strings.HasSuffix(got[i+1], "3:00 PM · on Ana") || !slices.Contains(got, deferEventOption) {
-		t.Errorf("wrote %q", got)
-	}
-	remoteDeferCmd(remoteDeferMsg{sess: swSession{Name: "a", HeadPane: "%7"}, reason: "until Ana replies", done: make(chan error, 1)})()
-	if want := deferArgs("%7", true, "until Ana replies"); !reflect.DeepEqual(got, want) {
-		t.Errorf("wrote %q, want %q", got, want)
+// The lobby's next poll must not show what was there before the write.
+func TestVoiceMarkNotesTheWrite(t *testing.T) {
+	was := lastLocalTmuxWrite.Load()
+	t.Cleanup(func() { lastLocalTmuxWrite.Store(was) })
+	lastLocalTmuxWrite.Store(0)
+	_, h, _, _, _ := manageHub(t)
+	postManage(t, h, "defer", map[string]any{"session": "web"})
+	if lastLocalTmuxWrite.Load() == 0 {
+		t.Error("the write was not noted")
 	}
 }
 
@@ -496,7 +571,7 @@ func TestVoiceUndefer(t *testing.T) {
 	}{
 		{"deferred", deferred, nil, 200, "undeferred", "", 1, nil},
 		{"not deferred", wrapSess(), nil, 409, "not_deferred", "", 0, nil},
-		{"asleep", wrapSessWith(func(s *swSession) { s.Sleeping, s.Deferred = true, true }), nil, 200, "woken", "", 0, []string{"wake|web||undefer"}},
+		{"asleep", wrapSessWith(func(s *swSession) { s.Sleeping, s.Deferred = true, true }), nil, 200, "woken", "its defer clears in a moment", 0, []string{"wake|web||undefer"}},
 		{"the conductor", wrapSessWith(func(s *swSession) { s.VoiceConductor, s.Deferred = true, true }), nil, 409, "desk", "", 0, nil},
 		{"unknown", idle("other", "%2"), nil, 404, "gone", "", 0, nil},
 		{"not written", deferred, func() (voiceTmuxOut, error) { return voiceTmuxOut{Exit: 1, Err: "no such pane"}, nil }, 200, "failed", voiceNotAskedNote, 1, nil},
@@ -558,7 +633,9 @@ func TestVoicePriorityStays(t *testing.T) {
 	stale := wrapSessWith(func(s *swSession) { s.Priority, s.VoiceDesk = true, remoteT0.Add(-time.Hour).Format(time.RFC3339Nano) })
 	showWrap(hub, stale)
 	postManage(t, h, "priority", map[string]any{"session": "web"})
-	hub.clearVoiceDesk([]swSession{stale})
+	if got := hub.clearVoiceDesk([]swSession{stale}); !got[0].Priority {
+		t.Error("his mark does not count in the queue")
+	}
 	hub.moveToDesk(wrapSess(), remoteDetail{Session: "web", Kind: "desk"})
 	if len(marks) != 0 {
 		t.Errorf("voice wrote %q over his mark", marks)
@@ -572,6 +649,45 @@ func TestVoicePriorityStays(t *testing.T) {
 	postManage(t, h, "priority", map[string]any{"session": "web"})
 	if hub.voicePriorityHis("web") {
 		t.Error("a mark that was not written counts as his")
+	}
+}
+
+// Voice's own mark must not land after his: a check that found none goes on to
+// its write before he can have his.
+func TestVoicePriorityWaitsForVoicesMark(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mark func(hub *remoteHub)
+	}{
+		{"set", func(hub *remoteHub) { hub.moveToDesk(wrapSess(), remoteDetail{Session: "web", Kind: "desk"}) }},
+		{"cleared", func(hub *remoteHub) {
+			hub.clearVoiceDesk([]swSession{wrapSessWith(func(s *swSession) { s.Priority, s.VoiceDesk = true, "old" })})
+		}},
+	} {
+		hub, h, e, _, _ := manageHub(t)
+		var mu sync.Mutex
+		var order []string
+		add := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+		in, his := make(chan struct{}), make(chan struct{})
+		hub.voiceDeskFn = func(swSession, bool) error {
+			close(in)
+			time.Sleep(50 * time.Millisecond)
+			hub.mu.Lock() // free while tmux is at work
+			hub.mu.Unlock()
+			add("voice")
+			return nil
+		}
+		e.write = func() (voiceTmuxOut, error) { add("his"); return voiceTmuxOut{}, nil }
+		go func() {
+			defer close(his)
+			<-in
+			postVoice(h, "priority", map[string]any{"session": "web"})
+		}()
+		tc.mark(hub)
+		<-his
+		if !slices.Equal(order, []string{"voice", "his"}) {
+			t.Errorf("%s: %q", tc.name, order)
+		}
 	}
 }
 
@@ -639,6 +755,9 @@ func TestVoiceCmdManage(t *testing.T) {
 		{"wake", 200, `{"result":"not confirmed","note":"api is still waking"}`, 0, "NOT CONFIRMED: api is still waking\n", ""},
 		{"wake", 409, `{"result":"awake"}`, 1, "", "ondeck voice: refused (awake)\n"},
 		{"undefer", 200, `{"result":"undeferred"}`, 0, "UNDEFERRED\n", ""},
+		{"undefer", 200, `{"result":"woken","note":"its defer clears in a moment"}`, 0, "WOKEN: its defer clears in a moment\n", ""},
+		{"defer", 200, `{"result":"failed","note":"tmux did not take the request"}`, 1, "FAILED: tmux did not take the request\n", ""},
+		{"defer", 200, `{"result":"not confirmed","note":"tmux did not answer"}`, 0, "NOT CONFIRMED: tmux did not answer\n", ""},
 		{"undefer", 409, `{"result":"not_deferred"}`, 1, "", "ondeck voice: refused (not_deferred)\n"},
 		{"priority", 200, `{"result":"first in line"}`, 0, "FIRST IN LINE\n", ""},
 		{"priority", 200, `{"result":"not first in line"}`, 0, "NOT FIRST IN LINE\n", ""},

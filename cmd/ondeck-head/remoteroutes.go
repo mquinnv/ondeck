@@ -41,7 +41,7 @@ const (
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
 // model. mu guards cursor, voice, busy, pending, answered, deferFn, screenFn,
-// sleepSessionFn, wakeSessionFn and askedFirst. suggest, sum, texts and
+// sleepSessionFn and wakeSessionFn. suggest, sum, texts and
 // proposals carry their own locks. gather, rio, suggestFn, voiceDeskFn, spokeFn,
 // tmuxFn and transferFn are set once at construction (tests replace them before
 // serving).
@@ -65,8 +65,13 @@ type remoteHub struct {
 	// (setSleepWakeFns), as webRemote has them.
 	sleepSessionFn func(name, reason string, edit bool) error
 	wakeSessionFn  func(name, note string, undefer bool) error
+
+	// markMu is held over each write of a priority mark by voice, his or its
+	// own, with the look at askedFirst before it, so that the two cannot land
+	// in the wrong order. It is not mu, which must not wait for tmux.
+	markMu sync.Mutex
 	// askedFirst is when he last had voice put a session first in line, by
-	// name (voicePriorityHis).
+	// name (voicePriorityHis). markMu guards it.
 	askedFirst map[string]time.Time
 
 	suggest   suggestCache
@@ -205,11 +210,11 @@ func remoteDeferVia(send func(tea.Msg), timeout time.Duration) func(swSession, s
 	}
 }
 
-// remoteDeferCmd is Update's handling of remoteDeferMsg: the same write as the
-// phone's defer, reported on done.
+// remoteDeferCmd is Update's handling of remoteDeferMsg: the same toggle the
+// lobby's own defer key writes, reported on done.
 func remoteDeferCmd(msg remoteDeferMsg) tea.Cmd {
 	return func() tea.Msg {
-		deferWriteCmd(remoteDeferArgs(swDeferTarget(msg.sess), true, msg.reason, time.Now()))()
+		setDeferCmd(swDeferTarget(msg.sess), true, msg.reason)()
 		msg.done <- nil
 		return nil
 	}
@@ -670,6 +675,8 @@ func (h *remoteHub) skip(w http.ResponseWriter, r *http.Request, cur *remoteCurs
 	writeRemoteJSON(w, http.StatusOK, remoteResult{"skipped"})
 }
 
+// serveDefer defers the named session, then lets the glasses' cursor go of it if
+// it was opened.
 func (h *remoteHub) serveDefer(w http.ResponseWriter, r *http.Request) {
 	var req remoteSessionReq
 	if !decodeRemoteBody(w, r, &req) {
@@ -679,13 +686,7 @@ func (h *remoteHub) serveDefer(w http.ResponseWriter, r *http.Request) {
 		writeRemoteJSON(w, http.StatusBadRequest, remoteResult{"bad request"})
 		return
 	}
-	h.deferNamed(w, req.Session, &h.cursor, remoteDeferReason)
-}
-
-// deferNamed defers the session name with reason as its blocker, then lets cur
-// (which mu guards) go of it if it was opened.
-func (h *remoteHub) deferNamed(w http.ResponseWriter, name string, cur *remoteCursor, reason string) {
-	sess, ok := h.lookup(name)
+	sess, ok := h.lookup(req.Session)
 	if !ok {
 		writeRemoteJSON(w, http.StatusNotFound, remoteResult{"gone"})
 		return
@@ -703,13 +704,13 @@ func (h *remoteHub) deferNamed(w http.ResponseWriter, name string, cur *remoteCu
 		writeRemoteJSON(w, http.StatusServiceUnavailable, remoteResult{"error"})
 		return
 	}
-	if err := fn(sess, reason); err != nil {
+	if err := fn(sess, remoteDeferReason); err != nil {
 		teardownLogf("remote: deferring %s: %v", sess.Name, err)
 		writeRemoteJSON(w, http.StatusInternalServerError, remoteResult{"error"})
 		return
 	}
 	h.mu.Lock()
-	cur.release(sess.Name)
+	h.cursor.release(sess.Name)
 	h.mu.Unlock()
 	writeRemoteJSON(w, http.StatusOK, remoteResult{"deferred"})
 }

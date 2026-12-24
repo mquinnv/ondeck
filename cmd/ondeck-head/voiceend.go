@@ -62,13 +62,15 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 		lines[1] = voiceEndForced
 	}
 	// A wrap-up that finished clean has settled all but the prompt.
-	check := h.voiceDraftWarnings
+	// The prompt is read before git runs, which in a large checkout can use
+	// up all the time there is.
+	prompt := h.readVoicePrompt(ctx, s)
+	warns := prompt.warnings()
 	if force {
-		check = h.endWarnings
+		warns = h.endWarnings(ctx, s, prompt)
 	}
-	warns := check(ctx, s)
 	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
-		return h.runVoiceEnd(ctx, s, sid, warns, force)
+		return h.runVoiceEnd(ctx, s, sid, prompt, warns, force)
 	}}, ""
 }
 
@@ -126,23 +128,25 @@ func voiceEndRefusal(s swSession, force bool) string {
 
 // endWarnings says what ending s without a finished wrap-up may lose or cut
 // off. What can't be checked is said to be unknown.
-func (h *remoteHub) endWarnings(ctx context.Context, s swSession) []string {
-	// The prompt is read before git runs, which in a large checkout can use
-	// up all the time there is.
-	draft := h.voiceDraftWarnings(ctx, s)
-	return slices.Concat(endStateWarnings(s), endWorkWarnings(ctx, s), draft)
+func (h *remoteHub) endWarnings(ctx context.Context, s swSession, prompt voicePrompt) []string {
+	return slices.Concat(endStateWarnings(s), endWorkWarnings(ctx, s), prompt.warnings())
 }
 
 // endStateWarnings says what s is in the middle of.
 func endStateWarnings(s swSession) []string {
-	var warns []string
-	if state := stripControls(spokenState(s.State)); state != "idle" {
-		warns = append(warns, "It is "+state+".")
-	}
+	warns := voiceStateWarnings(s)
 	if s.Closing != "ready" {
 		warns = append(warns, "Its wrap-up has not finished.")
 	}
 	return warns
+}
+
+// voiceStateWarnings says what state s is in, nothing when it is idle.
+func voiceStateWarnings(s swSession) []string {
+	if state := stripControls(spokenState(s.State)); state != "idle" {
+		return []string{"It is " + state + "."}
+	}
+	return nil
 }
 
 // endWorkWarnings says what of the work in s is not committed, pushed or
@@ -161,14 +165,28 @@ func endWorkWarnings(ctx context.Context, s swSession) []string {
 	return warns
 }
 
-// voiceDraftWarnings says what closing s would do to unsent text in its
-// prompt, nothing when the prompt is empty.
-func (h *remoteHub) voiceDraftWarnings(ctx context.Context, s swSession) []string {
+// voicePrompt is what the prompt of a session held when it was looked at. The
+// text is only for comparing: it is his, and goes into no line and no log.
+type voicePrompt struct {
+	text   string
+	unread bool // it couldn't be read
+}
+
+func (h *remoteHub) readVoicePrompt(ctx context.Context, s swSession) voicePrompt {
 	_, text, refused := h.readVoiceDraft(ctx, s.Name)
+	if refused != "" {
+		return voicePrompt{unread: true}
+	}
+	return voicePrompt{text: text}
+}
+
+// warnings says what closing the session would do to unsent text in its
+// prompt, nothing when the prompt is empty.
+func (p voicePrompt) warnings() []string {
 	switch {
-	case refused != "":
+	case p.unread:
 		return []string{"Its prompt couldn't be read, so any unsent text in it will be lost."}
-	case text != "":
+	case p.text != "":
 		return []string{"It has unsent text in its prompt, which will be lost."}
 	}
 	return nil
@@ -286,7 +304,7 @@ func (h *remoteHub) sessionChanged(ctx context.Context, name, sid string) string
 
 // runVoiceEnd asks the head of was to end its session, if it is still the
 // session that was read out and no more would be lost, and waits for it to go.
-func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, warned []string, force bool) voiceRunResult {
+func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, prompt voicePrompt, warned []string, force bool) voiceRunResult {
 	// Held to the end, so that no other voice or glasses command types into a
 	// prompt that is about to take /exit.
 	if !h.claimPane(was) {
@@ -294,7 +312,7 @@ func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, 
 	}
 	defer h.releaseAnswer(was)
 
-	if refused := h.checkVoiceEnd(ctx, was, sid, warned, force); refused != "" {
+	if refused := h.checkVoiceEnd(ctx, was, sid, prompt, warned, force); refused != "" {
 		return voiceRunResult{Result: refused}
 	}
 	verb := endVerbEndClean
@@ -341,14 +359,24 @@ func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, 
 // when nothing has changed that he should hear first. What takes time comes
 // first: /exit clears the prompt and closes a question, so those are read last,
 // directly before the request, and on time of their own.
-func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string, warned []string, force bool) string {
+func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string, prompt voicePrompt, warned []string, force bool) string {
 	var warns []string
-	if now, ok := h.lookup(was.Name); ok && force {
+	if force {
+		now, ok := h.lookup(was.Name)
+		if !ok {
+			// Its work can't be looked at.
+			look, cancel := context.WithTimeout(ctx, voiceEndRecheckBudget)
+			defer cancel()
+			if refused := h.sessionChanged(look, was.Name, sid); refused != "" {
+				return refused
+			}
+			return "changed"
+		}
 		slow, cancel := context.WithTimeout(ctx, voiceEndCheckBudget)
 		warns = endWorkWarnings(slow, now)
 		cancel()
 	}
-	now, refused := h.checkVoiceClose(ctx, was, sid, warned, func(s swSession) string { return voiceEndRefusal(s, force) })
+	now, refused := h.checkVoiceClose(ctx, was, sid, prompt, func(s swSession) string { return voiceEndRefusal(s, force) })
 	if refused != "" {
 		return refused
 	}
@@ -363,15 +391,15 @@ func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string
 
 // checkVoiceClose is the last look at a session before something closes it:
 // that it is the one read out, that refuse still has nothing against it, and
-// that its prompt holds no text he was not warned of. now is the session as
-// the lobby has it.
-func (h *remoteHub) checkVoiceClose(ctx context.Context, was swSession, sid string, warned []string, refuse func(swSession) string) (now swSession, refused string) {
+// that its prompt is empty or holds what it held then. now is the session as the
+// lobby has it.
+func (h *remoteHub) checkVoiceClose(ctx context.Context, was swSession, sid string, prompt voicePrompt, refuse func(swSession) string) (now swSession, refused string) {
 	ctx, cancel := context.WithTimeout(ctx, voiceEndRecheckBudget)
 	defer cancel()
 	if refused := h.sessionChanged(ctx, was.Name, sid); refused != "" {
 		return now, refused
 	}
-	draft := h.voiceDraftWarnings(ctx, was)
+	held := h.readVoicePrompt(ctx, was)
 	now, ok := h.lookup(was.Name)
 	if !ok || now.HeadPane != was.HeadPane {
 		return now, "changed"
@@ -379,7 +407,7 @@ func (h *remoteHub) checkVoiceClose(ctx context.Context, was swSession, sid stri
 	if refused := refuse(now); refused != "" {
 		return now, refused
 	}
-	if voiceUnwarned(warned, draft) {
+	if held != (voicePrompt{}) && held != prompt {
 		return now, "changed"
 	}
 	return now, ""

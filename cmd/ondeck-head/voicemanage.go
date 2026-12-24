@@ -19,9 +19,17 @@ import (
 // voiceRunBudget. A variable for the tests.
 var voiceTransferWait = 80 * time.Second
 
+// voiceTransferActLimit is how long a transfer may hold off the lobby's restart,
+// which would lose its outcome and voice's claim on the session: longer than
+// swTransferRun lets one take.
+const voiceTransferActLimit = swTransferTimeout + 30*time.Second
+
 // voicePrioritySettle is how long the lobby's list may still be without a
 // priority mark that was just set: a poll or two, with room to spare.
 const voicePrioritySettle = 15 * time.Second
+
+// voiceUndeferNote: the lobby clears a sleeper's defer only once it is up.
+const voiceUndeferNote = "its defer clears in a moment"
 
 const (
 	voiceSleepLine    = "SLEEP this closes the session; it can be woken later"
@@ -79,9 +87,9 @@ func (h *remoteHub) proposeSleep(ctx context.Context, args []string) (voiceDraft
 	if reason != "" {
 		lines = append(lines, "REASON "+stripControls(reason))
 	}
-	warns := h.voiceDraftWarnings(ctx, s)
-	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
-		return h.runVoiceSleep(ctx, s, sid, reason, warns)
+	prompt := h.readVoicePrompt(ctx, s)
+	return voiceDraft{lines: voiceWarnLines(lines, prompt.warnings()), run: func(ctx context.Context) voiceRunResult {
+		return h.runVoiceSleep(ctx, s, sid, reason, prompt)
 	}}, ""
 }
 
@@ -99,7 +107,7 @@ func voiceSleepRefusal(s swSession) string {
 	return ""
 }
 
-func (h *remoteHub) runVoiceSleep(ctx context.Context, was swSession, sid, reason string, warned []string) voiceRunResult {
+func (h *remoteHub) runVoiceSleep(ctx context.Context, was swSession, sid, reason string, prompt voicePrompt) voiceRunResult {
 	if !h.claimPane(was) {
 		return voiceRunResult{Result: "busy"}
 	}
@@ -110,7 +118,7 @@ func (h *remoteHub) runVoiceSleep(ctx context.Context, was swSession, sid, reaso
 	if sleep == nil {
 		return voiceRunResult{Result: "error"}
 	}
-	now, refused := h.checkVoiceClose(ctx, was, sid, warned, voiceSleepRefusal)
+	now, refused := h.checkVoiceClose(ctx, was, sid, prompt, voiceSleepRefusal)
 	if refused != "" {
 		return voiceRunResult{Result: refused}
 	}
@@ -122,11 +130,16 @@ func (h *remoteHub) runVoiceSleep(ctx context.Context, was swSession, sid, reaso
 	if err := sleep(was.Name, reason, false); err != nil {
 		return voiceLobbyFailure(err)
 	}
-	// A kill that failed is not reported.
-	if gone, known := h.sessionGone(ctx, sid); known && !gone {
+	// The lobby does not report a kill that failed.
+	look, cancel := context.WithTimeout(ctx, tmuxCallTimeout)
+	defer cancel()
+	switch gone, known := h.sessionGone(look, sid); {
+	case gone:
+		return voiceRunResult{Result: "asleep now"}
+	case known:
 		return voiceRunResult{Result: "not confirmed", Note: voiceStillThere}
 	}
-	return voiceRunResult{Result: "asleep now"}
+	return voiceRunResult{Result: "not confirmed", Note: voiceEndSilent}
 }
 
 // voiceLobbyFailure is how a sleep or a wake that the lobby answered with err
@@ -167,14 +180,15 @@ func (h *remoteHub) proposeTransfer(ctx context.Context, args []string) (voiceDr
 		return voiceDraft{}, refused
 	}
 	lines := []string{voiceTargetLine(s), fmt.Sprintf(voiceTransferLine, args[1])}
-	warns := h.voiceDraftWarnings(ctx, s)
+	prompt := h.readVoicePrompt(ctx, s)
+	warns := append(voiceStateWarnings(s), prompt.warnings()...)
 	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
-		return h.runVoiceTransfer(ctx, s, sid, args[1], warns)
+		return h.runVoiceTransfer(ctx, s, sid, args[1], prompt)
 	}}, ""
 }
 
 // voiceTransferRefusal is why s can't be transferred, "" when it can as far as
-// the lobby's list tells. A busy one can, as at the desk.
+// the lobby's list tells. A busy one can, as at the desk, after a warning.
 func voiceTransferRefusal(s swSession) string {
 	switch {
 	case s.VoiceConductor:
@@ -200,17 +214,19 @@ func (h *remoteHub) voiceTransferChoice(s swSession, account string) (choice str
 // runVoiceTransfer transfers was, if it is still what was read out, and waits
 // for it as long as a run may. The transfer itself has no part in ctx: it goes
 // on whatever becomes of the run.
-func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, account string, warned []string) voiceRunResult {
+func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, account string, prompt voicePrompt) voiceRunResult {
 	ctx, stop := context.WithTimeout(ctx, voiceTransferWait)
 	defer stop()
 	if !h.claimPane(was) {
 		return voiceRunResult{Result: "busy"}
 	}
-	now, refused := h.checkVoiceClose(ctx, was, sid, warned, voiceTransferRefusal)
+	now, refused := h.checkVoiceClose(ctx, was, sid, prompt, voiceTransferRefusal)
 	choice := ""
 	if refused == "" {
-		if choice, _ = h.voiceTransferChoice(now, account); choice == "" {
-			refused = "changed" // it is on that account by now
+		choice, _ = h.voiceTransferChoice(now, account)
+		// It is on that account by now, or doing what he was not told of.
+		if choice == "" || voiceStateNews(was, now) {
+			refused = "changed"
 		}
 	}
 	if refused != "" {
@@ -222,7 +238,7 @@ func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, ac
 		choice = ""
 	}
 	done := make(chan voiceRunResult, 1)
-	acted := h.beginVoiceAct()
+	acted := h.beginVoiceActFor(voiceTransferActLimit)
 	// Held until the transfer is over, not only the run, so that voice does
 	// not type into the session or close it meanwhile. One started anywhere
 	// else is refused by the transfer's own record (beginInFlight).
@@ -240,6 +256,17 @@ func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, ac
 	case <-ctx.Done():
 		return voiceRunResult{Result: "started"}
 	}
+}
+
+// voiceStateNews reports whether now is in a state that the one read out, was,
+// did not warn of. A turn goes from thinking to a tool and back all the time,
+// and is one thing to cut off.
+func voiceStateNews(was, now swSession) bool {
+	turn := func(s swSession) bool {
+		kind, _, _ := strings.Cut(s.State, ":")
+		return kind == "Thinking" || kind == "Tool" || kind == "Compacting"
+	}
+	return voiceUnwarned(voiceStateWarnings(was), voiceStateWarnings(now)) && !(turn(was) && turn(now))
 }
 
 // voiceTransferResult is how a transfer ended (swTransferResult). With both a
@@ -306,7 +333,11 @@ func (h *remoteHub) wakeSleeper(s swSession, undefer bool) voiceRunResult {
 func (h *remoteHub) voiceUndefer(ctx context.Context, s swSession) voiceRunResult {
 	switch {
 	case s.Sleeping:
-		return h.wakeSleeper(s, true)
+		res := h.wakeSleeper(s, true)
+		if res.Result == "woken" {
+			res.Note = voiceUndeferNote
+		}
+		return res
 	case !s.Deferred:
 		return voiceRunResult{Result: "not_deferred"}
 	}
@@ -319,6 +350,7 @@ func (h *remoteHub) voiceMark(ctx context.Context, s swSession, done string, arg
 	ctx, cancel := context.WithTimeout(ctx, tmuxCallTimeout)
 	defer cancel()
 	out, err := h.tmuxFn(ctx, args...)
+	noteTmuxWrite()
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
 		// tmux may have taken it before it was cut off.
@@ -340,7 +372,10 @@ func (h *remoteHub) serveVoiceDefer(w http.ResponseWriter, r *http.Request) {
 	if !decodeRemoteBody(w, r, &req) {
 		return
 	}
-	_, refused := h.voiceNamed(req.Session)
+	s, refused := h.voiceNamed(req.Session)
+	if refused == "" && s.Sleeping {
+		refused = "asleep" // no tmux session to hold the mark
+	}
 	reason := ""
 	if refused == "" {
 		reason, refused = voiceReason(req.Reason)
@@ -352,7 +387,14 @@ func (h *remoteHub) serveVoiceDefer(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = voiceDeferReason
 	}
-	h.deferNamed(w, req.Session, &h.voice.remoteCursor, reason)
+	res := h.voiceMark(r.Context(), s, "deferred", remoteDeferArgs(swDeferTarget(s), true, reason, time.Now()))
+	if res.Result == "deferred" {
+		h.mu.Lock()
+		h.voice.release(s.Name)
+		h.mu.Unlock()
+	}
+	teardownLogf("remote: voice defer %s: %s %s", s.Name, res.Result, res.Note)
+	writeVoiceRun(w, res)
 }
 
 // serveVoicePriority puts a session first in line, or with off takes it out.
@@ -384,28 +426,23 @@ func (h *remoteHub) voicePriority(ctx context.Context, s swSession, on bool) voi
 	if on {
 		done = "first in line"
 	}
-	// Before the write, so that voice's own marks never land after it.
-	h.mu.Lock()
-	delete(h.askedFirst, s.Name)
-	if on {
-		h.askedFirst[s.Name] = time.Now()
-	}
-	h.mu.Unlock()
+	h.markMu.Lock()
+	defer h.markMu.Unlock()
 	res := h.voiceMark(ctx, s, done, append(priorityArgs(target, on), ";", "set-option", "-t", target, "-u", voiceDeskOption))
-	if res.Result == "failed" {
-		h.mu.Lock()
+	switch {
+	case res.Result == "failed": // nothing changed
+	case on:
+		h.askedFirst[s.Name] = time.Now()
+	default:
 		delete(h.askedFirst, s.Name)
-		h.mu.Unlock()
 	}
 	return res
 }
 
 // voicePriorityHis reports whether he had voice put the session name first so
 // recently that the lobby's list may not show it yet, and may still show
-// voice's own mark there.
+// voice's own mark there. The caller holds markMu.
 func (h *remoteHub) voicePriorityHis(name string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	at, ok := h.askedFirst[name]
 	if ok && time.Since(at) >= voicePrioritySettle {
 		delete(h.askedFirst, name)

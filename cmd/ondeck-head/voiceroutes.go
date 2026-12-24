@@ -140,8 +140,8 @@ func voiceUnpassed(sessions []swSession, passed map[string]bool) []swSession {
 // back later. When that write fails sess is not hidden, so the next call
 // tries again, and false is returned.
 func (h *remoteHub) moveToDesk(sess swSession, d remoteDetail) bool {
-	if !sess.Priority && !h.voicePriorityHis(sess.Name) {
-		if err := h.voiceDeskFn(sess, true); err != nil {
+	if !sess.Priority {
+		if _, err := h.markVoiceDesk(sess, true); err != nil {
 			teardownLogf("remote: voice prioritizing %s: %v", sess.Name, err)
 			return false
 		}
@@ -158,20 +158,32 @@ func (h *remoteHub) moveToDesk(sess swSession, d remoteDetail) bool {
 // without the option is the user's own and is never touched.
 func (h *remoteHub) clearVoiceDesk(sessions []swSession) []swSession {
 	for i, s := range sessions {
-		if s.VoiceDesk == "" || h.voicePriorityHis(s.Name) {
+		if s.VoiceDesk == "" {
 			continue
 		}
 		since, err := time.Parse(time.RFC3339Nano, s.VoiceDesk)
 		if err == nil && isWaiting(s.State) && since.Equal(s.Since) {
 			continue
 		}
-		if err := h.voiceDeskFn(s, false); err != nil {
+		his, err := h.markVoiceDesk(s, false)
+		if err != nil {
 			teardownLogf("remote: voice clearing priority on %s: %v", s.Name, err)
 			continue
 		}
-		sessions[i].Priority, sessions[i].VoiceDesk = false, ""
+		sessions[i].Priority, sessions[i].VoiceDesk = his, ""
 	}
 	return sessions
+}
+
+// markVoiceDesk sets (on) or clears voice's own priority mark on s, or leaves
+// alone one that he has just made his (voicePriorityHis), and says so.
+func (h *remoteHub) markVoiceDesk(s swSession, on bool) (his bool, err error) {
+	h.markMu.Lock()
+	defer h.markMu.Unlock()
+	if h.voicePriorityHis(s.Name) {
+		return true, nil
+	}
+	return false, h.voiceDeskFn(s, on)
 }
 
 // setVoiceDesk is the hub's live voiceDeskFn: one tmux call that sets (on)

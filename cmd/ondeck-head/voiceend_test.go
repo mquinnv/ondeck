@@ -277,7 +277,7 @@ func TestVoiceEndGitOutOfTime(t *testing.T) {
 	writeEndRecord(t, t.TempDir(), 1000)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := hub.endWarnings(ctx, endSess()); !reflect.DeepEqual(got, []string{warnUnchecked, warnNoPrompt}) {
+	if got := hub.endWarnings(ctx, endSess(), hub.readVoicePrompt(ctx, endSess())); !reflect.DeepEqual(got, []string{warnUnchecked, warnNoPrompt}) {
 		t.Errorf("%q", got)
 	}
 }
@@ -427,6 +427,29 @@ func TestVoiceEndWarningGone(t *testing.T) {
 	}
 }
 
+// A session off the lobby's list has work that could not be looked at, even if
+// it is back on it a moment later.
+func TestVoiceEndForcedOffTheList(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		hub, h, e, _ := endHub(t)
+		id, _ := proposeID(t, h, "end", "web", "--force")
+		showWrap(hub)
+		want := "changed"
+		if gone {
+			e.drop()
+			want = "gone"
+		}
+		rest := hub.tmuxFn
+		hub.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+			showWrap(hub, endSess())
+			return rest(ctx, args...)
+		}
+		if _, r := runVoiceID(h, id); r.Result != want || len(e.writes) != 0 {
+			t.Errorf("gone %v: %+v, wrote %q", gone, r, e.writes)
+		}
+	}
+}
+
 // Git can take its time, and what happens meanwhile must be noticed before the
 // request is written.
 func TestVoiceEndChangedDuringGit(t *testing.T) {
@@ -500,7 +523,7 @@ func TestVoiceEndSlowGit(t *testing.T) {
 	was := voiceEndCheckBudget
 	voiceEndCheckBudget = 50 * time.Millisecond
 	t.Cleanup(func() { voiceEndCheckBudget = was })
-	if got := hub.checkVoiceEnd(context.Background(), endSess(), "$3", []string{warnUnchecked}, true); got != "" {
+	if got := hub.checkVoiceEnd(context.Background(), endSess(), "$3", voicePrompt{}, []string{warnUnchecked}, true); got != "" {
 		t.Errorf("refused %q", got)
 	}
 }

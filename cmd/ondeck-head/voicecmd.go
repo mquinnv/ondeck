@@ -323,7 +323,7 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 		if len(a) > 1 {
 			body["reason"] = a[1]
 		}
-		err = c.act(ctx, stdout, voiceDeferPath, body)
+		return c.runLong(ctx, stdout, stderr, voiceDeferPath, body)
 	case "undefer":
 		return c.runLong(ctx, stdout, stderr, voiceUndeferPath, map[string]string{"session": a[0]})
 	case "wake":

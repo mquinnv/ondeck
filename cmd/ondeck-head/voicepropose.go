@@ -238,10 +238,13 @@ var voiceActLimit = voiceRunClientTimeout
 // beginVoiceAct marks a run, a brief, a wrap-up request, a wake or a transfer
 // as in flight until the returned func is called, or until voiceActLimit has passed: one that
 // hangs must not hold the restart for good.
-func (h *remoteHub) beginVoiceAct() (end func()) {
+func (h *remoteHub) beginVoiceAct() (end func()) { return h.beginVoiceActFor(voiceActLimit) }
+
+// beginVoiceActFor is beginVoiceAct with a limit of its own.
+func (h *remoteHub) beginVoiceActFor(d time.Duration) (end func()) {
 	h.acts.Add(1)
 	once := sync.OnceFunc(func() { h.acts.Add(-1) })
-	limit := time.AfterFunc(voiceActLimit, once)
+	limit := time.AfterFunc(d, once)
 	return func() { limit.Stop(); once() }
 }
 
