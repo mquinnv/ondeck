@@ -206,7 +206,7 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 |---|---|
 | `wrapping up` | wait |
 | `its wrap-up is asking something` | relay it |
-| `its wrap-up may be asking something; show says what` | `show` it. A question: relay it. One that was settled: go on to step 4 if the rest is finished |
+| `its wrap-up may be asking something; show says what` | `show` it. A question: relay it. Once it is settled, try `propose end`; `not_ready` means the wrap-up isn't finished |
 | `its wrap-up stopped before it was clean; show says why` | `show` it, then see below |
 | `wrap-up finished, ready to end` | check as in step 3, then offer to end it |
 | `ending` | leave it; check `list` again |

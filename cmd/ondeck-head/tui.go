@@ -170,7 +170,10 @@ type model struct {
 	// Reboot-restore heartbeat (headrecord.go). recordName is the tmux
 	// session name the last record was written under — what teardown
 	// deletes. lastRecordAt/lastRecordState drive recordDue.
-	recordName      string
+	recordName string
+	// resumableCwd is the last directory seen that the transcript can be
+	// resumed from (noteResumableCwd).
+	resumableCwd    string
 	lastRecordAt    time.Time
 	lastRecordState string
 	lastRecordDefer string
@@ -990,6 +993,7 @@ func (m *model) recomputeFromEvents(now time.Time) {
 		m.firstReply = m.reader.FirstReply()
 	}
 	m.sessionCwd = lastMainCwd(m.allEvents, m.sessionCwd)
+	m.noteResumableCwd(claudeCwdFor(m.sessionCwd, m.workDir, m.jsonlPath))
 	m.sessionBranch = lastGitBranch(m.allEvents, m.sessionBranch)
 	m.cmdWorktree = commandWorktree(m.sessionCwd, m.allEvents, now)
 	m.observeWorktreeTransition()
@@ -2929,6 +2933,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			removeSessionRecord(sessionRecordDir(), m.recordName)
 		}
 		m.recordName = msg.name
+		m.noteResumableCwd(msg.claudeCwd)
 		if msg.at.After(m.lastRecordAt) {
 			m.lastRecordAt = msg.at
 		}

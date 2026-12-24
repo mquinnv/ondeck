@@ -30,7 +30,10 @@ const sessionRecordStale = 3 * sessionRecordInterval
 // the landing clears recordRetry.
 type recordWrittenMsg struct {
 	name string
-	at   time.Time
+	// claudeCwd is the one written, which can come from the record before it
+	// (heartbeatCmd).
+	claudeCwd string
+	at        time.Time
 }
 
 // recordRetryMsg asks for one more record write at the next poll (sets
@@ -124,6 +127,12 @@ func (m model) sessionRecordFor(now time.Time) sessionRecord {
 		// lets a non-empty tmux value win.
 		Account: m.account,
 	}
+	// The session can have left the directory it is resumed from, as when /done
+	// removes its worktree: then the one that was right before still is. After a
+	// rotation or a move it no longer holds the transcript, and is ignored.
+	if !cwdHoldsTranscript(r.ClaudeCwd, m.jsonlPath) && cwdHoldsTranscript(m.resumableCwd, m.jsonlPath) {
+		r.ClaudeCwd = m.resumableCwd
+	}
 	// Until this head lands a summary, keep the topic it inherited: writing
 	// "" would erase the only copy, and the next restart would start blank.
 	if r.Topic == "" {
@@ -152,11 +161,35 @@ func (m model) sessionRecordFor(now time.Time) sessionRecord {
 func (m model) heartbeatCmd(dir string, now time.Time) tea.Cmd {
 	r, selfPane := m.sessionRecordFor(now), m.selfPane
 	cwd, workDir, mainCheckout, inWorktree := m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree
+	jsonlPath := m.jsonlPath
 	return func() tea.Msg {
+		// A head that restarted after the worktree went has only the record
+		// it is about to replace to tell it where the session ran.
+		if !cwdHoldsTranscript(r.ClaudeCwd, jsonlPath) {
+			for _, l := range readSessionRecords(dir) {
+				if l.Rec.SessionID == r.SessionID && cwdHoldsTranscript(l.Rec.ClaudeCwd, jsonlPath) {
+					r.ClaudeCwd = l.Rec.ClaudeCwd
+					break
+				}
+			}
+		}
 		if wd, _, guess := teardownTarget(cwd, workDir, mainCheckout, inWorktree); !guess {
 			r.WorkDir = wd
 		}
 		return writeRecordCmd(selfPane, dir, r, now)()
+	}
+}
+
+// cwdHoldsTranscript reports whether claude, run in dir, files its transcripts
+// where jsonlPath is, and so whether --resume finds it from there.
+func cwdHoldsTranscript(dir, jsonlPath string) bool {
+	return dir != "" && jsonlPath != "" && claudeProjectDirName(dir) == filepath.Base(filepath.Dir(jsonlPath))
+}
+
+// noteResumableCwd remembers dir if the transcript can be resumed from it.
+func (m *model) noteResumableCwd(dir string) {
+	if cwdHoldsTranscript(dir, m.jsonlPath) {
+		m.resumableCwd = dir
 	}
 }
 
@@ -265,7 +298,7 @@ func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd
 			return nil
 		}
 		recordWriteSucceeded(r.SessionName)
-		return recordWrittenMsg{name: r.SessionName, at: at}
+		return recordWrittenMsg{name: r.SessionName, claudeCwd: r.ClaudeCwd, at: at}
 	}
 }
 
