@@ -47,7 +47,7 @@ const calls = [], note = (...a) => { calls.push(a.join(' ')); };
 const row = (name, o) => ({ name, state: 'Idle', waiting: true, pane: true, episode: 'e-' + name, topic: '', prompt: '', ...o });
 const fleet = () => [row('api', { pr: '#101' }), row('remix-3'), row('docs-pass'), row('old', { deferred: true, family_group: 3 }), row('zed', { sleeping: true, deferred: true, waiting: false, pane: false, family_group: 3 })];
 const S = { sessions: fleet(), queue: [], conduct: false, cond: WebConductor.create(), view: WebConductor.LOBBY, lastView: '', sel: 'remix-3', previewOn: true, online: true, accounts: [], banner: 'none', doneCommand: '/done',
-  drafts: new Map(), awaitNew: null, viewByConductor: false, get current() { return this.view === WebConductor.LOBBY ? null : this.view; } };
+  drafts: new Map(), images: new Map(), awaitNew: null, viewByConductor: false, get current() { return this.view === WebConductor.LOBBY ? null : this.view; } };
 const CV = { view: { view: 'chat' } }, PR_CHECKS = {}, ANSWERS = {};
 const toast = m => note('toast', m), render = () => { syncPalette(inside && WIDE.matches && !swShown()); if (swShown()) renderSwitchboard(); };
 const answeredHeld = () => false, voiceIdle = () => false, fitView = () => {}, setComposerHeight = () => {}, swAccountColor = () => '';
@@ -153,7 +153,8 @@ func boardSource(t *testing.T) string {
 	for _, f := range []string{"swShown", "swDividerAt", "swSleepAge", "swThreshold", "swCtxBar", "swCell", "stateWord", "swRowState", "swCloseLook", "swRow",
 		"swActRow", "swItem", "swIdent", "swPrCell", "swPrWidth", "swStateCell", "swBuild", "swMarkSel", "swShowSel", "swPickSel", "swMode", "swPreviewed", "swSelect", "swBack", "swKey", "renderSwitchboard", "fillKept",
 		"palItems", "palKey", "palAt", "palStep", "palQuery", "palRestOfClick", "palMove", "palRun", "palDo", "palHolds", "stepOf", "typeInto", "focusConfirm", "heldEnter", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
-		"draftHolds", "backToQueue", "skipSession", "toggleConduct", "setConduct", "confirmSheet", "forgetSleeper", "endMode"} {
+		"draftHolds", "backToQueue", "skipSession", "toggleConduct", "setConduct", "confirmSheet", "forgetSleeper", "endMode",
+		"imagesOf", "outgoing", "composerDraft", "renderThumbs"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	i = strings.Index(page, "\n// ---------- the palette over an open session ----------")
@@ -161,7 +162,7 @@ func boardSource(t *testing.T) string {
 		t.Fatal("the page has no palette over an open session")
 	}
 	src += page[i:i+1+strings.Index(page[i+1:], "\n// ---------- ")] + "\n"
-	return src + jsFunction(t, page, "swOpen") + "\n" + jsLine(t, page, "FORCE_RESTING") + "\n" + jsLine(t, page, "forceRests") + "\n"
+	return src + jsFunction(t, page, "swOpen") + "\n" + jsLine(t, page, "FORCE_RESTING") + "\n" + jsLine(t, page, "pendingSend") + "\n" + jsLine(t, page, "forceRests") + "\n"
 }
 
 // The palette offers what applies to the session it is about, that session's

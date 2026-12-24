@@ -39,6 +39,7 @@ func wantHarness(t *testing.T, got, want map[string]any) {
 // conductor, against stub views.
 const svEscHarness = `
 const LOBBY = WebConductor.LOBBY;
+const composerDraft = () => els.input.value.trim();
 const els = { input: { value: '' }, escBtn: { classList: { contains: () => true }, click() {} } };
 const $ = id => els[id];
 const sessions = {
@@ -147,7 +148,7 @@ async function api(path, body) {
   if (r) { const e = new Error(r); e.code = r; throw e; }
   return {};
 }
-const afterAnswer = () => {}, toast = () => {}, autosize = () => {}, pollQueue = () => {}, pollDetail = () => {}, pendSend = () => {}, pendSettle = () => {};
+const afterAnswer = () => {}, toast = () => {}, autosize = () => {}, pollQueue = () => {}, pollDetail = () => {}, pendSend = () => {}, pendSettle = () => {}, clearNote = () => {}, sendErr = () => {};
 const handleWriteFailure = () => false;
 const $ = () => ({ value: '' });
 async function offerReplaceAfterDismiss() {}

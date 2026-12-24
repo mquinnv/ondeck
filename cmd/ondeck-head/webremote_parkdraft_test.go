@@ -14,11 +14,11 @@ let palOpen = false; const paletteOpen = () => palOpen;
 let S, toasts = [];
 const byName = n => S.sessions.find(s => s.name === n);
 const toast = m => toasts.push(m);
-const autosize = () => {}, pollDetail = () => {}, closeSheet = () => {}, openConvo = () => {};
+const outgoing = () => S.sending, renderThumbs = () => {}, autosize = () => {}, pollDetail = () => {}, closeSheet = () => {}, openConvo = () => {};
 function start(view, atLaunch, now, extra) {
   toasts = [];
   els.input.value = now;
-  S = { view, drafts: new Map(), sending: !!(extra && extra.sending), headless: [],
+  S = { view, drafts: new Map(), images: new Map(), sending: !!(extra && extra.sending), headless: [],
     get current() { return this.view === LOBBY ? null : this.view; },
     sessions: [{ name: 'old' }, { name: 'other' }, { name: 'new' }],
     awaitNew: { name: 'new', draft: atLaunch, until: Date.now() + 30000 } };

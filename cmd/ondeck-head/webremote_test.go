@@ -39,6 +39,8 @@ type fakeRemoteTmux struct {
 	failType bool
 	// failKeys names the keys whose press fails ("*" = every key).
 	failKeys map[string]bool
+	// onPaste, when set, gives the screen after a pasteText of text.
+	onPaste func(text string) string
 	// failRun makes run (the defer toggle) fail.
 	failRun bool
 	// runErr, when set, is what run answers (a timeout, say).
@@ -116,6 +118,17 @@ func sgrRows(screen string) string {
 		rows[i] = "\x1b[38;5;246m" + row + "\x1b[0m"
 	}
 	return strings.Join(rows, "\n")
+}
+
+func (f *fakeRemoteTmux) pasteText(pane, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "paste "+pane+" "+text)
+	f.events = append(f.events, "paste "+pane+" "+text)
+	if f.onPaste != nil {
+		f.screens[pane] = f.onPaste(text)
+	}
+	return nil
 }
 
 func (f *fakeRemoteTmux) typeText(pane, text string) error {

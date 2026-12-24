@@ -1,0 +1,45 @@
+
+⏺ ok.
+
+✻ Baked for 22s · done 3:26 PM
+
+❯ Use AskUserQuestion once with ONE multiSelect question "Which toppings?" header Toppings, options Ham, Olives, Corn each with a short description. Then reply only ok.
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which toppings? (Ham / Olives / Corn)
+
+❯ Use AskUserQuestion once with TWO questions: "Which size?" (header Size; Small, Large) and "Which crust?" (header Crust; Thin, Thick). Then reply only ok.1
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which size? (Small / Large)
+     · Which crust? (Thin / Thick)
+
+❯ Run this with the Bash tool: touch zz1.txt && curl -s http://127.0.0.1:9/x
+
+  Did not run 1 call
+  ⎿  $ touch zz1.txt && curl -s http://127.0.0.1:9/x; echo "exit=$?"
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Use the Write tool to create hello.txt with the text hi
+
+⏺ Write(hello.txt)
+  ⎿  Rejected write to hello.txt
+      1 hi
+
+❯ Use AskUserQuestion once with ONE multiSelect question "Which toppings?" header Toppings, options Ham, Olives, Corn. Then reply only ok.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Toppings
+
+  Which toppings?
+  ❯ 1. [ ] Ham
+           Ham topping
+    2. [✔] Olives
+           Olives topping
+    3. [ ] Corn
+           Corn topping
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── zz-remote-test ─

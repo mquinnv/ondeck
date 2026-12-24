@@ -120,7 +120,7 @@ console.log(JSON.stringify(out));
 func TestWebRemotePollConvo(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConvoJS) + "\nlet inside = true;\n"
-	for _, f := range []string{"openConvo", "convoStale", "fetchConvo", "pollConvo", "earlierConvo", "loadEarlier", "pendSend", "drawSends"} {
+	for _, f := range []string{"openConvo", "convoStale", "fetchConvo", "pollConvo", "earlierConvo", "loadEarlier", "pendAt", "pendSend", "drawSends"} {
 		src += jsFunction(t, page, f) + "\n"
 	}
 	src += jsBlock(t, page, "const CV = {") + `
@@ -128,7 +128,7 @@ const S = { detail: null, detailError: '' };
 let calls = [], waiting = [], draws = 0, toasts = [];
 const api = path => { calls.push(path); return new Promise((ok, no) => waiting.push({ ok, no })); };
 const isGlobalFailure = () => false, handleApiFailure = () => {}, pageError = e => { throw e; };
-const renderDetail = () => { draws++; }, toast = m => toasts.push(m);
+const renderNote = () => {}, renderDetail = () => { draws++; }, toast = m => toasts.push(m);
 console.error = () => {};
 const tick = () => new Promise(r => setTimeout(r, 0));
 const at = (name, rev, id = 'c') => { S.detail = { session: { name }, conversation: { id, rev } }; pollConvo(); };
@@ -204,7 +204,7 @@ const answer = async p => { waiting.shift().ok(p); await tick(); };
 func TestWebRemoteDecisionNeverBlind(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConvoJS) + fakeDOM
-	for _, f := range []string{"inlineNodes", "mdNodes", "convoStale", "askNodes", "termButton", "termNote", "renderDecision", "answerNodes",
+	for _, f := range []string{"inlineNodes", "mdNodes", "convoStale", "askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "atPrompt",
 		"offeredQuestion", "dialogFocusQuestion"} {
 		src += jsFunction(t, page, f) + "\n"
 	}
@@ -368,7 +368,7 @@ func placingSource(t *testing.T, more ...string) string {
 	src := ""
 	for _, f := range append(more, "renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
 		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "typing", "renderConvo", "convoState", "convoTail",
-		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips", "markKeyChip") {
+		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "atPrompt", "offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips", "markKeyChip") {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsLine(t, page, "FIT") + "\n" + jsLine(t, page, "CONVO_NEAR_PX") + "\n" + jsLine(t, page, "CUT_MSG") + "\n" +
@@ -498,10 +498,11 @@ console.log(JSON.stringify(out));
 // unconfirmedHarness is the tail's rows as [label, text, buttons], over the
 // page's own drawing with a clock the test moves.
 const unconfirmedHarness = `
+const renderNote = () => {};
 let NOW = 1e9;
 Date.now = () => NOW;
 const tail = () => CV.tail.children[1];
-const tailRows = () => tail().children.map(n => [classed(n, 'cv-lab')[0].textContent, n.childNodes[1].textContent, tags(n, 'button').length]);
+const tailRows = () => tail().children.map(n => [(classed(n, 'cv-lab')[0] || { textContent: '' }).textContent, n.childNodes.find(c => !c.className && c.textContent && c.tagName !== 'BUTTON' && c.tag !== 'button').textContent, tags(n, 'button').length]);
 const said = text => { rev += 10; items = items.concat({ id: rev + '-0', kind: 'prompt', text }); };
 `
 
@@ -510,7 +511,7 @@ const said = text => { rev += 10; items = items.concat({ id: rev + '-0', kind: '
 // that did turn up never comes back as not seen: not 30 s on, and not with the
 // conversation not loaded yet after a switch away and back.
 func TestWebRemoteUnconfirmedSend(t *testing.T) {
-	src := string(webConvoJS) + fakeDOM + placingSource(t, "pendSend", "pendSettle", "drawSends") + placingHarness + unconfirmedHarness
+	src := string(webConvoJS) + fakeDOM + placingSource(t, "pendAt", "pendNow", "pendSend", "pendGo", "pendDrop", "pendSettle", "drawSends") + placingHarness + unconfirmedHarness
 	got := runPageHarness(t, src+`
 start(); load(); poll();
 const shipped = pendSend('a', 'shipped'); pendSettle(shipped, true);
@@ -540,6 +541,16 @@ out.dismissed = [tailRows(), CV.pending.map(p => p.text)];
 CV.pending = [];
 const failed = pendSend('a', 'failed'); pendSettle(failed, false);
 out.failed = [tailRows(), CV.pending.length];
+// One still undoable is drawn from the tap, is never taken for a prompt
+// already there, and goes on its way as the same row.
+CV.pending = []; let undone = 0;
+said('go on'); load(); poll();
+const kept = pendSend('a', 'go on', [], 'held'); kept.undo = () => { undone++; pendDrop(kept); };
+said('go on'); load(); poll();
+out.held = [tailRows(), kept.state]; pendGo(kept); out.going = [tailRows(), CV.pending.length];
+const oops = pendSend('a', 'oops', [], 'held'); oops.undo = () => { undone++; pendDrop(oops); }; poll();
+tags(tail(), 'button')[0].onclick(); out.undone = [undone, tailRows()];
+CV.pending = [];
 const maybe = pendSend('a', 'maybe'); pendSettle(maybe, 'unconfirmed');
 out.unconfirmed = CV.pending.map(p => [p.text, p.state]);
 console.log(JSON.stringify(out));
@@ -550,11 +561,14 @@ console.log(JSON.stringify(out));
 		"delivered":   []any{[]any{}, []any{"seen"}},
 		"reopened":    []any{"seen"},
 		"reloaded":    []any{[]any{}, []any{"seen"}},
-		"early":       []any{row("sending", "lost words", 0), row("sending", "in flight", 0)},
-		"late":        []any{row(notSeen, "lost words", 1), row("sending", "in flight", 0)},
+		"early":       []any{row("", "lost words", 0), row("Sending…", "in flight", 0)},
+		"late":        []any{row(notSeen, "lost words", 1), row("Sending…", "in flight", 0)},
 		"buttons":     1.0,
-		"dismissed":   []any{[]any{row("sending", "in flight", 0)}, []any{"in flight"}},
+		"dismissed":   []any{[]any{row("Sending…", "in flight", 0)}, []any{"in flight"}},
 		"failed":      []any{[]any{}, 0.0},
+		"held":        []any{[]any{row("Sending…", "go on", 1)}, "held"},
+		"going":       []any{[]any{row("Sending…", "go on", 0)}, 1.0},
+		"undone":      []any{1.0, []any{row("Sending…", "go on", 0)}},
 		"unconfirmed": []any{[]any{"maybe", "unconfirmed"}},
 	})
 }

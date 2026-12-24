@@ -1,0 +1,45 @@
+
+
+❯ /model haiku
+  ⎿  Set model to Haiku 5.5 and saved as your default for new sessions
+
+❯ Use the AskUserQuestion tool to ask me one question, "Pick a colour?", with options Red and Blue. After I answer reply only: ok.
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Pick a colour? (Red / Blue)
+
+❯ Green instead
+
+⏺ Answered Claude's questions:
+  ⎿  · Pick a colour? → Blue
+
+⏺ ok.
+
+✻ Worked for 2s · done 3:25 PM
+
+❯ Use the AskUserQuestion tool to ask me one question, "Pick a fruit?", with options Apple and Pear. After I answer reply only: ok.
+
+⏺ Answered Claude's questions:
+  ⎿  · Pick a fruit? → Pear
+
+⏺ ok.
+
+✻ Baked for 22s · done 3:26 PM
+
+❯ Use AskUserQuestion once with ONE multiSelect question "Which toppings?" header Toppings, options Ham, Olives, Corn each with a short description. Then reply only ok.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Toppings
+
+  Which toppings?
+  ❯ 1. [ ] Ham
+           Sliced cured pork
+    2. [ ] Olives
+           Black or green olives
+    3. [ ] Corn
+           Sweet corn kernels
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── zz-remote-test ─

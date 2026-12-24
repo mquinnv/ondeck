@@ -459,6 +459,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		phone = newWebRemote(fleet, cfg, "", nil)
 		phone.secret = secret
 		phone.suggest.sum = sum
+		phone.stopSweep = make(chan struct{})
 		if hub != nil {
 			hub.launchMu = &phone.launchMu
 		}
@@ -471,6 +472,9 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		return nil, err
 	}
 	fleet.privacy.start()
+	if phone != nil {
+		go sweepImages(phone.stopSweep)
+	}
 	worker := startHeadlineWorkerWith(fleet, sum, cfg.Web.HeadlineInterval.Duration)
 	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, secret: secret, phone: phone, sum: sum}, nil
 }
@@ -491,6 +495,10 @@ func (w *swWeb) stop() {
 	w.worker.stop()
 	w.fleet.privacy.stop()
 	w.secret.stop()
+	if w.phone != nil && w.phone.stopSweep != nil {
+		close(w.phone.stopSweep)
+		w.phone.stopSweep = nil
+	}
 }
 
 // remoteStatus is the lobby status line's note on the glasses' remote: why

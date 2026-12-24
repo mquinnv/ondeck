@@ -328,7 +328,7 @@ async function api(path, body) {
   return {};
 }
 function handleApiFailure() { S.online = false; }
-function renderMeters() {} function setSignedOut() {} function forgetStale() {} function render() {} function renderDetail() {}
+function renderMeters() {} function setSignedOut() {} function forgetStale() {} function renderThumbs() {} function render() {} function renderDetail() {}
 function openConvo() {} function pickConvoView() {} function pollConvo() {}
 function pageError(e) { throw e; }
 // The conductor's own moves are tested in webconductor_test.mjs; here the

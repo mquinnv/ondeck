@@ -278,3 +278,70 @@ func TestParsePaneDialogCommandWithNumberedLines(t *testing.T) {
 		t.Errorf("got %+v", d)
 	}
 }
+
+// Claude Code 2.1.358's second layout, from real captures.
+func TestParsePaneDialogSecondLayout(t *testing.T) {
+	free := func(n int, label string) dialogRow { return dialogRow{N: n, Label: label, FreeText: true} }
+	cases := map[string]paneDialog{
+		"ask_single": {Kind: dialogAsk, Header: "Fruit", Prompt: "Pick a fruit?",
+			Rows: []dialogRow{{N: 1, Label: "Apple"}, {N: 2, Label: "Pear"}, free(3, "Type something else")}},
+		// Plan mode names the plan file above the header.
+		"ask_planning": {Kind: dialogAsk, Header: "Fruit", Prompt: "Pick a fruit?",
+			Rows: []dialogRow{{N: 1, Label: "Apple"}, {N: 2, Label: "Pear"}, free(3, "Type something else")}},
+		"ask_two_questions": {Kind: dialogAskComplex, Header: "Size   Crust   Submit", Prompt: "Which size?",
+			Rows: []dialogRow{{N: 1, Label: "Small"}, {N: 2, Label: "Large"}, free(3, "Type something else")}},
+		"ask_two_second": {Kind: dialogAskComplex, Header: "Size ✔   Crust   Submit", Prompt: "Which crust?",
+			Rows: []dialogRow{{N: 1, Label: "Thin"}, {N: 2, Label: "Thick"}, free(3, "Type something else")}},
+		// The Submit tab lists the answers: no question, and no rows to offer.
+		"ask_two_submit": {Kind: dialogAskComplex, Header: "Size ✔   Crust ✔   Submit", Prompt: "Size:   Small Crust:  Thin"},
+		"ask_multi": {Kind: dialogAskComplex, Header: "Toppings", Prompt: "Which toppings?",
+			Rows: []dialogRow{{N: 1, Label: "[ ] Ham"}, {N: 2, Label: "[ ] Olives"}, {N: 3, Label: "[ ] Corn"}, free(4, "[ ] Type something else")}},
+		"ask_multi_toggled": {Kind: dialogAskComplex, Header: "Toppings", Prompt: "Which toppings?",
+			Rows: []dialogRow{{N: 1, Label: "[ ] Ham"}, {N: 2, Label: "[✔] Olives"}, {N: 3, Label: "[ ] Corn"}, free(4, "[ ] Type something else")}},
+	}
+	for name, want := range cases {
+		got := parsePaneDialog(readFixture(t, "dialog_v2_"+name+".txt"))
+		for i := range got.Rows {
+			if r := &got.Rows[i]; !r.FreeText {
+				if r.Desc == "" {
+					t.Errorf("%s: row %d has no description", name, r.N)
+				}
+				r.Desc = ""
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\ngot  %+v\nwant %+v", name, got, want)
+		}
+	}
+	// In a narrow pane the footer sheds hints and the closing rule ends in the
+	// session's name.
+	for name, kind := range map[string]dialogKind{"ask_two_narrow": dialogAskComplex, "ask_single_narrow": dialogAsk} {
+		if d := parsePaneDialog(readFixture(t, "dialog_v2_"+name+".txt")); d.Kind != kind || len(d.Rows) != 3 {
+			t.Errorf("%s: %+v", name, d)
+		}
+	}
+	shed := strings.Replace(readFixture(t, "dialog_v2_ask_single_narrow.txt"), "↑/↓ to navigate · ", "", 1)
+	if d := parsePaneDialog(shed); d.Kind != dialogAsk || len(d.Rows) != 3 {
+		t.Errorf("a shed footer: %+v", d)
+	}
+	for name, kind := range map[string]dialogKind{"permit_narrow": dialogPermit, "plan_narrow": dialogPlan, "permit_bash": dialogPermit, "permit_write": dialogPermit, "plan": dialogPlan} {
+		plain := readFixture(t, "dialog_v2_"+name+".txt")
+		d := parsePaneDialog(plain)
+		if d.Kind != kind || len(d.Rows) < 3 || !strings.HasPrefix(d.Rows[0].Label, "Yes") || dialogQuestion(plain) == "" {
+			t.Errorf("%s: %+v", name, d)
+		}
+		if f := buildRemoteFocus(plain, "last"); f == nil || f.Selected != 1 || len(f.Options) != len(d.Rows) || strings.TrimSpace(f.Block) == "" {
+			t.Errorf("%s: focus %+v", name, f)
+		}
+	}
+	// A row amended into a text field loses "tab to amend": a dialog still, but
+	// not one to press digits in.
+	amended := strings.Replace(readFixture(t, "dialog_v2_permit_bash.txt"), "tab to amend · ctrl+x r to report unwanted prompt · ", "", 1)
+	if d := parsePaneDialog(amended); d.Kind != dialogUnknown {
+		t.Errorf("an amended permit reads as %+v", d)
+	}
+	// A rule under anything else is not a dialog's end.
+	if d := parsePaneDialog("text\n" + strings.Repeat("─", 40) + "\n  half a draft\n" + strings.Repeat("─", 40)); d.Kind != dialogNone {
+		t.Errorf("a bare box reads as %+v", d)
+	}
+}

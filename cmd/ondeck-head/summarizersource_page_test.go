@@ -7,7 +7,7 @@ import "testing"
 func TestWebRemoteSaysWhySuggestionsAreOff(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConvoJS) + fakeDOM
-	for _, f := range []string{"inlineNodes", "mdNodes", "convoStale", "askNodes", "termButton", "termNote", "renderDecision", "answerNodes",
+	for _, f := range []string{"inlineNodes", "mdNodes", "convoStale", "askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "atPrompt",
 		"offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips"} {
 		src += jsWhole(t, page, f) + "\n"
 	}

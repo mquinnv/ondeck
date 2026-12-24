@@ -208,7 +208,8 @@ func (w *permitWatch) confirmed(mk permitMarker) bool {
 // screen. Tool is the usual verdict underneath it; Idle, Thinking and the
 // background kinds cover a dialog raised before the tool_use flushed or by a
 // background agent between turns. Asking, Error, Compacting and Starting are
-// more specific truths and stay.
+// more specific truths and stay, and so does an open question's own tool call:
+// its footer ("esc to cancel") reads as a permission dialog's.
 func permitOverride(s State, mk permitMarker, confirmed bool) State {
 	if mk.At.IsZero() || !confirmed {
 		return s
@@ -216,6 +217,9 @@ func permitOverride(s State, mk permitMarker, confirmed bool) State {
 	switch s.Kind {
 	case StateTool, StateIdle, StateThinking, StateBackground, StateUnsure:
 	default:
+		return s
+	}
+	if s.Kind == StateTool && s.ToolName == askToolName {
 		return s
 	}
 	return State{Kind: StateAwaiting, ToolName: mk.Tool, Since: mk.At, Anchored: true}
@@ -415,6 +419,9 @@ func quietOverride(s State, w quietWatch) State {
 	}
 	if w.dialog != quietPermissionDialog || !quietBusy(s) {
 		return s
+	}
+	if s.Kind == StateTool && s.ToolName == askToolName {
+		return s // the question's own footer: see permitOverride
 	}
 	name := ""
 	if s.Kind == StateTool {

@@ -1,0 +1,45 @@
+
+
+✻ Worked for 2s · done 3:25 PM
+
+❯ Use the AskUserQuestion tool to ask me one question, "Pick a fruit?", with options Apple and Pear. After I answer reply only: ok.
+
+⏺ Answered Claude's questions:
+  ⎿  · Pick a fruit? → Pear
+
+⏺ ok.
+
+✻ Baked for 22s · done 3:26 PM
+
+❯ Use AskUserQuestion once with ONE multiSelect question "Which toppings?" header Toppings, options Ham, Olives, Corn each with a short description. Then reply only ok.
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which toppings? (Ham / Olives / Corn)
+
+❯ Use AskUserQuestion once with TWO questions: "Which size?" (header Size; Small, Large) and "Which crust?" (header Crust; Thin, Thick). Then reply only ok.1
+
+⏺ Declined to answer Claude's questions:
+  ⎿  · Which size? (Small / Large)
+     · Which crust? (Thin / Thick)
+
+❯ Run this with the Bash tool: touch zz1.txt && curl -s http://127.0.0.1:9/x
+
+⏺ Creating zz1.txt and curling localhost port 9
+  ⎿  $ touch zz1.txt && curl -s http://127.0.0.1:9/x; echo "exit=$?"
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Create zz1.txt and curl localhost port 9
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch zz1.txt && curl -s http://127.0.0.1:9/x; echo "exit=$?"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for touch zz1.txt and "echo \"exit=$?\"" commands in /tmp/demo
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── zz-remote-test ─

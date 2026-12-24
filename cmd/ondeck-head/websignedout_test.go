@@ -44,8 +44,8 @@ let renders = 0;
 const render = () => { renders++; };
 const renderSetup = () => {};
 const sessionVanished = () => false;
-const pollDetail = () => {}, afterAnswer = () => {}, pendSend = () => {}, pendSettle = () => {};
-const S = { online: true, apiError: '', setupError: '', sessions: [], queue: [], replies: [], headless: [], budget: null, accounts: [], current: null };
+const pollDetail = () => {}, afterAnswer = () => {}, pendSend = () => {}, pendSettle = () => {}, clearNote = () => {}, renderThumbs = () => {}, sendErr = (n, m) => toasts.push(m);
+const S = { online: true, apiError: '', setupError: '', sessions: [], queue: [], replies: [], headless: [], budget: null, accounts: [], current: null, images: new Map(), drafts: new Map() };
 const byName = () => null;
 const applyPriorityHolds = () => {}, renderMeters = () => {}, forgetStale = () => {};
 const settleEndPending = () => {}, pruneDrafts = () => {}, awaitNewTick = () => {}, conductTick = () => {};
@@ -93,7 +93,10 @@ async function attempt(fn) { try { await fn(); return null; } catch (e) { return
   out.cleared = els.signedout.hidden === true;
   // A send that hits the redirect keeps the draft and shows the notice.
   replies = [redirected];
-  await doSend('x', 'e1', 'my draft', { clearInput: true });
+  S.current = 'x';
+  const going = doSend('x', 'e1', 'my draft', { clearInput: true });
+  out.boxWhile = els.input.value;
+  await going; S.current = null;
   out.draft = els.input.value;
   out.shownBySend = els.signedout.hidden === false;
   out.sentToast = toasts.some(m => /Sent to/.test(m));
@@ -110,6 +113,7 @@ func TestWebRemoteSignedOut(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + "\n" + pageSlice(t, page, "class ApiError", "// ---------- conduction") + "\n" +
 		pageSlice(t, page, "const OFF_MSG", "// With no token yet") + "\n" +
+		jsFunction(t, page, "imagesOf") + "\n" + jsFunction(t, page, "takeInput") + "\n" + jsFunction(t, page, "giveBack") + "\n" +
 		jsFunction(t, page, "setSignedOut") + "\n" +
 		// jsFunction stops at the {} default in doSend's signature.
 		pageSlice(t, page, "async function doSend(", "async function offerReplaceAfterDismiss") + "\n" +
@@ -117,6 +121,7 @@ func TestWebRemoteSignedOut(t *testing.T) {
 	got := runPageHarness(t, strings.Replace(remoteSignedOutHarness, "@@SRC@@", src, 1))
 	wantHarness(t, got, map[string]any{
 		"getCode":       "signedout",
+		"boxWhile":      "",
 		"getMsg":        "Signed out. Reload to sign in again.",
 		"getRedirect":   "manual",
 		"postCode":      "signedout",

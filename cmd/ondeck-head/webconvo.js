@@ -649,10 +649,15 @@ const WebConvo = (() => {
 
   const squash = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const QUEUED_CAP = 500;
+  // bare is a prompt without its image marks, which Claude Code numbers and
+  // the page can't foretell: how a send with images is matched.
+  const IMAGE_MARK = /\[Image #\d+\]|\[image\]/g;
+  const bare = (s) => squash(String(s == null ? '' : s).replace(IMAGE_MARK, ' '));
+  const hasImage = (s) => String(s == null ? '' : s).search(IMAGE_MARK) !== -1;
   const UNCONFIRMED_AFTER_MS = 30 * 1000;
   const UNCONFIRMED_MS = 10 * 60 * 1000;
   const UNCONFIRMED_KEEP = 3;
-  const SHOWN = new Set(['sending', 'sent', 'unconfirmed']); // the states drawn
+  const SHOWN = new Set(['held', 'sending', 'sent', 'unconfirmed']); // the states drawn
 
   // queuedForm is text on the basis the server lists a queued message: trimmed
   // and cut to QUEUED_CAP code points (Go runes), and only then squashed, as
@@ -669,8 +674,9 @@ const WebConvo = (() => {
 
   // settlePending returns pending brought up to date with cv: the page keeps
   // the result, and draws what shownSends picks from it. pending is
-  // [{ name, text, id, rev, state, at, seen, queued }]; id and rev are cv's
-  // when the text was sent, or '' and -1 when no conversation was held. state is 'sending' (the POST is out), 'sent',
+  // [{ name, text, images, id, rev, state, at, seen, queued }]; id and rev are cv's
+  // when the text was sent, or '' and -1 when no conversation was held. state is 'held' (not sent
+  // yet: undoable, or waiting for its images), 'sending' (the POST is out), 'sent',
   // 'seen' (its prompt is in the conversation) or 'unconfirmed'; queued is
   // set while the message waits in Claude Code's queue.
   //
@@ -709,23 +715,27 @@ const WebConvo = (() => {
       const off = parseInt(it.id, 10);
       prompts.push({ off, text: squash(it.text), used: taken.has(off) });
     }
-    const queued = (cv.queued || []).map((q) => ({ text: squash(q), used: false }));
+    const queued = (cv.queued || []).map((q) => ({ text: squash(q), long: Array.from(String(q)).length >= QUEUED_CAP, used: false }));
     const out = [];
     for (const p of pending) {
-      if (p.state !== 'sending' && now - p.at >= UNCONFIRMED_MS) continue;
-      if (p.state === 'seen' || p.name !== cv.name) {
+      if (p.state !== 'held' && p.state !== 'sending' && now - p.at >= UNCONFIRMED_MS) continue;
+      if (p.state === 'held' || p.state === 'seen' || p.name !== cv.name) {
         out.push(p);
         continue;
       }
-      const want = squash(p.text);
-      const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && x.text === want);
+      const want = p.images ? bare(p.text) : squash(p.text);
+      const same = (x) => p.images ? hasImage(x.text) && bare(x.text) === want : x.text === want;
+      const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && same(x));
       if (hit) {
         hit.used = true;
         out.push({ ...p, state: 'seen', seen: { id: cv.id, off: hit.off } });
         continue;
       }
       const qWant = queuedForm(p.text);
-      const q = queued.find((x) => !x.used && x.text === qWant);
+      // The marks count towards the queue's cut, so how much of the text is
+      // left of a cut one isn't known: a prefix will do.
+      const cut = (x) => x.long && hasImage(x.text) && want.startsWith(bare(x.text));
+      const q = queued.find((x) => !x.used && (p.images ? same(x) || cut(x) : x.text === qWant));
       if (q) {
         q.used = true;
         // Being in the queue proves the send arrived: an entry whose POST

@@ -165,18 +165,18 @@ func TestBuildRemoteFocusUnknownDialog(t *testing.T) {
 // An answered record lapses after remoteAnsweredHold, so a send that never
 // moved the session on doesn't lock out a second one for good.
 func TestRemoteAnsweredLapses(t *testing.T) {
-	r := &webRemote{}
-	r.markAnswered("a", "Idle@1")
-	if got := r.answeredEpisode("a"); got != "Idle@1" {
-		t.Fatalf("fresh record = %q", got)
+	r, s := &webRemote{}, idleSession()
+	r.markAnswered(s, "")
+	if !r.answeredHolds(s) {
+		t.Fatal("a fresh record does not hold")
 	}
 	r.answeredMu.Lock()
 	a := r.answered["a"]
 	a.at = time.Now().Add(-remoteAnsweredHold - time.Second)
 	r.answered["a"] = a
 	r.answeredMu.Unlock()
-	if got := r.answeredEpisode("a"); got != "" {
-		t.Errorf("lapsed record = %q, want empty", got)
+	if r.answeredHolds(s) {
+		t.Error("a lapsed record holds")
 	}
 }
 

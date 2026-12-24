@@ -265,6 +265,12 @@ main {
   background: color-mix(in srgb, var(--accent) 13%, var(--panel)); border-radius: 12px; padding: 10px 14px; white-space: pre-wrap;
 }
 .cv-prompt.out { border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+/* On its way: faded until the lobby has typed it, then as any prompt of yours. */
+.cv-prompt.going { color: var(--dim); }
+.cv-prompt .act { margin-top: 8px; }
+.cv-pics { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.cv-pics img { width: 60px; height: 60px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.cv-prompt.going .cv-pics img { opacity: .5; }
 .cv-lab { display: block; font-size: 12px; font-weight: 650; color: var(--dim); margin-bottom: 2px; }
 .cv-cut { font-size: 13px; font-style: italic; color: var(--dim); margin-top: 8px; }
 .cv-run > button { color: var(--dim); font-size: 14px; text-align: left; padding: 3px 0; max-width: 100%; }
@@ -475,6 +481,18 @@ body.kb-open { --safe-b: 0px; }
 /* Force end skips the wrap-up check: it reads as destructive. */
 .act.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--chip-line)); }
 .inputrow { display: flex; gap: 8px; align-items: flex-end; }
+.attach { flex: none; height: 44px; width: 44px; border-radius: 22px; background: var(--chip); border: 1px solid var(--chip-line); color: var(--dim); font-size: 20px; }
+.attach:disabled { opacity: .4; }
+.thumbs { display: flex; gap: 10px; padding: 6px 4px 10px; overflow-x: auto; }
+.thumb { position: relative; flex: none; width: 60px; height: 60px; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.thumb.up img { opacity: .45; }
+.thumb.bad img { opacity: .45; border-color: var(--bad); }
+.thumb .thumb-state { position: absolute; inset: auto 0 4px; text-align: center; font-size: 10px; font-weight: 700; color: var(--text); }
+.thumb.bad .thumb-state { color: var(--bad); }
+/* The hit area is bigger than the mark: thumbs are for thumbs. */
+.thumb button { position: absolute; top: -8px; right: -8px; width: 28px; height: 28px; padding: 0; border-radius: 14px; background: var(--text); color: var(--bg); font: 14px/1 system-ui, sans-serif; border: 3px solid var(--bg); box-sizing: border-box; display: grid; place-items: center; }
+body.dropping .composer { outline: 2px dashed var(--accent); outline-offset: -4px; }
 textarea {
   flex: 1; resize: none; min-height: 44px; max-height: 160px;
   font: 16px/1.35 -apple-system, system-ui, sans-serif; /* 16px: iOS won't zoom */
@@ -491,6 +509,12 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
 .target { font-size: 12px; color: var(--faint); margin: 0 4px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .target b { color: var(--dim); }
 
+/* How a send went, or is going, right above the box it was typed in. */
+.sendnote { display: flex; align-items: flex-start; gap: 10px; margin: 0 4px 8px; font-size: 14px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; }
+.sendnote.err { color: var(--bad); font-weight: 600; }
+.sendnote > span { flex: 1; min-width: 0; max-height: 7em; overflow-y: auto; }
+.sendnote button { flex: none; font-weight: 700; padding: 4px 10px; margin: -4px 0; border-radius: 8px; background: var(--chip); color: var(--text); }
+
 /* ---------- toast / confirm ---------- */
 .toast {
   position: fixed; left: 12px; right: 12px; z-index: 50;
@@ -501,11 +525,7 @@ textarea:focus { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)
   font-weight: 600; font-size: 14px;
 }
 .toast.err { background: var(--bad); color: #fff; }
-/* A toast shown while an Undo toast is pending sits above it. */
-.toast.above { transform: translateY(calc(-100% - 8px)); }
 .toast-msg { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.toast button { font-weight: 800; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 18%, transparent); }
-.toast-bar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); border-radius: 0 0 14px 14px; }
 /* Over what is visible: above the keyboard, as the composer is. A sheet taller
    than that scrolls. */
 .confirm-back { position: fixed; inset: var(--kt) 0 var(--kb); z-index: 60; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; }
@@ -1015,6 +1035,9 @@ body.chat.kb-open .esc-near { display: block; }
   body.sv .act.danger, body.sv .act.danger .sv-k { color: var(--sw-close); }
   body.sv .target { font-size: inherit; color: var(--sw-unknown); margin: 0 1ch 2px; }
   body.sv .target b { color: var(--sw-faint); }
+  body.sv .sendnote { font: inherit; margin: 0 1ch 4px; }
+  body.sv .sendnote button { background: none; border-radius: 0; padding: 0; margin: 0; font: inherit; font-weight: 700; cursor: pointer; }
+  body.sv .sendnote button:hover { text-decoration: underline; }
   body.sv .inputrow { border-top: 1px solid var(--sw-border); border-bottom: 1px solid var(--sw-border); align-items: center; gap: 0; }
   body.sv .inputrow::before { content: '❯'; padding: 0 1ch; color: var(--sw-fg); }
   body.sv textarea {
@@ -1022,6 +1045,8 @@ body.chat.kb-open .esc-near { display: block; }
   }
   body.sv .send { height: auto; min-width: 0; border-radius: 0; background: none; color: var(--sw-faint); font: inherit; padding: 0 1ch; }
   body.sv .send:hover { color: var(--sw-fg); }
+  body.sv .attach { height: auto; width: auto; border: 0; border-radius: 0; background: none; color: var(--sw-faint); font: inherit; padding: 0 1ch 0 0; }
+  body.sv .attach:hover:not(:disabled) { color: var(--sw-fg); }
   /* It wraps rather than cut a key off on a narrower window. */
   body.sv .sv-footer { display: block; color: var(--sw-faint); padding: 4px 1ch 0; font-size: 12px; }
   .sv-footer .sw-key { white-space: nowrap; }
@@ -1107,7 +1132,11 @@ body.chat.kb-open .esc-near { display: block; }
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
     </div>
     <div class="target" id="target"></div>
+    <div class="sendnote hidden" id="note" role="status"></div>
+    <div class="thumbs hidden" id="thumbs" role="group" aria-label="Images to send"></div>
     <div class="inputrow" id="inputRow">
+      <button class="attach" id="attachBtn" aria-label="Attach images" title="Attach images (or paste or drop them)">＋</button>
+      <input type="file" id="imageFile" class="hidden" accept="image/png,image/jpeg,image/gif,image/webp" multiple tabindex="-1" aria-hidden="true">
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="esc-near" id="escNear">Esc</button>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
@@ -1226,6 +1255,8 @@ const S = {
   // current is the session on screen, derived from view (null on LOBBY):
   // the send path targets it. Change it only through goView.
   get current() { return this.view === WebConductor.LOBBY ? null : this.view; },
+  outgoing: '',       // the session a typed message is on its way to (outgoing)
+  images: new Map(),  // name -> images added to its composer (addImages)
   answered: new Map(),// name -> { ep, at }: the episode we just answered, and when
   detail: null,       // last /session payload for current
   detailError: '',    // why the last /session poll failed, if it did
@@ -1275,9 +1306,9 @@ class ApiError extends Error {
 }
 const API_TIMEOUT_MS = 10000;
 const SIGNED_OUT_MSG = 'Signed out. Reload to sign in again.';
-async function api(path, body, timeoutMs) {
+async function api(path, body, timeoutMs, ctl = new AbortController()) {
+  const blob = body instanceof Blob;
   const isPost = body !== undefined;
-  const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs || API_TIMEOUT_MS);
   // redirect: 'manual' keeps a Cloudflare Access login redirect from being
   // followed across origins; it comes back as an opaque redirect instead.
@@ -1287,8 +1318,8 @@ async function api(path, body, timeoutMs) {
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   if (isPost) {
     opts.method = 'POST';
-    opts.headers['Content-Type'] = 'application/json';
-    opts.body = JSON.stringify(body);
+    opts.headers['Content-Type'] = blob ? body.type : 'application/json';
+    opts.body = blob ? body : JSON.stringify(body);
   }
   // A POST that timed out or lost the network may still have landed: it
   // is "unconfirmed", not "offline", so nobody retries it blind.
@@ -1371,6 +1402,7 @@ function goView(v, opts) {
     S.detail = null; S.detailError = '';
     openConvo(v);
     restoreDraft(v);
+    renderThumbs();
     pollDetail();
   }
   S.viewByConductor = byConductor;
@@ -1397,6 +1429,11 @@ function pruneDrafts() {
     S.drafts.delete(name);
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
+  for (const [name, list] of [...S.images]) {
+    if (byName(name) || S.headless.includes(name)) continue;
+    dropImages(name, list);
+    toast(name + ' ended; its unsent image' + (list.length > 1 ? 's are' : ' is') + ' gone' + ($('input').value.trim() ? ', your text is kept' : ''), { err: true, duration: 8000 });
+  }
 }
 
 // conductTick runs the browser's conductor (the lobby's rules, in
@@ -1411,7 +1448,7 @@ function pruneDrafts() {
 // hold it too (palHolds). The move is applied (goView) before anything steps
 // again, so the conductor never mistakes its own move for a walk-away.
 function conductTick() {
-  const draft = $('input').value;
+  const draft = composerDraft();
   if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: palHolds() })) return;
   const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
@@ -1522,7 +1559,8 @@ function awaitNewTick() {
   if (!S.awaitNew) return;
   const draft = $('input').value;
   const drafting = draft.trim() !== '';
-  const held = palHolds() || (drafting && (S.sending || draft !== S.awaitNew.draft));
+  // Images stay with their session, so they don't hold the switch.
+  const held = palHolds() || outgoing() || (drafting && draft !== S.awaitNew.draft);
   const listed = byName(S.awaitNew.name);
   // A woken sleeper (enter on its row) is listed asleep until it is up.
   if (listed && !listed.sleeping && !held) {
@@ -1832,34 +1870,110 @@ $('signedoutReload').onclick = () => location.reload();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollQueue(); pollDetail(); } });
 
 // ---------- sending ----------
+// pendingSend is the one-tap send in its undo window: { name, label, undo, timer }.
 let pendingSend = null;
 
 // Every one-tap send waits out a short undo window first: a mis-tap on a
-// phone is cheap to make and expensive to land in a session.
-function sendWithUndo(label, fn) {
-  // A second tap inside the window replaces the pending send; say so in
-  // the new Undo toast, so the first one is never dropped silently.
-  let msg = label;
+// phone is cheap to make and expensive to land in a session. A message (text)
+// is in the conversation from the tap, with its Undo; fn gets its entry, for
+// doSend's pend. A key press has no message: it is noted by the composer.
+function sendWithUndo(name, label, fn, text) {
+  // A second tap inside the window replaces the pending send; say so, so
+  // the first one is never dropped silently.
+  let was = '';
   if (pendingSend) {
-    clearTimeout(pendingSend.timer);
-    msg = 'Replaced pending “' + pendingSend.label + '”. ' + label;
-    pendingSend = null;
+    was = 'Not sent, replaced by your next tap: ' + pendingSend.label + '.';
+    pendingSend.undo();
   }
-  const delay = 1800;
-  // The Undo toast has its own slot: a toast raised meanwhile stacks
-  // above it rather than wiping the only way to cancel the send.
-  const t = toast(msg, { slot: 'undo', action: 'Undo', onAction: () => { if (pendingSend) clearTimeout(pendingSend.timer); pendingSend = null; }, duration: delay, bar: true });
-  pendingSend = { label, timer: setTimeout(async () => { pendingSend = null; t.close(); await fn(); }, delay) };
+  const p = text ? pendSend(name, text, [], 'held') : null;
+  const mine = { name, label };
+  mine.undo = () => {
+    clearTimeout(mine.timer);
+    if (pendingSend === mine) pendingSend = null;
+    if (p) pendDrop(p); else clearNote(name);
+  };
+  mine.timer = setTimeout(async () => {
+    pendingSend = null;
+    if (!p) clearNote(name);
+    await fn(p);
+  }, 1800);
+  pendingSend = mine;
+  if (p) { p.undo = mine.undo; clearNote(name); drawSends(name); if (was) note(name, was); }
+  else note(name, (was ? was + ' ' : '') + label, false, mine.undo);
+}
+
+// outgoing: something typed or tapped for the session on screen is still on
+// its way there, so the view stays for how it went.
+function outgoing() { return !!S.current && (S.outgoing === S.current || !!pendingSend && pendingSend.name === S.current); }
+
+// takeInput takes a message out of the composer as it is sent, and giveBack
+// returns one that was not (or may not have been) delivered: to the box if its
+// session is on screen, ahead of anything typed since, else to that session's
+// parked draft.
+function takeInput(name, text, images) {
+  if (S.current === name && $('input').value.trim() === text) { $('input').value = ''; autosize(); }
+  const left = imagesOf(name).filter(i => !images.includes(i));
+  if (left.length) S.images.set(name, left); else S.images.delete(name);
+  renderThumbs();
+}
+function giveBack(name, text, images) {
+  const join = more => text && more.trim() ? text + '\n' + more : text || more;
+  if (S.current === name) { $('input').value = join($('input').value); autosize(); }
+  else if (text) S.drafts.set(name, join(S.drafts.get(name) || ''));
+  if (images.length) S.images.set(name, images.concat(imagesOf(name)));
+  renderThumbs();
+}
+
+// note says something about a send on the line above the message box, where it
+// stays until the next send there or its button: ×, or Undo when undo is given.
+// About a session that is not on screen, it is a toast.
+let NOTE = null;
+function note(name, msg, err, undo) {
+  if (name !== S.current || $('composer').classList.contains('hidden')) { toast(msg, { err, duration: 8000 }); return; }
+  NOTE = { name, msg, err: !!err, undo };
+  renderNote();
+}
+function sendErr(name, msg) { note(name, msg, true); }
+function clearNote(name) { if (NOTE && NOTE.name === name) { NOTE = null; renderNote(); } }
+function renderNote() {
+  const box = $('note');
+  let n = NOTE && NOTE.name === S.current ? NOTE : null;
+  // The terminal has no place for a message on its way, so it is said here.
+  if (!n && CV.view && CV.view.view === 'term') {
+    const p = CV.pending.find(x => x.name === S.current && (x.state === 'held' || x.state === 'sending'));
+    if (p) n = { msg: (p.label || 'Sending…') + ' ' + p.shown, undo: p.state === 'held' ? p.undo : null, going: true };
+  }
+  const sig = n ? JSON.stringify([n.msg, n.err, !!n.undo, !!n.going]) : '';
+  if (box.dataset.sig === sig && box.undo === (n && n.undo)) return;
+  box.dataset.sig = sig; box.undo = n && n.undo;
+  box.classList.toggle('hidden', !n);
+  box.classList.toggle('err', !!(n && n.err));
+  box.replaceChildren();
+  if (n) {
+    box.append(el('span', null, n.msg));
+    if (n.undo || !n.going) {
+      const b = el('button', null, n.undo ? 'Undo' : '×');
+      if (!n.undo) b.setAttribute('aria-label', 'Dismiss');
+      b.onclick = () => n.undo ? n.undo() : clearNote(n.name);
+      box.append(b);
+    }
+  }
+  setComposerHeight();
 }
 
 async function doSend(name, episode, text, opts = {}) {
-  const pend = pendSend(name, text);
+  // An entry is for this one try: a Replace or Dismiss that follows draws anew.
+  const held = opts.pend;
+  opts = { ...opts, pend: undefined };
+  const images = opts.images || [];
+  clearNote(name);
+  if (opts.clearInput) { takeInput(name, text, images); S.outgoing = name; }
+  const pend = held ? pendGo(held) : pendSend(name, text, images);
   try {
-    await api('/api/remote/send', { name, episode, text, replace: !!opts.replace, escape: !!opts.escape });
+    await api('/api/remote/send', { name, episode, text, turn: opts.turn || undefined, replace: !!opts.replace, escape: !!opts.escape, images: images.length ? images.map(i => i.id) : undefined }, images.length ? IMAGE_SEND_MS : undefined);
+    if (opts.clearInput) S.outgoing = '';
     pendSettle(pend, true);
     afterAnswer(name, episode);
-    if (opts.clearInput) { $('input').value = ''; autosize(); }
-    toast('Sent to ' + name, { duration: 1400 });
     // onSent runs once the text has landed, on whichever path sent it (the
     // Replace and Dismiss confirms carry opts on).
     if (opts.onSent) await opts.onSent();
@@ -1868,6 +1982,7 @@ async function doSend(name, episode, text, opts = {}) {
     // Unconfirmed (a timeout, a dropped network): the text may have landed,
     // so it stays, drawn as not seen yet until its prompt turns up.
     pendSettle(pend, e.code === 'unconfirmed' ? 'unconfirmed' : false);
+    if (opts.clearInput) { S.outgoing = ''; giveBack(name, text, images); }
     if (e.code === 'dismissed_draft') {
       // The Esc has already landed and the dialog is gone, so the session
       // is on a new episode. Never offer Esc again in this chain: on a
@@ -1877,34 +1992,35 @@ async function doSend(name, episode, text, opts = {}) {
       confirmSheet('The prompt in ' + name + ' isn’t empty', 'There’s a draft in its input box. Replace it with your message?',
         'Replace and send', () => doSend(name, episode, text, { ...opts, replace: true, escape: false }));
     } else if (e.code === 'dialog' && opts.noEscape) {
-      toast('A question opened again in ' + name + '; not dismissing it a second time.', { err: true, duration: 6000 });
+      sendErr(name, 'A question opened again in ' + name + '; not dismissing it a second time.');
       pollQueue(); pollDetail();
     } else if (e.code === 'dialog') {
       confirmSheet('A question is open in ' + name, 'Dismiss it with Esc and send your message as a normal prompt instead?',
         'Dismiss and send', () => doSend(name, episode, text, { ...opts, escape: true }));
     } else if (e.code === 'vim_normal' || e.code === 'unrecognized' || e.code === 'not_cleared') {
       // The lobby won't type into this prompt as it stands: no Replace or
-      // Dismiss offer. A typed message stays in the composer (clearInput
-      // only runs on success).
-      toast(e.message, { err: true, duration: 6000 }); pollDetail();
+      // Dismiss offer. A typed message is back in the composer (giveBack).
+      sendErr(name, e.message); pollDetail();
     } else if (e.code === 'moved') {
       // Either the session moved on, or it was already answered and is
       // still moving on: the server's message says which.
-      toast(e.message, { err: true }); pollQueue();
+      sendErr(name, e.message); pollQueue();
     } else if (e.code === 'blocked') {
       // A dialog nothing may type into (the account dialog): nothing was
       // typed, and no Replace or Dismiss offer. Refresh so the page shows
       // the blocked card instead of the composer it sent from.
-      toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail();
+      sendErr(name, e.message); pollQueue(); pollDetail();
+    } else if (e.code === 'image') {
+      sendErr(name, e.message); pollDetail();
     } else if (e.code === 'partial') {
       // The session was changed before the failure: show how, and refresh
       // so the screen matches what actually landed.
-      toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail();
+      sendErr(name, e.message); pollQueue(); pollDetail();
     } else if (e.code === 'unconfirmed') {
       // It may have landed: refresh now so the screen shows whether it did.
-      toast(e.message, { err: true, duration: 8000 }); pollDetail();
+      sendErr(name, e.message); pollDetail();
     } else if (!handleWriteFailure(e, name)) {
-      toast(e.message, { err: true });
+      sendErr(name, e.message);
     }
   }
   return false;
@@ -1918,10 +2034,10 @@ async function offerReplaceAfterDismiss(name, text, opts) {
     const d = await api('/api/remote/session?name=' + encodeURIComponent(name));
     ep = d && d.session && d.session.episode;
   } catch (e2) {
-    toast('Dialog dismissed, but ' + name + ' couldn’t be re-read: ' + e2.message, { err: true, duration: 6000 });
+    sendErr(name, 'Dialog dismissed, but ' + name + ' couldn’t be re-read: ' + e2.message);
     pollQueue(); return;
   }
-  if (!ep) { toast('Dialog dismissed, but ' + name + ' has no current episode.', { err: true, duration: 6000 }); pollQueue(); return; }
+  if (!ep) { sendErr(name, 'Dialog dismissed, but ' + name + ' has no current episode.'); pollQueue(); return; }
   pollQueue(); pollDetail();
   confirmSheet('Dialog dismissed in ' + name, 'The question is gone, but the prompt isn’t empty. Replace what’s there with your message?',
     'Replace and send', () => doSend(name, ep, text, { ...opts, replace: true, escape: false, noEscape: true }));
@@ -1948,14 +2064,14 @@ async function doKey(name, episode, key, advance, okMsg, offer) {
     if (advance) pollQueue();
     pollDetail();
   } catch (e) {
-    if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollDetail(); return; }
+    if (e.code === 'unconfirmed') { sendErr(name, e.message); pollDetail(); return; }
     // An Esc or Enter the lobby would not send: on the account dialog Esc
     // exits Claude Code and Enter confirms the selected row. Re-read the
     // queue and the detail, which show the blocked card once the session
     // is published as Blocked.
-    if (e.code === 'blocked') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); pollDetail(); return; }
+    if (e.code === 'blocked') { sendErr(name, e.message); pollQueue(); pollDetail(); return; }
     if (handleWriteFailure(e, name)) return;
-    toast(e.message, { err: true });
+    sendErr(name, e.message);
     if (e.code === 'moved') { pollQueue(); pollDetail(); }
   }
 }
@@ -1975,6 +2091,9 @@ function afterAnswer(name, episode) {
 function voiceIdle(s) { return !!(s.voice && !s.dialog && !s.blocked); }
 // IS_BUSY is who the empty screen counts as working.
 const IS_BUSY = s => !s.waiting || (s.voice && !s.deferred);
+// atPrompt is a session a typed reply suits: waiting at its prompt, or
+// resting there while work it launched runs on (never conducted to).
+function atPrompt(s) { return !!((s.waiting || s.resting) && !s.dialog && !s.blocked); }
 function stateClass(s) {
   if (s.sleeping) return 'sleep';
   if (s.deferred) return 'defer';
@@ -2367,7 +2486,7 @@ function nextBar(m, cur) {
   if (cur.waiting && !cur.deferred && !voiceIdle(cur)) return;
   // A conductor-driven view with nothing holding it moves on by itself; a
   // draft in the composer holds it, so say who is waiting then too.
-  if (S.viewByConductor && S.conduct && $('input').value.trim() === '') return;
+  if (S.viewByConductor && S.conduct && composerDraft() === '') return;
   const nx = nextWaiting();
   if (!nx) return;
   const bar = el('div', 'next-bar');
@@ -2698,7 +2817,7 @@ function renderScreen(name, d) {
 const CV = {
   cv: WebConvo.create(''),
   view: null,          // WebConvo.pickView's last answer; .view is 'chat' or 'term'
-  pending: [],         // sends, all sessions: { key, name, text, id, rev, state, at, seen, queued } (WebConvo.settlePending)
+  pending: [],         // sends, all sessions: { key, name, text, shown, images, pics, label, undo, id, rev, state, at, seen, queued } (WebConvo.settlePending)
   keys: 0,             // the last send's key
   card: null, scroll: null, col: null, more: null, state: null, tail: null, fresh: null,
   ro: null,            // the card's ResizeObserver
@@ -2844,32 +2963,47 @@ async function earlierConvo() {
   } catch (e) { pageError(e); }
 }
 
-// pendSend shows a message in the conversation as it is sent; pendSettle says
-// how that went: true, false, or 'unconfirmed' (it may have landed). A send
-// that fails is removed; one sent, or unconfirmed, stays until it turns up
-// there (WebConvo.settlePending).
-function pendSend(name, text) {
+// pendSend puts a message in the conversation the moment it is sent, or, with
+// state 'held', while it can still be undone (undo, set by the caller) or waits
+// for its images; label is what the row says meanwhile. pendGo sends a held one
+// on its way, pendDrop takes one out, and pendSettle says how it went: true,
+// false, or 'unconfirmed' (it may have landed). A send that fails is removed;
+// one sent, or unconfirmed, stays until it turns up there
+// (WebConvo.settlePending).
+function pendAt(name) {
   const held = CV.cv.name === name && CV.cv.id;
-  const p = { key: ++CV.keys, name, text, id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, state: 'sending', at: Date.now() };
+  return { id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, at: Date.now() };
+}
+function pendSend(name, text, images, state, label) {
+  const pics = (images || []).map(i => i.url).filter(Boolean), n = (images || []).length;
+  const p = { key: ++CV.keys, name, text: '[image] '.repeat(n) + text, shown: text, images: n, pics, label, ...pendAt(name), state: state || 'sending' };
   CV.pending.push(p);
+  // You just sent it: it is what to look at, wherever you had scrolled to.
+  if (S.current === name) CV.stick = true;
   drawSends(name);
   return p;
 }
+function pendNow(p) { return CV.pending.find(x => x.key === p.key); }
+function pendGo(p) {
+  const cur = pendNow(p);
+  if (cur) { Object.assign(cur, pendAt(p.name), { state: 'sending', label: undefined, undo: null }); drawSends(p.name); }
+  return p;
+}
+function pendDrop(p) { CV.pending = CV.pending.filter(x => x.key !== p.key); drawSends(p.name); }
 // pendSettle acts on the entry as CV.pending has it now (settlePending may
 // have put a copy there), and only while it is sending: one already seen
 // landed, and once sent, what failed came after.
 function pendSettle(p, ok) {
-  const cur = CV.pending.find(x => x.key === p.key);
+  const cur = pendNow(p);
   if (!cur || cur.state !== 'sending') return;
-  if (ok === true) { cur.state = 'sent'; cur.at = Date.now(); return; }
-  if (ok === 'unconfirmed') { cur.state = 'unconfirmed'; cur.at = Date.now(); }
-  else CV.pending = CV.pending.filter(x => x !== cur);
+  if (ok === false) { pendDrop(p); return; }
+  cur.state = ok === true ? 'sent' : 'unconfirmed'; cur.at = Date.now();
   drawSends(p.name);
 }
 // drawSends: a render bug must not stop a send, or hide why one failed.
 function drawSends(name) {
   if (S.current !== name) return;
-  try { renderDetail(); } catch (e) { pageError(e); }
+  try { renderDetail(); renderNote(); } catch (e) { pageError(e); }
 }
 
 // inlineNodes and mdNodes turn WebConvo.markdown's result into nodes. Text
@@ -3174,20 +3308,28 @@ function convoTail(ds) {
   // POST could not be confirmed is unconfirmed from the start (pendSettle).
   CV.pending = WebConvo.settlePending(CV.pending, CV.cv, now);
   const mine = WebConvo.shownSends(CV.pending, ds.name);
-  const list = CV.cv.queued.map(t => ['queued', t, null]).concat(mine
-    .map(p => p.state === 'unconfirmed'
-      ? ['Not seen in the conversation yet: check the terminal', p.text, p]
-      : ['sending', p.text, null]));
-  const sig = JSON.stringify([ds.name, list.map(([lab, t, p]) => [lab, t, p ? p.key : null])]);
+  const list = CV.cv.queued.map(t => ({ lab: 'queued', text: t, cls: ' out' })).concat(mine.map(p => ({
+    p, text: p.shown, pics: p.pics,
+    lab: p.state === 'unconfirmed' ? 'Not seen in the conversation yet: check the terminal' : p.state === 'sent' ? '' : p.label || 'Sending…',
+    cls: p.state === 'sent' ? '' : p.state === 'unconfirmed' ? ' out' : ' out going',
+    act: p.state === 'unconfirmed' ? 'Dismiss' : p.state === 'held' ? 'Undo' : '',
+  })));
+  const sig = JSON.stringify([ds.name, list.map(o => [o.lab, o.text, o.act, o.p && o.p.key, (o.pics || []).length])]);
   if (outs.dataset.sig === sig) return;
   outs.dataset.sig = sig;
-  outs.replaceChildren(...list.map(([lab, t, p]) => {
-    const n = el('div', 'cv-row cv-prompt out');
-    n.append(el('span', 'cv-lab', lab), t);
-    if (p) {
-      const b = el('button', 'act', 'Dismiss');
-      b.onclick = () => { CV.pending = CV.pending.filter(x => x.key !== p.key); drawSends(p.name); };
-      n.append(b);
+  outs.replaceChildren(...list.map(o => {
+    const n = el('div', 'cv-row cv-prompt' + o.cls);
+    if (o.lab) n.append(el('span', 'cv-lab', o.lab));
+    if (o.pics && o.pics.length) {
+      const row = el('div', 'cv-pics');
+      row.append(...o.pics.map(u => { const im = el('img'); im.src = u; im.alt = ''; return im; }));
+      n.append(row);
+    }
+    if (o.text) n.append(o.text);
+    if (o.act) {
+      const b = el('button', 'act', o.act);
+      b.onclick = () => o.act === 'Undo' ? o.p.undo && o.p.undo() : pendDrop(o.p);
+      n.append(el('br'), b);
     }
     return n;
   }));
@@ -3295,7 +3437,7 @@ function renderDecision(ds, d) {
     const first = home.firstChild;
     DEC.box.forEach(n => home.insertBefore(n, first));
   }
-  const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, !!d, !!(d && d.screen), detailErr,
+  const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, d && d.session && d.session.turn, !!d, !!(d && d.screen), detailErr,
     fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies]);
   if (sig === DEC.sig) return res;
   DEC.sig = sig;
@@ -3309,6 +3451,8 @@ function renderDecision(ds, d) {
 function answerNodes(ds, d, fc, term, can) {
   const wide = WIDE.matches;
   const detailErr = !d && !!S.detailError;
+  // The resting turn the replies below are offered for: sent with them.
+  const turn = d && d.session ? d.session.turn : undefined;
   const after = document.createDocumentFragment();
   // Dialog: its choices as labelled buttons, then the raw keys, right under
   // what they answer.
@@ -3331,7 +3475,7 @@ function answerNodes(ds, d, fc, term, can) {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo('Pressing ' + k + ' (' + o.label + ') in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }));
+        b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }));
         opts.append(b);
       });
       after.append(opts);
@@ -3340,7 +3484,7 @@ function answerNodes(ds, d, fc, term, can) {
     if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
       b.dataset.key = k;
-      b.onclick = () => sendWithUndo('Pressing ' + k + ' in ' + ds.name, () => doKey(ds.name, ds.episode, k, true, undefined, { question: offeredQuestion(fc) }));
+      b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k, () => doKey(ds.name, ds.episode, k, true, undefined, { question: offeredQuestion(fc) }));
       keys.append(b);
     });
     [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter'], ['Esc', 'Escape']].forEach(([label, k]) => {
@@ -3386,7 +3530,7 @@ function answerNodes(ds, d, fc, term, can) {
   }
 
   // Summary-model suggestions (outside a dialog: a plain waiting prompt).
-  if (ds.waiting && !ds.blocked && !ds.dialog) {
+  if (atPrompt(ds)) {
     const lab = el('div', 'section-label');
     lab.append(el('span', 'spark', '✦'), document.createTextNode(' Suggested'));
     after.append(lab);
@@ -3426,7 +3570,7 @@ function answerNodes(ds, d, fc, term, can) {
     } else if (sg.status === 'error' || !sg.items || !sg.items.length) {
       box.append(el('div', 'note', 'Nothing to suggest for this one.'));
     } else {
-      const { chips, stale, unread, noDialog } = liveChips(ds, fc, sg);
+      const { chips, stale, unread, noDialog } = liveChips(ds, fc, sg, turn);
       const shown = wide ? svNumberChips(chips, after) : chips;
       if (shown.length) box.append(...shown);
       if (unread && sg.items.some(it => it.key)) box.append(el('div', 'note', 'Can’t read the question right now; key picks hidden.'));
@@ -3437,13 +3581,13 @@ function answerNodes(ds, d, fc, term, can) {
     }
     after.append(box);
   }
-  // Fixed replies: always available while waiting at a prompt.
-  if (ds.waiting && !ds.dialog && !ds.blocked && S.replies.length) {
+  // Fixed replies: always available at a prompt.
+  if (atPrompt(ds) && S.replies.length) {
     after.append(el('div', 'section-label', 'Quick replies'));
     const row = el('div', 'fixed-row');
     S.replies.forEach(r => {
       const b = el('button', 'fixed', r);
-      b.onclick = () => sendWithUndo('Sending “' + r + '” to ' + ds.name, () => doSend(ds.name, ds.episode, r));
+      b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend }), r);
       attachLongPress(b, () => loadIntoComposer(r));
       row.append(b);
     });
@@ -3454,7 +3598,7 @@ function answerNodes(ds, d, fc, term, can) {
 
 // liveChips builds the chips for the drafted suggestions that still fit the
 // question in focus, and says why none do (stale, unread, noDialog).
-function liveChips(ds, fc, sg) {
+function liveChips(ds, fc, sg, turn) {
   // Drafted for another question (answered at the desk, say, or the
   // dialog has closed and the published state hasn't caught up): none of
   // them, text or key, fits this one. The lobby redrafts on its next
@@ -3477,7 +3621,7 @@ function liveChips(ds, fc, sg) {
   const unread = asked !== '' && now === '' && !!fc && fc.kind === 'dialog';
   const draftedForDialog = asked === '' && sg.items.some(it => it.key);
   const stale = (asked !== now && !unread) || (draftedForDialog && noDialog);
-  const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question)).filter(Boolean);
+  const chips = stale ? [] : sg.items.map(it => suggestionChip(ds, it, fc, sg.question, turn)).filter(Boolean);
   return { chips, stale, unread, noDialog };
 }
 
@@ -3507,7 +3651,7 @@ function offeredQuestion(fc) {
 // row), is dropped (null). So is a chip drafted with no question once no
 // dialog is in focus (none, or a message): offeredQuestion would give it
 // no question, and the lobby would send its digit unchecked.
-function suggestionChip(s, it, fc, question) {
+function suggestionChip(s, it, fc, question, turn) {
   let offer;
   if (it.key) {
     if ((question || '') !== dialogFocusQuestion(fc)) return null;
@@ -3526,12 +3670,12 @@ function suggestionChip(s, it, fc, question) {
   if (it.key) {
     send.dataset.key = it.key;
     send.append(el('span', 'keynum', it.key), el('span', 'sugg-label', it.label));
-    send.onclick = () => sendWithUndo('Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true, undefined, offer));
+    send.onclick = () => sendWithUndo(s.name, 'Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true, undefined, offer));
     wrap.append(send);
   } else {
     send.append(el('div', 'sugg-label', it.label));
     if (it.text && it.text !== it.label) send.append(el('div', 'sugg-text', it.text));
-    send.onclick = () => sendWithUndo('Sending “' + it.label + '” to ' + s.name, () => doSend(s.name, s.episode, it.text));
+    send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend }), it.text);
     const edit = el('button', 'sugg-edit', '✎');
     edit.setAttribute('aria-label', 'Edit before sending');
     edit.onclick = () => loadIntoComposer(it.text);
@@ -3566,8 +3710,13 @@ function renderComposer(s) {
   $('inputRow').classList.toggle('hidden', !!s.blocked);
   if (s.blocked) warn('blocked: nothing can be typed into this dialog');
   else if (s.dialog) warn('question open: sending will offer to dismiss it');
-  else if (!s.waiting) warn('busy: your message queues behind the turn');
+  else if (!s.waiting && !s.resting) warn('busy: your message queues behind the turn');
   tgt.classList.toggle('hidden', !tgt.textContent);
+  const why = noImages(s);
+  $('attachBtn').disabled = !!why;
+  $('attachBtn').title = why || 'Attach images (or paste or drop them)';
+  renderThumbs();
+  renderNote();
   // Skip on a conductor-driven view, Back to queue on one you opened: both
   // go to the switchboard, where the conductor takes the view on.
   $('skipBtn').classList.toggle('hidden', !S.viewByConductor || !s.waiting);
@@ -5001,36 +5150,13 @@ $('newFilter').addEventListener('keydown', e => {
 });
 
 // ---------- toast & confirm ----------
-// The Undo toast (slot 'undo') lives in its own host, so an ordinary
-// toast never clears it; while one is pending, others sit above it.
-let undoHost = null;
 function toast(msg, o = {}) {
-  let host;
-  if (o.slot === 'undo') {
-    if (!undoHost) { undoHost = el('div'); $('toastHost').after(undoHost); }
-    host = undoHost;
-  } else host = $('toastHost');
+  const host = $('toastHost');
   host.textContent = '';
-  const above = o.slot !== 'undo' && pendingSend;
-  const t = el('div', 'toast' + (o.err ? ' err' : '') + (above ? ' above' : ''));
+  const t = el('div', 'toast' + (o.err ? ' err' : ''));
   t.append(el('span', 'toast-msg', msg));
-  let closed = false;
-  const close = () => { if (!closed) { closed = true; t.remove(); } };
-  if (o.action) {
-    const b = el('button', null, o.action);
-    b.onclick = () => { o.onAction && o.onAction(); close(); };
-    t.append(b);
-  }
-  if (o.bar) {
-    const bar = el('div', 'toast-bar');
-    bar.style.width = '100%';
-    bar.style.transition = 'width ' + (o.duration || 1800) + 'ms linear';
-    t.append(bar);
-    requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = '0%'; }));
-  }
   host.append(t);
-  setTimeout(close, (o.duration || 3200) + (o.bar ? 200 : 0));
-  return { close };
+  setTimeout(() => t.remove(), o.duration || 3200);
 }
 
 function confirmSheet(title, body, goLabel, onGo) {
@@ -5135,7 +5261,7 @@ async function sendTyped() {
   if (S.sending) return;
   const s = byName(S.current);
   const text = input.value.trim();
-  if (!text) return;
+  if (!text && !imagesOf(S.current).length) return;
   // No session targeted (one vanished under a draft, or none is up):
   // never guess where the text should go.
   if (!s) {
@@ -5147,21 +5273,163 @@ async function sendTyped() {
   }
   // The input row is hidden for a blocked session, but Return in a box
   // that still has focus must not send either.
-  if (s.blocked) { toast(s.name + ' is ' + s.blocked + '; nothing can be typed into it. Your draft is kept.', { err: true, duration: 6000 }); return; }
+  if (s.blocked) { sendErr(s.name, s.name + ' is ' + s.blocked + '; nothing can be typed into it. Your draft is kept.'); return; }
   // Likewise a sleeper's composer is hidden; it has no pane to type into.
   if (s.sleeping) { toast(s.name + ' is asleep — wake it first. Your draft is kept.', { err: true, duration: 6000 }); return; }
+  const images = imagesOf(s.name).slice();
+  const why = images.length ? noImages(s) : '';
+  if (why) { sendErr(s.name, why + ' Your draft is kept.'); return; }
   S.sending = true; $('sendBtn').disabled = true;
   try {
+    // Images still on their way go with the message, which waits for them in
+    // the conversation. Undo there puts it all back in the box.
+    let pend;
+    if (images.some(i => i.state === 'up')) {
+      clearNote(s.name);
+      takeInput(s.name, text, images); S.outgoing = s.name;
+      pend = pendSend(s.name, text, images, 'held', 'Uploading…');
+      const undone = new Promise(r => { pend.undo = () => r(true); });
+      drawSends(s.name);
+      const off = await Promise.race([undone, Promise.all(images.map(i => i.done)).then(() => false)]);
+      if (off) { pendDrop(pend); S.outgoing = ''; giveBack(s.name, text, images); return; }
+    }
+    if (images.some(i => i.state !== 'ready')) {
+      if (pend) { pendDrop(pend); S.outgoing = ''; giveBack(s.name, text, images); }
+      sendErr(s.name, 'An image did not upload; remove it or add it again. Nothing was sent.');
+      return;
+    }
     // Typed text has already been read and edited: no undo window.
-    await doSend(s.name, s.episode, text, { clearInput: true, escape: false });
+    await doSend(s.name, s.episode, text, { clearInput: true, escape: false, images, pend });
   } finally {
     S.sending = false; $('sendBtn').disabled = false;
   }
 }
 
+// ---------- images in the composer ----------
+// Each session has its own (S.images), so one added here can't be sent
+// elsewhere. An image goes up to the lobby as it is added and waits there; a
+// session sees nothing until Send. state is up, ready (id is the lobby's name
+// for it) or bad; done settles once it is no longer up.
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMAGE_MAX = 5, IMAGE_BYTES = 10 * 1024 * 1024, IMAGE_UP_MS = 120000, IMAGE_SEND_MS = 45000;
+function imagesOf(name) { return S.images.get(name) || []; }
+// composerDraft is what is waiting to be sent to the session on screen, ''
+// for nothing: images hold the view just as typed text does, and so does a
+// message on its way (outgoing).
+function composerDraft() { return $('input').value.trim() || (imagesOf(S.current).length ? '[image]' : '') || (outgoing() ? '[sending]' : ''); }
+// noImages is why s takes no images now, or ''.
+function noImages(s) {
+  if (!s) return 'Open a session first.';
+  if (s.codex) return 'Images can’t be sent to a Codex session yet.';
+  if (s.dialog) return 'Answer the open question before sending images.';
+  if (s.blocked || s.sleeping || !s.pane) return 'This session can’t take images now.';
+  return '';
+}
+function addImages(files) {
+  const s = byName(S.current), why = noImages(s);
+  if (why) { if (s) sendErr(s.name, why); else toast(why, { err: true, duration: 4000 }); return; }
+  const list = imagesOf(s.name).slice();
+  let refused = '';
+  for (const f of files) {
+    if (!IMAGE_TYPES.includes(f.type)) refused = 'Only PNG, JPEG, GIF and WebP images can be sent.';
+    else if (f.size > IMAGE_BYTES) refused = 'That image is over 10 MB.';
+    else if (list.length >= IMAGE_MAX) refused = 'At most ' + IMAGE_MAX + ' images fit in one message.';
+    else list.push(startImage(f, s.name));
+  }
+  if (refused) sendErr(s.name, refused);
+  if (list.length) S.images.set(s.name, list);
+  renderThumbs();
+}
+function startImage(file, name) {
+  const im = { file: file.name || 'image', url: '', id: '', state: 'up', ctl: new AbortController() };
+  const rd = new FileReader();
+  rd.onload = () => { im.url = rd.result; renderThumbs(); };
+  rd.readAsDataURL(file);
+  im.done = api('/api/remote/image', file, IMAGE_UP_MS, im.ctl).then(r => { im.id = r.id; im.state = 'ready'; }, e => {
+    im.state = 'bad';
+    if (im.gone) return;
+    // A lost answer is worded for a message; nothing reached a session here.
+    sendErr(name, e.code === 'unconfirmed' ? 'The image did not upload.' : e.message);
+  }).then(renderThumbs);
+  return im;
+}
+function dropImages(name, gone) {
+  const left = imagesOf(name).filter(i => !gone.includes(i));
+  // One removed while uploading stops there, so a Send waiting for it goes on.
+  for (const i of gone) if (i.state === 'up') { i.gone = true; i.ctl.abort(); }
+  if (left.length) S.images.set(name, left); else S.images.delete(name);
+  renderThumbs();
+}
+function renderThumbs() {
+  const box = $('thumbs'), name = S.current, list = imagesOf(name);
+  const sig = JSON.stringify([name, list.map(i => [i.file, i.state, i.url.length])]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.classList.toggle('hidden', !list.length);
+  box.replaceChildren(...list.map((im, n) => {
+    const t = el('div', 'thumb ' + im.state);
+    const pic = el('img'); if (im.url) pic.src = im.url; pic.alt = im.file;
+    const x = el('button', null, '×');
+    x.setAttribute('aria-label', 'Remove image ' + (n + 1));
+    x.onclick = () => dropImages(name, [im]);
+    t.append(pic, x);
+    if (im.state !== 'ready') t.append(el('span', 'thumb-state', im.state === 'up' ? 'Uploading' : 'Failed'));
+    return t;
+  }));
+  setComposerHeight();
+}
+$('attachBtn').onclick = () => $('imageFile').click();
+$('imageFile').onchange = () => { addImages([...$('imageFile').files]); $('imageFile').value = ''; };
+// imagesIn is the images of a paste or a drop. A paste with text too (a
+// spreadsheet's cells come as both) is left to be pasted as text.
+function imagesIn(dt) { return [...(dt && dt.files || [])].filter(f => f.type.startsWith('image/')); }
+const composing = () => !$('composer').classList.contains('hidden') && !!byName(S.current);
+const elsewhere = t => t !== input && t instanceof Element && !!t.closest('input, textarea, [contenteditable]');
+document.addEventListener('paste', e => {
+  if (!composing() || elsewhere(e.target)) return;
+  const imgs = imagesIn(e.clipboardData);
+  // A file copied in the Finder comes with its name as the text.
+  const words = e.clipboardData.getData('text/plain').split(/[\r\n]+/).filter(Boolean);
+  if (!imgs.length || words.some(t => !imgs.some(f => t.endsWith(f.name)))) return;
+  e.preventDefault();
+  addImages(imgs);
+});
+// On a Mac, Ctrl+V is not the browser's paste, though it is how the terminal
+// takes an image. Reading the clipboard needs a secure page (https).
+input.addEventListener('keydown', async e => {
+  if (e.key !== 'v' || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !/Mac/.test(navigator.platform)) return;
+  e.preventDefault();
+  if (!navigator.clipboard || !navigator.clipboard.read) { toast('Press ⌘V to paste here.', { duration: 3000 }); return; }
+  const at = S.current, files = [];
+  try {
+    for (const it of await navigator.clipboard.read()) {
+      const type = it.types.find(t => IMAGE_TYPES.includes(t));
+      if (type) files.push(await it.getType(type));
+    }
+  } catch (err) { console.error('reading the clipboard failed:', err); toast('The browser didn’t allow that; press ⌘V instead.', { err: true, duration: 4000 }); return; }
+  if (S.current !== at) return;
+  if (files.length) addImages(files); else toast('No image on the clipboard.', { duration: 2500 });
+});
+// A dropped file never navigates the page away, wherever it lands.
+const dragsFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+document.addEventListener('dragover', e => {
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  const ok = composing() && !noImages(byName(S.current));
+  e.dataTransfer.dropEffect = ok ? 'copy' : 'none';
+  document.body.classList.toggle('dropping', ok);
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+document.addEventListener('drop', e => {
+  document.body.classList.remove('dropping');
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  if (composing()) addImages([...e.dataTransfer.files]);
+});
+
 // draftHolds says so when a typed draft keeps the view where it is.
 function draftHolds() {
-  if ($('input').value.trim() === '') return false;
+  if (composerDraft() === '') return false;
   toast('Send or clear your draft first; it holds this session', { err: true, duration: 4000 });
   return true;
 }
@@ -5180,7 +5448,7 @@ function backToQueue() {
 }
 $('skipBtn').onclick = () => {
   if (!byName(S.current)) return;
-  input.value = ''; autosize();
+  input.value = ''; S.images.delete(S.current); renderThumbs(); autosize();
   backToQueue();
 };
 $('queueBtn').onclick = backToQueue;
@@ -5202,17 +5470,17 @@ function sendDone(confirm) {
   const cmd = S.doneCommand;
   const s = byName(S.current); if (!s || !cmd) return;
   if (s.closing) {
-    toast(s.name + ' is already wrapping up; ' + cmd + ' not sent.', { err: true, duration: 6000 });
+    sendErr(s.name, s.name + ' is already wrapping up; ' + cmd + ' not sent.');
     pollQueue();
     return;
   }
   if (!s.waiting || s.dialog || s.blocked) {
-    toast(s.name + ' is no longer at an idle prompt; ' + cmd + ' not sent.', { err: true, duration: 6000 });
+    sendErr(s.name, s.name + ' is no longer at an idle prompt; ' + cmd + ' not sent.');
     pollQueue();
     return;
   }
   const name = s.name, episode = s.episode;
-  const go = () => sendWithUndo('Sending ' + cmd + ' to ' + name, () => doSend(name, episode, cmd, { noEscape: true }));
+  const go = () => sendWithUndo(name, cmd, pend => doSend(name, episode, cmd, { noEscape: true, pend }), cmd);
   if (!confirm) { go(); return; }
   confirmSheet('Run ' + cmd + ' in ' + name + '?',
     'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.',
@@ -5833,7 +6101,7 @@ function svEsc() {
   skipSession(cur);
 }
 function skipSession(cur) {
-  if (S.conduct && cur && $('input').value.trim() === '' && !answeredHeld(cur)) WebConductor.snooze(S.cond, cur, Date.now());
+  if (S.conduct && cur && composerDraft() === '' && !answeredHeld(cur)) WebConductor.snooze(S.cond, cur, Date.now());
   backToQueue();
 }
 
