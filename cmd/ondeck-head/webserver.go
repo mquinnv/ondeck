@@ -408,6 +408,9 @@ type swWeb struct {
 	// phone is the phone remote, nil unless web.control; the lobby
 	// installs its sleep and wake paths on it (setLobbyFns).
 	phone *webRemote
+	// sum is the summarizer the worker and both remotes share. It may still
+	// be retrying a key read that failed at start (summarizersource.go).
+	sum *summarizerSource
 }
 
 // startSwitchboardWeb reads web.listen and stands the page up. nil, nil
@@ -439,7 +442,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		fleet.title = t
 	}
 	fleet.privacy = newWebPrivacy(cfg.Web.HidePrivateOrgs)
-	sum := newSummarizer(cfg.Summary)
+	sum := loadSummarizer(cfg.Summary)
 	var secret *remoteSecret
 	if cfg.Remote.Enabled || cfg.Web.Control {
 		// One read serves both remotes: they use the same key.
@@ -453,14 +456,9 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	var extra func(*http.ServeMux)
 	var phone *webRemote
 	if cfg.Web.Control {
-		// A nil *Summarizer must stay a nil interface, or the remote would
-		// think suggestions are on and call through a nil client.
-		var gen remoteSuggester
-		if sum != nil {
-			gen = sum
-		}
-		phone = newWebRemote(fleet, cfg, "", gen)
+		phone = newWebRemote(fleet, cfg, "", nil)
 		phone.secret = secret
+		phone.suggest.sum = sum
 		if hub != nil {
 			hub.launchMu = &phone.launchMu
 		}
@@ -468,12 +466,13 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	}
 	server, err := startWebServer(addr, webHandlerWith(fleet, allow, hub, extra))
 	if err != nil {
+		sum.stop()
 		secret.stop()
 		return nil, err
 	}
 	fleet.privacy.start()
-	worker := startHeadlineWorker(fleet, sum, cfg.Web.HeadlineInterval.Duration)
-	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, secret: secret, phone: phone}, nil
+	worker := startHeadlineWorkerWith(fleet, sum, cfg.Web.HeadlineInterval.Duration)
+	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, secret: secret, phone: phone, sum: sum}, nil
 }
 
 func (w *swWeb) addr() string {
@@ -488,6 +487,7 @@ func (w *swWeb) stop() {
 		return
 	}
 	w.server.stop()
+	w.sum.stop()
 	w.worker.stop()
 	w.fleet.privacy.stop()
 	w.secret.stop()

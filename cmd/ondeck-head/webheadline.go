@@ -151,7 +151,7 @@ func (g *headlineGate) onFailure() {
 // time: a slow API stretches the interval rather than stacking requests.
 type webHeadlineWorker struct {
 	fleet    *webFleet
-	s        *Summarizer
+	sum      *summarizerSource
 	gate     headlineGate
 	wake     chan struct{}
 	ctx      context.Context
@@ -160,16 +160,23 @@ type webHeadlineWorker struct {
 	stopOnce sync.Once
 }
 
-// startHeadlineWorker returns nil when there is no summarizer (summaries
-// disabled or no key): the page then shows counts in place of a headline.
+// startHeadlineWorker returns nil when there is no summarizer: the page then
+// shows counts in place of a headline.
 func startHeadlineWorker(f *webFleet, s *Summarizer, interval time.Duration) *webHeadlineWorker {
-	if s == nil {
+	return startHeadlineWorkerWith(f, fixedSummarizer(s), interval)
+}
+
+// startHeadlineWorkerWith is startHeadlineWorker with a summarizer that may
+// still be loading: until it arrives the worker makes no calls, and then it
+// looks at the fleet at once. It returns nil only when summaries are disabled.
+func startHeadlineWorkerWith(f *webFleet, sum *summarizerSource, interval time.Duration) *webHeadlineWorker {
+	if !sum.enabled() {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &webHeadlineWorker{
 		fleet:  f,
-		s:      s,
+		sum:    sum,
 		gate:   headlineGate{interval: interval},
 		wake:   make(chan struct{}, 1),
 		ctx:    ctx,
@@ -209,11 +216,19 @@ func (w *webHeadlineWorker) stop() {
 
 func (w *webHeadlineWorker) run() {
 	defer close(w.done)
+	arrived := w.sum.arrived()
 	for {
 		select {
 		case <-w.ctx.Done():
 			return
 		case <-w.wake:
+		case <-arrived:
+			arrived = nil // closed: it would be ready forever
+		}
+		// Before the gate, which would count this fleet as headlined.
+		s := w.sum.get()
+		if s == nil {
+			continue
 		}
 		// Nobody is looking: the call would be paid for and unread. The
 		// first request after this wakes the worker (noteViewed).
@@ -229,7 +244,7 @@ func (w *webHeadlineWorker) run() {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(w.ctx, summaryRequestTimeout)
-		text, err := w.s.Headline(ctx, sessions)
+		text, err := s.Headline(ctx, sessions)
 		cancel()
 		if err != nil {
 			teardownLogf("web: headline: %v", err)

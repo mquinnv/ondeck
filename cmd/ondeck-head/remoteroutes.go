@@ -41,7 +41,7 @@ const (
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
 // model. mu guards cursor, voice, busy, pending, answered, deferFn and
-// screenFn. suggest, texts and proposals carry their own locks. gather, rio,
+// screenFn. suggest, sum, texts and proposals carry their own locks. gather, rio,
 // suggestFn, voiceDeskFn, spokeFn and tmuxFn are set once at construction
 // (tests replace them before serving).
 type remoteHub struct {
@@ -65,7 +65,8 @@ type remoteHub struct {
 	texts     remoteTextCache
 	gather    func(swSession) (remoteInputs, error)                            // reads transcript and marker, captures the pane last
 	rio       func(pane string, rebuild func() (remoteDetail, error)) remoteIO // the sender's tmux calls, bound to pane
-	suggestFn func(lastText string) ([]string, error)                          // nil: no suggestions
+	sum       *summarizerSource                                                // drafts the suggestions; its key may arrive later
+	suggestFn func(lastText string) ([]string, error)                          // set by tests, in place of sum
 	// voiceDeskFn sets (on) a session's priority mark (the lobby's p) with
 	// voiceDeskOption at its Since, which voice uses to put a desk-only
 	// session first in the desk's queue, or clears both (off).
@@ -96,15 +97,17 @@ type remoteHub struct {
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
 // sum may be nil (summaries off), which means no suggestions.
 func newRemoteHub(fleet *webFleet, cfg RemoteConfig, token string, sum *Summarizer) *remoteHub {
-	return newRemoteHubWith(fleet, cfg, fixedRemoteSecret(token), sum)
+	return newRemoteHubWith(fleet, cfg, fixedRemoteSecret(token), fixedSummarizer(sum))
 }
 
-// newRemoteHubWith is newRemoteHub with a secret that may still be loading.
-func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, sum *Summarizer) *remoteHub {
+// newRemoteHubWith is newRemoteHub with a secret and a summarizer that may
+// still be loading.
+func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, sum *summarizerSource) *remoteHub {
 	h := &remoteHub{
 		fleet:       fleet,
 		cfg:         cfg,
 		secret:      secret,
+		sum:         sum,
 		busy:        map[string]bool{},
 		pending:     map[string]bool{},
 		answered:    map[string]time.Time{},
@@ -123,12 +126,21 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		h.memory = &voiceMemory{path: filepath.Join(dir, voiceMemoryFile)}
 	}
 	h.gather = func(s swSession) (remoteInputs, error) { return gatherRemote(s, h.texts.get) }
-	if sum != nil {
-		h.suggestFn = func(last string) ([]string, error) {
-			return sum.SuggestReplies(context.Background(), last)
-		}
-	}
 	return h
+}
+
+// suggester drafts replies to a last message, or is nil while nothing can.
+func (h *remoteHub) suggester() func(lastText string) ([]string, error) {
+	if h.suggestFn != nil {
+		return h.suggestFn
+	}
+	s := h.sum.get()
+	if s == nil {
+		return nil
+	}
+	return func(last string) ([]string, error) {
+		return s.SuggestReplies(context.Background(), last)
+	}
 }
 
 // setDeferFn installs the lobby's defer path once the tea.Program exists.
@@ -355,8 +367,12 @@ func remoteSuggestKey(name string, since time.Time) string {
 // cached yet. The result lands in the cache for a later poll. A failure is
 // cached as no suggestions, so a broken model is not asked again every poll.
 func (h *remoteHub) fillSuggestions(d remoteDetail, in remoteInputs) {
-	if !h.cfg.Suggest || h.suggestFn == nil || d.Kind != "idle" || d.Note != "" {
+	if !h.cfg.Suggest || d.Kind != "idle" || d.Note != "" {
 		return
+	}
+	suggest := h.suggester()
+	if suggest == nil {
+		return // not cached: the key may still arrive
 	}
 	name, since := in.Sess.Name, in.Sess.Since
 	if _, ok := h.suggest.get(name, since); ok {
@@ -371,7 +387,7 @@ func (h *remoteHub) fillSuggestions(d remoteDetail, in remoteInputs) {
 		var v []string
 		if last != "" {
 			var err error
-			if v, err = h.suggestFn(last); err != nil {
+			if v, err = suggest(last); err != nil {
 				teardownLogf("remote: suggesting replies for %s: %v", name, err)
 				v = nil
 			}

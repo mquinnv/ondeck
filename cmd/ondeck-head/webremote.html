@@ -1216,7 +1216,7 @@ const WIDE = window.matchMedia('(min-width: 1200px)');
 
 // ---------- state ----------
 const S = {
-  sessions: [], queue: [], replies: [], suggestOn: true, banner: 'scoreboard',
+  sessions: [], queue: [], replies: [], suggestOn: true, suggestOff: '', banner: 'scoreboard',
   headless: [],       // tmux sessions with no head pane or an unreadable listing row (left out of sessions), from the last queue poll
   conduct: true,      // true = CONDUCTING, false = standby
   cond: WebConductor.create(), // the browser's own conductor (the lobby's rules); never moves a tmux client
@@ -1635,7 +1635,7 @@ async function pollQueue() {
   // Applying and rendering sit outside the fetch's try: a bug here is a
   // page error, not a failed refresh.
   try {
-    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.banner = WebConductor.bannerStyle(q.banner);
+    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.suggestOff = q.suggest_off || ''; S.banner = WebConductor.bannerStyle(q.banner);
     applyPriorityHolds();
     S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';
@@ -3296,7 +3296,7 @@ function renderDecision(ds, d) {
     DEC.box.forEach(n => home.insertBefore(n, first));
   }
   const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, !!d, !!(d && d.screen), detailErr,
-    fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.replies]);
+    fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies]);
   if (sig === DEC.sig) return res;
   DEC.sig = sig;
   Array.from(DEC.node.childNodes).forEach(n => { if (!DEC.box.includes(n)) n.remove(); });
@@ -3392,9 +3392,11 @@ function answerNodes(ds, d, fc, term, can) {
     after.append(lab);
     const box = el('div', 'suggestions');
     const sg = d ? d.suggestions : { status: 'pending' };
-    if (!S.suggestOn || sg.status === 'off') {
-      box.append(el('div', 'note', 'Suggestions are off (no API key, or summary.enabled is false).'));
-    } else if (detailErr) {
+    if (!S.suggestOn) {
+      box.append(el('div', 'note', 'Suggestions are off' + (S.suggestOff ? ': ' + S.suggestOff : '') + '.'));
+    } else if (detailErr || sg.status === 'off') {
+      // "off" here is a session read from before the API key arrived; its
+      // next poll says otherwise.
       box.append(el('div', 'note', 'Suggestions appear once the session loads.'));
     } else if (sg.status === 'pending') {
       box.append(el('div', 'shimmer'), el('div', 'shimmer'));

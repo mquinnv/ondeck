@@ -2254,7 +2254,12 @@ web:
   `~` expands.
   If the key can't be read at startup (a locked 1Password FIFO, say), the head
   keeps re-trying about once a minute for two hours and enables summaries as
-  soon as a read succeeds.
+  soon as a read succeeds. The lobby does the same for as long as it runs, for the
+  status page headline and both remotes' suggested replies; until then the phone
+  remote says why suggestions are off.
+  An `ANTHROPIC_BASE_URL` in the environment or the same file is honored. While the
+  file can't be read and the environment has no base URL, no calls are made, even with
+  the key in the environment: the file may name the gateway the key is for.
 - `summary.min_interval` — minimum time between summary calls for an *active* session.
   This is the only thing bounding what an active session costs you, so treat it as a
   spending control. `0` is legal and means *no floor* — every turn may fire a call.
