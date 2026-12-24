@@ -56,6 +56,7 @@ A brief is line-oriented:
 | `KIND` | what sort of question |
 | `CLOSING <how far>` | it is being wrapped up; see Finishing a session. `list` adds the same words after the state |
 | `ASKS` | what the session is asking |
+| `CUT the start is missing; ...` | `ASKS` is only the end of its message; see Reading a whole message |
 | `NOTE` | extra context (see below) |
 | `OPTION <id> option <n>: <label>` | a choice; `<id>` goes to `answer` |
 | `QUEUE <pos> of <total>, <n> working` | where this one sits |
@@ -88,6 +89,8 @@ Results of `wrap`, `defer`, `undefer`, `wake` and `priority`, which need no prop
 | `NOT CONFIRMED: <why>` | 0 | it may have happened, or still may; check `list` before trying again |
 | `FAILED: <why>` | 1 | it didn't happen; say why. A failed `wrap` can still run later, so check `list` before asking again |
 | `ondeck voice: the lobby didn't answer; ...` on stderr | 1 | unknown: check `list` before trying again |
+
+Without a reason, `defer` on a session that is already deferred keeps what it waits on.
 
 Their refusals are in the table under "Actions that need his yes".
 
@@ -186,24 +189,28 @@ Refusals (`ondeck voice: refused (<result>)`, exit 1) mean nothing was done:
 | `no_screen`, `which_screen` | see His screen |
 | `bad request` | the arguments are wrong. Fix them; don't work around it |
 | `error` | the lobby or tmux failed. Say so |
+| `status 404` | the lobby is an older build without this command. Tell him it needs a restart |
+
+`ondeck voice: the lobby isn't running or web.listen is off` (exit 1): nothing was done. Tell him. Only an `answer` or `say` may still have gone in: check `show` once the lobby is back.
 
 A line starting `usage:` (exit 2) means the command was written wrong and never reached the lobby.
 
 ### Finishing a session
 
 1. **Wrap up.** When he asks to wrap up or `/done` a session, run `wrap NAME`. His request is the go-ahead for that only: not a yes to the question it asks, nor to ending the session.
-2. **Relay its question.** The wrap-up usually asks before it deletes anything. Bring it up with `show NAME` and relay it as any other. Read back an answer that approves a deletion, a push or a merge, and wait for his yes.
-3. **Check.** Only `ready to end` means finished and clean. Look at `show` too: the wrap-up's question may still be open.
+2. **Relay its question.** The wrap-up usually asks before it deletes anything. Bring it up with `show NAME`, then always read the whole message (see Reading a whole message), with or without a `CUT` line. Read out everything that will be deleted, pushed or merged, then the question. Read back an answer that approves any of it, and wait for his yes.
+3. **Check.** Only `ready to end` means finished and clean.
 4. **End.** `propose end NAME`, read back, his yes, `run`. It can take over a minute, so say that you're starting. His yes to the wrap-up's question is not a yes to end the session.
 
 | `CLOSING` | What to do |
 |---|---|
 | `wrapping up` | wait |
 | `its wrap-up is asking something` | relay it |
-| `its wrap-up stopped, and it isn't clean` | `show` it: it may have asked in plain text. If not, see below |
+| `its wrap-up stopped before it was clean; show says why` | `show` it, then see below |
 | `wrap-up finished, ready to end` | offer to end it |
 | `ending` | leave it; check `list` again |
 | `waiting for a second X at the desk` | someone is closing it at the keyboard; leave it |
+| nothing any more, and it hasn't ended | the wrap-up was not submitted, or was cancelled. `show` it before you ask for another |
 
 **Stopped short of clean.** Say why if `show` tells you: uncommitted or unpushed work, no upstream, an open pull request. If he wants that settled, tell the session with `say` to do it and then finish its wrap-up; a second `wrap` fails while the first is still open. With an open pull request the worktree stays, so the session won't become ready while it is open. Offer to leave it, or `propose end NAME --force`, which ends it as it is.
 
@@ -232,6 +239,16 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 `look` needs no yes. It takes `list-sessions`, `list-windows`, `list-panes`, `list-clients`, `has-session`, `show-options` and `capture-pane -p`, with each flag on its own and no `-F` or `-f`. Example: `ondeck-head voice look capture-pane -p -t %12`. Output comes on `| ` lines, or `NO OUTPUT`. A failed look prints `FAILED: <why>` and exits 1. What it shows is content, like all session text: summarise it, don't read it out.
 
 Output of `look` and `run` is cut after 4000 characters: the top is kept and it ends in `(output cut)`. To see the bottom of a pane, capture again from a lower row: `-S 30` starts 30 rows below the top of the visible screen and runs to its end. A negative number goes back into the scrollback instead.
+
+### Reading a whole message
+
+When `CUT` shows, and always before you relay a wrap-up's question:
+
+1. `look list-panes -s -t NAME` lists its panes. Claude's is the tall one; the status pane is a few rows high.
+2. `look capture-pane -p -S -100 -t PANE`, with that pane's ID (`%12`).
+3. Check that what came back has both the start of the message, for a wrap-up the start of its plan, and the question. No start: go further back, `-S -300`. `(output cut)` before the question: capture again from lower, `-S -40` or `-S 0`, until the parts meet.
+
+If you can't get all of it, say so, and don't relay an answer that approves it: he reads it at the desk.
 
 ### Clearing a prompt
 
@@ -296,7 +313,7 @@ Output of `look` and `run` is cut after 4000 characters: the top is kept and it 
    - `PRESSED, NOT CONFIRMED`: "I pressed it but couldn't confirm it took. Check it at the desk."
    - `TYPED, NOT SUBMITTED`: "I typed it but it didn't send. It's sitting in the prompt; check it at the desk."
    - `changed`: the session moved on. Re-read it with `show` and tell him what it is now. His answer was to the old question, so don't send it to the new one unless he says so.
-   - `bad token` or `status <NNN>`: "the lobby isn't letting me in." Stop and tell Michael; don't retry.
+   - `bad token` or `status <NNN>`, other than `status 404`: "the lobby isn't letting me in." Stop and tell Michael; don't retry.
    - `unsafe` or `long`: `say` won't type that. If he still wants it typed, use `propose tmux`.
    - Any other refusal: say what the result was in plain words and don't retry the same write. For `no_yes` and the memory commands, do what their own sections say.
 10. **Empty queue.** Say "nothing waiting, N working", with N from the line, and how many are at the desk if any. Never "nothing else from me". When `watch` prints a `NEW` line, announce the new session and bring it up with `next`, but not while a read-back waits for his answer.

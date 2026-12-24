@@ -1350,9 +1350,9 @@ Beyond the queue, the conductor can do these things when you ask:
   refused while the prompt holds unsent text. Outside a worktree the wrap-up
   counts as finished only with a clean, pushed tree.
 - **End a session** (`voice propose end NAME`), once its wrap-up has finished
-  clean. `--force` ends it without that. The conductor first reads out what may be
-  lost: uncommitted or unpushed work, an open pull request, unsent text. Codex
-  sessions are ended at the desk.
+  clean. `--force` ends it without that. The conductor first reads out what may
+  be lost: uncommitted or unpushed work, an open pull request, unsent text, a
+  question nobody has answered. Codex sessions are ended at the desk.
 - **Put a session to sleep, or move it to another account or to Codex**
   (`voice propose sleep NAME ['REASON']`, `voice propose transfer NAME ACCOUNT`).
 - **Wake, defer or prioritise a session** (`voice wake`, `voice defer NAME
@@ -1376,8 +1376,9 @@ The screen, a wrap-up, and waking, deferring or prioritising need only your
 request. Each of the others is proposed first: the lobby holds one exact action
 under an ID and prints its target, the command and any warnings (it ends a
 session that is still working, the pane shows a permission prompt, the prompt
-holds unsent text, a setting changes for every session). The conductor reads that back, and `voice run ID` does it after your
-yes. After a no, `voice cancel` drops it.
+holds unsent text, a setting changes for every session). The conductor reads
+that back, and `voice run ID` does it after your yes. After a no, `voice cancel`
+drops it.
 
 What the lobby checks before a `run`:
 
