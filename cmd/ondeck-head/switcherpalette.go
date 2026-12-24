@@ -253,6 +253,8 @@ const (
 	swActRestoreAll
 	swActRestorePick
 	swActRestoreDismiss
+	// swActVoice starts the voice conductor (swvoicestart.go).
+	swActVoice
 )
 
 // switcherAction is one action row: the label it shows and the words the

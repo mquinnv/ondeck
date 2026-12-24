@@ -83,6 +83,7 @@ func (m swModel) palActions() []switcherAction {
 			match: []string{"Back to previous session", "return"}})
 	}
 	out = append(out, switcherNewActions()...)
+	out = append(out, m.palVoiceActions()...)
 	s, ok := m.palTarget()
 	if ok && !s.Sleeping {
 		out = append(out, c.currentActions(s, switcherWhoNamed(s.Name))...)

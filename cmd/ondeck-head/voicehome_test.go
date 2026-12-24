@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -69,7 +70,7 @@ func TestVoiceStartOpensTheConfiguredProject(t *testing.T) {
 		}
 		return nil
 	}
-	if err := voiceStart(state, run, noOut); err != nil {
+	if err := voiceStart(state, io.Discard, run, noOut); err != nil {
 		t.Fatal(err)
 	}
 	if launched != dir || account != "work" {
@@ -119,14 +120,14 @@ func TestVoiceStartRefusesAnUnreadyProject(t *testing.T) {
 	} {
 		writeVoiceConfig(t, "summary:\n  api_key_file: /keys/k\nvoice:\n  dir: "+c.dir+"\n")
 		state, _ := voiceStateDir()
-		err := voiceStart(state, never, noOut)
+		err := voiceStart(state, io.Discard, never, noOut)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want it to name %q", c.name, err, c.want)
 		}
 	}
 	writeVoiceConfig(t, "voyce: {}\n")
 	state, _ := voiceStateDir()
-	if err := voiceStart(state, never, noOut); err == nil {
+	if err := voiceStart(state, io.Discard, never, noOut); err == nil {
 		t.Error("a config that does not load: started in the state folder instead of failing")
 	}
 }

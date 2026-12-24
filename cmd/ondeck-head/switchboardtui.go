@@ -428,9 +428,12 @@ type swModel struct {
 	createBusy  bool
 	createErr   string
 	// reopenBusy marks the launch in flight as a reopen (u picker), and
-	// createErrReopen that createErr holds a complete reopen failure line;
-	// both only change the wording.
+	// createErrReopen that createErr holds a complete failure line, not to be
+	// prefixed (a reopen's or the voice conductor's); voiceBusy marks it as
+	// the voice conductor's start (swvoicestart.go). All only change the
+	// wording.
 	reopenBusy      bool
+	voiceBusy       bool
 	createErrReopen bool
 	newPick         swNewPicker
 	// reopen is the closed-session picker (`u`, swreopenpicker.go); nil = closed.
@@ -1761,6 +1764,8 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.createErr = ""
 		m.createErrReopen = false
 		return m, m.arriveCmd(msg.name)
+	case swVoiceMsg:
+		return m.voiceStarted(msg)
 	case swCreateMsg:
 		m.createBusy = false
 		if msg.err != nil {
@@ -2696,6 +2701,9 @@ func (m swModel) View() string {
 		status = "creating session…"
 		if m.reopenBusy {
 			status = "reopening session…"
+		}
+		if m.voiceBusy {
+			status = "starting the voice conductor…"
 		}
 		if m.transferBusy {
 			status = "transferring session…"

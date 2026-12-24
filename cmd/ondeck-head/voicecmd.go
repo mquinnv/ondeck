@@ -185,7 +185,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		dir, err := voiceStateDir()
 		if err == nil {
-			err = voiceStart(dir, execRun, execOut)
+			err = voiceStart(dir, stdout, execRun, execOut)
 		}
 		if err != nil {
 			return voiceFail(stderr, err)

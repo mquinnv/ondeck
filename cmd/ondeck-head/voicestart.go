@@ -61,10 +61,10 @@ func voiceSettings(keyFile string) map[string]any {
 	}
 }
 
-// voiceStart is `ondeck-head voice start` with the configured key file and
-// stdout; run executes one external command. A config that does not load is an
+// voiceStart is `ondeck-head voice start` with the configured key file, its
+// report going to stdout; run executes one external command. A config that does not load is an
 // error: starting in stateDir instead would leave voice.dir's rules behind.
-func voiceStart(stateDir string, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
+func voiceStart(stateDir string, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
@@ -74,9 +74,9 @@ func voiceStart(stateDir string, run func(name string, args ...string) error, ou
 		if err := checkVoiceProject(cfg.Voice.Dir, keyFile); err != nil {
 			return err
 		}
-		return launchVoice(cfg.Voice.Dir, cfg.Voice.Account, os.Stdout, run, out)
+		return launchVoice(cfg.Voice.Dir, cfg.Voice.Account, stdout, run, out)
 	}
-	return voiceStartWith(stateDir, keyFile, cfg.Voice.Account, os.Stdout, run, out)
+	return voiceStartWith(stateDir, keyFile, cfg.Voice.Account, stdout, run, out)
 }
 
 // voiceStartWith writes ondeck's own conductor folder and launches there.

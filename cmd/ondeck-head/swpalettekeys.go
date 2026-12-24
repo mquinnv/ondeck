@@ -372,6 +372,9 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 	case swActCompact:
 		cmd := m.toggleCompact()
 		return m, cmd
+	case swActVoice:
+		cmd := m.startVoice()
+		return m, cmd
 	case swActHelp:
 		m.helpVisible, m.helpOffset = true, 0
 		return m, nil

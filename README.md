@@ -506,6 +506,7 @@ In the table below, `›` marks the ones that open a dialog (on screen every act
 | New session › | `n`, `new`, `create`, `project` | picks a project and starts a session in it |
 | New session — choose account › | `N`, `account` | the same picker, on the account list first |
 | Reopen a closed session › | `u`, `reopen`, `restore`, `undo` | lists the sessions closed in the last 7 days |
+| Start voice conductor | `voice`, `conductor`, `call` | what `ondeck-head voice start` does, then takes you to the session, where you type `/voice call`; not listed while the conductor is running |
 | Next waiting session | `next`, `skip`, `waiting` | skips (snoozed, as a walk-away) straight to the next session the conductor would pick |
 | Restart all heads | `restart`, `reload`, `heads`; `Ctrl+R` runs it at once | reloads every session head |
 | Emit @*event* › | `emit`, `event`, `@` | lists the known events (waited-on first) with who each releases; `@name` for a name no one knows yet offers `Emit @name (new)` |
@@ -1235,7 +1236,7 @@ Open the conductor with:
 ondeck-head voice start
 ```
 
-It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
+or, in the lobby, type `voice` and pick **Start voice conductor**. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
 `$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers
 it to itself; the lobby, phone and glasses still show it, so a prompt in the
 conductor itself is visible at the desk. They never conduct to it, and never
@@ -1248,7 +1249,7 @@ anything else it tries stops on screen for you to approve. The settings also
 deny `curl`, `wget`, `env`, `printenv`, `tmux`, `python`, `node`, `nc`, `cat`
 and reading your `summary.api_key_file`, as a second line. The mode is part of
 the session's recorded claude command, so the head's restart keeps it; a reboot
-restore does not bring the conductor back, so run `voice start` again. If the
+restore does not bring the conductor back, so start it again. If the
 conductor is already running, the command says so. Switch to the session and
 type `/voice call`. Claude Code has no way to start a call for you.
 
