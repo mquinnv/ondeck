@@ -111,7 +111,13 @@ func renderBrief(v voiceNextView) string {
 	fmt.Fprintf(&b, "SESSION %s (%s)\n", d.Session, spokenName(d.Session))
 	fmt.Fprintf(&b, "HANDLE %s %s\n", d.Session, d.Episode)
 	fmt.Fprintf(&b, "KIND %s\n", d.Kind)
+	if v.Closing != "" {
+		fmt.Fprintf(&b, "CLOSING %s\n", v.Closing)
+	}
 	fmt.Fprintf(&b, "ASKS %s\n", spokenText(d.Body))
+	if v.Cut {
+		b.WriteString("CUT the start is missing; read it all with look\n")
+	}
 	if d.Note != "" {
 		fmt.Fprintf(&b, "NOTE %s\n", spokenText(d.Note))
 	}

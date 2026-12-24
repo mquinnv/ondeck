@@ -2416,16 +2416,21 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
 		return
 	}
-	args := deferArgs(target, body.On, body.Reason)
-	now := time.Now()
-	if at, why, ok := untilInText(body.Reason, now); ok && body.On {
-		args = deferEventArgs(target, deferOnValue, untilReason(at, now, why), untilEvent(at, now))
-	}
-	if err := r.tmux.run(args); err != nil {
+	if err := r.tmux.run(remoteDeferArgs(target, body.On, body.Reason, time.Now())); err != nil {
 		teardownLogf("remote: defer=%v for %s failed: %v", body.On, s.Name, err)
 		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
 		return
 	}
 	teardownLogf("remote: defer=%v for %s", body.On, s.Name)
 	remoteJSON(w, remoteOK{OK: true})
+}
+
+// remoteDeferArgs is the tmux argv that sets (on) or clears target's defer
+// mark, for the phone and for voice: "until <time>" waits on the clock, and any
+// other reason is only text.
+func remoteDeferArgs(target string, on bool, reason string, now time.Time) []string {
+	if at, why, ok := untilInText(reason, now); ok && on {
+		return deferEventArgs(target, deferOnValue, untilReason(at, now, why), untilEvent(at, now))
+	}
+	return deferArgs(target, on, reason)
 }

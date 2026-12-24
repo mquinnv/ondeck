@@ -94,12 +94,185 @@ func TestRecordDue(t *testing.T) {
 	for name, mm := range map[string]model{
 		"no pane":    {sessionID: "abc"},
 		"no session": {selfPane: "%1"},
-		"teardown":   {selfPane: "%1", sessionID: "abc", teardown: teardownExiting},
+		"ready":      {selfPane: "%1", sessionID: "abc", teardown: teardownReady},
+		"exiting":    {selfPane: "%1", sessionID: "abc", teardown: teardownExiting},
+		"direct":     {selfPane: "%1", sessionID: "abc", teardown: teardownDirect},
 	} {
 		if mm.recordDue(now) {
 			t.Errorf("%s: want not due", name)
 		}
 	}
+	// A wrap-up can take many minutes, and can move to a worktree in that time.
+	m = base
+	m.teardown, m.lastRecordAt, m.lastRecordState = teardownSent, now.Add(-30*time.Second), "Idle"
+	if !m.recordDue(now) {
+		t.Error("wrapping up, 30s since write: want due")
+	}
+}
+
+// The heartbeat names the checkout the session's own gate would judge: a
+// session that entered a worktree keeps its transcript under the main one. The
+// launch directory the gate falls back to is a guess, and is not recorded.
+func TestHeartbeatNamesTheWorkDir(t *testing.T) {
+	main := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(main); err == nil {
+		main = resolved
+	}
+	runGitTest(t, main, "init", "-q", "-b", "main")
+	runGitTest(t, main, "commit", "-q", "--allow-empty", "-m", "c")
+	tree := filepath.Join(main, ".claude", "worktrees", "w")
+	runGitTest(t, main, "worktree", "add", "-q", tree)
+	other := t.TempDir()
+	runGitTest(t, other, "init", "-q", "-b", "main")
+	webTmux(t)
+	for _, c := range []struct{ name, cwd, want string }{
+		{"in the worktree", tree, tree},
+		{"not known yet", "", ""},
+		{"in the main checkout", main, main},
+		{"off in another repository", other, ""},
+	} {
+		dir := t.TempDir()
+		m := model{selfPane: "%1", sessionID: "abc", sessionCwd: c.cwd, workDir: main, mainCheckout: main,
+			jsonlPath: "/home/u/.claude/projects/" + claudeProjectDirName(main) + "/abc.jsonl"}
+		m.heartbeatCmd(dir, time.Now())()
+		recs := readSessionRecords(dir)
+		if len(recs) != 1 || recs[0].Rec.WorkDir != c.want {
+			t.Errorf("%s: %+v, want work dir %s", c.name, recs, c.want)
+		}
+	}
+}
+
+// webTmux puts a tmux on PATH that says the head's session is web.
+func webTmux(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\nprintf 'web\\t/p\\t\\t\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// /done removes the worktree and leaves the session in the main checkout, with
+// its transcript still filed under the worktree. Reopen and transfer look for
+// it by claude_cwd, so the heartbeats after that must go on naming the worktree.
+func TestHeartbeatKeepsTheResumableDir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	webTmux(t)
+	main := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(main); err == nil {
+		main = resolved
+	}
+	runGitTest(t, main, "init", "-q", "-b", "main")
+	tree := filepath.Join(main, ".claude", "worktrees", "w") // removed by now
+	now := time.Now()
+	projects := t.TempDir()
+	// transcript writes one filed under dir whose last cwd is cwd.
+	transcript := func(t *testing.T, dir, id, cwd string) string {
+		path := filepath.Join(projects, claudeProjectDirName(dir), id+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		line := `{"type":"user","cwd":"` + cwd + `","timestamp":"2026-07-31T10:00:00Z","message":{"role":"user","content":"hi"}}` + "\n"
+		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// head is one started on the transcript abc, filed under the worktree.
+	head := func(t *testing.T, cwd string) model {
+		m := teardownTestModel()
+		m.selfPane, m.workDir, m.mainCheckout = "%1", main, main
+		m.switchSession(transcript(t, tree, "abc", cwd), now)
+		return m
+	}
+	moves := func(m model, cwd string) model {
+		m.allEvents = append(m.allEvents, Event{Type: "user", Cwd: cwd})
+		m.recomputeFromEvents(now)
+		return m
+	}
+	// beat writes a heartbeat in the middle of a wrap-up and hands the head its
+	// answer.
+	beat := func(t *testing.T, m model, dir string) (model, sessionRecord) {
+		t.Helper()
+		m.teardown, m.lastRecordAt = teardownSent, time.Time{}
+		if !m.recordDue(now) {
+			t.Fatal("no heartbeat is due")
+		}
+		next, _ := m.update(m.heartbeatCmd(dir, now)())
+		recs := readSessionRecords(dir)
+		if len(recs) != 1 {
+			t.Fatalf("records: %+v", recs)
+		}
+		return next.(model), recs[0].Rec
+	}
+	check := func(t *testing.T, r sessionRecord, id, cwd string) {
+		t.Helper()
+		if r.SessionID != id || r.ClaudeCwd != cwd {
+			t.Errorf("session %s resumed from %s, want %s from %s", r.SessionID, r.ClaudeCwd, id, cwd)
+		}
+	}
+
+	t.Run("the worktree is gone", func(t *testing.T) {
+		_, r := beat(t, moves(head(t, tree), main), t.TempDir())
+		check(t, r, "abc", tree)
+		if r.WorkDir != "" && r.WorkDir != main {
+			t.Errorf("work dir %s", r.WorkDir)
+		}
+	})
+	t.Run("the transcript moved to the main checkout", func(t *testing.T) {
+		dir := t.TempDir()
+		m, _ := beat(t, moves(head(t, tree), main), dir)
+		m.switchSession(transcript(t, main, "abc", main), now)
+		_, r := beat(t, m, dir)
+		check(t, r, "abc", main)
+	})
+	t.Run("the transcript moved, and the session is elsewhere", func(t *testing.T) {
+		dir := t.TempDir()
+		m, _ := beat(t, moves(head(t, tree), main), dir)
+		m.switchSession(transcript(t, main, "abc", "/elsewhere"), now)
+		_, r := beat(t, m, dir)
+		check(t, r, "abc", main)
+	})
+	t.Run("cleared", func(t *testing.T) {
+		dir := t.TempDir()
+		m, _ := beat(t, moves(head(t, tree), main), dir)
+		m.switchSession(transcript(t, main, "def", main), now)
+		_, r := beat(t, m, dir)
+		check(t, r, "def", main)
+	})
+	t.Run("cleared, still filed under the worktree", func(t *testing.T) {
+		dir := t.TempDir()
+		m, _ := beat(t, moves(head(t, tree), main), dir)
+		m.switchSession(transcript(t, tree, "def", main), now)
+		_, r := beat(t, m, dir)
+		check(t, r, "def", tree)
+	})
+	t.Run("another worktree's transcript", func(t *testing.T) {
+		// Nothing names its folder: not the head's memory, not the record.
+		dir := t.TempDir()
+		m, _ := beat(t, moves(head(t, tree), main), dir)
+		m.switchSession(transcript(t, tree+"2", "def", main), now)
+		_, r := beat(t, m, dir)
+		check(t, r, "def", main)
+	})
+	t.Run("the head restarted", func(t *testing.T) {
+		dir := t.TempDir()
+		beat(t, head(t, tree), dir)
+		m, r := beat(t, head(t, main), dir)
+		check(t, r, "abc", tree)
+		// It has it from then on, for the writes that follow a deleted record.
+		if r := m.sessionRecordFor(now); r.ClaudeCwd != tree {
+			t.Errorf("the head now says %s, want %s", r.ClaudeCwd, tree)
+		}
+	})
+	t.Run("the head restarted on another session's record", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := writeSessionRecord(dir, sessionRecord{SessionName: "web", SessionID: "old", ClaudeCwd: tree + "2"}); err != nil {
+			t.Fatal(err)
+		}
+		_, r := beat(t, head(t, main), dir)
+		check(t, r, "abc", main)
+	})
 }
 
 func TestSessionRecordFor(t *testing.T) {

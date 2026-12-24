@@ -40,10 +40,11 @@ const (
 )
 
 // remoteHub is the remote's state and its seams to tmux, the lobby and the
-// model. mu guards cursor, voice, busy, pending, answered, deferFn and
-// screenFn. suggest, sum, texts and proposals carry their own locks. gather, rio,
-// suggestFn, voiceDeskFn, spokeFn and tmuxFn are set once at construction
-// (tests replace them before serving).
+// model. mu guards cursor, voice, busy, pending, answered, deferFn, screenFn,
+// sleepSessionFn and wakeSessionFn. suggest, sum, texts and
+// proposals carry their own locks. gather, rio, suggestFn, voiceDeskFn, spokeFn,
+// tmuxFn and transferFn are set once at construction (tests replace them before
+// serving).
 type remoteHub struct {
 	fleet *webFleet
 	cfg   RemoteConfig
@@ -60,13 +61,28 @@ type remoteHub struct {
 	answered map[string]time.Time // session name -> the Since it was last answered in
 	deferFn  func(swSession, string) error
 	screenFn func(session, client string, release bool) voiceScreenResult // voicescreen.go
+	// sleepSessionFn and wakeSessionFn are the lobby's sleep and wake
+	// (setSleepWakeFns), as webRemote has them.
+	sleepSessionFn func(name, reason string, edit bool) error
+	wakeSessionFn  func(name, note string, undefer bool) error
 
-	suggest   suggestCache
-	texts     remoteTextCache
-	gather    func(swSession) (remoteInputs, error)                            // reads transcript and marker, captures the pane last
-	rio       func(pane string, rebuild func() (remoteDetail, error)) remoteIO // the sender's tmux calls, bound to pane
-	sum       *summarizerSource                                                // drafts the suggestions; its key may arrive later
-	suggestFn func(lastText string) ([]string, error)                          // set by tests, in place of sum
+	// markMu is held over each write of a priority mark by voice, his or its
+	// own, with the look at askedFirst before it, so that the two cannot land
+	// in the wrong order. It is not mu, which must not wait for tmux.
+	markMu sync.Mutex
+	// askedFirst is when he last had voice put a session first in line, by
+	// name (voicePriorityHis). markMu guards it.
+	askedFirst map[string]time.Time
+
+	suggest suggestCache
+	texts   remoteTextCache
+	// transcriptFn finds the transcript of the claude in a pane
+	// (remoteTranscriptPath).
+	transcriptFn func(pane string) (string, bool)
+	gather       func(swSession) (remoteInputs, error)                            // reads transcript and marker, captures the pane last
+	rio          func(pane string, rebuild func() (remoteDetail, error)) remoteIO // the sender's tmux calls, bound to pane
+	sum          *summarizerSource                                                // drafts the suggestions; its key may arrive later
+	suggestFn    func(lastText string) ([]string, error)                          // set by tests, in place of sum
 	// voiceDeskFn sets (on) a session's priority mark (the lobby's p) with
 	// voiceDeskOption at its Since, which voice uses to put a desk-only
 	// session first in the desk's queue, or clears both (off).
@@ -77,7 +93,7 @@ type remoteHub struct {
 	// anything to the conductor, after a time (voiceyes.go).
 	spokeFn func(after time.Time) (bool, error)
 	tmuxFn  voiceTmuxFn  // runs what voice proposes and looks at (voicetmux.go)
-	acts    atomic.Int32 // voice runs and briefs in flight (voiceActing)
+	acts    atomic.Int32 // voice actions in flight (voiceActing)
 	// memory is the conductor's store (voicememory.go), one for the hub since
 	// its lock is per value. Nil when the state directory can't be told.
 	memory *voiceMemory
@@ -92,6 +108,11 @@ type remoteHub struct {
 	nowFn       func() time.Time
 	sleepFn     func(time.Duration)
 	briefs      voiceBriefs // has its own lock
+
+	// For a transfer by voice (voicemanage.go). claude, the accounts there
+	// are, is set before serving.
+	claude     ClaudeConfig
+	transferFn func(name, account string, codex bool, client string) (string, error)
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.
@@ -111,6 +132,7 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		busy:        map[string]bool{},
 		pending:     map[string]bool{},
 		answered:    map[string]time.Time{},
+		askedFirst:  map[string]time.Time{},
 		voice:       voiceCursor{desk: map[string]voiceDeskEntry{}},
 		texts:       remoteTextCache{read: lastAssistantText},
 		rio:         liveRemoteIO,
@@ -120,12 +142,16 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		launchFn:    runLauncher,
 		nowFn:       time.Now,
 		sleepFn:     time.Sleep,
+		transferFn:  swTransferRun,
 	}
 	h.spokeFn = h.conductorSpokeAfter
 	if dir, err := voiceStateDir(); err == nil {
 		h.memory = &voiceMemory{path: filepath.Join(dir, voiceMemoryFile)}
 	}
 	h.gather = func(s swSession) (remoteInputs, error) { return gatherRemote(s, h.texts.get) }
+	h.transcriptFn = func(pane string) (string, bool) {
+		return remoteTranscriptPath(paneMapDir(), claudeProjectsPath(), pane)
+	}
 	return h
 }
 
@@ -152,6 +178,17 @@ func (h *remoteHub) setDeferFn(fn func(swSession, string) error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.deferFn = fn
+}
+
+// setSleepWakeFns installs the lobby's sleep and wake paths, as setDeferFn does
+// its defer.
+func (h *remoteHub) setSleepWakeFns(sleep func(name, reason string, edit bool) error, wake func(name, note string, undefer bool) error) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sleepSessionFn, h.wakeSessionFn = sleep, wake
 }
 
 // remoteDeferMsg asks the lobby's Update to defer sess; the result goes to
@@ -208,6 +245,8 @@ type remoteFleetSession struct {
 	State    string `json:"state"`
 	Waiting  bool   `json:"waiting"`
 	Deferred bool   `json:"deferred"`
+	// Closing says how far a wrap-up has got (voiceClosingText).
+	Closing string `json:"closing,omitempty"`
 }
 
 type remoteFleetView struct {
@@ -233,6 +272,10 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/answer", h.serveVoiceAnswer)
 	mux.HandleFunc("POST /remote/voice/skip", h.serveVoiceSkip)
 	mux.HandleFunc("POST /remote/voice/defer", h.serveVoiceDefer)
+	mux.HandleFunc("POST /remote/voice/undefer", h.serveVoiceUndefer)
+	mux.HandleFunc("POST /remote/voice/wake", h.serveVoiceWake)
+	mux.HandleFunc("POST /remote/voice/priority", h.serveVoicePriority)
+	mux.HandleFunc("POST /remote/voice/wrap", h.serveVoiceWrap)
 	mux.HandleFunc("POST /remote/voice/screen", h.serveVoiceScreen)
 	mux.HandleFunc("POST /remote/voice/remember", h.serveVoiceRemember)
 	mux.HandleFunc("POST /remote/voice/finish", h.serveVoiceFinish)
@@ -494,6 +537,7 @@ func (h *remoteHub) serveFleet(w http.ResponseWriter, r *http.Request) {
 			State:    s.State,
 			Waiting:  isWaiting(s.State) && !voiceIdle(s),
 			Deferred: s.Deferred,
+			Closing:  h.voiceClosing(s),
 		})
 	}
 	writeRemoteJSON(w, http.StatusOK, v)
@@ -637,13 +681,9 @@ func (h *remoteHub) skip(w http.ResponseWriter, r *http.Request, cur *remoteCurs
 	writeRemoteJSON(w, http.StatusOK, remoteResult{"skipped"})
 }
 
+// serveDefer defers the named session, then lets the glasses' cursor go of it if
+// it was opened.
 func (h *remoteHub) serveDefer(w http.ResponseWriter, r *http.Request) {
-	h.deferSession(w, r, &h.cursor, remoteDeferReason)
-}
-
-// deferSession defers the named session with reason as its blocker, then
-// lets cur (which mu guards) go of it if it was opened.
-func (h *remoteHub) deferSession(w http.ResponseWriter, r *http.Request, cur *remoteCursor, reason string) {
 	var req remoteSessionReq
 	if !decodeRemoteBody(w, r, &req) {
 		return
@@ -670,13 +710,13 @@ func (h *remoteHub) deferSession(w http.ResponseWriter, r *http.Request, cur *re
 		writeRemoteJSON(w, http.StatusServiceUnavailable, remoteResult{"error"})
 		return
 	}
-	if err := fn(sess, reason); err != nil {
+	if err := fn(sess, remoteDeferReason); err != nil {
 		teardownLogf("remote: deferring %s: %v", sess.Name, err)
 		writeRemoteJSON(w, http.StatusInternalServerError, remoteResult{"error"})
 		return
 	}
 	h.mu.Lock()
-	cur.release(sess.Name)
+	h.cursor.release(sess.Name)
 	h.mu.Unlock()
 	writeRemoteJSON(w, http.StatusOK, remoteResult{"deferred"})
 }

@@ -170,7 +170,10 @@ type model struct {
 	// Reboot-restore heartbeat (headrecord.go). recordName is the tmux
 	// session name the last record was written under — what teardown
 	// deletes. lastRecordAt/lastRecordState drive recordDue.
-	recordName      string
+	recordName string
+	// resumableCwd is the last directory seen that the transcript can be
+	// resumed from (noteResumableCwd).
+	resumableCwd    string
 	lastRecordAt    time.Time
 	lastRecordState string
 	lastRecordDefer string
@@ -566,13 +569,23 @@ type model struct {
 	// blocked teardown can back off to teardownBlockedProbeInterval instead of
 	// forking git every second for as long as it sits on screen.
 	teardownProbeAt time.Time
-	// teardownAuto records that this teardown was armed by the head itself,
-	// off a wrap-up command the user typed into the claude pane, rather than
-	// by an `x` press. It only drives the status chip — every transition out
-	// of teardownSent is identical for both paths — but the chip must say so:
-	// `x` becoming live is otherwise unannounced for a user who never pressed
-	// anything.
+	// teardownAuto records that this teardown was not armed by an `x` press
+	// but by the head itself, off a wrap-up command the user typed into the
+	// claude pane, or by a wrapclean request (teardownAsked). Outside a
+	// worktree the ready gate then also wants a clean, pushed tree
+	// (teardownAutoGateOpen). The chip says so too: `x` becoming live is
+	// otherwise unannounced for a user who never pressed anything.
 	teardownAuto bool
+	// teardownAsked marks a teardownAuto that a wrapclean request set: the
+	// head typed that wrap-up, so the chip must not call it the user's own.
+	// Set only by handleEndRequest and cleared by abortTeardown, the one way
+	// back to idle.
+	teardownAsked bool
+	// wrapCleanAt is the stamp of the wrapclean request whose command is on
+	// its way into claude, zero otherwise. An abort before the command is
+	// submitted is published as a failed verdict under it (abortTeardown);
+	// from then on the wrap-up is no longer that request's to fail.
+	wrapCleanAt time.Time
 	// teardownWorkDir / teardownInWorktree are the ready gate's target,
 	// captured from the SESSION's cwd when `x` first arms a teardown — not
 	// from workDir below. The head process is started by bin/ondeck with
@@ -980,6 +993,7 @@ func (m *model) recomputeFromEvents(now time.Time) {
 		m.firstReply = m.reader.FirstReply()
 	}
 	m.sessionCwd = lastMainCwd(m.allEvents, m.sessionCwd)
+	m.noteResumableCwd(claudeCwdFor(m.sessionCwd, m.workDir, m.jsonlPath))
 	m.sessionBranch = lastGitBranch(m.allEvents, m.sessionBranch)
 	m.cmdWorktree = commandWorktree(m.sessionCwd, m.allEvents, now)
 	m.observeWorktreeTransition()
@@ -2288,7 +2302,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastRecordAt = now
 			m.lastRecordState = statePublishValue(m.state)
 			m.lastRecordDefer = m.recordDeferKey()
-			cmds = append(cmds, writeRecordCmd(m.selfPane, sessionRecordDir(), m.sessionRecordFor(now), now))
+			cmds = append(cmds, m.heartbeatCmd(sessionRecordDir(), now))
 		}
 		if m.shouldAutoRestart(now) {
 			m.restart = true
@@ -2313,6 +2327,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				(m.lastTyped != m.teardownPrompt ||
 					(!teardownTurnEnded(m.state.Kind) && !m.teardownArmedBusy)) {
 				m.teardownSubmitted = true
+				m.wrapCleanAt = time.Time{}
 			}
 			if !m.teardownSubmitted && now.Sub(m.teardownAt) >= teardownSubmitTimeout {
 				return m.abortTeardown("wrap-up didn't submit", now), tea.Batch(cmds...)
@@ -2918,6 +2933,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			removeSessionRecord(sessionRecordDir(), m.recordName)
 		}
 		m.recordName = msg.name
+		m.noteResumableCwd(msg.claudeCwd)
 		if msg.at.After(m.lastRecordAt) {
 			m.lastRecordAt = msg.at
 		}
@@ -3306,7 +3322,7 @@ func (m model) teardownChipText(now time.Time) string {
 	if reason != "" && m.teardownWorkDir != "" {
 		reason += " in " + filepath.Base(m.teardownWorkDir)
 	}
-	return teardownChip(m.teardown, m.teardownBlocked, m.teardownAuto, reason, m.teardownNote, m.teardownNoteAt, now)
+	return teardownChip(m.teardown, m.teardownBlocked, m.teardownAuto && !m.teardownAsked, reason, m.teardownNote, m.teardownNoteAt, now)
 }
 
 // teardownSentUnverifiedLateNote is the chip's warning for an unverified
@@ -4745,6 +4761,15 @@ func (m model) typedTeardownCommand() bool {
 
 // captureTeardownTarget records the directory the ready gate will watch, and
 // whether it is a linked worktree, for the teardown being armed right now.
+func (m *model) captureTeardownTarget() {
+	m.teardownWorkDir, m.teardownInWorktree, _ = teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
+}
+
+// teardownTarget is the directory a teardown of the session is judged by, and
+// whether it is a linked worktree. guess says that it is the fallback below, not
+// where the session is known to be; the heartbeat records any other
+// (heartbeatCmd). workDir is the head's launch directory, launchInWorktree
+// whether that is a linked worktree, and mainCheckout its main checkout.
 //
 // The session's cwd is authoritative and the head's own cwd is only the
 // fallback — see the teardownWorkDir field for why they differ. The fallback
@@ -4763,21 +4788,19 @@ func (m model) typedTeardownCommand() bool {
 // wrap-up judged on that repo — a clean, pushed session held at "blocked
 // (dirty tree)" by a directory it had merely visited (AG-1482). A cwd that has
 // left the launch repo falls back to the launch directory, same as no cwd.
-func (m *model) captureTeardownTarget() {
-	wd := m.sessionCwd
+func teardownTarget(sessionCwd, workDir, mainCheckout string, launchInWorktree bool) (wd string, inWorktree, guess bool) {
+	wd = sessionCwd
 	if wd == "" {
-		wd = m.workDir
+		wd, guess = workDir, true
 	}
 	if resolved, err := filepath.EvalSymlinks(wd); err == nil {
 		wd = resolved
 	}
-	inWorktree := worktreeNameForCwd(wd) != ""
-	if cwdLeftLaunchRepo(wd, inWorktree, m.workDir, m.mainCheckout) {
-		wd = m.workDir
-		inWorktree = m.inWorktree
+	inWorktree = worktreeNameForCwd(wd) != ""
+	if cwdLeftLaunchRepo(wd, inWorktree, workDir, mainCheckout) {
+		return workDir, launchInWorktree, true
 	}
-	m.teardownWorkDir = wd
-	m.teardownInWorktree = inWorktree
+	return wd, inWorktree, guess
 }
 
 // cwdLeftLaunchRepo reports whether cwd, the session's resolved working
@@ -4869,7 +4892,8 @@ func (m model) teardownProbeDue(now time.Time) bool {
 // only on the same evidence it demanded the first time, after that work's turn
 // ends, and esc still cancels.
 func (m model) reopenTeardownGate(now time.Time) model {
-	teardownLogf("reopen gate prompt=%q jsonl=%s", m.lastTyped, m.jsonlPath)
+	// The length alone: the prompt is his.
+	teardownLogf("reopen gate prompt_len=%d jsonl=%s", len([]rune(m.lastTyped)), m.jsonlPath)
 	m.teardown = teardownSent
 	m.teardownGen++
 	m.teardownAt = now
@@ -4936,6 +4960,9 @@ func (m model) abortKillFailed(now time.Time, deadline bool) (model, tea.Cmd) {
 // abortTeardown returns to idle with a reason on the status line. Nothing that
 // already happened is undone — the wrap-up command has run, and only this
 // program's own sequencing stops.
+//
+// A wrap-up asked for by wrapclean that aborts before its command was
+// submitted (wrapCleanAt set) is published as a failed verdict too.
 //
 // An exit committed by a remote end request (endRemoteAt set) that aborts is
 // also published back to the phone as a failed verdict with this note as its
@@ -5015,6 +5042,14 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 		m = m.publishEndResult(m.endRemoteAt, endVerdictFailed, reason)
 	}
 	m.endRemoteAt = time.Time{}
+	if !m.wrapCleanAt.IsZero() {
+		reason := note
+		if reason == "" {
+			reason = "cancelled at the status pane" // esc at the pane
+		}
+		m = m.publishEndResult(m.wrapCleanAt, endVerdictFailed, reason)
+		m.wrapCleanAt = time.Time{}
+	}
 	m.teardown = teardownIdle
 	m.teardownBlocked = false
 	m.teardownBlockReason = ""
@@ -5024,6 +5059,7 @@ func (m model) abortTeardownWith(note string, now time.Time, alreadyWarned bool)
 	m.teardownSubmitted = false
 	m.teardownArmedBusy = false
 	m.teardownAuto = false
+	m.teardownAsked = false
 	// A live "left typed in prompt" warning stays ahead of the reason: the
 	// abort does not clear the prompt, so the next Enter at the desk would
 	// still submit what was left there.

@@ -44,6 +44,16 @@ const (
 	// nothing by itself; the session is ended later by the final `x` (or
 	// an end request) once the gate has opened.
 	endVerbWrap endVerb = "wrap"
+	// endVerbWrapClean is wrap for someone who is not at the desk to judge the
+	// result (`voice wrap`): the gate then opens only on a clean, pushed tree
+	// or a worktree that is gone, as for a wrap-up the head finds typed by
+	// hand (teardownAuto). On a gate a plain `x` has already opened outside a
+	// worktree it types nothing and goes back to watching under that bar.
+	endVerbWrapClean endVerb = "wrapclean"
+	// endVerbEndClean is end, refused unless the open gate was earned that
+	// way. Both are verbs of their own, not a flag on the old ones: a head
+	// from before them drops the request rather than ending on less.
+	endVerbEndClean endVerb = "endclean"
 )
 
 // endRequestMaxAge bounds how long a written request stays live. The head
@@ -84,7 +94,9 @@ func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 		return "", time.Time{}, false
 	}
 	verb = endVerb(fields[0])
-	if verb != endVerbEnd && verb != endVerbForce && verb != endVerbWrap {
+	switch verb {
+	case endVerbEnd, endVerbForce, endVerbWrap, endVerbWrapClean, endVerbEndClean:
+	default:
 		return "", time.Time{}, false
 	}
 	ns, err := strconv.ParseInt(fields[1], 10, 64)
@@ -189,7 +201,8 @@ func endRequestClearCmd(pane, raw string) tea.Cmd {
 // request's verdict from an older one. refused: the head declined the request
 // as it stood. failed: it committed, and the exit then aborted, for example
 // because the screen check refused, /exit could not be typed or submitted,
-// claude did not exit in time, or someone pressed esc at the status pane.
+// claude did not exit in time, or someone pressed esc at the status pane. A
+// wrapclean fails the same way when its command is never submitted.
 // Nothing is written on success, since the session is then gone. The
 // requests that get no verdict at all (unreadable, far out of the window, no
 // pane to write to) are listed once, on handleEndRequest, which decides them.
@@ -1380,11 +1393,16 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		return m.refuseEndRequest("already exiting", raw, at, now), consume
 	}
 	switch verb {
-	case endVerbEnd:
+	case endVerbEnd, endVerbEndClean:
 		// The polite verb carries no authority of its own: it is the remote
 		// pressing the final `x`, so it needs the same evidence the key does.
 		if m.teardown != teardownReady {
 			return m.refuseEndRequest("not ready", raw, at, now), consume
+		}
+		// A plain `x` outside a worktree opens the gate on the turn's end
+		// alone, which says nothing about what would be lost.
+		if verb == endVerbEndClean && !m.teardownInWorktree && !m.teardownAuto {
+			return m.refuseEndRequest("its work was not checked; wrap it up first", raw, at, now), consume
 		}
 		if reason := m.remoteStartingReason(); reason != "" {
 			return m.refuseEndRequest(reason, raw, at, now), consume
@@ -1413,12 +1431,15 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		var exit tea.Cmd
 		m, exit = m.commitRemoteExit(now, at)
 		return m, tea.Batch(consume, exit)
-	case endVerbWrap:
-		// The first `x`, asked from the switcher. The head decides as the key
-		// does, plus the checks a sender who cannot see the screen needs:
-		// nothing is typed into a startup dialog, and a wrap-up already
-		// under way is not started again.
-		if m.teardown != teardownIdle {
+	case endVerbWrap, endVerbWrapClean:
+		// The first `x`, asked from the switcher or by voice. The head
+		// decides as the key does, plus the checks a sender who cannot see
+		// the screen needs: nothing is typed into a startup dialog, and a
+		// wrap-up already under way is not started again.
+		// A gate that a plain `x` opened outside a worktree is not under way
+		// for wrapclean: it can still be held to the stricter bar.
+		recheck := verb == endVerbWrapClean && m.teardown == teardownReady && !m.teardownInWorktree && !m.teardownAuto
+		if m.teardown != teardownIdle && !recheck {
 			return m.refuseEndRequest("a wrap-up is already under way", raw, at, now), consume
 		}
 		if reason := m.remoteStartingReason(); reason != "" {
@@ -1427,9 +1448,26 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		if m.state.Kind == StateBlocked {
 			return m.refuseEndRequest("claude is "+blockedWhy(m.state.ToolName), raw, at, now), consume
 		}
-		teardownLogf("remote wrap: arm from switcher jsonl=%s", m.jsonlPath)
+		if recheck {
+			// The wrap-up has run, so nothing is typed. The new generation
+			// drops any probe still out for the old bar.
+			teardownLogf("remote wrap: recheck an open gate jsonl=%s", m.jsonlPath)
+			m = m.reopenTeardownGate(now)
+			m.teardownAuto, m.teardownAsked = true, true
+			return m, consume
+		}
+		teardownLogf("remote wrap: arm verb=%s jsonl=%s", verb, m.jsonlPath)
 		var arm tea.Cmd
 		m, arm = m.teardownKey()
+		if verb == endVerbWrapClean {
+			m.teardownAuto, m.teardownAsked = true, true
+			if m.teardown == teardownSent && !m.teardownSubmitted {
+				// In place of the key's own send, which clears a draft. Until
+				// the command is submitted, a failure answers this request.
+				arm = tagTeardownSent(m.teardownGen, teardownWrapCleanCmd(m.selfPane, m.paneDir, m.teardownCmdText))
+				m.wrapCleanAt = at
+			}
+		}
 		return m, tea.Batch(consume, arm)
 	case endVerbForce:
 		// Mid-turn, /exit would be typed into a running turn; still starting,

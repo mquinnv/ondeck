@@ -18,7 +18,8 @@ import (
 // the user has spoken.
 
 const (
-	// voiceDeferReason is the blocker recorded for a defer by voice.
+	// voiceDeferReason is the blocker recorded for a defer by voice that gave
+	// none.
 	voiceDeferReason = "deferred by voice"
 	// voiceTextMax caps free text spoken into an idle prompt, in runes.
 	voiceTextMax = 1000
@@ -30,6 +31,11 @@ const (
 type voiceNextView struct {
 	remoteNextView
 	DeskWaiting []voiceDeskWaiting `json:"desk_waiting"`
+	// Closing says how far the shown session's wrap-up has got
+	// (voiceClosingText).
+	Closing string `json:"closing,omitempty"`
+	// Cut says that the shown body is only the end of a longer message.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // voiceDetailOf builds sess's detail narrowed by the voice policy, from the
@@ -107,6 +113,7 @@ func (h *remoteHub) serveVoiceNext(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Queue = remoteQueue{Pos: pos, Total: total}
 		v.Detail = &d
+		v.Closing, v.Cut = h.voiceClosing(sess), d.cut
 		break
 	}
 	h.mu.Lock()
@@ -136,7 +143,7 @@ func voiceUnpassed(sessions []swSession, passed map[string]bool) []swSession {
 // tries again, and false is returned.
 func (h *remoteHub) moveToDesk(sess swSession, d remoteDetail) bool {
 	if !sess.Priority {
-		if err := h.voiceDeskFn(sess, true); err != nil {
+		if _, err := h.markVoiceDesk(sess, true); err != nil {
 			teardownLogf("remote: voice prioritizing %s: %v", sess.Name, err)
 			return false
 		}
@@ -160,13 +167,25 @@ func (h *remoteHub) clearVoiceDesk(sessions []swSession) []swSession {
 		if err == nil && isWaiting(s.State) && since.Equal(s.Since) {
 			continue
 		}
-		if err := h.voiceDeskFn(s, false); err != nil {
+		his, err := h.markVoiceDesk(s, false)
+		if err != nil {
 			teardownLogf("remote: voice clearing priority on %s: %v", s.Name, err)
 			continue
 		}
-		sessions[i].Priority, sessions[i].VoiceDesk = false, ""
+		sessions[i].Priority, sessions[i].VoiceDesk = his, ""
 	}
 	return sessions
+}
+
+// markVoiceDesk sets (on) or clears voice's own priority mark on s, or leaves
+// alone one that he has just made his (voicePriorityHis), and says so.
+func (h *remoteHub) markVoiceDesk(s swSession, on bool) (his bool, err error) {
+	h.markMu.Lock()
+	defer h.markMu.Unlock()
+	if h.voicePriorityHis(s.Name) {
+		return true, nil
+	}
+	return false, h.voiceDeskFn(s, on)
 }
 
 // setVoiceDesk is the hub's live voiceDeskFn: one tmux call that sets (on)
@@ -215,6 +234,7 @@ func (h *remoteHub) serveVoiceShow(w http.ResponseWriter, r *http.Request) {
 	}
 	d := h.voiceView(sess, sent)
 	v.Detail = &d
+	v.Closing, v.Cut = h.voiceClosing(sess), d.cut
 	writeRemoteJSON(w, http.StatusOK, v)
 }
 
@@ -320,8 +340,4 @@ func hasRemoteOption(d remoteDetail, id string) bool {
 
 func (h *remoteHub) serveVoiceSkip(w http.ResponseWriter, r *http.Request) {
 	h.skip(w, r, &h.voice.remoteCursor)
-}
-
-func (h *remoteHub) serveVoiceDefer(w http.ResponseWriter, r *http.Request) {
-	h.deferSession(w, r, &h.voice.remoteCursor, voiceDeferReason)
 }

@@ -195,6 +195,12 @@ func gitCleanReason(ctx context.Context, dir string) string {
 	if len(bytes.TrimSpace(status)) > 0 {
 		return "dirty tree"
 	}
+	return gitPushReason(ctx, dir)
+}
+
+// gitPushReason is gitCleanReason's second half: why the commits in dir's
+// checkout are not provably pushed, "" when they are.
+func gitPushReason(ctx context.Context, dir string) string {
 	ahead, err := gitCmd(ctx, dir, "rev-list", "--count", "@{upstream}..HEAD").Output()
 	if err != nil {
 		// rev-list fails when no upstream is configured — indistinguishable
@@ -979,7 +985,7 @@ func accountExitSelected(capture string) bool {
 // Every answer that says text was left typed (leftTyped) also goes to the
 // warning log: the next Enter at the desk would submit it.
 func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cmd {
-	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, false, cancelled))
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, sendExit, cancelled))
 }
 
 // teardownWrapUpCmd is teardownSendCmd for the wrap-up command, which is
@@ -987,8 +993,42 @@ func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea
 // whatever row is selected, nor into a pane whose capture failed or came back
 // blank. It is never cancelled before its Enter.
 func teardownWrapUpCmd(selfPane, paneDir, text string) tea.Cmd {
-	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, true, nil))
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, sendWrapUp, nil))
 }
+
+// teardownWrapCleanCmd is teardownWrapUpCmd for a wrapclean request, which
+// nobody at the desk made: it types only into a prompt that is empty (see
+// wrapCleanPromptNote), where the others clear whatever is there.
+func teardownWrapCleanCmd(selfPane, paneDir, text string) tea.Cmd {
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, sendWrapClean, nil))
+}
+
+// wrapCleanPromptNote judges claude's input box in a capture-pane -e (raw)
+// before a wrapclean's command is typed: "" when it is empty, ghost text
+// included, otherwise why nothing is typed. The mode vim is in is not its
+// business (teardownVimGate).
+func wrapCleanPromptNote(raw string) string {
+	const unread = "its prompt couldn't be read"
+	if _, code := remotePromptState(raw, false); code == "unrecognized" {
+		return unread
+	}
+	switch text, ok := promptDraft(raw); {
+	case !ok:
+		return unread
+	case text != "":
+		return "there is unsent text in its prompt"
+	}
+	return ""
+}
+
+// teardownSendKind is how careful a teardownSend is before it types.
+type teardownSendKind int
+
+const (
+	sendExit      teardownSendKind = iota // "/exit": typed even into an unread pane
+	sendWrapUp                            // only into a pane it could read
+	sendWrapClean                         // and only into an empty prompt
+)
 
 // warnLeftTyped wraps a send: an answer saying text was left typed also goes
 // to the warning log.
@@ -1002,9 +1042,9 @@ func warnLeftTyped(selfPane, text string, send tea.Cmd) tea.Cmd {
 	}
 }
 
-// teardownSend is the send behind teardownSendCmd and teardownWrapUpCmd,
-// before its left-typed warning. mustRead is the wrap-up's stricter check.
-func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atomic.Bool) tea.Cmd {
+// teardownSend is the send behind teardownSendCmd, teardownWrapUpCmd and
+// teardownWrapCleanCmd, before its left-typed warning.
+func teardownSend(selfPane, paneDir, text string, kind teardownSendKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
@@ -1016,8 +1056,16 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atom
 		}
 		// Its own deadline, like every tmux call here (see sendPromptKeys).
 		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
+		args := []string{"capture-pane", "-p", "-t", pane}
+		if kind == sendWrapClean {
+			args = []string{"capture-pane", "-e", "-p", "-t", pane} // only its style tells ghost text
+		}
+		raw, err := swTmux(ctx, args...)
 		cancel()
+		out := raw
+		if kind == sendWrapClean {
+			out = stripLines(raw)
+		}
 		if err == nil && paneBlank(out) {
 			err = errPaneBlank // a blank pane is an unread one
 		}
@@ -1025,9 +1073,15 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atom
 			teardownLogf("teardown: capture pane=%s failed: %v", pane, err)
 		}
 		switch {
-		case mustRead:
+		case kind != sendExit:
 			if note := wrapUpRefusal(out, err == nil); note != "" {
 				return teardownSentMsg{note: note, blocked: err == nil}
+			}
+			if kind != sendWrapClean {
+				break
+			}
+			if note := wrapCleanPromptNote(raw); note != "" {
+				return teardownSentMsg{note: note}
 			}
 		case err != nil:
 			// An unread pane does not stop the "/exit": it is typed without

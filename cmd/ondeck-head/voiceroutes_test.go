@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -598,12 +599,17 @@ func TestVoiceCursorDoesNotMoveGlasses(t *testing.T) {
 
 func TestVoiceDefer(t *testing.T) {
 	f := newFakeRemote()
-	_, h, _ := voiceTestHub(t, []swSession{waitingSess("a", "%1", remoteT0)}, f)
+	hub, h, _ := voiceTestHub(t, []swSession{waitingSess("a", "%1", remoteT0)}, f)
+	var wrote [][]string
+	hub.tmuxFn = func(_ context.Context, args ...string) (voiceTmuxOut, error) {
+		wrote = append(wrote, args)
+		return voiceTmuxOut{}, nil
+	}
 	if rec := serve(h, remoteReq("POST", "/remote/voice/defer", `{"session":"a"}`, remoteTestToken)); rec.Code != 200 || resultOf(t, rec) != "deferred" {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if !reflect.DeepEqual(f.defers, []string{"a|" + voiceDeferReason}) {
-		t.Errorf("defers %v", f.defers)
+	if len(wrote) != 1 || !reflect.DeepEqual(wrote[0], deferArgs("%1h", true, voiceDeferReason)) || len(f.defers) != 0 {
+		t.Errorf("wrote %q, asked the lobby %q", wrote, f.defers)
 	}
 	if rec := serve(h, remoteReq("POST", "/remote/voice/defer", `{"session":"zzz"}`, remoteTestToken)); rec.Code != 404 {
 		t.Errorf("unknown: %d", rec.Code)

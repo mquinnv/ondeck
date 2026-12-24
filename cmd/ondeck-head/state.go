@@ -150,7 +150,7 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 		if !anchored {
 			since = now
 		}
-		if clientOnlyCommand(last.UserText) {
+		if clientOnlyCommand(last.UserText) || bgCutOffNotice(last) {
 			// …unless the turn is a command the harness answers by itself,
 			// which no assistant turn ever follows. Reading that as Thinking
 			// was wrong in both directions: the conductor saw the session
@@ -159,6 +159,9 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 			// at not-waiting — invisible to the queue, mislabelled in the
 			// pane — until the next real prompt, which for `/clear` is
 			// however long it takes to decide what to type.
+			//
+			// The notice a restart leaves about cut-off background work is
+			// the same case: nothing answers it (bgCutOffNotice).
 			return bgOverride(State{Kind: StateIdle, Since: since, Anchored: anchored}, bgCount, bgOldest, bgUnsure)
 		}
 		return State{Kind: StateThinking, Since: since, Anchored: anchored}

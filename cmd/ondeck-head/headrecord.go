@@ -18,6 +18,11 @@ import (
 // interrupted flag can be, and must stay well under lostClusterWindow.
 const sessionRecordInterval = 30 * time.Second
 
+// sessionRecordStale is the age at which a record no longer says where a
+// session is at work: its head has missed several heartbeats, or stopped
+// writing them for a teardown.
+const sessionRecordStale = 3 * sessionRecordInterval
+
 // recordWrittenMsg carries the tmux session name the record was written
 // under, so teardown can delete exactly that file, and the time the write
 // was issued for. A write issued without advancing lastRecordAt (the
@@ -25,7 +30,10 @@ const sessionRecordInterval = 30 * time.Second
 // the landing clears recordRetry.
 type recordWrittenMsg struct {
 	name string
-	at   time.Time
+	// claudeCwd is the one written, which can come from the record before it
+	// (heartbeatCmd).
+	claudeCwd string
+	at        time.Time
 }
 
 // recordRetryMsg asks for one more record write at the next poll (sets
@@ -70,7 +78,7 @@ func recordWriteSucceeded(session string) {
 }
 
 // recordDue reports whether a heartbeat should be written now: inside tmux,
-// bound to a session that can be resumed, not tearing down (a write racing
+// bound to a session that can be resumed, not on its way out (a write racing
 // the teardown's delete would bring the record back), and either a retry is
 // owed (recordRetry, which the poll clears as it writes), the interval has
 // passed, or the published state or
@@ -78,7 +86,13 @@ func recordWriteSucceeded(session string) {
 // died mid-turn a few seconds later, nor loses a blocker typed just before a
 // reboot.
 func (m model) recordDue(now time.Time) bool {
-	if m.selfPane == "" || m.sessionID == "" || m.teardown != teardownIdle {
+	if m.selfPane == "" || m.sessionID == "" {
+		return false
+	}
+	// A wrap-up at work is not on its way out: the record is deleted only once
+	// claude has left after an /exit (claudeGoneMsg). It can take many minutes
+	// and enter or leave a worktree, which the lobby must hear of.
+	if m.teardown != teardownIdle && m.teardown != teardownSent {
 		return false
 	}
 	if m.recordRetry || m.lastRecordAt.IsZero() || now.Sub(m.lastRecordAt) >= sessionRecordInterval {
@@ -113,6 +127,12 @@ func (m model) sessionRecordFor(now time.Time) sessionRecord {
 		// lets a non-empty tmux value win.
 		Account: m.account,
 	}
+	// The session can have left the directory it is resumed from, as when /done
+	// removes its worktree: then the one that was right before still is. After a
+	// rotation or a move it no longer holds the transcript, and is ignored.
+	if !cwdHoldsTranscript(r.ClaudeCwd, m.jsonlPath) && cwdHoldsTranscript(m.resumableCwd, m.jsonlPath) {
+		r.ClaudeCwd = m.resumableCwd
+	}
 	// Until this head lands a summary, keep the topic it inherited: writing
 	// "" would erase the only copy, and the next restart would start blank.
 	if r.Topic == "" {
@@ -131,6 +151,46 @@ func (m model) sessionRecordFor(now time.Time) sessionRecord {
 		}
 	}
 	return r
+}
+
+// heartbeatCmd writes the record as of now, with the directory that holds the
+// session's work. Finding that runs git, so it is done here, off the Update
+// loop. A record written any other way goes without until the next one, and so
+// does one whose directory would be the gate's fallback: that is a guess, and
+// can be the clean main checkout of a session at work elsewhere.
+func (m model) heartbeatCmd(dir string, now time.Time) tea.Cmd {
+	r, selfPane := m.sessionRecordFor(now), m.selfPane
+	cwd, workDir, mainCheckout, inWorktree := m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree
+	jsonlPath := m.jsonlPath
+	return func() tea.Msg {
+		// A head that restarted after the worktree went has only the record
+		// it is about to replace to tell it where the session ran.
+		if !cwdHoldsTranscript(r.ClaudeCwd, jsonlPath) {
+			for _, l := range readSessionRecords(dir) {
+				if l.Rec.SessionID == r.SessionID && cwdHoldsTranscript(l.Rec.ClaudeCwd, jsonlPath) {
+					r.ClaudeCwd = l.Rec.ClaudeCwd
+					break
+				}
+			}
+		}
+		if wd, _, guess := teardownTarget(cwd, workDir, mainCheckout, inWorktree); !guess {
+			r.WorkDir = wd
+		}
+		return writeRecordCmd(selfPane, dir, r, now)()
+	}
+}
+
+// cwdHoldsTranscript reports whether claude, run in dir, files its transcripts
+// where jsonlPath is, and so whether --resume finds it from there.
+func cwdHoldsTranscript(dir, jsonlPath string) bool {
+	return dir != "" && jsonlPath != "" && claudeProjectDirName(dir) == filepath.Base(filepath.Dir(jsonlPath))
+}
+
+// noteResumableCwd remembers dir if the transcript can be resumed from it.
+func (m *model) noteResumableCwd(dir string) {
+	if cwdHoldsTranscript(dir, m.jsonlPath) {
+		m.resumableCwd = dir
+	}
 }
 
 // claudeCwdFor picks the directory restore should pass as `-C`: the one
@@ -238,7 +298,7 @@ func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd
 			return nil
 		}
 		recordWriteSucceeded(r.SessionName)
-		return recordWrittenMsg{name: r.SessionName, at: at}
+		return recordWrittenMsg{name: r.SessionName, claudeCwd: r.ClaudeCwd, at: at}
 	}
 }
 

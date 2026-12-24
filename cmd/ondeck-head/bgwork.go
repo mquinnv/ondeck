@@ -168,6 +168,47 @@ func bgStillRunning(e Event) []string {
 	return ids
 }
 
+// bgCutOffSummary is how the harness words the summary of the notice it
+// writes on resuming a session whose background tasks were cut off.
+const bgCutOffSummary = "before the previous session ended"
+
+// bgCutOffNotice reports the user record carrying that notice. Unlike every
+// other notification it starts no turn: all 14 on this machine (2026-12-24)
+// were followed by a person or another session, never by an assistant.
+//
+// Only the first status and summary are read, which are the harness's own: a
+// <result> further down can quote a whole notice.
+func bgCutOffNotice(e Event) bool {
+	if e.Type != "user" {
+		return false
+	}
+	for _, text := range bgNotifications(e) {
+		if bgStatusRe.FindString(text) != "<status>stopped</status>" {
+			continue
+		}
+		_, rest, _ := strings.Cut(text, "<summary>")
+		summary, _, _ := strings.Cut(rest, "</summary>")
+		if strings.Contains(summary, bgCutOffSummary) {
+			return true
+		}
+	}
+	return false
+}
+
+// bgTaskIDs returns every id a notification is about: one restart notice
+// names all the tasks it cut off. Only the ids ahead of the status, summary
+// and result count, since those can quote other tasks' ids.
+func bgTaskIDs(text string) []string {
+	for _, tag := range []string{"<status>", "<summary>", "<result>"} {
+		text, _, _ = strings.Cut(text, tag)
+	}
+	var ids []string
+	for _, m := range bgTaskIDRe.FindAllStringSubmatch(text, -1) {
+		ids = append(ids, m[1])
+	}
+	return ids
+}
+
 // bgStatusRe and bgMonitorExpiredRe tell a task's last notification from a
 // Monitor's streamed events, which arrive under the same id while it runs.
 // Across this machine's transcripts on 2026-10-02, every notification that
@@ -204,9 +245,7 @@ func bgCompletions(e Event) []string {
 		if bgStillRunningRe.MatchString(text) {
 			continue // an interim notice: the agent will notify again
 		}
-		if m := bgTaskIDRe.FindStringSubmatch(text); m != nil {
-			ids = append(ids, m[1])
-		}
+		ids = append(ids, bgTaskIDs(text)...)
 	}
 	return ids
 }

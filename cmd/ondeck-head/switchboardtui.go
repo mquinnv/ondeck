@@ -2996,11 +2996,13 @@ func runSwitchboard(stderr io.Writer) int {
 	p := tea.NewProgram(m, statusProgramOptions()...)
 	// A defer from the glasses goes through Update like the lobby's own key;
 	// answers do not (they run in the request goroutine, see serveAnswer).
-	// The phone's sleep and wake go through Update the same way.
+	// Sleep and wake, from the phone or by voice, go through Update the same way.
 	if web != nil {
 		web.remote.setDeferFn(remoteDeferVia(p.Send, remoteDeferTimeout))
 		web.remote.setScreenFn(voiceScreenVia(p.Send, remoteDeferTimeout))
-		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout))
+		sleep, wake := remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout)
+		web.remote.setSleepWakeFns(sleep, wake)
+		web.phone.setLobbyFns(sleep, wake)
 	}
 	final, runErr := p.Run()
 	if runErr != nil {

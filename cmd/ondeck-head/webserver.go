@@ -452,6 +452,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	if cfg.Remote.Enabled {
 		hub = newRemoteHubWith(fleet, cfg.Remote, secret, sum)
 		hub.projectDirs = slices.Clone(cfg.Launch.ProjectDirs)
+		hub.claude = cfg.Claude
 	}
 	var extra func(*http.ServeMux)
 	var phone *webRemote
