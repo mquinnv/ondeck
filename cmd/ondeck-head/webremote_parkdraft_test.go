@@ -14,7 +14,7 @@ let palOpen = false; const paletteOpen = () => palOpen;
 let S, toasts = [];
 const byName = n => S.sessions.find(s => s.name === n);
 const toast = m => toasts.push(m);
-const composerDraft = () => els.input.value.trim(), renderThumbs = () => {}, autosize = () => {}, pollDetail = () => {}, closeSheet = () => {}, openConvo = () => {};
+const outgoing = () => S.sending, renderThumbs = () => {}, autosize = () => {}, pollDetail = () => {}, closeSheet = () => {}, openConvo = () => {};
 function start(view, atLaunch, now, extra) {
   toasts = [];
   els.input.value = now;

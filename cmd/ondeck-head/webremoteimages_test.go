@@ -180,65 +180,143 @@ func TestRemoteImageUploadOutlastsServerTimeouts(t *testing.T) {
 	}
 }
 
-// The composer's images: checked, uploaded, kept with their session, and sent
-// only once all are up.
-func TestWebRemoteComposerImages(t *testing.T) {
+// sendingSource is the page's real sending code, with the composer, the
+// line above it and the conversation's list of sends, over an API the test
+// answers.
+func sendingSource(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := fakeDOM + `
 const ids = {}, $ = id => ids[id] = ids[id] || el('div');
 const input = $('input'); input.value = '';
-const toasts = [], sent = [], toast = m => toasts.push(m), setComposerHeight = () => {};
+const toasts = [], sent = [], toast = m => toasts.push(m), setComposerHeight = () => {}, autosize = () => {}, renderDetail = () => {}, afterAnswer = () => {}, pollQueue = () => {}, pollDetail = () => {}, handleWriteFailure = () => false;
+let sheet = null; const confirmSheet = (a, b, c, go) => { sheet = go; };
 const sessions = { a: { name: 'a', episode: 'e', pane: true, waiting: true }, b: { name: 'b', episode: 'f', pane: true }, cx: { name: 'cx', codex: true, pane: true }, q: { name: 'q', dialog: true, pane: true } };
 const byName = n => sessions[n];
-const S = { current: 'a', images: new Map(), sending: false };
-let ups = [];
-const api = (p, b, t, ctl) => new Promise((ok, no) => { ups.push({ ok, no }); ctl.signal.addEventListener('abort', () => no({ code: 'unconfirmed' })); });
-const doSend = async (n, e, t, o) => { sent.push([n, t, o.images.map(i => i.id)]); dropImages(n, o.images); };
+const S = { current: 'a', images: new Map(), drafts: new Map(), sending: false, outgoing: '' };
+const CV = { cv: { name: 'a', id: '' }, view: { view: 'chat' }, pending: [], keys: 0 };
+let ups = [], posts = [];
+const api = (path, b, t, ctl) => new Promise((ok, no) => {
+  if (path === '/api/remote/send') { sent.push([b.name, b.text, b.images || []]); posts.push({ ok, no }); return; }
+  ups.push({ ok, no }); ctl.signal.addEventListener('abort', () => no({ code: 'unconfirmed' }));
+});
 globalThis.FileReader = class { readAsDataURL() { this.result = 'data:x'; this.onload(); } };
 const png = (size, type) => ({ name: 'f', type: type || 'image/png', size: size || 9 });
-const tick = () => new Promise(r => setImmediate(r));
+const tick = () => new Promise(r => setTimeout(r, 0));
+const err = (code, message) => Object.assign(new Error(message), { code });
+const line = () => $('note').classList.contains('hidden') ? '' : $('note').childNodes[0].textContent;
+const press = () => $('note').childNodes[1].onclick();
+const shown = () => CV.pending.map(p => [p.shown, p.state]);
 `
-	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX"} {
+	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX", "pendingSend", "NOTE"} {
 		src += jsLine(t, page, l) + "\n"
 	}
-	for _, f := range []string{"imagesOf", "composerDraft", "noImages", "addImages", "startImage", "dropImages", "renderThumbs"} {
+	for _, f := range []string{"imagesOf", "outgoing", "composerDraft", "noImages", "addImages", "startImage", "dropImages", "renderThumbs", "takeInput", "giveBack",
+		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
-	src += jsFunction(t, page, "sendTyped") + `
+	return src + jsFunction(t, page, "sendTyped") + "\n" + pageSlice(t, page, "async function doSend(", "// After \"Dismiss and send\"") + "\nconst pageError = e => { throw e; };\n"
+}
+
+// The composer's images: checked, uploaded, kept with their session, and sent
+// only once all are up.
+func TestWebRemoteComposerImages(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
 (async () => {
   const out = {};
   addImages([png(), png(0, 'image/svg+xml'), png(11 * 1024 * 1024)]);
-  out.checked = [imagesOf('a').length, toasts.length, composerDraft()];
+  out.checked = [imagesOf('a').length, line(), composerDraft()];
   const first = sendTyped(); await tick();
-  out.waits = sent.length;
-  ups[0].ok({ id: 'one' }); await first;
+  out.waits = [sent.length, imagesOf('a').length, CV.pending.map(p => [p.state, p.label, p.pics.length]), composerDraft()];
+  ups[0].ok({ id: 'one' }); await tick(); posts[0].ok({}); await first;
   out.sent = sent.slice(); out.after = [imagesOf('a').length, composerDraft()];
-  // Left while uploading: not sent, and kept with its own session.
-  addImages([png()]); const second = sendTyped(); S.current = 'b'; ups[1].ok({ id: 'two' }); await second;
-  out.left = [sent.length, imagesOf('a').length, imagesOf('b').length];
-  // A failed upload stops the send.
-  S.current = 'b'; addImages([png()]); const third = sendTyped(); ups[2].no({ code: 'image', message: 'no' }); await third;
-  out.failed = [sent.length, imagesOf('b')[0].state];
-  dropImages('b', imagesOf('b'));
+  // Leaving doesn't stop one on its way, nor send it elsewhere.
+  addImages([png()]); const second = sendTyped(); S.current = 'b'; ups[1].ok({ id: 'two' }); await tick(); posts[1].ok({}); await second;
+  out.left = [sent[1], imagesOf('b').length];
+  // A failed upload stops the send, and all of it is back.
+  addImages([png()]); input.value = 'look'; const third = sendTyped(); out.gone = input.value; ups[2].no(err('image', 'no')); await third;
+  out.failed = [sent.length, imagesOf('b')[0].state, input.value, line(), CV.pending.length - 2];
+  dropImages('b', imagesOf('b')); input.value = '';
+  // Undo while it uploads.
+  addImages([png()]); input.value = 'hm'; const fourth = sendTyped(); await tick(); CV.pending[CV.pending.length - 1].undo(); await fourth;
+  out.undone = [sent.length, S.sending, input.value, imagesOf('b').length, composerDraft()];
+  dropImages('b', imagesOf('b')); input.value = '';
   addImages([1, 2, 3, 4, 5, 6].map(() => png())); out.capped = imagesOf('b').length;
-  // One removed while it uploads doesn't keep a Send waiting.
-  dropImages('b', imagesOf('b')); addImages([png()]); input.value = 'hm'; const fourth = sendTyped(); dropImages('b', imagesOf('b')); await fourth;
-  out.removed = [sent.length, S.sending, input.value]; input.value = '';
   for (const n of ['cx', 'q']) { S.current = n; addImages([png()]); }
   out.refused = [imagesOf('cx').length, imagesOf('q').length];
   console.log(JSON.stringify(out));
 })();
-`
-	wantHarness(t, runPageHarness(t, src), map[string]any{
-		"checked": []any{1.0, 1.0, "[image]"},
-		"waits":   0.0,
+`)
+	wantHarness(t, got, map[string]any{
+		"checked": []any{1.0, "That image is over 10 MB.", "[image]"},
+		"waits":   []any{0.0, 0.0, []any{[]any{"held", "Uploading…", 1.0}}, "[sending]"},
 		"sent":    []any{[]any{"a", "", []any{"one"}}},
 		"after":   []any{0.0, ""},
-		"left":    []any{1.0, 1.0, 0.0},
-		"failed":  []any{1.0, "bad"},
+		"left":    []any{[]any{"a", "", []any{"two"}}, 0.0},
+		"gone":    "",
+		"failed":  []any{2.0, "bad", "look", "An image did not upload; remove it or add it again. Nothing was sent.", 0.0},
+		"undone":  []any{2.0, false, "hm", 1.0, "hm"},
 		"capped":  5.0,
-		"removed": []any{1.0, false, "hm"},
 		"refused": []any{0.0, 0.0},
+	})
+}
+
+// A message goes from the box to the conversation the moment it is sent, with
+// no toast. One that fails is back in the box, why on the line above it, until
+// the next send.
+func TestWebRemoteSendIsInPlace(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
+globalThis.setTimeout = (f => (g, ms) => f(g, ms > 1000 ? 5 : ms))(setTimeout);
+const later = () => new Promise(r => setTimeout(r, 20));
+(async () => {
+  const out = {};
+  input.value = 'hello'; let p = sendTyped();
+  out.going = [input.value, shown(), composerDraft()];
+  posts[0].ok({}); await p; out.sent = [input.value, shown(), line(), composerDraft()];
+  CV.pending = [];
+  input.value = 'again'; p = sendTyped(); input.value = 'next'; posts[1].no(err('moved', 'already answered')); await p;
+  out.refused = [input.value, shown(), line(), $('note').classList.contains('err')];
+  input.value = 'x'; p = sendTyped(); out.cleared = line(); posts[2].no(err('draft', '')); await p;
+  // Behind a question too it is in the box, until the answer sends it.
+  out.asked = input.value; p = sheet(); out.replacing = [input.value, shown()]; posts[3].ok({}); await p; out.replaced = shown();
+  CV.pending = [];
+  // Refused after you left: kept with its session, and said in a toast.
+  out.noToast = toasts.length;
+  input.value = 'far'; p = sendTyped(); S.current = 'b'; posts[4].no(err('moved', 'too late')); await p;
+  out.away = [input.value, S.drafts.get('a'), toasts.slice(), line()]; S.current = 'a'; S.drafts.clear();
+  // One tap: there from the tap, undone in place, and a second replaces it.
+  sendWithUndo('a', 'Go', pend => doSend('a', 'e', 'go', { pend }), 'go');
+  out.tap = [shown(), composerDraft()]; CV.pending[0].undo(); await later(); out.untapped = [shown(), sent.length];
+  sendWithUndo('a', 'Go', pend => doSend('a', 'e', 'go', { pend }), 'go');
+  sendWithUndo('a', 'Stop', pend => doSend('a', 'e', 'stop', { pend }), 'stop');
+  out.second = [shown(), line()]; await later(); out.fired = [shown(), sent.length]; posts[5].ok({}); await tick(); out.landed = shown();
+  // A key has no message: the line has it, and its Undo.
+  let keys = 0; sendWithUndo('a', 'Pressing 1 (Yes)', () => { keys++; }); out.key = line(); press(); await later(); out.unkeyed = [line(), keys];
+  // The terminal has nowhere else to show one on its way.
+  CV.pending = []; CV.view.view = 'term'; sendWithUndo('a', 'Go', pend => doSend('a', 'e', 'go', { pend }), 'go'); out.term = line(); press(); out.termUndone = [line(), shown()];
+  out.toasts = toasts.length;
+  console.log(JSON.stringify(out));
+})();
+`)
+	row := func(text, state string) any { return []any{text, state} }
+	wantHarness(t, got, map[string]any{
+		"going":     []any{"", []any{row("hello", "sending")}, "[sending]"},
+		"sent":      []any{"", []any{row("hello", "sent")}, "", ""},
+		"refused":   []any{"again\nnext", []any{}, "already answered", true},
+		"cleared":   "",
+		"asked":     "x",
+		"replacing": []any{"", []any{row("x", "sending")}},
+		"replaced":  []any{row("x", "sent")},
+		"noToast":   0.0,
+		"away":      []any{"", "far", []any{"too late"}, ""},
+		"tap":       []any{[]any{row("go", "held")}, "[sending]"},
+		"untapped":  []any{[]any{}, 5.0},
+		"second":    []any{[]any{row("stop", "held")}, "Not sent, replaced by your next tap: Go."},
+		"fired":     []any{[]any{row("stop", "sending")}, 6.0},
+		"landed":    []any{row("stop", "sent")},
+		"key":       "Pressing 1 (Yes)", "unkeyed": []any{"", 0.0},
+		"term":       "Sending… go",
+		"termUndone": []any{"", []any{}},
+		"toasts":     1.0,
 	})
 }
 

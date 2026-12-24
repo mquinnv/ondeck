@@ -18,7 +18,7 @@ N.prototype.querySelector = function (sel) { return this.querySelectorAll(sel)[0
 N.prototype.prepend = function (x) { this.insertBefore(x, this.childNodes[0] || null); };
 const WIDE = { matches: false };
 const S = { replies: ['go on'], suggestOn: true, detailError: '' };
-const sent = [], sendWithUndo = (l, f) => f(), doKey = () => {}, doSend = (n, e, t, o) => sent.push([t, o && o.turn]), loadIntoComposer = () => {}, attachLongPress = () => {};
+const sent = [], sendWithUndo = (n, l, f) => f(), doKey = () => {}, doSend = (n, e, t, o) => sent.push([t, o && o.turn]), loadIntoComposer = () => {}, attachLongPress = () => {};
 `
 	for _, f := range []string{"termButton", "termNote", "answerNodes", "atPrompt", "liveChips", "markKeyChip", "svNumberChips", "suggestionChip", "offeredQuestion", "dialogFocusQuestion"} {
 		src += jsWhole(t, page, f) + "\n"

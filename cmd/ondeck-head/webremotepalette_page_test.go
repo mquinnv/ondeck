@@ -154,7 +154,7 @@ func boardSource(t *testing.T) string {
 		"swActRow", "swItem", "swIdent", "swPrCell", "swPrWidth", "swStateCell", "swBuild", "swMarkSel", "swShowSel", "swPickSel", "swMode", "swPreviewed", "swSelect", "swBack", "swKey", "renderSwitchboard", "fillKept",
 		"palItems", "palKey", "palAt", "palStep", "palQuery", "palRestOfClick", "palMove", "palRun", "palDo", "palHolds", "stepOf", "typeInto", "focusConfirm", "heldEnter", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
 		"draftHolds", "backToQueue", "skipSession", "toggleConduct", "setConduct", "confirmSheet", "forgetSleeper", "endMode",
-		"imagesOf", "composerDraft", "renderThumbs"} {
+		"imagesOf", "outgoing", "composerDraft", "renderThumbs"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	i = strings.Index(page, "\n// ---------- the palette over an open session ----------")
@@ -162,7 +162,7 @@ func boardSource(t *testing.T) string {
 		t.Fatal("the page has no palette over an open session")
 	}
 	src += page[i:i+1+strings.Index(page[i+1:], "\n// ---------- ")] + "\n"
-	return src + jsFunction(t, page, "swOpen") + "\n" + jsLine(t, page, "FORCE_RESTING") + "\n" + jsLine(t, page, "forceRests") + "\n"
+	return src + jsFunction(t, page, "swOpen") + "\n" + jsLine(t, page, "FORCE_RESTING") + "\n" + jsLine(t, page, "pendingSend") + "\n" + jsLine(t, page, "forceRests") + "\n"
 }
 
 // The palette offers what applies to the session it is about, that session's

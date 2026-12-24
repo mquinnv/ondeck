@@ -657,7 +657,7 @@ const WebConvo = (() => {
   const UNCONFIRMED_AFTER_MS = 30 * 1000;
   const UNCONFIRMED_MS = 10 * 60 * 1000;
   const UNCONFIRMED_KEEP = 3;
-  const SHOWN = new Set(['sending', 'sent', 'unconfirmed']); // the states drawn
+  const SHOWN = new Set(['held', 'sending', 'sent', 'unconfirmed']); // the states drawn
 
   // queuedForm is text on the basis the server lists a queued message: trimmed
   // and cut to QUEUED_CAP code points (Go runes), and only then squashed, as
@@ -675,7 +675,8 @@ const WebConvo = (() => {
   // settlePending returns pending brought up to date with cv: the page keeps
   // the result, and draws what shownSends picks from it. pending is
   // [{ name, text, images, id, rev, state, at, seen, queued }]; id and rev are cv's
-  // when the text was sent, or '' and -1 when no conversation was held. state is 'sending' (the POST is out), 'sent',
+  // when the text was sent, or '' and -1 when no conversation was held. state is 'held' (not sent
+  // yet: undoable, or waiting for its images), 'sending' (the POST is out), 'sent',
   // 'seen' (its prompt is in the conversation) or 'unconfirmed'; queued is
   // set while the message waits in Claude Code's queue.
   //
@@ -717,8 +718,8 @@ const WebConvo = (() => {
     const queued = (cv.queued || []).map((q) => ({ text: squash(q), long: Array.from(String(q)).length >= QUEUED_CAP, used: false }));
     const out = [];
     for (const p of pending) {
-      if (p.state !== 'sending' && now - p.at >= UNCONFIRMED_MS) continue;
-      if (p.state === 'seen' || p.name !== cv.name) {
+      if (p.state !== 'held' && p.state !== 'sending' && now - p.at >= UNCONFIRMED_MS) continue;
+      if (p.state === 'held' || p.state === 'seen' || p.name !== cv.name) {
         out.push(p);
         continue;
       }

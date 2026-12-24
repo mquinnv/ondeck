@@ -148,7 +148,7 @@ async function api(path, body) {
   if (r) { const e = new Error(r); e.code = r; throw e; }
   return {};
 }
-const afterAnswer = () => {}, toast = () => {}, autosize = () => {}, pollQueue = () => {}, pollDetail = () => {}, pendSend = () => {}, pendSettle = () => {};
+const afterAnswer = () => {}, toast = () => {}, autosize = () => {}, pollQueue = () => {}, pollDetail = () => {}, pendSend = () => {}, pendSettle = () => {}, clearNote = () => {}, sendErr = () => {};
 const handleWriteFailure = () => false;
 const $ = () => ({ value: '' });
 async function offerReplaceAfterDismiss() {}

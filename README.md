@@ -1491,7 +1491,7 @@ For each waiting session it shows:
   over a dialog. When the session is at its prompt (waiting for you, or resting there while
   background work it started runs on), they're the next things
   you'd likely type, listed under Suggested. Tap one to send it.
-  You get about two seconds to undo it, since a mis-tap on a phone is easy.
+  You get about two seconds to undo it, on the message itself, since a mis-tap on a phone is easy.
   Tap ✎ on a typed suggestion to load it into the keyboard and edit it first. There's at most one
   successful call per screen: a multi-question dialog drafts again after each
   number key or Enter you press, and a failed call retries after a back-off,
@@ -1509,6 +1509,11 @@ For each waiting session it shows:
   again right after a run. Their safety filter runs first, so a slash-form
   review (`/code-review`) or a `/pr-loop 3` from the model is dropped, not
   converted; only a bare `/pr-loop` gets through.
+- **What you send** appears in the conversation at once, faded and marked
+  "Sending…" until the lobby has typed it, then like any message of yours. (In
+  the terminal view, a line above the message box says it is on its way.) If it
+  is refused, the text is back in the box and the reason stays on that line
+  until you dismiss it or send again.
 - **Images** can go with a message to a Claude session: paste one, drop it on the
   page, or tap ＋ (on a phone that offers photos and the camera). PNG, JPEG, GIF
   and WebP, up to 10 MB each and five to a message. They show above the message box with a
