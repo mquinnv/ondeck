@@ -58,9 +58,8 @@ type PlanUsage struct {
 	Fetched bool
 }
 
-// usageTimeout bounds one poll. The measured spawn is ~2.2s including the
-// user's SessionStart hooks, so this leaves generous headroom while still
-// guaranteeing the poll goroutine returns.
+// usageTimeout bounds one poll. A spawn takes a few seconds, so this leaves
+// generous headroom while still guaranteeing the poll goroutine returns.
 const usageTimeout = 20 * time.Second
 
 // fetchPlanUsage spawns a short-lived Claude Code and asks it, over the SDK
@@ -88,6 +87,13 @@ func fetchPlanUsage(ctx context.Context, claudeBin, configDir string, now time.T
 		"--no-session-persistence",
 		"--strict-mcp-config",
 		"--mcp-config", `{"mcpServers":{}}`,
+		// No one opened this session, so none of the user's hooks, plugins'
+		// included, should hear about it. On the command line the setting
+		// outranks the user's own settings files and leaves the config
+		// directory, and so the login, alone. (--bare would skip hooks too,
+		// but it never reads the OAuth login.) Hooks an organization deploys
+		// through managed settings still run.
+		"--settings", `{"disableAllHooks":true}`,
 	)
 	// TMUX_PANE must not reach the child: the pane-map hook keys its pane-map
 	// file on it and exits immediately when it is absent. Without this, a poll
@@ -493,12 +499,11 @@ func mirrorLegacyRateLimits(path string, raw rawRateLimitsFile) {
 
 // usageTTL is how long a cached usage read stays authoritative.
 //
-// Fifteen minutes because a poll is not free: it spawns a Claude Code (~2.2s)
-// and fires every SessionStart hook the user has installed. Suppressing those
-// hooks means isolating CLAUDE_CONFIG_DIR, which also loses the OAuth profile
-// and so loses the answer. Weekly windows move slowly enough that this costs
-// nothing in freshness, and the fast-moving 5h meter does not come from here at
-// all — it rides the free statusline path.
+// Fifteen minutes because a poll is not free: it spawns a Claude Code, which
+// takes a few seconds. (It runs none of the user's hooks: see
+// fetchPlanUsage.) Weekly windows move slowly enough that this costs nothing in
+// freshness, and the fast-moving 5h meter does not come from here at all — it
+// rides the free statusline path.
 const usageTTL = 15 * time.Minute
 
 // usageLockStale is when a lock file is presumed abandoned by a crashed poller.

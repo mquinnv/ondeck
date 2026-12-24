@@ -4756,8 +4756,8 @@ func TestUsageMsgErrorKeepsRowsAndRetries(t *testing.T) {
 //
 // And that answer must quiet the SPAWNS: a plan with no model-scoped window
 // renders nothing no matter how often we ask, so asking every usageTTL for the
-// life of the pane buys a Claude Code spawn and six SessionStart hooks per
-// quarter hour in exchange for nothing at all. Quieted, never latched — the
+// life of the pane buys a Claude Code spawn per quarter hour in exchange for
+// nothing at all. Quieted, never latched — the
 // window expires (see TestUsageQuietWindowExpires) in case the plan gains one.
 func TestUsageMsgRealAnswerReplacesRows(t *testing.T) {
 	now := time.Now()
@@ -5061,8 +5061,7 @@ func TestLobbyInitStartsUsageLoop(t *testing.T) {
 // user who kept their own statusline — exactly the case setStatusLine
 // deliberately declines to take over — sits in that state permanently, and
 // before this the pull loop kept spawning a Claude Code every fifteen minutes
-// for them anyway, firing every SessionStart hook on the machine each time,
-// for zero visible output.
+// for them anyway, for zero visible output.
 //
 // The tick itself keeps running (it is a file read, and it is how rows another
 // pane fetched arrive here); only the spawn is withheld, and it comes back by

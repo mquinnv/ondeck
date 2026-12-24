@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,5 +126,42 @@ func TestUsageProbeEmptiesItsDirectoryFirst(t *testing.T) {
 	}
 	if _, err := os.Stat(keep); err != nil {
 		t.Errorf("emptying followed a link out of the probe dir: %v", err)
+	}
+}
+
+// Every hook the user has installed, plugins' included, would otherwise run on
+// each poll: a session start and end that no one opened, every fifteen
+// minutes per account. The setting goes on the command line because it wins
+// there over every settings file but a managed one, and leaves the config
+// directory, and so the login, alone.
+func TestUsageProbeDisablesHooks(t *testing.T) {
+	withProbeDir(t, filepath.Join(t.TempDir(), "probe"))
+	out := filepath.Join(t.TempDir(), "args")
+	bin := filepath.Join(t.TempDir(), "fake-claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + out + "'\n" +
+		"cat <<'EOF'\n" + `{"type":"control_response","response":{"subtype":"success","request_id":"usage-1","response":{"rate_limits_available":true,"limits":[]}}}` + "\nEOF\ncat >/dev/null\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, configDir := range []string{"", "/accounts/bespoke"} {
+		if _, err := fetchPlanUsage(context.Background(), bin, configDir, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(out)
+		args := strings.Split(strings.TrimSpace(string(b)), "\n")
+		i := slices.Index(args, "--settings")
+		if i < 0 || i+1 >= len(args) {
+			t.Fatalf("config dir %q: args %q carry no --settings", configDir, args)
+		}
+		var settings struct {
+			DisableAllHooks bool `json:"disableAllHooks"`
+		}
+		if err := json.Unmarshal([]byte(args[i+1]), &settings); err != nil || !settings.DisableAllHooks {
+			t.Errorf("config dir %q: --settings %q (%v), want disableAllHooks true", configDir, args[i+1], err)
+		}
+		// --bare skips hooks too, but never reads the OAuth login.
+		if slices.Contains(args, "--bare") {
+			t.Errorf("config dir %q: --bare loses the login", configDir)
+		}
 	}
 }

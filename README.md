@@ -2109,14 +2109,15 @@ for them**:
 
 ```
 claude -p --input-format stream-json --output-format stream-json \
-       --no-session-persistence --strict-mcp-config --mcp-config '{"mcpServers":{}}'
+       --no-session-persistence --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+       --settings '{"disableAllHooks":true}'
 ```
 
 What that costs you, stated exactly:
 
-- **~2.2 seconds, and it fires your `SessionStart` hooks** — the same ones any `claude`
-  start fires. Suppressing them means isolating `CLAUDE_CONFIG_DIR`, which also loses the
-  OAuth profile the answer depends on, so it is not an option.
+- **A few seconds of a `claude` process, and none of your hooks.** `disableAllHooks` is
+  passed for that one run, so your own and your plugins' hooks do not fire. Hooks your
+  organization deploys through managed settings still do.
 - **No tokens and no inference.** No user message is ever sent; the probe that
   established this returned `total_cost_usd: 0` and an empty `model_usage`. It does not
   consume any of the limit it reports.
@@ -3054,7 +3055,7 @@ each only when that feature is in use:
 Four things in ondeck are **calls to the Anthropic API, made with your own
 `ANTHROPIC_API_KEY` and billed to your account**. Nothing else ondeck does is billed:
 the `claude` process behind the per-model weekly meters sends no message and runs no
-inference (it does cost ~2.2s and one firing of your `SessionStart` hooks per poll; see
+inference (it does cost a few seconds of a local process per poll; see
 **The statusline command and the account meters**).
 
 | Call | When it runs | How often, at most | How to turn it off |
