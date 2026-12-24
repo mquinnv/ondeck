@@ -368,3 +368,68 @@ func TestCompactSummaryIsNotAPrompt(t *testing.T) {
 		t.Errorf("lastUserPrompt = %q, want %q", got, "merge it")
 	}
 }
+
+// restartNotice is the record Claude Code writes when it resumes a session
+// whose background agents were cut off. It starts no turn.
+const restartNotice = "<task-notification>\n" +
+	"<task-id>a0c391342aac851a1</task-id>\n" +
+	"<task-id>a1fe5643644890600</task-id>\n" +
+	"<task-id>a8a3b78192759cad9</task-id>\n" +
+	"<status>stopped</status>\n" +
+	"<summary>3 background agents didn't finish before the previous session ended: \"Code review PR 1 round 2\" (a0c391342aac851a1)</summary>\n" +
+	"</task-notification>"
+
+// Five sessions showed Thinking for five hours after a reboot (2026-12-24):
+// nothing ever answers the notice.
+func TestRestartNoticeReadsIdle(t *testing.T) {
+	ts := time.Unix(1_754_700_000, 0)
+	ended := Event{Type: "assistant", UserText: "all done", Timestamp: ts.Add(-time.Hour).Format(time.RFC3339)}
+	notice := Event{Type: "user", UserText: restartNotice, Timestamp: ts.Format(time.RFC3339)}
+	prompt := Event{Type: "user", UserText: "review it", Timestamp: ts.Add(-time.Minute).Format(time.RFC3339)}
+	for name, events := range map[string][]Event{
+		"after an ended turn":        {ended, notice},
+		"after an unanswered prompt": {ended, prompt, notice},
+	} {
+		got := classifyState(events, 0, time.Time{}, 0, ts.Add(5*time.Hour))
+		if got.Kind != StateIdle {
+			t.Errorf("%s: got %v, want StateIdle", name, got.Kind)
+		}
+		if !got.Anchored || !got.Since.Equal(ts) {
+			t.Errorf("%s: Since = %v (anchored %v), want the notice's own timestamp %v", name, got.Since, got.Anchored, ts)
+		}
+	}
+}
+
+func TestTurnAfterRestartNoticeReadsThinking(t *testing.T) {
+	events := []Event{
+		{Type: "user", UserText: restartNotice},
+		{Type: "user", UserText: "carry on"},
+	}
+	if got := classifyState(events, 0, time.Time{}, 0, time.Now()); got.Kind != StateThinking {
+		t.Errorf("got %v, want StateThinking", got.Kind)
+	}
+}
+
+// Every other stopped or completed notice does start a turn.
+func TestOrdinaryStoppedNoticeStillReadsThinking(t *testing.T) {
+	for name, text := range map[string]string{
+		"completed": "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n" +
+			"<summary>Agent \"x\" finished</summary>\n</task-notification>",
+		"stopped by hand": "<task-notification>\n<task-id>a1</task-id>\n<status>stopped</status>\n" +
+			"<summary>Agent \"x\" was stopped</summary>\n</task-notification>",
+		"a result quoting the notice": "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n" +
+			"<summary>Agent \"x\" finished</summary>\n<result>" + restartNotice + "</result>\n</task-notification>",
+	} {
+		events := []Event{{Type: "user", UserText: text}}
+		if got := classifyState(events, 0, time.Time{}, 0, time.Now()); got.Kind != StateThinking {
+			t.Errorf("%s: got %v, want StateThinking", name, got.Kind)
+		}
+	}
+}
+
+func TestRestartNoticeQuotedInProseIsNotOne(t *testing.T) {
+	events := []Event{{Type: "user", UserText: "why does this read as thinking?\n" + restartNotice}}
+	if got := classifyState(events, 0, time.Time{}, 0, time.Now()); got.Kind != StateThinking {
+		t.Errorf("got %v, want StateThinking", got.Kind)
+	}
+}
