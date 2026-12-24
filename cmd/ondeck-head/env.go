@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -153,69 +155,161 @@ var envFileReadAttemptDone func()
 // apart from "read completed and simply found nothing" (worth retrying, per
 // envFileRetryDelays above).
 func readEnvFileValue(path string, keys []string, timeout time.Duration) (value string, timedOut bool) {
-	// The read runs in a goroutine because a FIFO open is uninterruptible: if no
-	// writer ever appears, this goroutine parks for the life of the process. That
-	// leak is bounded: envFileValue stops retrying a path the instant one attempt
-	// times out (see above), so a path contributes at most one parked goroutine,
-	// not one per retry. summarizerEnvOptions does two lookups (API key, then
-	// base URL) against the single default path, so the worst case at startup is
-	// 2 parked goroutines total, not 2 per lookup.
-	ch := make(chan string, 1)
-	go func() {
-		f, err := os.Open(path)
-		if err != nil {
-			if envFileReadAttemptDone != nil {
-				envFileReadAttemptDone()
-			}
-			ch <- ""
-			return
+	r, timedOut := readEnvFile(path, keys, true, timeout)
+	for _, v := range r.found {
+		if v != "" {
+			return v, timedOut
 		}
+	}
+	return "", timedOut
+}
 
-		// found[i] is keys[i]'s value. The scan stops early only at keys[0],
-		// since a later line may still hold a preferred key.
-		found := make([]string, len(keys))
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			k, v, ok := strings.Cut(line, "=")
-			if !ok {
-				continue
-			}
-			i := slices.Index(keys, strings.TrimSpace(k))
-			if i < 0 || found[i] != "" {
-				continue
-			}
-			found[i] = strings.TrimSpace(v)
-			if i == 0 {
+// envFileKeys reads several different settings from the env file in ONE read
+// and returns their values in the order of keys, "" for one the file lacks.
+// Settings that only make sense together must be read this way: read apart,
+// one can arrive and the next time out. A read that finds keys[0] is final:
+// what else it lacks is not configured. Otherwise it retries as envFileLookup
+// does.
+//
+// It is stricter than envFileLookup about what counts as having read the file:
+// one that could not be opened or read to its end, or a FIFO that answered
+// with nothing at all (the loser of a contended open), is envUnreadable.
+func envFileKeys(keyFile string, keys ...string) ([]string, envLookup) {
+	result := envAbsent
+	found := make([]string, len(keys))
+	for _, path := range claudeHeadEnvPaths(keyFile) {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		for attempt := 0; ; attempt++ {
+			r, timedOut := readEnvFile(path, keys, false, envFileTimeout)
+			if timedOut {
+				result = envUnreadable
 				break
 			}
-		}
-		// Close before signaling completion (not via defer, which would only
-		// run after this goroutine returns — after the value is already on the
-		// channel and the caller may have moved on). A caller must be able to
-		// rely on the fd being released the instant it observes this attempt's
-		// outcome.
-		f.Close()
-		if envFileReadAttemptDone != nil {
-			envFileReadAttemptDone()
-		}
-		v := ""
-		for _, val := range found {
-			if val != "" {
-				v = val
+			if !r.incomplete && r.found[0] != "" {
+				return r.found, envFound
+			}
+			if attempt >= len(envFileRetryDelays) {
+				if r.incomplete {
+					result = envUnreadable
+				}
 				break
 			}
+			time.Sleep(envFileRetryDelays[attempt])
 		}
-		ch <- v
-	}()
+	}
+	return found, result
+}
+
+// envFileRead is one finished read of an env file: a value per key asked for,
+// "" where there was none. incomplete means the values prove nothing about
+// what the file lacks: it could not be opened or read to its end, or it is a
+// FIFO that answered with no bytes.
+type envFileRead struct {
+	found      []string
+	incomplete bool
+}
+
+// parkedEnvRead is a FIFO read that outlived its timeout and is still blocked
+// in open. info says which FIFO, since a remounted one has the same path.
+type parkedEnvRead struct {
+	info os.FileInfo
+	ch   chan envFileRead
+}
+
+// parkedEnvReads holds the last timed-out read per path and set of keys. A
+// FIFO open can't be interrupted, so without this each attempt of a loop that
+// retries all night against a locked secret agent would leave one more thread
+// blocked, until the process hit its thread limit. The next attempt waits on
+// the parked read instead, which a returning writer answers like any other.
+var (
+	parkedEnvMu    sync.Mutex
+	parkedEnvReads = map[string]parkedEnvRead{}
+)
+
+// readEnvFile reads keys from path, bounded by timeout. With firstOnly the
+// keys are names for one value, preferred first, and the read stops at
+// keys[0]; otherwise it stops once it has them all.
+func readEnvFile(path string, keys []string, firstOnly bool, timeout time.Duration) (r envFileRead, timedOut bool) {
+	var ch chan envFileRead
+	id := fmt.Sprintf("%s\x00%t\x00%s", path, firstOnly, strings.Join(keys, "\x00"))
+	info, err := os.Stat(path)
+	fifo := err == nil && info.Mode()&os.ModeNamedPipe != 0
+	if fifo {
+		parkedEnvMu.Lock()
+		if p, ok := parkedEnvReads[id]; ok {
+			delete(parkedEnvReads, id)
+			if os.SameFile(p.info, info) {
+				ch = p.ch
+			}
+		}
+		parkedEnvMu.Unlock()
+	}
+	if ch == nil {
+		// The read runs in a goroutine because a FIFO open is uninterruptible:
+		// if no writer ever appears, it stays blocked.
+		ch = make(chan envFileRead, 1)
+		go func() { ch <- scanEnvFile(path, keys, firstOnly) }()
+	}
 
 	select {
-	case v := <-ch:
-		return v, false
+	case r := <-ch:
+		return r, false
 	case <-time.After(timeout):
-		return "", true
+		if fifo {
+			parkedEnvMu.Lock()
+			parkedEnvReads[id] = parkedEnvRead{info: info, ch: ch}
+			parkedEnvMu.Unlock()
+		}
+		return envFileRead{found: make([]string, len(keys))}, true
 	}
+}
+
+// scanEnvFile is readEnvFile's blocking part.
+func scanEnvFile(path string, keys []string, firstOnly bool) envFileRead {
+	if envFileReadAttemptDone != nil {
+		defer envFileReadAttemptDone()
+	}
+	r := envFileRead{found: make([]string, len(keys))}
+	f, err := os.Open(path)
+	if err != nil {
+		r.incomplete = true
+		return r
+	}
+	// Closed before this returns, so before the outcome is on the channel: a
+	// caller must be able to rely on the fd being released the instant it
+	// observes this attempt's outcome.
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	// Some secrets (a whole JSON key on one line) outgrow the default 64 KiB.
+	sc.Buffer(nil, 1<<20)
+	empty := true
+	for sc.Scan() {
+		empty = false
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		i := slices.Index(keys, strings.TrimSpace(k))
+		if i < 0 || r.found[i] != "" {
+			continue
+		}
+		r.found[i] = strings.TrimSpace(v)
+		if firstOnly && i == 0 {
+			return r
+		}
+		if !firstOnly && !slices.Contains(r.found, "") {
+			return r
+		}
+	}
+	info, err := f.Stat()
+	fifo := err == nil && info.Mode()&os.ModeNamedPipe != 0
+	r.incomplete = sc.Err() != nil || (empty && fifo)
+	return r
 }

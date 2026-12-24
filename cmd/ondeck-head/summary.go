@@ -225,16 +225,64 @@ type Summarizer struct {
 // reading of it along with the credential autoload. Without this, a user behind a
 // gateway — whose ANTHROPIC_API_KEY is a *proxy* token — would have that token
 // sent to api.anthropic.com: a secret disclosed to a host they never chose.
+//
+// For the same reason a base URL that could not be read is a failed attempt, not
+// an absent base URL (see lookupSummarizerCreds).
 func summarizerEnvOptions(cfg SummaryConfig) []option.RequestOption {
-	key := configValue(cfg.APIKeyFile, "ANTHROPIC_API_KEY")
-	if key == "" {
+	creds, how := lookupSummarizerCreds(cfg.APIKeyFile)
+	if how != envFound {
 		return nil
 	}
-	opts := []option.RequestOption{option.WithAPIKey(key)}
-	if base := configValue(cfg.APIKeyFile, "ANTHROPIC_BASE_URL"); base != "" {
-		opts = append(opts, option.WithBaseURL(base))
+	return creds.options()
+}
+
+// summarizerCreds is the API key and the base URL it is for, "" when none is
+// configured.
+type summarizerCreds struct {
+	key, base string
+}
+
+func (c summarizerCreds) options() []option.RequestOption {
+	opts := []option.RequestOption{option.WithAPIKey(c.key)}
+	if c.base != "" {
+		opts = append(opts, option.WithBaseURL(c.base))
 	}
 	return opts
+}
+
+// lookupSummarizerCreds finds the key and its base URL, each in the process
+// environment or failing that in the key file, and says why when it can't.
+// What the environment lacks comes from one read of the file, so a secret agent
+// that locks between two reads can't hand over a proxy token without the URL
+// it belongs to. Even with the key in the environment, an unreadable file is
+// envUnreadable: it may name a base URL.
+func lookupSummarizerCreds(keyFile string) (summarizerCreds, envLookup) {
+	c := summarizerCreds{
+		key:  strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
+		base: strings.TrimSpace(os.Getenv("ANTHROPIC_BASE_URL")),
+	}
+	var how envLookup
+	var found []string
+	switch {
+	case c.key != "" && c.base != "":
+		return c, envFound
+	case c.key != "":
+		found, how = envFileKeys(keyFile, "ANTHROPIC_BASE_URL")
+		c.base = found[0]
+		if how == envAbsent {
+			how = envFound // the key is there; no base URL is configured
+		}
+	case c.base != "":
+		found, how = envFileKeys(keyFile, "ANTHROPIC_API_KEY")
+		c.key = found[0]
+	default:
+		found, how = envFileKeys(keyFile, "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL")
+		c.key, c.base = found[0], found[1]
+	}
+	if how != envFound {
+		return summarizerCreds{}, how
+	}
+	return c, envFound
 }
 
 // configValue prefers the process environment, then the configured key file.
