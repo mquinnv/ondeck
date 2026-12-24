@@ -719,6 +719,8 @@ func voiceWarns(lines []string) []string {
 
 func TestVoiceTmuxWarnings(t *testing.T) {
 	voice := swSession{Name: "voice", ClaudePane: "%4", State: "Thinking", VoiceConductor: true}
+	codex, conductor := wrapSess(), wrapSess()
+	codex.Codex, conductor.VoiceConductor = true, true
 	for _, c := range []struct {
 		name string
 		web  swSession
@@ -729,6 +731,9 @@ func TestVoiceTmuxWarnings(t *testing.T) {
 		{"idle, no head", idle("web", "%3"), nil, []string{"kill-session", "-t", "web"}, nil},
 		{"idle, with a head", wrapSess(), nil, []string{"kill-session", "-t", "web"},
 			[]string{"End session is the ordinary way to close this. kill-session skips its checks."}},
+		{"codex, with a head", codex, nil, []string{"kill-session", "-t", "web"}, nil},
+		{"the conductor, with a head", conductor, nil, []string{"kill-session", "-t", "web"},
+			[]string{"web is the voice conductor: this can end this call."}},
 		{"with a head, alerts only", wrapSess(), nil, []string{"kill-session", "-C", "-t", "web"}, nil},
 		{"with a head, a pane", wrapSess(), nil, []string{"kill-pane", "-t", "web"}, nil},
 		{"kill-server", working("web", "%3"), nil, []string{"kill-server"},

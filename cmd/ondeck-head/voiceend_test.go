@@ -180,6 +180,15 @@ func TestVoiceEndLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitTest(t, unpushed, "commit", "-q", "--allow-empty", "-m", "local")
+	dirtyUnpushed, dirtyAlone := clone(), t.TempDir()
+	runGitTest(t, dirtyUnpushed, "commit", "-q", "--allow-empty", "-m", "local")
+	runGitTest(t, dirtyAlone, "init", "-q", "-b", "main")
+	runGitTest(t, dirtyAlone, "commit", "-q", "--allow-empty", "-m", "c")
+	for _, dir := range []string{dirtyUnpushed, dirtyAlone} {
+		if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A worktree that /done removed, with something left in its directory:
 	// git would answer for the checkout around it.
 	leftover := filepath.Join(clone(), ".claude", "worktrees", "w")
@@ -202,7 +211,10 @@ func TestVoiceEndLines(t *testing.T) {
 		forced []string
 	}{
 		{name: "clean", dir: clean, clean: []string{}, forced: []string{}},
-		{name: "dirty", dir: dirty, clean: []string{}, forced: []string{"It has uncommitted changes."}},
+		{name: "dirty and pushed", dir: dirty, clean: []string{}, forced: []string{"It has uncommitted changes."}},
+		{name: "dirty and unpushed", dir: dirtyUnpushed, clean: []string{}, forced: []string{"It has uncommitted changes.", "It has commits that aren't pushed."}},
+		{name: "dirty with no upstream", dir: dirtyAlone, clean: []string{},
+			forced: []string{"It has uncommitted changes.", "Its branch has no upstream, so whether its commits are pushed is unknown."}},
 		{name: "unpushed", dir: unpushed, clean: []string{}, forced: []string{"It has commits that aren't pushed."}},
 		{name: "no upstream", dir: origin, clean: []string{}, forced: []string{"Its branch has no upstream, so whether its commits are pushed is unknown."}},
 		{name: "directory gone", dir: filepath.Join(origin, "gone"), clean: []string{}, forced: []string{warnUnchecked}},
@@ -212,6 +224,10 @@ func TestVoiceEndLines(t *testing.T) {
 		{name: "draft", dir: clean, rows: "half a thought", clean: []string{warnDraft}, forced: []string{warnDraft}},
 		{name: "no prompt", dir: clean, screen: "$ ", clean: []string{warnNoPrompt}, forced: []string{warnNoPrompt}},
 		{name: "open PR", dir: clean, sess: pr("OPEN", true), clean: []string{}, forced: []string{"Its pull request 1306 is still open."}},
+		{name: "draft PR", dir: clean, sess: func(s *swSession) {
+			pr("OPEN", true)(s)
+			s.PRStatus.Draft = true
+		}, clean: []string{}, forced: []string{"Its pull request 1306 is still open."}},
 		{name: "merged PR", dir: clean, sess: pr("MERGED", true), clean: []string{}, forced: []string{}},
 		{name: "closed PR", dir: clean, sess: pr("CLOSED", true), clean: []string{}, forced: []string{}},
 		{name: "PR not known", dir: clean, sess: pr("", false), clean: []string{}, forced: []string{"Whether its pull request 1306 is merged is unknown."}},
@@ -411,6 +427,93 @@ func TestVoiceEndWarningGone(t *testing.T) {
 	}
 }
 
+// Git can take its time, and what happens meanwhile must be noticed before the
+// request is written.
+func TestVoiceEndChangedDuringGit(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	runGitTest(t, dir, "init", "-q", "-b", "main")
+	runGitTest(t, dir, "commit", "-q", "--allow-empty", "-m", "c")
+	for _, c := range []struct {
+		name, want string
+		do         func(hub *remoteHub, b *fakeBox) // done once git has run
+	}{
+		{"nothing", "not confirmed", func(*remoteHub, *fakeBox) {}},
+		{"a draft", "changed", func(_ *remoteHub, b *fakeBox) { b.rows = []string{"wait"} }},
+		{"a question", "changed", func(hub *remoteHub, _ *fakeBox) {
+			showWrap(hub, endSessWith(func(s *swSession) { s.State = "Asking" }))
+		}},
+		{"a turn", "busy", func(hub *remoteHub, _ *fakeBox) {
+			showWrap(hub, endSessWith(func(s *swSession) { s.State = "Thinking" }))
+		}},
+		{"a wrap-up started again", "changed", func(hub *remoteHub, _ *fakeBox) {
+			showWrap(hub, endSessWith(func(s *swSession) { s.Closing = "wrapup" }))
+		}},
+		{"another head", "changed", func(hub *remoteHub, _ *fakeBox) {
+			showWrap(hub, endSessWith(func(s *swSession) { s.HeadPane = "%6" }))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			hub, h, e, b := endHub(t)
+			writeEndRecord(t, dir, 1000)
+			id, _ := proposeID(t, h, "end", "web", "--force")
+
+			// A git that leaves a mark when it has run.
+			bin := t.TempDir()
+			mark := filepath.Join(bin, "ran")
+			script := "#!/bin/sh\n: > '" + mark + "'\nexec '" + git + "' \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			done := false
+			rest := hub.tmuxFn
+			hub.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+				if _, err := os.Stat(mark); err == nil && !done {
+					done = true
+					c.do(hub, b)
+				}
+				return rest(ctx, args...)
+			}
+			if _, r := runVoiceID(h, id); r.Result != c.want || !done {
+				t.Errorf("%+v, want %s; git ran: %v", r, c.want, done)
+			}
+			if wrote := len(e.writes) != 0; wrote != (c.want == "not confirmed") {
+				t.Errorf("wrote %q", e.writes)
+			}
+		})
+	}
+}
+
+// A git that used up its time leaves the last look its own.
+func TestVoiceEndSlowGit(t *testing.T) {
+	hub, _, _, _ := endHub(t)
+	writeEndRecord(t, t.TempDir(), 1000)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	was := voiceEndCheckBudget
+	voiceEndCheckBudget = 50 * time.Millisecond
+	t.Cleanup(func() { voiceEndCheckBudget = was })
+	if got := hub.checkVoiceEnd(context.Background(), endSess(), "$3", []string{warnUnchecked}, true); got != "" {
+		t.Errorf("refused %q", got)
+	}
+}
+
+func TestVoiceEndPushOutOfTime(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	const unknown = "Whether its commits are pushed couldn't be checked."
+	if got := voicePushWarnings(ctx, "no upstream", voicePushUnknown); !slices.Equal(got, []string{unknown}) {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestVoiceEndStopsWithItsContext(t *testing.T) {
 	hub, _, e, _ := endHub(t)
 	voiceEndWait = time.Minute
@@ -441,7 +544,7 @@ func TestVoiceEndStopsWithItsContext(t *testing.T) {
 // The wait must leave room for the checks before it.
 func TestVoiceEndFitsTheRun(t *testing.T) {
 	const captures = 10 * time.Second // they have limits of their own
-	if spent := voiceProposeBudget + captures + gitWaitDelay + voiceEndWait; spent >= voiceRunBudget {
+	if spent := voiceEndCheckBudget + gitWaitDelay + voiceEndRecheckBudget + captures + voiceEndWait; spent >= voiceRunBudget {
 		t.Errorf("a run may take %v of %v", spent, voiceRunBudget)
 	}
 }

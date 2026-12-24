@@ -195,6 +195,12 @@ func gitCleanReason(ctx context.Context, dir string) string {
 	if len(bytes.TrimSpace(status)) > 0 {
 		return "dirty tree"
 	}
+	return gitPushReason(ctx, dir)
+}
+
+// gitPushReason is gitCleanReason's second half: why the commits in dir's
+// checkout are not provably pushed, "" when they are.
+func gitPushReason(ctx context.Context, dir string) string {
 	ahead, err := gitCmd(ctx, dir, "rev-list", "--count", "@{upstream}..HEAD").Output()
 	if err != nil {
 		// rev-list fails when no upstream is configured — indistinguishable
