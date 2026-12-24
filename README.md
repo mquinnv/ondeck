@@ -1513,6 +1513,9 @@ For each waiting session it shows:
   again right after a run. Their safety filter runs first, so a slash-form
   review (`/code-review`) or a `/pr-loop 3` from the model is dropped, not
   converted; only a bare `/pr-loop` gets through.
+- **An answer you pick**, by tap, click or number key, is highlighted at once and
+  the others step back. Once it has landed they all fade out. Undo, or a refusal,
+  brings them back.
 - **What you send** appears in the conversation at once, faded and marked
   "Sending…" until the lobby has typed it, then like any message of yours. (In
   the terminal view, a line above the message box says it is on its way.) If it

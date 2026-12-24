@@ -193,6 +193,13 @@ main {
 /* The row Enter would pick, marked as the terminal does. */
 .opt[aria-current] { border-color: var(--accent); }
 .opt[aria-current]::before { content: '❯'; flex: none; color: var(--accent); }
+/* One is picked: it stands out and the rest step back, then, once it has gone,
+   they all fade. The rest stay live: a second pick replaces the first. */
+[data-pick] { cursor: pointer; transition: opacity .25s ease; }
+.picking [data-pick]:not(.picked), .picking .sugg:not(:has(.picked)) .sugg-edit { opacity: .3; }
+.opt.picked, .fixed.picked, .key.picked, .sugg:has(.picked) { background: color-mix(in srgb, var(--accent) 24%, var(--chip)); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.pick-gone > :not(.ask, .ask-note) { opacity: 0; pointer-events: none; transition: opacity .45s ease; }
+@media (prefers-reduced-motion: reduce) { [data-pick], .pick-gone > * { transition: none !important; } }
 .opt-desc { display: block; font-weight: 400; font-size: 13px; color: var(--dim); margin-top: 2px; }
 
 /* ---------- the screen: the page's main display ----------
@@ -987,45 +994,51 @@ body.chat.kb-open .esc-near { display: block; }
     white-space: pre; word-break: normal; overflow-x: auto;
     max-height: max(220px, calc(100vh - var(--composer-h, 140px) - 340px));
   }
-  /* Answers: terminal rows with their digit, not cards. */
+  /* Answers: cards with their digit, the whole of each the target. */
   body.sv .section-label { font-size: inherit; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--sw-faint); margin: 1em 1ch .25em; }
   body.sv .section-label::after { content: ''; flex: 1; border-top: 1px solid var(--sw-border); margin-left: 1ch; }
   body.sv .spark { color: var(--sw-wait); }
-  body.sv .opts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  body.sv .opts { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 1ch; }
   body.sv .opt, body.sv .sugg, body.sv .fixed, body.sv .key {
-    border-radius: 0; background: none; border: 0; font: inherit; color: var(--sw-fg); min-height: 0;
+    border-radius: 6px; background: none; border: 1px solid var(--sw-border); font: inherit; color: var(--sw-fg); min-height: 0;
   }
-  body.sv .opt, body.sv .sugg-send { padding: 1px 1ch; gap: 1ch; align-items: baseline; }
-  body.sv .opt:hover, body.sv .sugg:hover, body.sv .fixed:hover, body.sv .key:hover { background: var(--sw-sel-bg); }
+  body.sv .opt, body.sv .sugg-send { padding: 9px 1.25ch; gap: 1.25ch; align-items: baseline; cursor: pointer; }
+  body.sv .opt:hover, body.sv .sugg:has(.sugg-send:hover), body.sv .fixed:hover, body.sv .key:hover { background: var(--sw-sel-bg); border-color: var(--sw-faint); }
+  body.sv .opt.picked, body.sv .fixed.picked, body.sv .key.picked, body.sv .sugg:has(.picked) {
+    background: color-mix(in srgb, var(--sw-wait) 22%, var(--sw-bg)); border-color: var(--sw-wait); box-shadow: inset 0 0 0 1px var(--sw-wait); color: var(--sw-fg);
+  }
   body.sv .opt { font-weight: 700; }
   body.sv .opt .opt-mark, body.sv .key.suggested, body.sv .opt-sugg { color: var(--sw-wait); }
   body.sv .opt-desc { font-size: inherit; color: var(--sw-faint); font-weight: 400; margin: 0; }
   body.sv .keynum {
     width: auto; height: auto; border-radius: 0; padding: 0 1ch; background: var(--sw-badge-wait, var(--sw-wait)); color: var(--sw-ink); font-weight: 700;
   }
-  body.sv .suggestions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  body.sv .suggestions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 1ch; }
   body.sv .sugg { min-width: 0; }
   body.sv .sugg-send { min-height: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 1ch; }
   body.sv .sugg-send > .keynum { grid-row: span 2; align-self: start; }
   body.sv .sugg-send > :not(.keynum) { grid-column: 2; }
   body.sv .sugg-label { font-weight: 700; }
   body.sv .sugg-text { font-size: inherit; color: var(--sw-faint); margin: 0; white-space: pre-wrap; }
-  body.sv .sugg-edit { width: 4ch; border-left: 0; color: var(--sw-faint); font-size: inherit; }
+  body.sv .sugg-edit { width: 5ch; border-left: 1px solid var(--sw-border); color: var(--sw-faint); font-size: inherit; cursor: pointer; }
+  body.sv .sugg-edit:hover { background: var(--sw-sel-bg); color: var(--sw-fg); }
   body.sv .shimmer { height: 1.5em; border-radius: 0; background: linear-gradient(90deg, var(--sw-bg) 0%, var(--sw-sel-bg) 50%, var(--sw-bg) 100%); background-size: 200% 100%; }
   body.sv .note { font-size: inherit; color: var(--sw-faint); padding: 0 1ch; }
   body.sv .note.bad { color: var(--sw-red); }
-  body.sv .fixed-row { gap: 0 2ch; padding: 0 1ch; }
-  body.sv .fixed { padding: 0 1ch; font-weight: 400; color: var(--sw-faint); }
+  body.sv .fixed-row { gap: 8px; padding: 0 1ch; }
+  body.sv .fixed { padding: 7px 1.25ch; font-weight: 400; }
   body.sv .fixed::before { content: '❯ '; }
   body.sv .keys { display: flex; gap: 1ch; padding: 0 1ch; }
-  body.sv .key { height: auto; padding: 0 1ch; border: 1px solid var(--sw-border); font-weight: 400; }
+  body.sv .key { height: auto; min-width: 5ch; padding: 7px 1.25ch; font-weight: 400; cursor: pointer; }
   body.sv .sleep-acts { padding: 0 1ch; }
   body.sv .sv-prompt { color: var(--sw-wait); font-weight: 700; }
   /* The composer: the terminal's ❯ prompt between rules, the action key
      chips over it and the key footer under it. */
   body.sv .composer { background: var(--sw-bg); backdrop-filter: none; -webkit-backdrop-filter: none; border-top: 0; padding: 6px 22px 8px; }
   body.sv .composer-inner { max-width: var(--center-w); }
-  body.sv .actions { gap: 2ch; margin: 0 0 4px; padding: 0 1ch; }
+  body.sv .actions { gap: 8px; margin: 0 0 8px; padding: 0 1ch; }
+  body.sv .actions .act:not(.hidden) { padding: 5px 1.25ch; border: 1px solid var(--sw-border); border-radius: 6px; }
+  body.sv .actions .act:hover { background: var(--sw-sel-bg); border-color: var(--sw-faint); text-decoration: none; }
   body.sv .act, body.sv .sleep-acts .act {
     height: auto; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: var(--sw-faint); cursor: pointer;
     white-space: pre;
@@ -1876,8 +1889,9 @@ let pendingSend = null;
 // Every one-tap send waits out a short undo window first: a mis-tap on a
 // phone is cheap to make and expensive to land in a session. A message (text)
 // is in the conversation from the tap, with its Undo; fn gets its entry, for
-// doSend's pend. A key press has no message: it is noted by the composer.
-function sendWithUndo(name, label, fn, text) {
+// doSend's pend. A key press has no message: it is noted by the composer. pick
+// is the data-pick of the answer chosen, if it was one (setPick).
+function sendWithUndo(name, label, fn, text, pick) {
   // A second tap inside the window replaces the pending send; say so, so
   // the first one is never dropped silently.
   let was = '';
@@ -1890,16 +1904,42 @@ function sendWithUndo(name, label, fn, text) {
   mine.undo = () => {
     clearTimeout(mine.timer);
     if (pendingSend === mine) pendingSend = null;
+    setPick(null);
     if (p) pendDrop(p); else clearNote(name);
   };
   mine.timer = setTimeout(async () => {
     pendingSend = null;
     if (!p) clearNote(name);
-    await fn(p);
+    const ok = await fn(p);
+    if (PICK === mine.pick) pickDone(ok === true);
   }, 1800);
   pendingSend = mine;
+  if (pick) setPick(mine.pick = { name, at: DEC.for, id: pick, gone: false });
   if (p) { p.undo = mine.undo; clearNote(name); drawSends(name); if (was) note(name, was); }
   else note(name, (was ? was + ' ' : '') + label, false, mine.undo);
+}
+
+// PICK is the answer just chosen: { name, at, id, gone }. It is marked at once
+// and, once it has landed (gone), the answers fade, since they are used up. at
+// is what they answered (DEC.for): answers to anything else are not marked.
+// Undone or refused, they are all back. So they are if the same question is
+// still there PICK_GONE_MS on, as when the dialog didn't take the key.
+const PICK_GONE_MS = 10000;
+let PICK = null;
+function setPick(p) { PICK = p; markPick(); }
+function pickDone(ok) {
+  if (!ok) { setPick(null); return; }
+  const p = PICK;
+  p.gone = true; markPick();
+  setTimeout(() => { if (PICK === p) setPick(null); }, PICK_GONE_MS);
+}
+// markPick marks the answers as drawn: again after each redraw.
+function markPick() {
+  if (!DEC.node) return;
+  const p = PICK && PICK.at === DEC.for ? PICK : null;
+  DEC.node.classList.toggle('picking', !!p);
+  DEC.node.classList.toggle('pick-gone', !!p && p.gone);
+  DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('picked', !!p && b.dataset.pick === p.id));
 }
 
 // outgoing: something typed or tapped for the session on screen is still on
@@ -2063,6 +2103,7 @@ async function doKey(name, episode, key, advance, okMsg, offer) {
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
+    return true;
   } catch (e) {
     if (e.code === 'unconfirmed') { sendErr(name, e.message); pollDetail(); return; }
     // An Esc or Enter the lobby would not send: on the account dialog Esc
@@ -3347,6 +3388,7 @@ const DEC = {
   sig: '',    // the answers'
   key: '',    // which question is in box; '' for none
   asked: '',  // the last one the conversation had
+  for: '',    // what the answers are for: session, episode, turn, question
   on: [],     // what there is to answer, in either view: session, its waiting spell, the dialog's question
 };
 // termButton goes to the terminal, for what is not shown here.
@@ -3437,12 +3479,14 @@ function renderDecision(ds, d) {
     const first = home.firstChild;
     DEC.box.forEach(n => home.insertBefore(n, first));
   }
+  DEC.for = JSON.stringify([ds.name, ds.episode, d && d.session && d.session.turn || '', !!ds.dialog, question]);
   const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, d && d.session && d.session.turn, !!d, !!(d && d.screen), detailErr,
     fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies]);
-  if (sig === DEC.sig) return res;
+  if (sig === DEC.sig) { markPick(); return res; }
   DEC.sig = sig;
   Array.from(DEC.node.childNodes).forEach(n => { if (!DEC.box.includes(n)) n.remove(); });
   DEC.node.append(answerNodes(ds, d, fc, term, can));
+  markPick();
   return res;
 }
 
@@ -3470,12 +3514,12 @@ function answerNodes(ds, d, fc, term, can) {
       rows.forEach(o => {
         const k = String(o.n);
         const b = el('button', 'opt');
-        b.dataset.key = k;
+        b.dataset.key = k; b.dataset.pick = 'k:' + k;
         if (o.n === fc.selected) b.setAttribute('aria-current', 'true');
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }));
+        b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }), '', b.dataset.pick);
         opts.append(b);
       });
       after.append(opts);
@@ -3483,8 +3527,8 @@ function answerNodes(ds, d, fc, term, can) {
     const keys = el('div', 'keys');
     if (d && !rows.length) ['1', '2', '3', '4'].forEach(k => {
       const b = el('button', 'key', k);
-      b.dataset.key = k;
-      b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k, () => doKey(ds.name, ds.episode, k, true, undefined, { question: offeredQuestion(fc) }));
+      b.dataset.key = k; b.dataset.pick = 'k:' + k;
+      b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k, () => doKey(ds.name, ds.episode, k, true, undefined, { question: offeredQuestion(fc) }), '', b.dataset.pick);
       keys.append(b);
     });
     [['↑', 'Up'], ['↓', 'Down'], ['⏎', 'Enter'], ['Esc', 'Escape']].forEach(([label, k]) => {
@@ -3587,7 +3631,8 @@ function answerNodes(ds, d, fc, term, can) {
     const row = el('div', 'fixed-row');
     S.replies.forEach(r => {
       const b = el('button', 'fixed', r);
-      b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend }), r);
+      b.dataset.pick = 'r:' + r;
+      b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend }), r, b.dataset.pick);
       attachLongPress(b, () => loadIntoComposer(r));
       row.append(b);
     });
@@ -3668,14 +3713,15 @@ function suggestionChip(s, it, fc, question, turn) {
   const wrap = el('div', 'sugg' + (it.key ? ' key-sugg' : ''));
   const send = el('button', 'sugg-send');
   if (it.key) {
-    send.dataset.key = it.key;
+    send.dataset.key = it.key; send.dataset.pick = 'k:' + it.key;
     send.append(el('span', 'keynum', it.key), el('span', 'sugg-label', it.label));
-    send.onclick = () => sendWithUndo(s.name, 'Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true, undefined, offer));
+    send.onclick = () => sendWithUndo(s.name, 'Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true, undefined, offer), '', send.dataset.pick);
     wrap.append(send);
   } else {
+    send.dataset.pick = 't:' + it.text;
     send.append(el('div', 'sugg-label', it.label));
     if (it.text && it.text !== it.label) send.append(el('div', 'sugg-text', it.text));
-    send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend }), it.text);
+    send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend }), it.text, send.dataset.pick);
     const edit = el('button', 'sugg-edit', '✎');
     edit.setAttribute('aria-label', 'Edit before sending');
     edit.onclick = () => loadIntoComposer(it.text);
