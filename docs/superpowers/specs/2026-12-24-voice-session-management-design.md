@@ -40,7 +40,7 @@ the phone already do both by asking the session's head, which decides.
 | `propose transfer NAME ACCOUNT` | the lobby's `t`; ACCOUNT may be `codex` | yes |
 | `wake NAME` | wake a sleeper | no |
 | `defer NAME ['REASON']` | defer, with a blocker | no |
-| `undefer NAME` | clear a defer; a sleeper is woken with its defer cleared | no |
+| `undefer NAME` | clear a defer; a sleeper is woken, and its defer cleared once it is up | no |
 | `priority NAME [--off]` | first in line, or not | no |
 
 `wrap`, not `done`: `voice done ID` marks a memory entry.
@@ -58,33 +58,51 @@ which `/done` only does to a clean one. So:
 - `wrapclean` on a session whose gate a plain `x` had opened outside a worktree
   types nothing: it goes back to watching under the stricter bar.
 
-A head from before this change drops both verbs unread. The lobby then says it
-got no answer. Nothing happens.
+The published phase does not say which bar opened a gate, so a gate that a plain
+`x` opened also shows as ready to end. The head then refuses `endclean` at the
+run, and says to wrap up first.
 
-An open PR keeps `/done` from removing the worktree, so such a session never
-becomes ready. The conductor says so and offers to leave it or to force it.
+A head from before this change drops both verbs unread. The lobby then says that
+it got no answer, or that the session is still there. Nothing happens.
+
+An open PR keeps `/done` from removing the worktree, so such a session does
+not become ready while the PR is open. The conductor says so and offers to leave
+it or to force it.
 
 ### Unsent text
 
 The wrap-up and `/exit` both clear the prompt first. `wrap` is refused while the
-prompt holds a draft, or can't be read. `propose end` warns about a draft.
+prompt holds a draft, or can't be read; the head looks again before it types.
+`propose end`, `sleep` and `transfer` warn about a draft. Their run reads the
+prompt again, and is refused as `changed` if it holds other text by then.
 
 ### Forcing
 
 Its read-back warns, as far as can be told: what state the session is in, that
 its wrap-up has not finished, uncommitted or unpushed work, its open PR, and
 unsent text. What can't be checked is said to be unknown, never left out.
+The run checks all of it again, and is refused as `changed` if there is something
+to warn of that was not read out.
+
+### Sleep and transfer
+
+Sleep takes only an idle session. Transfer takes one in any state and warns of it.
+Thinking, running a tool and compacting count as one state, a turn in progress;
+any other new state but idle is `changed`. A transfer still going after 80
+seconds carries on by itself, and the run says `STARTED, NOT FINISHED`.
 
 ### Progress
 
-`list`, `show` and `next` say when a session is wrapping up, has stopped short of
-clean, or is ready to end.
+`list`, `show` and `next` say when a session is wrapping up, is asking something
+in a dialog, has stopped short of clean, or is ready to end. A wrap-up that asks
+in plain text reads as stopped, or as ready where the tree is already clean.
 
 ### kill-session
 
-Still possible through `propose tmux`. For a session that has a head its
-read-back adds that End session is the ordinary way. The skill allows it only
-when Michael asks for it, or End session has failed on a stuck session.
+Still possible through `propose tmux`. For a session with a head,
+other than a Codex one or the conductor, its read-back adds that End session is
+the ordinary way. The skill allows it only when Michael asks for it, or End
+session has failed on a stuck session.
 
 ## Sessions left "thinking" after a restart
 

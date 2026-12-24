@@ -239,9 +239,10 @@ say yes. Then it moves to the next one. Questions, plain Yes or No on a
 permission prompt, and replies to idle sessions go by voice. Migrations,
 deploys, merges and pushes to main wait for the screen, and so does anything
 that grants standing permission. Those sessions move to the front of the
-desk's queue. It can also put a session on your screen when you ask. Starting a
-session with a brief, clearing unsent text and running any tmux command each
-take their own yes. See [Answering by voice](#answering-by-voice).
+desk's queue. It can also put a session on your screen, wrap one up, defer it or
+wake it when you ask. Ending, sleeping or transferring a session, starting one
+with a brief, clearing unsent text and running any tmux command each take their
+own yes. See [Answering by voice](#answering-by-voice).
 
 ### Several Claude accounts, one fleet
 
@@ -1335,7 +1336,7 @@ it took, it says so and asks you to check at the desk.
 
 #### Asking voice to do something
 
-Beyond the queue, the conductor can do four things when you ask:
+Beyond the queue, the conductor can do these things when you ask:
 
 - **Put a session on your screen and hold it there** (`voice screen NAME`), for
   example so that a 1Password approval is in front of you when you sit down.
@@ -1344,6 +1345,19 @@ Beyond the queue, the conductor can do four things when you ask:
   you switch away, when you hand the session back at the keyboard, when the
   session or the terminal goes, or with `voice release`. If the session is
   working at that point, a release can take you to the next waiting one at once.
+- **Wrap a session up** (`voice wrap NAME`). Its status pane types the wrap-up
+  command (`/done`), as `x` does, and the conductor relays what it asks. It is
+  refused while the prompt holds unsent text. Outside a worktree the wrap-up
+  counts as finished only with a clean, pushed tree.
+- **End a session** (`voice propose end NAME`), once its wrap-up has finished
+  clean. `--force` ends it without that. The conductor first reads out what may be
+  lost: uncommitted or unpushed work, an open pull request, unsent text. Codex
+  sessions are ended at the desk.
+- **Put a session to sleep, or move it to another account or to Codex**
+  (`voice propose sleep NAME ['REASON']`, `voice propose transfer NAME ACCOUNT`).
+- **Wake, defer or prioritise a session** (`voice wake`, `voice defer NAME
+  ['REASON']`, `voice undefer`, `voice priority NAME [--off]`). A reason of
+  `until 3pm` brings a deferred session back then.
 - **Start a session and hand it work** (`voice propose new PROJECT 'BRIEF'`).
   PROJECT is an exact name from the New picker, in any case, and a git checkout
   gets a worktree. The lobby adds "Stop and ask before any merge, deploy or
@@ -1354,15 +1368,15 @@ Beyond the queue, the conductor can do four things when you ask:
   copy is saved first, in `cleared/` under the conductor's directory. Text it
   can't read whole is refused as `unreadable`.
 - **Run any tmux command** (`voice propose tmux ARGS...`): type into a pane, run
-  a shell command, change a setting, end a session. Nothing is always refused.
+  a shell command, change a setting. Nothing is always refused.
   A permission prompt that waits for the desk can be answered this way too, by
   approving the exact key.
 
-The screen needs only your request. Each of the others is proposed first: the
-lobby holds one exact action under an ID and prints its target, the command and
-any warnings (it ends a session that is still working, the pane shows a
-permission prompt, the prompt holds unsent text, a setting changes for every
-session). The conductor reads that back, and `voice run ID` does it after your
+The screen, a wrap-up, and waking, deferring or prioritising need only your
+request. Each of the others is proposed first: the lobby holds one exact action
+under an ID and prints its target, the command and any warnings (it ends a
+session that is still working, the pane shows a permission prompt, the prompt
+holds unsent text, a setting changes for every session). The conductor reads that back, and `voice run ID` does it after your
 yes. After a no, `voice cancel` drops it.
 
 What the lobby checks before a `run`:
@@ -1372,9 +1386,10 @@ What the lobby checks before a `run`:
 - You said something on the call, or typed something to the conductor, after the
   proposal was made. This is read from the conductor's own transcript, where text
   from sessions, tools and other agents does not count. Otherwise: `no_yes`.
-- The target is still the same pane, program, dialog and unsent text. Otherwise:
-  `changed`. A name must match a session exactly; tmux alone would take `api` for
-  `api-2` once `api` is gone.
+- The target is still the same pane, program, dialog and unsent text, and closing
+  a session would lose nothing you were not told of. Otherwise: `changed`. A name
+  must match a session exactly; tmux alone would take `api` for `api-2` once `api`
+  is gone.
 
 What it cannot check is what your words meant. Any speech after the proposal
 passes, so telling a yes from "hold on" is the conductor's job, by the rules in
