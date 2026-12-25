@@ -410,6 +410,15 @@ a.prchip:hover { text-decoration: underline; }
 .prchip .ck-pass { color: var(--pr); }
 .prchip .ck-pending { color: var(--pr-pending); }
 .prchip .ck-fail { color: var(--pr-closed); }
+/* The compact list (body.compact): one line a session, on the switchboard
+   (swRow leaves the second out) and in the phone's list. */
+body.compact .row { padding-top: 8px; padding-bottom: 8px; }
+body.compact .row-main { display: flex; align-items: baseline; gap: 8px; }
+body.compact .row-name { flex: 0 1 auto; overflow: hidden; }
+body.compact .row-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.compact .row-sub { flex: 1 1 0; min-width: 0; }
+body.compact .row .pill { flex: 0 1 auto; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sheet > .listmode { display: block; margin-left: auto; }
 .side-filter { display: none; }
 /* Group-by toggle (Status | Project), in the sidebar's filter bar and the
    phone sheet's header. */
@@ -782,6 +791,7 @@ body.chat.kb-open .esc-near { display: block; }
   .sw-line > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .sw-line2 > .sw-detail { grid-column: 2 / -1; }
   .sw-line > .sw-prc { overflow: visible; }
+  .sw-line > .sw-why { grid-column: span 2; white-space: nowrap; }
   .sw-ident { display: flex; }
   .sw-ident .sw-name { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .sw-row.sel .sw-name { background: var(--sw-fg); color: var(--sw-bg) !important; }
@@ -1096,6 +1106,7 @@ body.chat.kb-open .esc-near { display: block; }
       <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
       <button class="hbtn" id="newBtn" title="New session"><span>＋</span><span class="lbl">New</span></button>
       <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark"><span>◐</span><span class="lbl">Colour scheme</span></button>
+      <button class="hbtn listmode"></button>
       <a class="hbtn hidden" id="cfLink" rel="noopener noreferrer" title="Open this page through Cloudflare Access">Sign in with Cloudflare</a>
     </div>
   </div>
@@ -1152,6 +1163,7 @@ body.chat.kb-open .esc-near { display: block; }
     <button class="hbtn" id="sheetNewBtn" aria-label="New session" title="New session">＋</button>
     <button class="hbtn" id="sheetClose">Done</button>
   </div>
+  <button class="hbtn listmode"></button>
   <div id="sheetList"></div>
 </div>
 
@@ -2450,7 +2462,8 @@ function sessionRow(s, fam) {
   mid.append(nm);
   const why = s.deferred && s.defer_reason;
   // The topic leads (what the session is for), then what it is doing now.
-  const about = [s.topic, s.summary].filter(Boolean).join(' — ') || s.prompt || '';
+  // The compact list keeps the topic only, as the terminal's row does.
+  const about = compact ? s.topic || '' : [s.topic, s.summary].filter(Boolean).join(' — ') || s.prompt || '';
   const sub = el('div', 'row-sub' + (why ? ' deferred' : ''), why ? blockerGlyph(s.defer_reason, '◆') + ' ' + s.defer_reason : about);
   sub.title = why ? s.defer_reason : about;
   mid.append(sub);
@@ -4126,6 +4139,26 @@ document.querySelectorAll('.groupby button').forEach(b => b.addEventListener('cl
   if (!$('sheet').classList.contains('hidden')) renderSheet();
 }));
 syncGroupBy();
+// The compact list, the terminal's c: one line a session. Kept by this
+// browser only, apart from the lobby's own saved setting, and put on the page
+// before anything is drawn.
+const COMPACT_KEY = 'ondeck.remote.list';
+let compact = store.get(COMPACT_KEY) === 'compact';
+function listModeLabel() { return compact ? 'Full list' : 'Compact list'; }
+function syncListMode() {
+  document.body.classList.toggle('compact', compact);
+  document.querySelectorAll('.listmode').forEach(b => { b.textContent = listModeLabel(); });
+}
+function toggleCompact() {
+  compact = !compact;
+  // Not worth a word when it cannot be kept: it holds until a reload.
+  store.set(COMPACT_KEY, compact ? 'compact' : 'full');
+  syncListMode();
+  render();
+  if (swShown() && SW.root) swShowSel();
+}
+document.querySelectorAll('.listmode').forEach(b => b.addEventListener('click', () => toggleCompact()));
+syncListMode();
 // familyOrder lays one list's rows out as trees: a row whose parent (the
 // server-validated handoff link) is in the same list sits under it, children
 // in launch order; every other row keeps its place. A child whose parent is
@@ -4408,9 +4441,17 @@ function swRow(s, cols, prW, acctW, now) {
   l1.append(ctx, swCell('sw-model', s.model || ''));
   const badges = el('span');
   (s.badges || []).forEach(b => badges.append(swCell('sw-badge ' + (b.k === 'close' ? swCloseLook(b.t) : b.k), b.t)));
-  l1.append(badges, el('span'));
+  // With no second line the blocker follows its badge, cut to fit, as in the
+  // terminal (swInlineReason).
+  const why = compact && (s.badges || []).some(b => b.k === 'defer' || b.k === 'sleep') && (s.detail || []).find(p => p.k === 'blocker');
+  if (why) {
+    badges.className = 'sw-why';
+    badges.append(swCell('sw-d-blocker', why.t));
+    badges.title = why.t;
+    l1.append(badges);
+  } else l1.append(badges, el('span'));
   row.append(l1);
-  if ((s.detail || []).length) {
+  if (!compact && (s.detail || []).length) {
     const l2 = el('div', 'sw-line sw-line2');
     l2.style.setProperty('--sw-cols', cols);
     const d = el('span', 'sw-detail');
@@ -6209,6 +6250,7 @@ function paletteActions(s, where) {
   add('help', '?', 'Help', ['keys', 'shortcuts'], () => showHelp());
   if (board) {
     add('preview', 'v', 'Toggle preview', ['preview'], () => { S.previewOn = !S.previewOn; renderSwitchboard(); pollPreview(); });
+    add('compact', 'c', listModeLabel(), ['compact', 'list'], () => toggleCompact());
     add('reload', 'R', 'Reload the page', ['refresh'], () => location.reload());
   }
   return out;

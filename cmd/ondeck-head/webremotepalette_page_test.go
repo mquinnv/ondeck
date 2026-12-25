@@ -40,6 +40,10 @@ const ids = { input: el('textarea'), palInput: el('input') }, $ = id => ids[id] 
 $('newSheet').className = $('sheet').className = $('palette').className = 'hidden';
 $('palette').append($('palInput'), $('palList'));
 $('input').value = '';
+// An empty storage, for a test that brings none of its own (node's own warns).
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } });
+const listButtons = [el('button'), el('button')];
+document.querySelectorAll = sel => sel === '.listmode' ? listButtons : [];
 LIVE = document.body; document.body.append($('main'), $('input'), $('newSheet'), $('palette'), $('confirmHost'));
 const WIDE = { matches: true }; let inside = true;
 const KEYS = { restart: null };
@@ -143,6 +147,7 @@ func boardSource(t *testing.T) string {
 	for _, b := range []string{"const SW_FOOTER_ACTS = {"} {
 		src += jsBlock(t, page, b)
 	}
+	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\n"
 	for _, c := range []string{"SESSION_KEYS", "SWITCHBOARD_HELP", "CHORD_HELP"} {
 		src += webKeyMapBody(t, page, c) + "\n];\n"
 	}
@@ -219,7 +224,7 @@ took(); S.view = 'remix-3'; const late = act('wrap', cases.awake, 'session'); S.
   console.log(JSON.stringify(out));
 })();
 `)
-	const boardAny, sessionAny = " new new-account conduct theme help preview reload", " new new-account conduct theme help"
+	const boardAny, sessionAny = " new new-account conduct theme help preview compact reload", " new new-account conduct theme help"
 	wantHarness(t, got, map[string]any{
 		"board": map[string]any{
 			"awake":    "defer sleep priority" + boardAny,
