@@ -62,6 +62,7 @@ const stateText = s => s.state, stateClass = () => '', blockerGlyph = (r, other)
 const side = el('div'), list = el('div');
 const $ = id => id === 'sidebar' ? side : list;
 let groupBy = 'status';
+const compact = false;
 `
 	src += jsLine(t, page, "SW_GROUP_CLOSING") + "\n" + jsLine(t, page, "sidebarSig") + "\n" + string(webCountdownJS)
 	for _, f := range []string{"backText", "sessionRow", "statusGroups", "projectGroups", "sessionGroups",

@@ -1625,6 +1625,13 @@ resumes conducting. `Esc` clears the search; with nothing typed, `Esc` or `⌫`
 goes back to the last session. A click selects a row, a double click opens it,
 and a click on an action runs it.
 
+**Compact list.** **Compact list** (`c`, `Enter`) draws one line a session: the
+second line goes, and a deferred row's blocker follows its badge, cut to fit.
+**Full list** brings it back. On a phone the button is in the opened header (`⌄`)
+and at the top of the session list (`☰`), where a compact row keeps the name, PR,
+topic or blocker, countdown and state. Each browser remembers its own choice,
+apart from the lobby's.
+
 **The palette over a session.** `⌘K` or `Ctrl+K` (or `⌘F`) opens it, and the same
 keys or `Esc` close it. With nothing typed it lists this session's actions with
 their keys, then the other sessions; typing narrows both. Your draft stays as it
@@ -1638,8 +1645,8 @@ Both list only what the web can already do, and leave out what doesn't apply:
   help (`?`). A deferred session also has edit blocker (`D`) and sleep, edit
   blocker (`S`). A sleeping one has wake and undefer (`s`), edit blocker (`S`)
   and forget (`X`).
-- **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`)
-  and reload the page (`R`).
+- **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`),
+  compact list or full list (`c`) and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
   wrap up (`x`), close (`X`), restart Claude, resuming or fresh (`c`), parent
   session (`p`) and open the pull request (`o`).
