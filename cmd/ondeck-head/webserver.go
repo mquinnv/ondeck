@@ -474,6 +474,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	fleet.privacy.start()
 	if phone != nil {
 		go sweepImages(phone.stopSweep)
+		go phone.runWaiting(phone.stopSweep)
 	}
 	worker := startHeadlineWorkerWith(fleet, sum, cfg.Web.HeadlineInterval.Duration)
 	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, secret: secret, phone: phone, sum: sum}, nil

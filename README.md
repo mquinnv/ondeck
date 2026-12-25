@@ -1538,9 +1538,9 @@ For each waiting session it shows:
   straight through.
 - **The keyboard**, which is always there at the bottom, on every session.
   Return sends (Shift+Return on a hardware keyboard adds a newline), and
-  multi-line text, pasted say, goes in as one paste. If a question is
-  open, the remote offers to dismiss it and send your text as a normal
-  prompt. If there's a draft in the session's input box, it asks before
+  multi-line text, pasted say, goes in as one paste. It only
+  sends messages: it never answers an open question (see **Messages beside a
+  question** below). If there's a draft in the session's input box, it asks before
   replacing it. It never types over one silently. Replacing clears the input
   line (Ctrl-U), so a multi-line draft may not be cleared completely; the
   remote checks that the clear worked before typing, and refuses if it
@@ -1597,7 +1597,9 @@ stay in view.
 **With the keyboard up** on a phone, the session fills the part of the window
 that is left: the header folds to its two lines, the action buttons, suggestions
 and quick replies hide, and the conversation shrinks to sit above the message box.
-An open question and its answers stay, and Esc (or Interrupt) moves beside Send.
+An open question shrinks to one line, "Still open: …", to tap to go back to its
+answers, and Esc (or Interrupt) moves beside Send. While you type an answer of your
+own (**Other…**), its box is the only one there.
 Closing the keyboard puts it all back.
 
 **On a wide screen** the same page is the switchboard instead: the lobby's rows,
@@ -1687,6 +1689,32 @@ to find the session under **☰**. A launch that times out is reported as
 possibly started (check the list), not as failed. The status page
 links to the picker (**＋ New session**) for someone who may control sessions: signed
 in and listed, or with the token saved in that browser. Read-only viewers don't see it.
+
+**Messages beside a question.** The message box and the answers are separate. What
+you send from the box leaves an open question open; the answers (choices,
+suggestions, quick replies and **Other…**, a box for an answer in your own words) are
+the only place that answers it.
+
+- **One of Claude's own questions** (`AskUserQuestion`): Claude Code takes no message
+  while the dialog is up, so the remote closes it (Esc), sends your message with a
+  note that the question is still open, and keeps the question under **Still open**
+  with all its choices. Answering there sends `Answering your earlier question "…": …`.
+  Several questions asked together stay together and go in one message; answers you
+  had already given are kept. With no message sent, answers go into Claude's own
+  dialog as before, Other… in its "Type something" row.
+- **A permission or plan prompt** is never closed for a message. The message waits,
+  marked **Sends after you answer this**, with **Undo**. It goes in on its own once
+  the prompt is answered. A dialog the remote can't read is treated the same way.
+- **A question in Claude's reply**: it stays with its suggestions after a message, and
+  an answer says which question it is for. A reply that asks nothing is answered as
+  typed, and a command (`/`, `!`, `#`) always goes in as it is.
+
+An open question goes when you answer it, press its ✕, clear or end the session, or
+when Claude asks it again. If Claude asks something else, that takes the number keys
+and the open one stays under it. The lobby keeps open questions and waiting messages in
+`~/.claude/claudemux/remote-side.json`, so they show on every device and outlive a
+restart. Conducting stays on a session while you have its question open. Images still
+can't be sent while a dialog is up.
 
 Every reply carries the waiting spell it was meant for. If the session has
 moved on by the time the request arrives (someone answered it at the desk,

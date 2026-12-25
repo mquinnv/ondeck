@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +113,36 @@ func TestRemotePreviewServer(t *testing.T) {
 	// A plan's prompt in words the page has no layout for.
 	ft.screens["%13"] = strings.Replace(readFixture(t, "dialog_plan.txt"), "is ready to execute. Would you like to proceed?", "can start now. Go ahead?", 1)
 	r.convo = newConvoStore(previewTranscripts(t))
+	r.sleep = time.Sleep
+	// What trip-plan's hooks recorded: both of its questions.
+	ask, _ := json.Marshal(askMarker{SessionID: "trip", Questions: []askQuestion{
+		{Question: "Which size do you want?", Options: []askOption{{Label: "Small", Description: "Small size"}, {Label: "Large", Description: "Large size"}}},
+		{Question: "Which shape do you want?", Options: []askOption{{Label: "Round", Description: "Round shape"}, {Label: "Square", Description: "Square shape"}}},
+	}})
+	for path, blob := range map[string][]byte{
+		filepath.Join(paneMapDir(), "8.json"):      []byte(`{"session_id":"trip"}`),
+		filepath.Join(askMarkerDir(), "trip.json"): ask,
+	} {
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		if err := os.WriteFile(path, blob, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go r.runWaiting(stop)
+	// Esc or a choice closes a dialog, as it does for a real session.
+	ft.onKeys = func(pane, key string) {
+		list := fleet.rawSessions()
+		i := slices.IndexFunc(list, func(s swSession) bool { return s.ClaudePane == pane })
+		if i < 0 || !remoteDialog(list[i].State) || key != "Escape" && (key < "1" || key > "3") {
+			return
+		}
+		list = slices.Clone(list)
+		list[i].State, list[i].Since = "Idle", time.Now()
+		ft.screens[pane] = idleScreen("")
+		fleet.publish(swSnapshot{Sessions: list}, rl, true, windows, now, accounts...)
+	}
 
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = "127.0.0.1:5555"
