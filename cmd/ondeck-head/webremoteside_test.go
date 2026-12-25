@@ -438,6 +438,10 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
   btn(d, 'Small').onclick(); d = draw({ asks: [two] });
   out.changed0 = btn(d, 'Send answers').disabled; await btn(d, 'Send answers').onclick(); out.changed = calls.splice(0);
 
+  // Behind a dialog the answer waits: what was typed stays, for an Undo.
+  const own = otherOf('a', 'h:1Size?'); own.open = true; own.node.value = 'mine';
+  d = draw({ asks: [one], waiting: [{ id: 'w', ask: one }] });
+  await own.go(); out.waits = [own.open, own.node.value]; own.open = false; own.node.value = ''; calls.length = 0;
   // Two open at once are two cards, numbered through, each picked by itself.
   const three = { id: '3', dialog: false, questions: [{ question: 'Ship?', options: [opt('Yes')] }] };
   DEC.node = draw({ asks: [one, three] }); out.cards = keys(DEC.node);
@@ -474,7 +478,7 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
 		"rows":    []any{[]any{"Sends after you answer this", []any{"Undo"}}, []any{"Not sent: no", []any{"Try again", "Take back"}}},
 		"undo":    []any{"w", "hi", "x"},
 		"pend":    []any{"[image] x (note)", "x (note)", true},
-		"free":    false, "emptied": 0.0, "changed0": false, "cards": "12345",
+		"free":    false, "emptied": 0.0, "waits": []any{true, "mine"}, "changed0": false, "cards": "12345",
 		"picked": []any{"held", "held picking"}, "undone": []any{"held", "held"},
 		"gone": false, "there": true, "othering": false, "behind": "Sends after the one above",
 	})
@@ -580,4 +584,75 @@ func TestHeldQuestionSleeps(t *testing.T) {
 	other.Created = 9
 	count("another", other, 0)
 	count("another, still", woken, 0)
+}
+
+// A new session under a dead one's name gets nothing of the old one's, even
+// before its hooks have said which claude it is.
+func TestWaitingMessageNotForANamesake(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}}})
+	r.side.wait(*s, "old", nil)
+	s.Created, s.ClaudePane, s.State = 8, "%2", "Idle"
+	ft.screens["%2"] = idleScreen("")
+	r.fleet.publish(swSnapshot{Sessions: []swSession{*s}}, RateLimits{}, false, nil, rt0)
+	r.deliverWaiting(rt0)
+	if got := ft.log(); len(got) != 0 {
+		t.Fatalf("typed into the new session: %q", got)
+	}
+	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hi", "side": true}, 200)
+	if got := ft.log()[0]; got != "type %2 hi" {
+		t.Errorf("sent %q", got)
+	}
+	// A message that waits there now is its own, and outlasts its hooks.
+	r.side.wait(*s, "new", nil)
+	if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Text != "new" || len(v.Asks) != 0 {
+		t.Errorf("view %+v", v)
+	}
+}
+
+// Asked again, one question of a set leaves the others open.
+func TestHeldSetAskedAgainInPart(t *testing.T) {
+	r, _, _, s := sideRemote(t, "Idle", idleScreen(""))
+	size, crust := heldQuestion{Question: "Which size?"}, heldQuestion{Question: "Which crust?"}
+	names := func() (out []string) {
+		for _, a := range r.side.open(*s) {
+			for _, q := range a.Questions {
+				out = append(out, q.Question)
+			}
+		}
+		return out
+	}
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{size, crust}})
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{size}})
+	if got := names(); !reflect.DeepEqual(got, []string{"Which crust?", "Which size?"}) {
+		t.Errorf("held %q", got)
+	}
+	r.sideView(*s, "Fine. Which crust?")
+	if got := names(); !reflect.DeepEqual(got, []string{"Which size?"}) {
+		t.Errorf("after the reply: %q", got)
+	}
+}
+
+// What was answered is not offered again until there is a newer reply, and a
+// command is no answer.
+func TestAnsweredReplyQuestion(t *testing.T) {
+	r, _, h, s := sideRemote(t, "Idle", idleScreen(""))
+	const one, two = "Shall I go on?", "Shall I stop?"
+	for _, q := range []string{one, two} {
+		r.side.hold(*s, "sid-1", heldAsk{Reply: replyHash(q), Questions: []heldQuestion{{Question: q}}})
+	}
+	path := writeTranscriptLines(t, userLine("go"), assistantLine(two))
+	r.convo = newConvoStore(func(string) (string, bool) { return path, true })
+	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "/compact", "answer": true}, 200)
+	asks := r.side.open(*s)
+	if len(asks) != 2 {
+		t.Fatalf("a command answered: %+v", asks)
+	}
+	r.side.close(*s, asks[1].ID)
+	r.side.close(*s, asks[0].ID)
+	for _, c := range []struct{ reply, want string }{{two, ""}, {one, ""}, {"Now what?", "Now what?"}, {one, one}} {
+		if got := r.side.question(*s, c.reply); got != c.want {
+			t.Errorf("question(%q) = %q, want %q", c.reply, got, c.want)
+		}
+	}
 }

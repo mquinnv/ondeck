@@ -3875,6 +3875,8 @@ function heldCard(ds, ask, next) {
   const go = one ? null : el('button', 'held-go', ask.questions.length > 1 ? 'Send answers' : 'Send answer');
   const ready = () => { if (go) go.disabled = lateAnswers(name, ask).includes(''); };
   const send = (answers, pend) => doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend }).then(ok => {
+    // Waiting for a dialog it can still be undone, back to what was typed.
+    if (ok === true && S.detail && S.detail.side && (S.detail.side.waiting || []).some(m => m.ask && m.ask.id === ask.id)) return 'waits';
     if (ok === true) ask.questions.forEach(q => { const o = otherOf(name, 'h:' + ask.id + q.question); o.open = false; o.node.value = ''; });
     return ok;
   });

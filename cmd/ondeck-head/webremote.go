@@ -2166,8 +2166,10 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		}
 		text = sideNote(text, held)
 	case body.Answer:
-		answering = r.side.question(s, r.lastReply(s))
-		text = answerText(answering, text)
+		if !sideCommand(text) { // a command answers nothing
+			answering = r.side.question(s, r.lastReply(s))
+			text = answerText(answering, text)
+		}
 	}
 	if text == "" {
 		// Only images: nothing to type.
