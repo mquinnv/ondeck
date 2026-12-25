@@ -193,6 +193,20 @@ main {
 /* The row Enter would pick, marked as the terminal does. */
 .opt[aria-current] { border-color: var(--accent); }
 .opt[aria-current]::before { content: '❯'; flex: none; color: var(--accent); }
+/* Your own answer, and a question left open by a message. */
+.opt.other { color: var(--dim); }
+.other-box { display: flex; gap: 8px; align-items: flex-end; }
+.other-box .other-input { flex: 1; min-width: 0; border-radius: 12px; border-color: var(--accent); }
+.other-go, .held-go { min-height: 44px; padding: 0 16px; border-radius: 12px; background: var(--accent); color: var(--accent-ink); font-weight: 750; }
+.held-go { width: 100%; margin: 4px 0 8px; }
+.other-go:disabled, .held-go:disabled { opacity: .45; }
+.other-no, .held-no { min-width: 36px; min-height: 44px; color: var(--dim); }
+.held { margin-top: 12px; }
+.section-label.held-head { display: flex; align-items: center; }
+.held-head .held-no { order: 1; margin-left: auto; min-height: 28px; }
+.held-q { font-weight: 650; margin: 0 2px 8px; overflow-wrap: anywhere; }
+.opt.chosen { background: color-mix(in srgb, var(--accent) 24%, var(--chip)); border-color: var(--accent); }
+.q-line { display: none; }
 /* One is picked: it stands out and the rest step back, then, once it has gone,
    they all fade. The rest stay live: a second pick replaces the first. */
 [data-pick] { cursor: pointer; transition: opacity .25s ease; }
@@ -599,6 +613,12 @@ body.chat .arrival { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%
 body.chat.kb-open main { padding-top: 6px; padding-bottom: 6px; }
 body.chat.kb-open :is(.actions, .suggestions, .fixed-row, .section-label:has(+ :is(.suggestions, .fixed-row))) { display: none; }
 body.chat.kb-open .esc-near { display: block; }
+/* A message is being typed: the question is one line, to tap to go back to. An
+   answer is: only its own box is there. */
+body.chat.kb-open:not(.othering) .decision:has(> .q-line) > :not(.q-line) { display: none; }
+body.chat.kb-open:not(.othering) .decision > .q-line { display: block; width: 100%; text-align: left; padding: 8px 12px; border-radius: 10px; background: var(--chip); color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.chat.kb-open.othering .composer { display: none; }
+body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: flex; }
 
 /* ---------- setup ---------- */
 .setup { padding: 40px 4px; }
@@ -1022,6 +1042,14 @@ body.chat.kb-open .esc-near { display: block; }
   body.sv .sugg-text { font-size: inherit; color: var(--sw-faint); margin: 0; white-space: pre-wrap; }
   body.sv .sugg-edit { width: 5ch; border-left: 1px solid var(--sw-border); color: var(--sw-faint); font-size: inherit; cursor: pointer; }
   body.sv .sugg-edit:hover { background: var(--sw-sel-bg); color: var(--sw-fg); }
+  body.sv .other-box { gap: 1ch; }
+  body.sv .other-box .other-input { border: 1px solid var(--sw-wait); border-radius: 6px; font: inherit; min-height: 0; padding: 8px 1.25ch; background: var(--sw-bg); color: var(--sw-fg); }
+  body.sv .other-go, body.sv .held-go { min-height: 0; padding: 8px 1.25ch; border-radius: 6px; background: var(--sw-badge-wait, var(--sw-wait)); color: var(--sw-ink); cursor: pointer; }
+  body.sv .held-go { width: calc(100% - 2ch); margin: 8px 1ch; }
+  body.sv .other-no, body.sv .held-no { min-width: 3ch; min-height: 0; padding: 8px 0; cursor: pointer; color: var(--sw-faint); }
+  body.sv .held-head .held-no { order: 2; padding: 0; margin: 0; }
+  body.sv .held-q { margin: .25em 1ch .5em; font-weight: 700; }
+  body.sv .opt.chosen { background: color-mix(in srgb, var(--sw-wait) 22%, var(--sw-bg)); border-color: var(--sw-wait); }
   body.sv .shimmer { height: 1.5em; border-radius: 0; background: linear-gradient(90deg, var(--sw-bg) 0%, var(--sw-sel-bg) 50%, var(--sw-bg) 100%); background-size: 200% 100%; }
   body.sv .note { font-size: inherit; color: var(--sw-faint); padding: 0 1ch; }
   body.sv .note.bad { color: var(--sw-red); }
@@ -1462,7 +1490,7 @@ function pruneDrafts() {
 // again, so the conductor never mistakes its own move for a walk-away.
 function conductTick() {
   const draft = composerDraft();
-  if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: palHolds() })) return;
+  if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: palHolds() || sideHolds() })) return;
   const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
   if (to === null) return;
@@ -1936,9 +1964,13 @@ function pickDone(ok) {
 // markPick marks the answers as drawn: again after each redraw.
 function markPick() {
   if (!DEC.node) return;
-  const p = PICK && PICK.at === DEC.for ? PICK : null;
-  DEC.node.classList.toggle('picking', !!p);
-  DEC.node.classList.toggle('pick-gone', !!p && p.gone);
+  // A held question's answers are its own card's, whatever else is asked now.
+  const cards = Array.from(DEC.node.querySelectorAll('.held'));
+  const card = PICK && PICK.name === DEC.on[0] ? cards.find(c => PICK.id.startsWith('h:' + c.dataset.ask + ':')) : null;
+  const p = PICK && (card || PICK.at === DEC.for) ? PICK : null;
+  DEC.node.classList.toggle('picking', !!p && !card);
+  DEC.node.classList.toggle('pick-gone', !!p && !card && p.gone);
+  cards.forEach(c => { c.classList.toggle('picking', c === card); c.classList.toggle('pick-gone', c === card && !!p.gone); });
   DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('picked', !!p && b.dataset.pick === p.id));
 }
 
@@ -2010,10 +2042,15 @@ async function doSend(name, episode, text, opts = {}) {
   if (opts.clearInput) { takeInput(name, text, images); S.outgoing = name; }
   const pend = held ? pendGo(held) : pendSend(name, text, images);
   try {
-    await api('/api/remote/send', { name, episode, text, turn: opts.turn || undefined, replace: !!opts.replace, escape: !!opts.escape, images: images.length ? images.map(i => i.id) : undefined }, images.length ? IMAGE_SEND_MS : undefined);
+    const done = opts.late
+      ? await api('/api/remote/late', { name, id: opts.late, answers: opts.answers, replace: !!opts.replace })
+      : await api('/api/remote/send', { name, episode, text, turn: opts.turn || undefined, replace: !!opts.replace, escape: !!opts.escape, side: opts.side || undefined, answer: opts.answer || undefined, images: images.length ? images.map(i => i.id) : undefined }, images.length ? IMAGE_SEND_MS : undefined);
+    sideCame(name, done, pend);
     if (opts.clearInput) S.outgoing = '';
     pendSettle(pend, true);
-    afterAnswer(name, episode);
+    // A message beside an open question leaves it yours to answer.
+    if (!(done && done.side)) afterAnswer(name, episode); else pollQueue();
+    pollDetail(); // sideCame dropped any that was on its way
     // onSent runs once the text has landed, on whichever path sent it (the
     // Replace and Dismiss confirms carry opts on).
     if (opts.onSent) await opts.onSent();
@@ -2079,7 +2116,7 @@ async function offerReplaceAfterDismiss(name, text, opts) {
   }
   if (!ep) { sendErr(name, 'Dialog dismissed, but ' + name + ' has no current episode.'); pollQueue(); return; }
   pollQueue(); pollDetail();
-  confirmSheet('Dialog dismissed in ' + name, 'The question is gone, but the prompt isn’t empty. Replace what’s there with your message?',
+  confirmSheet(opts.side ? 'There is a draft in ' + name : 'Dialog dismissed in ' + name, (opts.side ? 'The question is kept for you to answer' : 'The question is gone') + ', but the prompt isn’t empty. Replace what’s there with your message?',
     'Replace and send', () => doSend(name, ep, text, { ...opts, replace: true, escape: false, noEscape: true }));
 }
 
@@ -3353,9 +3390,9 @@ function convoTail(ds) {
     p, text: p.shown, pics: p.pics,
     lab: p.state === 'unconfirmed' ? 'Not seen in the conversation yet: check the terminal' : p.state === 'sent' ? '' : p.label || 'Sending…',
     cls: p.state === 'sent' ? '' : p.state === 'unconfirmed' ? ' out' : ' out going',
-    act: p.state === 'unconfirmed' ? 'Dismiss' : p.state === 'held' ? 'Undo' : '',
-  })));
-  const sig = JSON.stringify([ds.name, list.map(o => [o.lab, o.text, o.act, o.p && o.p.key, (o.pics || []).length])]);
+    acts: p.state === 'unconfirmed' ? [['Dismiss', () => pendDrop(p)]] : p.state === 'held' ? [['Undo', () => p.undo && p.undo()]] : [],
+  })), waitingRows(ds.name, S.detail && S.detail.session.name === ds.name ? S.detail.side : null).map(o => ({ ...o, cls: ' out' })));
+  const sig = JSON.stringify([ds.name, list.map(o => [o.lab, o.text, (o.acts || []).map(a => a[0]), o.id || o.p && o.p.key, (o.pics || []).length])]);
   if (outs.dataset.sig === sig) return;
   outs.dataset.sig = sig;
   outs.replaceChildren(...list.map(o => {
@@ -3367,11 +3404,8 @@ function convoTail(ds) {
       n.append(row);
     }
     if (o.text) n.append(o.text);
-    if (o.act) {
-      const b = el('button', 'act', o.act);
-      b.onclick = () => o.act === 'Undo' ? o.p.undo && o.p.undo() : pendDrop(o.p);
-      n.append(el('br'), b);
-    }
+    if (o.acts && o.acts.length) n.append(el('br'));
+    (o.acts || []).forEach(([label, fn]) => { const b = el('button', 'act', label); b.onclick = fn; n.append(b, ' '); });
     return n;
   }));
 }
@@ -3481,11 +3515,20 @@ function renderDecision(ds, d) {
   }
   DEC.for = JSON.stringify([ds.name, ds.episode, d && d.session && d.session.turn || '', !!ds.dialog, question]);
   const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, d && d.session && d.session.turn, !!d, !!(d && d.screen), detailErr,
-    fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies]);
+    fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies, d && d.side, d && d.question, sideSig(ds.name)]);
   if (sig === DEC.sig) { markPick(); return res; }
   DEC.sig = sig;
+  const typing = keepOther();
   Array.from(DEC.node.childNodes).forEach(n => { if (!DEC.box.includes(n)) n.remove(); });
   DEC.node.append(answerNodes(ds, d, fc, term, can));
+  // Over a phone's keyboard, what is asked in one line (CSS).
+  const q = question || openQuestion(ds);
+  if (q && !WIDE.matches) {
+    const line = el('button', 'q-line', 'Still open: ' + q);
+    line.onclick = () => $('input').blur();
+    DEC.node.append(line);
+  }
+  typing();
   markPick();
   return res;
 }
@@ -3522,6 +3565,8 @@ function answerNodes(ds, d, fc, term, can) {
         b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }), '', b.dataset.pick);
         opts.append(b);
       });
+      const own = fc.options.find(o => o.free && /^(\[.?\] )?Type something/.test(o.label));
+      if (own) opts.append(otherNode(ds.name, 'd:' + fc.text, own.n <= 9 ? own.n : 0, text => sendOther(ds.name, ds.episode, fc.text, text)));
       after.append(opts);
     }
     const keys = el('div', 'keys');
@@ -3572,6 +3617,8 @@ function answerNodes(ds, d, fc, term, can) {
   if (ds.dialog && can && ds.waiting && !ds.blocked && d && d.suggestions && S.suggestOn && d.suggestions.status !== 'off' && d.suggestions.status !== 'error' && d.suggestions.items && d.suggestions.items.length) {
     liveChips(ds, fc, d.suggestions).chips.forEach(c => markKeyChip(c, after));
   }
+
+  if (d && d.side) after.append(sideNodes(ds, d.side, term));
 
   // Summary-model suggestions (outside a dialog: a plain waiting prompt).
   if (atPrompt(ds)) {
@@ -3625,6 +3672,13 @@ function answerNodes(ds, d, fc, term, can) {
     }
     after.append(box);
   }
+  // The message box only sends messages: this is where a reply's question is
+  // answered in your own words.
+  if (atPrompt(ds) && d && d.question && !heldHere(d)) {
+    const box = el('div', 'suggestions'), n = nextDigit(after);
+    box.append(otherNode(ds.name, 'p:' + d.question, n, text => doSend(ds.name, ds.episode, text, { turn, answer: true })));
+    after.append(box);
+  }
   // Fixed replies: always available at a prompt.
   if (atPrompt(ds) && S.replies.length) {
     after.append(el('div', 'section-label', 'Quick replies'));
@@ -3632,13 +3686,251 @@ function answerNodes(ds, d, fc, term, can) {
     S.replies.forEach(r => {
       const b = el('button', 'fixed', r);
       b.dataset.pick = 'r:' + r;
-      b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend }), r, b.dataset.pick);
+      b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend, answer: true }), r, b.dataset.pick);
       attachLongPress(b, () => loadIntoComposer(r));
       row.append(b);
     });
     after.append(row);
   }
   return after;
+}
+
+// ---------- answers in your own words, and questions left open ----------
+// OTHERS is the "Other…" boxes by session and what each answers: { node, open }.
+// The box itself is kept, so a redraw leaves what was typed and the caret.
+const OTHERS = new Map();
+const otherKey = (name, what) => JSON.stringify([name, what]);
+function otherOf(name, what) {
+  const key = otherKey(name, what);
+  let o = OTHERS.get(key);
+  if (!o) {
+    o = { name, open: false, node: el('textarea', 'other-input') };
+    o.node.rows = 1; o.node.placeholder = 'Your answer'; o.node.setAttribute('aria-label', 'Your answer');
+    o.node.enterKeyHint = 'send';
+    o.node.addEventListener('focus', () => document.body.classList.add('othering'));
+    o.node.addEventListener('blur', () => document.body.classList.remove('othering'));
+    o.node.addEventListener('input', () => { fitOther(o); if (o.typed) o.typed(); });
+    o.node.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.repeat) return;
+      e.preventDefault();
+      if (o.go) o.go();
+    });
+    OTHERS.set(key, o);
+  }
+  return o;
+}
+function fitOther(o) { o.node.style.height = 'auto'; o.node.style.height = Math.min(o.node.scrollHeight + 2, 160) + 'px'; }
+// otherNode is the last choice: a card that opens into a box. digit is its
+// number key on a wide screen, 0 for none. send(text) answers with it and
+// resolves to true once it has landed; without send, the text is part of a
+// larger answer, and typed is told of each change.
+function otherNode(name, what, digit, send, typed) {
+  const o = otherOf(name, what);
+  if (!o.open) {
+    const b = el('button', 'opt other');
+    if (digit) { b.dataset.key = String(digit); b.append(el('span', 'keynum', String(digit))); }
+    b.append(el('span', null, 'Other…'));
+    b.onclick = () => { o.open = true; renderDetail(); o.node.focus(); fitOther(o); };
+    return b;
+  }
+  const box = el('div', 'other-box');
+  box.append(o.node);
+  // Its number stays its own, and goes back to the box.
+  if (digit) box.dataset.key = String(digit);
+  box.onclick = e => { if (e.target === box) o.node.focus(); };
+  o.typed = typed;
+  o.go = !send ? null : async () => {
+    const text = o.node.value.trim();
+    if (!text || o.busy) return;
+    o.busy = go.disabled = true;
+    const ok = await send(text);
+    o.busy = go.disabled = false;
+    if (ok !== true) return;
+    o.node.value = ''; o.open = false; o.node.blur();
+    renderDetail();
+  };
+  const go = el('button', 'other-go', 'Answer');
+  // The keyboard stays up until it is known to have gone.
+  go.addEventListener('mousedown', e => e.preventDefault());
+  go.onclick = o.go;
+  const no = el('button', 'other-no', '✕');
+  no.setAttribute('aria-label', 'Close');
+  no.onclick = () => { o.open = false; o.node.blur(); renderDetail(); if (typed) typed(); };
+  if (send) box.append(go);
+  box.append(no);
+  return box;
+}
+// keepOther remembers which box is being typed in over a redraw, which takes
+// it out of the page; what it returns puts the caret back.
+function keepOther() {
+  const n = document.activeElement;
+  if (!n || !n.classList || !n.classList.contains('other-input')) return () => {};
+  const at = [n.selectionStart, n.selectionEnd];
+  return () => {
+    // Taken out for good: not every browser says so with a blur.
+    if (!n.isConnected) { document.body.classList.remove('othering'); return; }
+    if (document.activeElement === n) return;
+    n.focus({ preventScroll: true });
+    n.setSelectionRange(at[0], at[1]);
+  };
+}
+// nextDigit is the number after the last one root's answers have, 0 past 9.
+function nextDigit(root) {
+  if (!WIDE.matches) return 0;
+  const n = Math.max(0, ...Array.from(root.querySelectorAll('[data-key]')).map(b => Number(b.dataset.key) || 0)) + 1;
+  return n <= 9 ? n : 0;
+}
+async function sendOther(name, episode, question, text) {
+  clearNote(name);
+  S.outgoing = name;
+  try {
+    await api('/api/remote/other', { name, episode, question, text }, 20000);
+    S.outgoing = '';
+    pollQueue(); pollDetail();
+    return true;
+  } catch (e) {
+    S.outgoing = '';
+    if (!handleWriteFailure(e, name)) sendErr(name, e.message);
+    pollQueue(); pollDetail();
+  }
+}
+
+// LATE is what is chosen so far for the questions left open, by their id: the
+// labels by question.
+const LATE = new Map();
+function lateOf(ask) {
+  if (!LATE.has(ask.id)) {
+    LATE.set(ask.id, ask.questions.map(q => {
+      const has = (q.options || []).some(o => o.label === q.answer);
+      if (q.answer && !has) { const o = otherOf(S.current, 'h:' + ask.id + q.question); o.open = true; o.node.value = q.answer; }
+      return has ? [q.answer] : [];
+    }));
+  }
+  return LATE.get(ask.id);
+}
+function lateAnswers(name, ask) {
+  return ask.questions.map((q, i) => {
+    const o = OTHERS.get(otherKey(name, 'h:' + ask.id + q.question));
+    return lateOf(ask)[i].map(l => { const p = (q.options || []).find(x => x.label === l); return p && p.text || l; })
+      .concat(o && o.open ? o.node.value.trim() : '').filter(Boolean).join(', ');
+  });
+}
+// openQuestion is what s is waiting to be told, outside a dialog, '' for
+// nothing: a question left open, else the one its last reply ends with.
+function openQuestion(s) {
+  const d = S.detail && S.detail.session && S.detail.session.name === s.name ? S.detail : null;
+  const held = d && d.side && d.side.asks || [];
+  return held.length ? held.flatMap(a => a.questions.map(q => q.question)).join(' ') : !s.dialog && d && d.question || '';
+}
+// heldHere: the question left open is the one the last reply still ends with,
+// so its suggestions are already on its card.
+function heldHere(d) { return !!(d && d.side && d.side.asks || []).find(a => !a.dialog && a.questions[0].question === d.question); }
+// sideSig is what the answers draw besides the session itself.
+function sideSig(name) { return [[...OTHERS].filter(([, o]) => o.name === name && o.open).map(([k]) => k), [...LATE]]; }
+// sideHolds keeps the conductor here: a question is left open on this session,
+// or an answer is being typed.
+function sideHolds() {
+  const d = S.detail && S.detail.session && S.detail.session.name === S.current ? S.detail : null;
+  return !!(d && d.side && d.side.asks) || [...OTHERS.values()].some(o => o.name === S.current && o.open && o.node.isConnected && o.node.value.trim() !== '');
+}
+// sideCame takes in what the lobby answered a send with: the message as it was
+// typed, and what it left open. A message that waits is drawn from there.
+function sideCame(name, done, pend) {
+  if (!done) return;
+  const cur = pendNow(pend);
+  if (cur && done.waiting) pendDrop(pend);
+  else if (cur && done.text) { cur.text = '[image] '.repeat(cur.images) + done.text; cur.shown = done.text; }
+  if (S.detail && S.detail.session && S.detail.session.name === name) {
+    detailSeq++; // a poll on its way is older than this
+    S.detail = { ...S.detail, side: done.side };
+  }
+}
+// sideNodes is the questions left open, with their answers, and any messages
+// waiting for the dialog on screen (in the terminal view; the conversation
+// has them itself). A dialog's own answers keep the number keys.
+function sideNodes(ds, side, term) {
+  const f = document.createDocumentFragment(), name = ds.name;
+  let digit = 0;
+  const next = () => WIDE.matches && !ds.dialog && digit < 9 ? ++digit : 0;
+  if (term) f.append(...waitingRows(name, side).map(o => {
+    const n = el('div', 'note' + (o.bad ? ' bad' : ''), o.lab + ': ' + o.text + ' ');
+    n.append(...o.acts.map(([label, fn]) => { const b = el('button', 'act', label); b.onclick = fn; return b; }));
+    return n;
+  }));
+  (side.asks || []).forEach(ask => f.append(heldCard(ds, ask, next)));
+  return f;
+}
+// heldCard is one of them; next gives its answers their number keys.
+function heldCard(ds, ask, next) {
+  const name = ds.name, card = el('div', 'held');
+  card.dataset.ask = ask.id;
+  const head = el('div', 'section-label held-head');
+  const no = el('button', 'held-no', '✕');
+  no.setAttribute('aria-label', 'Leave it unanswered');
+  no.title = 'Leave it unanswered';
+  no.onclick = () => sideCall(name, '/api/remote/late', { name, id: ask.id, drop: true });
+  head.append(el('span', null, 'Still open'), no);
+  card.append(head);
+  const one = ask.questions.length === 1 && !ask.questions[0].multi, late = lateOf(ask);
+  const go = one ? null : el('button', 'held-go', ask.questions.length > 1 ? 'Send answers' : 'Send answer');
+  const ready = () => { if (go) go.disabled = lateAnswers(name, ask).includes(''); };
+  const send = (answers, pend) => doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend }).then(ok => {
+    // Waiting for a dialog it can still be undone, back to what was typed.
+    if (ok === true && S.detail && S.detail.side && (S.detail.side.waiting || []).some(m => m.ask && m.ask.id === ask.id)) return 'waits';
+    if (ok === true) ask.questions.forEach(q => { const o = otherOf(name, 'h:' + ask.id + q.question); o.open = false; o.node.value = ''; });
+    return ok;
+  });
+  ask.questions.forEach((q, i) => {
+    card.append(el('div', 'held-q', q.question));
+    const opts = el('div', 'opts');
+    (q.options || []).forEach(o => {
+      const b = el('button', 'opt'), k = next(), text = el('span', null, o.label);
+      if (k) { b.dataset.key = String(k); b.append(el('span', 'keynum', String(k))); }
+      if (o.desc) text.append(el('span', 'opt-desc', o.desc));
+      b.append(text);
+      if (one) {
+        b.dataset.pick = 'h:' + ask.id + ':' + o.label;
+        b.onclick = () => sendWithUndo(name, o.label, pend => send([o.text || o.label], pend), o.text || o.label, b.dataset.pick);
+      } else {
+        const on = late[i].includes(o.label);
+        b.classList.toggle('chosen', on);
+        b.setAttribute('aria-pressed', String(on));
+        b.onclick = () => {
+          late[i] = q.multi ? (on ? late[i].filter(l => l !== o.label) : late[i].concat(o.label)) : [o.label];
+          if (!q.multi) otherOf(name, 'h:' + ask.id + q.question).open = false;
+          renderDetail();
+        };
+      }
+      opts.append(b);
+    });
+    opts.append(otherNode(name, 'h:' + ask.id + q.question, next(), one ? text => send([text]) : null, () => {
+      if (!q.multi && lateAnswers(name, ask)[i] !== late[i][0] && late[i].length && otherOf(name, 'h:' + ask.id + q.question).node.value.trim()) { late[i] = []; renderDetail(); return; }
+      ready();
+    }));
+    card.append(opts);
+  });
+  if (go) {
+    go.onclick = async () => { go.disabled = true; if (await send(lateAnswers(name, ask)) !== true) ready(); };
+    ready();
+    card.append(go);
+  }
+  return card;
+}
+async function sideCall(name, path, body) {
+  try { await api(path, body); return true; }
+  catch (e) { if (!handleWriteFailure(e, name)) sendErr(name, e.message); }
+  finally { pollDetail(); }
+}
+// waitingRows is the messages held back until a prompt is answered.
+function waitingRows(name, side) {
+  return (side && side.waiting || []).map((m, i, all) => {
+    const call = retry => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry });
+    // An answer taken back is a question left open again; a message goes back
+    // in the box.
+    const back = async () => { if (await call(false) && !m.ask) giveBack(name, m.text, []); };
+    return { id: m.id, text: m.text, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : all[0].error && i ? 'Sends after the one above' : 'Sends after you answer this',
+      acts: m.error ? [['Try again', () => call(true)], ['Take back', back]] : [['Undo', back]] };
+  });
 }
 
 // liveChips builds the chips for the drafted suggestions that still fit the
@@ -3721,7 +4013,7 @@ function suggestionChip(s, it, fc, question, turn) {
     send.dataset.pick = 't:' + it.text;
     send.append(el('div', 'sugg-label', it.label));
     if (it.text && it.text !== it.label) send.append(el('div', 'sugg-text', it.text));
-    send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend }), it.text, send.dataset.pick);
+    send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend, answer: true }), it.text, send.dataset.pick);
     const edit = el('button', 'sugg-edit', '✎');
     edit.setAttribute('aria-label', 'Edit before sending');
     edit.onclick = () => loadIntoComposer(it.text);
@@ -3755,7 +4047,8 @@ function renderComposer(s) {
   // target line says why (the card above has the keys that do work).
   $('inputRow').classList.toggle('hidden', !!s.blocked);
   if (s.blocked) warn('blocked: nothing can be typed into this dialog');
-  else if (s.dialog) warn('question open: sending will offer to dismiss it');
+  else if (s.dialog) warn(S.detail && S.detail.focus && S.detail.focus.kind === 'ask' ? 'a message: it won’t answer the question' : 'goes in once you have answered the prompt');
+  else if (openQuestion(s)) warn('a message: it won’t answer the open question');
   else if (!s.waiting && !s.resting) warn('busy: your message queues behind the turn');
   tgt.classList.toggle('hidden', !tgt.textContent);
   const why = noImages(s);
@@ -5288,6 +5581,7 @@ function autosize() {
   setComposerHeight();
 }
 input.addEventListener('input', autosize);
+input.addEventListener('focus', () => document.body.classList.remove('othering'));
 // Return sends on the phone keyboard (enterkeyhint=send); a hardware
 // keyboard's Shift+Return makes a newline.
 input.addEventListener('keydown', e => {
@@ -5345,7 +5639,7 @@ async function sendTyped() {
       return;
     }
     // Typed text has already been read and edited: no undo window.
-    await doSend(s.name, s.episode, text, { clearInput: true, escape: false, images, pend });
+    await doSend(s.name, s.episode, text, { clearInput: true, side: true, images, pend });
   } finally {
     S.sending = false; $('sendBtn').disabled = false;
   }

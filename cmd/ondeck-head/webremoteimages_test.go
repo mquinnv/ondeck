@@ -193,7 +193,7 @@ let sheet = null; const confirmSheet = (a, b, c, go) => { sheet = go; };
 const sessions = { a: { name: 'a', episode: 'e', pane: true, waiting: true }, b: { name: 'b', episode: 'f', pane: true }, cx: { name: 'cx', codex: true, pane: true }, q: { name: 'q', dialog: true, pane: true } };
 const byName = n => sessions[n];
 const S = { current: 'a', images: new Map(), drafts: new Map(), sending: false, outgoing: '' };
-const DEC = { node: null, for: 'q1' };
+const DEC = { node: null, on: ['a'], for: 'q1' };
 const CV = { cv: { name: 'a', id: '' }, view: { view: 'chat' }, pending: [], keys: 0 };
 let ups = [], posts = [];
 const api = (path, b, t, ctl) => new Promise((ok, no) => {

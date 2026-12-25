@@ -41,6 +41,8 @@ type fakeRemoteTmux struct {
 	failKeys map[string]bool
 	// onPaste, when set, gives the screen after a pasteText of text.
 	onPaste func(text string) string
+	// onKeys, when set, is told each key pressed, to change the screen.
+	onKeys func(pane, key string)
 	// failRun makes run (the defer toggle) fail.
 	failRun bool
 	// runErr, when set, is what run answers (a timeout, say).
@@ -158,6 +160,9 @@ func (f *fakeRemoteTmux) keys(pane string, keys ...string) error {
 	}
 	f.calls = append(f.calls, "keys "+pane+" "+strings.Join(keys, " "))
 	f.events = append(f.events, "keys "+pane+" "+strings.Join(keys, " "))
+	if f.onKeys != nil && len(keys) == 1 {
+		f.onKeys(pane, keys[0])
+	}
 	// An Esc closes a dialog: the fake shows the empty prompt behind it.
 	if len(keys) == 1 && keys[0] == "Escape" {
 		f.screens[pane] = idleScreen("")

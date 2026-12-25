@@ -8,6 +8,14 @@ import (
 	"testing"
 )
 
+// pageStubs are the page's own helpers that a harness about something else need
+// not bring: one that does has its own.
+const pageStubs = `for (const [k, v] of Object.entries({
+  markPick() {}, sideCame() {}, sideSig: () => '', sideHolds: () => false, openQuestion: () => '',
+  waitingRows: () => [], keepOther: () => () => {}, nextDigit: () => 0, heldHere: () => false,
+})) globalThis[k] ||= v;
+`
+
 // runPageHarness runs src in node and decodes the JSON object it prints.
 func runPageHarness(t *testing.T, src string) map[string]any {
 	t.Helper()
@@ -15,7 +23,7 @@ func runPageHarness(t *testing.T, src string) map[string]any {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "-e", src).CombinedOutput()
+	out, err := exec.Command(node, "-e", pageStubs+src).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

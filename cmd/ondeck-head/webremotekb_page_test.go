@@ -236,7 +236,7 @@ const out = {}, states = { idle: { waiting: true }, asking: { waiting: true, dia
 for (const [k, s] of Object.entries(states)) { WIDE.matches = false; out[k] = look(s); WIDE.matches = true; out[k + 'Wide'] = look(s).slice(0, 2); }
 console.log(JSON.stringify(out));
 `
-	const ask, busy, blocked = "question open: sending will offer to dismiss it", "busy: your message queues behind the turn", "blocked: nothing can be typed into this dialog"
+	const ask, busy, blocked = "goes in once you have answered the prompt", "busy: your message queues behind the turn", "blocked: nothing can be typed into this dialog"
 	wantHarness(t, runPageHarness(t, src), map[string]any{
 		"idle": []any{true, "", true, true, "Esc"}, "idleWide": []any{false, "to a"},
 		"asking": []any{false, ask, false, false, "Esc"}, "askingWide": []any{false, "to a · " + ask},
