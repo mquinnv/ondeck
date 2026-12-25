@@ -1707,11 +1707,11 @@ the only place that answers it.
   the prompt is answered. A dialog the remote can't read is treated the same way.
 - **A question in Claude's reply**: it stays with its suggestions after a message, and
   an answer says which question it is for. A reply that asks nothing is answered as
-  typed, and a command (`/`, `!`, `#`) always goes in as it is.
+  typed, and a command you send (`/`, `!`, `#`) goes in as it is.
 
 An open question goes when you answer it, press its ✕, clear or end the session, or
-when Claude asks it again. If Claude asks something else, that takes the number keys
-and the open one stays under it. The lobby keeps open questions and waiting messages in
+when Claude asks it again; sleep and wake keep it. If Claude asks something else, that
+takes the number keys and the open one stays under it. Several can be open at once. The lobby keeps open questions and waiting messages in
 `~/.claude/claudemux/remote-side.json`, so they show on every device and outlive a
 restart. Conducting stays on a session while you have its question open. Images still
 can't be sent while a dialog is up.

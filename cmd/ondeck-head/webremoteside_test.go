@@ -106,7 +106,7 @@ func TestSideMessageKeepsTheAsk(t *testing.T) {
 	}
 	r.sideMove(s, "Idle")
 	v := sideOf(t, h)
-	if v == nil || v.Ask == nil || len(v.Ask.Questions) != 2 || v.Ask.Questions[0].Answer != "Large" || !v.Ask.Dialog {
+	if v == nil || len(v.Asks) != 1 || len(v.Asks[0].Questions) != 2 || v.Asks[0].Questions[0].Answer != "Large" || !v.Asks[0].Dialog {
 		t.Fatalf("held %+v", v)
 	}
 	// A second message, even in the same episode, goes in as it is.
@@ -119,13 +119,13 @@ func TestSideMessageKeepsTheAsk(t *testing.T) {
 	}
 	// It outlives the lobby.
 	r2 := &remoteSide{path: r.side.path}
-	if ask := r2.open(*s); ask == nil || ask.ID != v.Ask.ID || !ask.Told {
+	if ask := r2.find(*s, v.Asks[0].ID); ask == nil || !ask.Told {
 		t.Errorf("reloaded %+v", ask)
 	}
-	sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Ask.ID, "answers": []string{"Large", ""}}, 400)
+	sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Asks[0].ID, "answers": []string{"Large", ""}}, 400)
 	sidePost(t, h, "late", map[string]any{"name": "a", "id": "other", "answers": []string{"Large", "Round"}}, 409)
 	ft.calls = nil
-	sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Ask.ID, "answers": []string{"Large", "Round"}}, 200)
+	sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Asks[0].ID, "answers": []string{"Large", "Round"}}, 200)
 	if got := ft.log()[0]; got != "type %1 Answering your earlier questions:\n- \"Which size do you want?\": Large\n- \"Which shape do you want?\": Round" {
 		t.Errorf("late answer: %q", got)
 	}
@@ -153,7 +153,7 @@ func TestSideMessageLeftoverText(t *testing.T) {
 		} else if out := sidePost(t, h, "send", body, 409); out["code"] != "dismissed_draft" {
 			t.Errorf("reply %v", out)
 		}
-		if ask := r.side.open(*s); ask == nil || mine != (ask.Questions[0].Answer == "extra large") {
+		if ask := r.side.open(*s); len(ask) != 1 || mine != (ask[0].Questions[0].Answer == "extra large") {
 			t.Errorf("mine=%v: held %+v", mine, ask)
 		}
 	}
@@ -254,18 +254,18 @@ func TestHeldQuestionLetGo(t *testing.T) {
 	r, ft, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_single.txt"), askQuestion{Question: "Which colour do you choose?"})
 	hold(r, s)
 	v := sideOf(t, h)
-	if out := sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Ask.ID, "answers": []string{"Large"}}, 200); out["waiting"] != true || len(ft.log()) != 0 {
+	if out := sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Asks[0].ID, "answers": []string{"Large"}}, 200); out["waiting"] != true || len(ft.log()) != 0 {
 		t.Fatalf("late over a dialog: %v, %q", out, ft.log())
 	}
 	v = sideOf(t, h)
-	if v.Ask != nil || len(v.Waiting) != 1 {
+	if len(v.Asks) != 0 || len(v.Waiting) != 1 {
 		t.Fatalf("side %+v", v)
 	}
 	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": v.Waiting[0].ID}, 200)
-	if v = sideOf(t, h); v == nil || v.Ask == nil {
+	if v = sideOf(t, h); v == nil || len(v.Asks) != 1 {
 		t.Errorf("taken back: %+v", v)
 	}
-	sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Ask.ID, "drop": true}, 200)
+	sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Asks[0].ID, "drop": true}, 200)
 	if v = sideOf(t, h); v != nil {
 		t.Errorf("dropped: %+v", v)
 	}
@@ -290,14 +290,14 @@ func TestSideMessageAtThePrompt(t *testing.T) {
 	if got := send("/compact", "answer"); got != "/compact" {
 		t.Errorf("command answer: %q", got)
 	}
-	if got := send("/compact", "side"); got != "/compact" || r.side.open(*s) != nil {
+	if got := send("/compact", "side"); got != "/compact" || len(r.side.open(*s)) != 0 {
 		t.Errorf("command: %q", got)
 	}
 	if got := send("which host?", "side"); !strings.HasPrefix(got, `which host? (Your question "Want me to publish it?" is still open.`) {
 		t.Errorf("side: %q", got)
 	}
 	ask := r.side.open(*s)
-	if ask == nil || ask.Dialog || !ask.Told {
+	if len(ask) != 1 || ask[0].Dialog || !ask[0].Told {
 		t.Fatalf("held %+v", ask)
 	}
 	if v := sideOf(t, h); v == nil {
@@ -374,7 +374,7 @@ func TestSideMessageReadsColours(t *testing.T) {
 	r, _, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_single_ansi.txt"))
 	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}, 200)
 	ask := r.side.open(*s)
-	if ask == nil || ask.Questions[0].Question != "Which colour do you choose?" || len(ask.Questions[0].Options) != 3 || ask.Questions[0].Options[1] != (heldOption{Label: "Green", Desc: "Choose green"}) {
+	if len(ask) != 1 || ask[0].Questions[0].Question != "Which colour do you choose?" || len(ask[0].Questions[0].Options) != 3 || ask[0].Questions[0].Options[1] != (heldOption{Label: "Green", Desc: "Choose green"}) {
 		t.Errorf("held %+v", ask)
 	}
 }
@@ -386,7 +386,7 @@ func TestSideMessageStaleAsking(t *testing.T) {
 	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size do you want?"}}})
 	body := map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}
 	sidePost(t, h, "send", body, 200)
-	sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s).ID, "answers": []string{"Large"}}, 200)
+	sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"Large"}}, 200)
 	r.side.wait(*s, "later", nil)
 	r.deliverWaiting(rt0)
 	got := ft.log()
@@ -404,14 +404,16 @@ func TestWebRemoteStillOpenCard(t *testing.T) {
 const WIDE = { matches: true }, S = { current: 'a', detail: null }, calls = [], out = {};
 let detailSeq = 0;
 document.body = el('body');
-Object.assign(N.prototype, { focus() {}, blur() {}, setSelectionRange() {} });
+Object.assign(N.prototype, { focus() {}, blur() {}, setSelectionRange() {}, querySelectorAll(q) { return q === '.held' ? classed(this, 'held') : this.all(n => n.dataset.pick); } });
 const doSend = async (name, ep, text, o) => { calls.push([o.late, o.answers]); return true; };
 const sendWithUndo = (name, label, fn) => fn({});
 const api = async (path, body) => { calls.push([path.split('/').pop(), body]); };
 const giveBack = (name, text) => calls.push(['back', text]);
 const renderDetail = () => {}, pollDetail = () => {}, pollQueue = () => {}, clearNote = () => {}, sendErr = () => {}, handleWriteFailure = () => false;
+const DEC = { node: null, on: ['a'], for: 'q' };
+let PICK = null;
 const pendNow = p => p, pendDrop = p => { p.dropped = true; };
-`+pageSlice(t, page, "// OTHERS is the", "\n// liveChips builds")+`
+`+jsWhole(t, page, "setPick")+"\n"+jsWhole(t, page, "markPick")+"\n"+pageSlice(t, page, "// OTHERS is the", "\n// liveChips builds")+`
 const ds = { name: 'a', episode: 'e' };
 const draw = (side, dialog) => { S.detail = { session: { name: 'a' }, side }; const d = el('div'); d.append(sideNodes({ ...ds, dialog }, side, false)); return d; };
 const btn = (d, t) => d.all(n => n.tag === 'button' && n.textContent.includes(t))[0];
@@ -419,27 +421,42 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
 (async () => {
   const opt = l => ({ label: l });
   const one = { id: '1', dialog: true, questions: [{ question: 'Size?', options: [opt('Small'), { label: 'Go', text: 'Go on then' }] }] };
-  let d = draw({ ask: one });
-  out.keys = keys(d); out.underDialog = keys(draw({ ask: one }, true)); out.holds = sideHolds();
+  let d = draw({ asks: [one] });
+  out.keys = keys(d); out.underDialog = keys(draw({ asks: [one] }, true)); out.holds = sideHolds();
   btn(d, 'Go').onclick(); out.one = calls.splice(0);
-  btn(d, 'Other').onclick(); d = draw({ ask: one });
+  btn(d, 'Other').onclick(); d = draw({ asks: [one] });
   out.openKeys = keys(d);
   const mine = otherOf('a', 'h:1Size?'); mine.node.value = ' both '; await mine.go(); out.other = calls.splice(0); out.closed = [mine.open, mine.node.value];
   btn(d, '✕').onclick(); out.drop = calls.splice(0);
 
   const two = { id: '2', dialog: true, questions: [{ question: 'Size?', answer: 'extra large', options: [opt('Small')] }, { question: 'Shapes?', multi: true, options: [opt('Round'), opt('Square')] }] };
-  d = draw({ ask: two }); out.notYet = btn(d, 'Send answers').disabled;
-  btn(d, 'Round').onclick(); d = draw({ ask: two }); btn(d, 'Square').onclick(); d = draw({ ask: two });
+  d = draw({ asks: [two] }); out.notYet = btn(d, 'Send answers').disabled;
+  btn(d, 'Round').onclick(); d = draw({ asks: [two] }); btn(d, 'Square').onclick(); d = draw({ asks: [two] });
   out.ready = btn(d, 'Send answers').disabled;
   await btn(d, 'Send answers').onclick(); out.two = calls.splice(0);
-  btn(d, 'Small').onclick(); d = draw({ ask: two });
-  await btn(d, 'Send answers').onclick(); out.changed = calls.splice(0);
+  out.emptied = [...OTHERS.values()].filter(o => o.open || o.node.value).length;
+  btn(d, 'Small').onclick(); d = draw({ asks: [two] });
+  out.changed0 = btn(d, 'Send answers').disabled; await btn(d, 'Send answers').onclick(); out.changed = calls.splice(0);
+
+  // Two open at once are two cards, numbered through, each picked by itself.
+  const three = { id: '3', dialog: false, questions: [{ question: 'Ship?', options: [opt('Yes')] }] };
+  DEC.node = draw({ asks: [one, three] }); out.cards = keys(DEC.node);
+  const marks = () => classed(DEC.node, 'held').map(c => c.className);
+  setPick({ name: 'a', id: 'h:3:Yes' }); out.picked = marks(); setPick(null); out.undone = marks();
+  // A box no longer on the page doesn't hold the conductor; one on it does.
+  S.detail = { session: { name: 'a' } };
+  const box = otherOf('a', 'd:Q?'); box.open = true; box.node.value = 'x'; out.gone = sideHolds();
+  LIVE = document.body; document.body.append(box.node); out.there = sideHolds();
+  document.activeElement = box.node; document.body.classList.add('othering');
+  const put = keepOther(); box.node.remove(); put(); out.othering = document.body.classList.contains('othering');
+  box.open = false;
 
   const rows = waitingRows('a', { waiting: [{ id: 'w', text: 'hi' }, { id: 'x', text: 'late', error: 'no', ask: one }] });
+  out.behind = waitingRows('a', { waiting: [{ id: 'x', error: 'no' }, { id: 'y' }] })[1].lab;
   out.rows = rows.map(r => [r.lab, r.acts.map(a => a[0])]);
   await rows[0].acts[0][1](); await rows[1].acts[1][1](); out.undo = calls.splice(0).map(c => c[1].id || c[1]);
   const p = { images: 1 }, q = { images: 0 };
-  sideCame('a', { text: 'x (note)', side: { ask: one } }, p); sideCame('a', { waiting: true }, q);
+  sideCame('a', { text: 'x (note)', side: { asks: [one] } }, p); sideCame('a', { waiting: true }, q);
   out.pend = [p.text, p.shown, q.dropped]; out.free = sideHolds();
   console.log(JSON.stringify(out));
 })();
@@ -457,6 +474,110 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
 		"rows":    []any{[]any{"Sends after you answer this", []any{"Undo"}}, []any{"Not sent: no", []any{"Try again", "Take back"}}},
 		"undo":    []any{"w", "hi", "x"},
 		"pend":    []any{"[image] x (note)", "x (note)", true},
-		"free":    false,
+		"free":    false, "emptied": 0.0, "changed0": false, "cards": "12345",
+		"picked": []any{"held", "held picking"}, "undone": []any{"held", "held"},
+		"gone": false, "there": true, "othering": false, "behind": "Sends after the one above",
 	})
+}
+
+// Two pages answering the same question at once: one goes in, and it closes
+// no question but its own.
+func TestLateAnswerOnce(t *testing.T) {
+	r, ft, _, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which route?"}}})
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}}})
+	ask := r.side.open(*s)[0]
+	var got []int
+	for range 2 {
+		res := &sideResult{}
+		text, _ := lateAnswer(&ask, []string{"/clear"})
+		r.send(res, t.Context(), remoteSendReq{Name: "a", Text: text, late: &ask})
+		got = append(got, res.status)
+	}
+	if got[1] != http.StatusConflict || len(ft.log()) != 2 || ft.log()[0] != `type %1 Answering your earlier question "Which route?": /clear` {
+		t.Errorf("statuses %v, calls %q", got, ft.log())
+	}
+	if left := r.side.open(*s); len(left) != 1 || left[0].Questions[0].Question != "Which size?" {
+		t.Errorf("left %+v", left)
+	}
+}
+
+// On the review of the answers the hook's record says what is asked; without
+// one the dialog is left alone and the message waits.
+func TestSideMessageOnTheReview(t *testing.T) {
+	screen := readFixture(t, "dialog_v2_ask_two_submit.txt")
+	r, ft, h, s := sideRemote(t, "Asking", screen, sideTwo...)
+	body := map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}
+	sidePost(t, h, "send", body, 200)
+	if a := r.side.open(*s); len(a) != 1 || len(a[0].Questions) != 2 || a[0].Questions[1].Question != sideTwo[1].Question {
+		t.Errorf("held %+v", a)
+	}
+	r, ft, h, s = sideRemote(t, "Asking", screen)
+	if out := sidePost(t, h, "send", body, 200); out["waiting"] != true || len(ft.log()) != 0 {
+		t.Errorf("no record: %v, calls %q", out, ft.log())
+	}
+}
+
+// A question held stays when another is: in a dialog, or in a reply.
+func TestSideMessageHoldsBoth(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_single.txt"))
+	first := heldAsk{Told: true, Questions: []heldQuestion{{Question: "Which size?"}}}
+	r.side.hold(*s, "sid-1", first)
+	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}, 200)
+	if a := r.side.open(*s); len(a) != 2 || !a[1].Told || ft.log()[1] != `type %1 hm (Your question "Which colour do you choose?" is still open. I'll answer it separately, so don't assume an answer.)` {
+		t.Errorf("held %+v, calls %q", a, ft.log())
+	}
+
+	r, ft, h, s = sideRemote(t, "Idle", idleScreen(""))
+	path := writeTranscriptLines(t, userLine("go"), assistantLine("Built it. Want me to publish it?"))
+	r.convo = newConvoStore(func(string) (string, bool) { return path, true })
+	r.side.hold(*s, "sid-1", first)
+	// One that waited for an approval leaves the reply's question open too.
+	r.side.wait(*s, "later", nil)
+	r.deliverWaiting(rt0)
+	a := r.side.open(*s)
+	if len(a) != 2 || !strings.Contains(ft.log()[0], `later (Your question "Want me to publish it?" is still open.`) {
+		t.Fatalf("held %+v, calls %q", a, ft.log())
+	}
+	// Answered from the suggestions, or let go, it is not held again.
+	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "yes", "answer": true}, 200)
+	if a = r.side.open(*s); len(a) != 1 || a[0].Questions[0].Question != "Which size?" {
+		t.Errorf("after answering %+v", a)
+	}
+	ft.calls = nil
+	s.Since = s.Since.Add(time.Minute)
+	r.fleet.publish(swSnapshot{Sessions: []swSession{*s}}, RateLimits{}, false, nil, rt0)
+	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "thanks", "side": true}, 200)
+	if got := ft.log()[0]; got != "type %1 thanks" || len(r.side.open(*s)) != 1 {
+		t.Errorf("held again: %q, %+v", got, r.side.open(*s))
+	}
+}
+
+// Sleeping and waking keeps a question; another session of the name does not
+// get it.
+func TestHeldQuestionSleeps(t *testing.T) {
+	r, _, _, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}}})
+	count := func(what string, x swSession, want int) {
+		t.Helper()
+		n := 0
+		if v := r.side.view(x); v != nil {
+			n = len(v.Asks)
+		}
+		if n != want {
+			t.Errorf("%s: %d held, want %d", what, n, want)
+		}
+	}
+	asleep, waking, woken := *s, *s, *s
+	asleep.Sleeping, asleep.Created, asleep.ClaudePane = true, 0, ""
+	waking.Created, waking.ClaudePane = 8, "%9"
+	woken.Created = 8
+	count("asleep", asleep, 0)
+	count("waking", waking, 0)
+	count("woken", woken, 1)
+	writeSidePane(t, "sid-2")
+	other := *s
+	other.Created = 9
+	count("another", other, 0)
+	count("another, still", woken, 0)
 }

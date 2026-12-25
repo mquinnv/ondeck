@@ -1965,11 +1965,12 @@ function pickDone(ok) {
 function markPick() {
   if (!DEC.node) return;
   // A held question's answers are its own card's, whatever else is asked now.
-  const card = PICK && PICK.id.startsWith('h:') && PICK.name === DEC.on[0] ? DEC.node.querySelector('.held') : null;
+  const cards = Array.from(DEC.node.querySelectorAll('.held'));
+  const card = PICK && PICK.name === DEC.on[0] ? cards.find(c => PICK.id.startsWith('h:' + c.dataset.ask + ':')) : null;
   const p = PICK && (card || PICK.at === DEC.for) ? PICK : null;
   DEC.node.classList.toggle('picking', !!p && !card);
   DEC.node.classList.toggle('pick-gone', !!p && !card && p.gone);
-  if (card) { card.classList.toggle('picking', true); card.classList.toggle('pick-gone', p.gone); }
+  cards.forEach(c => { c.classList.toggle('picking', c === card); c.classList.toggle('pick-gone', c === card && !!p.gone); });
   DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('picked', !!p && b.dataset.pick === p.id));
 }
 
@@ -2048,7 +2049,8 @@ async function doSend(name, episode, text, opts = {}) {
     if (opts.clearInput) S.outgoing = '';
     pendSettle(pend, true);
     // A message beside an open question leaves it yours to answer.
-    if (!(done && done.side)) afterAnswer(name, episode); else { pollQueue(); pollDetail(); }
+    if (!(done && done.side)) afterAnswer(name, episode); else pollQueue();
+    pollDetail(); // sideCame dropped any that was on its way
     // onSent runs once the text has landed, on whichever path sent it (the
     // Replace and Dismiss confirms carry opts on).
     if (opts.onSent) await opts.onSent();
@@ -3765,7 +3767,9 @@ function keepOther() {
   if (!n || !n.classList || !n.classList.contains('other-input')) return () => {};
   const at = [n.selectionStart, n.selectionEnd];
   return () => {
-    if (!n.isConnected || document.activeElement === n) return;
+    // Taken out for good: not every browser says so with a blur.
+    if (!n.isConnected) { document.body.classList.remove('othering'); return; }
+    if (document.activeElement === n) return;
     n.focus({ preventScroll: true });
     n.setSelectionRange(at[0], at[1]);
   };
@@ -3791,23 +3795,23 @@ async function sendOther(name, episode, question, text) {
   }
 }
 
-// LATE is what is chosen so far for a question left open: { id, sel }, sel
-// being the labels by question.
-let LATE = { id: '', sel: [] };
+// LATE is what is chosen so far for the questions left open, by their id: the
+// labels by question.
+const LATE = new Map();
 function lateOf(ask) {
-  if (LATE.id !== ask.id) {
-    LATE = { id: ask.id, sel: ask.questions.map(q => {
+  if (!LATE.has(ask.id)) {
+    LATE.set(ask.id, ask.questions.map(q => {
       const has = (q.options || []).some(o => o.label === q.answer);
       if (q.answer && !has) { const o = otherOf(S.current, 'h:' + ask.id + q.question); o.open = true; o.node.value = q.answer; }
       return has ? [q.answer] : [];
-    }) };
+    }));
   }
-  return LATE;
+  return LATE.get(ask.id);
 }
 function lateAnswers(name, ask) {
   return ask.questions.map((q, i) => {
     const o = OTHERS.get(otherKey(name, 'h:' + ask.id + q.question));
-    return lateOf(ask).sel[i].map(l => { const p = (q.options || []).find(x => x.label === l); return p && p.text || l; })
+    return lateOf(ask)[i].map(l => { const p = (q.options || []).find(x => x.label === l); return p && p.text || l; })
       .concat(o && o.open ? o.node.value.trim() : '').filter(Boolean).join(', ');
   });
 }
@@ -3815,18 +3819,19 @@ function lateAnswers(name, ask) {
 // nothing: a question left open, else the one its last reply ends with.
 function openQuestion(s) {
   const d = S.detail && S.detail.session && S.detail.session.name === s.name ? S.detail : null;
-  return d && d.side && d.side.ask ? d.side.ask.questions.map(q => q.question).join(' ') : !s.dialog && d && d.question || '';
+  const held = d && d.side && d.side.asks || [];
+  return held.length ? held.flatMap(a => a.questions.map(q => q.question)).join(' ') : !s.dialog && d && d.question || '';
 }
 // heldHere: the question left open is the one the last reply still ends with,
 // so its suggestions are already on its card.
-function heldHere(d) { const a = d && d.side && d.side.ask; return !!a && !a.dialog && a.questions[0].question === d.question; }
+function heldHere(d) { return !!(d && d.side && d.side.asks || []).find(a => !a.dialog && a.questions[0].question === d.question); }
 // sideSig is what the answers draw besides the session itself.
-function sideSig(name) { return [[...OTHERS].filter(([, o]) => o.name === name && o.open).map(([k]) => k), LATE]; }
+function sideSig(name) { return [[...OTHERS].filter(([, o]) => o.name === name && o.open).map(([k]) => k), [...LATE]]; }
 // sideHolds keeps the conductor here: a question is left open on this session,
 // or an answer is being typed.
 function sideHolds() {
   const d = S.detail && S.detail.session && S.detail.session.name === S.current ? S.detail : null;
-  return !!(d && d.side && d.side.ask) || [...OTHERS.values()].some(o => o.name === S.current && o.open && o.node.value.trim() !== '');
+  return !!(d && d.side && d.side.asks) || [...OTHERS.values()].some(o => o.name === S.current && o.open && o.node.isConnected && o.node.value.trim() !== '');
 }
 // sideCame takes in what the lobby answered a send with: the message as it was
 // typed, and what it left open. A message that waits is drawn from there.
@@ -3840,18 +3845,25 @@ function sideCame(name, done, pend) {
     S.detail = { ...S.detail, side: done.side };
   }
 }
-// sideNodes is the question left open, with its answers, and any messages
+// sideNodes is the questions left open, with their answers, and any messages
 // waiting for the dialog on screen (in the terminal view; the conversation
 // has them itself). A dialog's own answers keep the number keys.
 function sideNodes(ds, side, term) {
-  const f = document.createDocumentFragment(), ask = side.ask, name = ds.name;
+  const f = document.createDocumentFragment(), name = ds.name;
+  let digit = 0;
+  const next = () => WIDE.matches && !ds.dialog && digit < 9 ? ++digit : 0;
   if (term) f.append(...waitingRows(name, side).map(o => {
     const n = el('div', 'note' + (o.bad ? ' bad' : ''), o.lab + ': ' + o.text + ' ');
     n.append(...o.acts.map(([label, fn]) => { const b = el('button', 'act', label); b.onclick = fn; return b; }));
     return n;
   }));
-  if (!ask) return f;
-  const card = el('div', 'held');
+  (side.asks || []).forEach(ask => f.append(heldCard(ds, ask, next)));
+  return f;
+}
+// heldCard is one of them; next gives its answers their number keys.
+function heldCard(ds, ask, next) {
+  const name = ds.name, card = el('div', 'held');
+  card.dataset.ask = ask.id;
   const head = el('div', 'section-label held-head');
   const no = el('button', 'held-no', '✕');
   no.setAttribute('aria-label', 'Leave it unanswered');
@@ -3860,11 +3872,12 @@ function sideNodes(ds, side, term) {
   head.append(el('span', null, 'Still open'), no);
   card.append(head);
   const one = ask.questions.length === 1 && !ask.questions[0].multi, late = lateOf(ask);
-  let digit = 0;
-  const next = () => WIDE.matches && !ds.dialog && digit < 9 ? ++digit : 0;
   const go = one ? null : el('button', 'held-go', ask.questions.length > 1 ? 'Send answers' : 'Send answer');
   const ready = () => { if (go) go.disabled = lateAnswers(name, ask).includes(''); };
-  const send = (answers, pend) => doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend });
+  const send = (answers, pend) => doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend }).then(ok => {
+    if (ok === true) ask.questions.forEach(q => { const o = otherOf(name, 'h:' + ask.id + q.question); o.open = false; o.node.value = ''; });
+    return ok;
+  });
   ask.questions.forEach((q, i) => {
     card.append(el('div', 'held-q', q.question));
     const opts = el('div', 'opts');
@@ -3874,14 +3887,14 @@ function sideNodes(ds, side, term) {
       if (o.desc) text.append(el('span', 'opt-desc', o.desc));
       b.append(text);
       if (one) {
-        b.dataset.pick = 'h:' + o.label;
+        b.dataset.pick = 'h:' + ask.id + ':' + o.label;
         b.onclick = () => sendWithUndo(name, o.label, pend => send([o.text || o.label], pend), o.text || o.label, b.dataset.pick);
       } else {
-        const on = late.sel[i].includes(o.label);
+        const on = late[i].includes(o.label);
         b.classList.toggle('chosen', on);
         b.setAttribute('aria-pressed', String(on));
         b.onclick = () => {
-          late.sel[i] = q.multi ? (on ? late.sel[i].filter(l => l !== o.label) : late.sel[i].concat(o.label)) : [o.label];
+          late[i] = q.multi ? (on ? late[i].filter(l => l !== o.label) : late[i].concat(o.label)) : [o.label];
           if (!q.multi) otherOf(name, 'h:' + ask.id + q.question).open = false;
           renderDetail();
         };
@@ -3889,7 +3902,7 @@ function sideNodes(ds, side, term) {
       opts.append(b);
     });
     opts.append(otherNode(name, 'h:' + ask.id + q.question, next(), one ? text => send([text]) : null, () => {
-      if (!q.multi && lateAnswers(name, ask)[i] !== late.sel[i][0] && late.sel[i].length && otherOf(name, 'h:' + ask.id + q.question).node.value.trim()) { late.sel[i] = []; renderDetail(); return; }
+      if (!q.multi && lateAnswers(name, ask)[i] !== late[i][0] && late[i].length && otherOf(name, 'h:' + ask.id + q.question).node.value.trim()) { late[i] = []; renderDetail(); return; }
       ready();
     }));
     card.append(opts);
@@ -3899,8 +3912,7 @@ function sideNodes(ds, side, term) {
     ready();
     card.append(go);
   }
-  f.append(card);
-  return f;
+  return card;
 }
 async function sideCall(name, path, body) {
   try { await api(path, body); return true; }
@@ -3909,12 +3921,12 @@ async function sideCall(name, path, body) {
 }
 // waitingRows is the messages held back until a prompt is answered.
 function waitingRows(name, side) {
-  return (side && side.waiting || []).map(m => {
+  return (side && side.waiting || []).map((m, i, all) => {
     const call = retry => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry });
     // An answer taken back is a question left open again; a message goes back
     // in the box.
     const back = async () => { if (await call(false) && !m.ask) giveBack(name, m.text, []); };
-    return { id: m.id, text: m.text, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : 'Sends after you answer this',
+    return { id: m.id, text: m.text, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : all[0].error && i ? 'Sends after the one above' : 'Sends after you answer this',
       acts: m.error ? [['Try again', () => call(true)], ['Take back', back]] : [['Undo', back]] };
   });
 }
@@ -5567,6 +5579,7 @@ function autosize() {
   setComposerHeight();
 }
 input.addEventListener('input', autosize);
+input.addEventListener('focus', () => document.body.classList.remove('othering'));
 // Return sends on the phone keyboard (enterkeyhint=send); a hardware
 // keyboard's Shift+Return makes a newline.
 input.addEventListener('keydown', e => {

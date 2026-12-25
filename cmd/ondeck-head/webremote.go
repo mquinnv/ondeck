@@ -1294,7 +1294,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	if !preview {
 		v.Side = r.sideView(s, lastText)
 		if isWaiting(s.State) && !remoteDialog(s.State) || remoteResting(s.State) {
-			v.Question = lastQuestion(lastText)
+			v.Question = r.side.question(s, lastText)
 		}
 	}
 	// suggestWaiting, not isWaiting: a Blocked session is never drafted for,
@@ -1867,8 +1867,17 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 	if !ok {
 		return
 	}
-	if body.waiting != "" && !r.side.isWaiting(s, body.waiting) {
-		return // taken back
+	if body.waiting != "" {
+		ok, answers := r.side.isWaiting(s, body.waiting)
+		if !ok {
+			return // taken back
+		}
+		body.Side = !answers
+	}
+	if body.late != nil && r.side.find(s, body.late.ID) == nil {
+		// Answered while this one waited for writeMu.
+		remoteError(w, http.StatusConflict, "moved", "that question is no longer open; nothing was sent")
+		return
 	}
 	if now := r.turnNow(s); body.Turn != "" && now != "" && body.Turn != now {
 		remoteError(w, http.StatusConflict, "moved", s.Name+" has moved on since you looked: there is a newer reply")
@@ -1935,7 +1944,10 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			return
 		}
 		dlg := parsePaneDialog(plain)
-		isAsk := dlg.Kind == dialogAsk || dlg.Kind == dialogAskComplex
+		held, isAsk := heldAsk{}, dlg.Kind == dialogAsk || dlg.Kind == dialogAskComplex
+		if isAsk {
+			held, isAsk = dialogAskOf(s, dlg)
+		}
 		_, prompt := remotePromptState(raw, r.vimMode)
 		switch {
 		case dlg.Kind == dialogNone && prompt != "unrecognized":
@@ -1946,8 +1958,7 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			remoteError(w, http.StatusConflict, "dialog", s.Name+" is still asking")
 			return
 		case body.Side && isAsk:
-			a := dialogAskOf(s, dlg)
-			ask = &a
+			ask = &held
 		default:
 			// An approval, which is not to be closed, or for a late answer
 			// any question: what is sent waits until it is answered.
@@ -2143,17 +2154,20 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 	}
 	// What the message says of the question it leaves open, or answers.
 	var opened *heldAsk
+	answering := ""
 	switch {
 	case body.Side:
-		if held := r.side.open(s); held != nil {
-			text = sideNote(text, held)
-		} else if reply := r.lastReply(s); isWaiting(s.State) || remoteResting(s.State) {
-			if a, ok := r.replyAskOf(s, reply); ok && !sideCommand(text) {
-				opened, text = &a, sideNote(text, &a)
+		held := r.side.open(s)
+		if reply := r.lastReply(s); !sideCommand(text) && !remoteDialog(s.State) && (isWaiting(s.State) || remoteResting(s.State)) &&
+			!slices.ContainsFunc(held, func(a heldAsk) bool { return a.Reply == replyHash(reply) }) {
+			if a, ok := r.replyAskOf(s, reply); ok {
+				opened, held = &a, append(held, a)
 			}
 		}
+		text = sideNote(text, held)
 	case body.Answer:
-		text = answerText(lastQuestion(r.lastReply(s)), text, false)
+		answering = r.side.question(s, r.lastReply(s))
+		text = answerText(answering, text)
 	}
 	if text == "" {
 		// Only images: nothing to type.
@@ -2176,18 +2190,25 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		remoteError(w, http.StatusBadGateway, "partial", "typed but not submitted: "+err.Error())
 		return
 	}
-	switch {
-	case opened != nil:
-		opened.Told = true
+	if opened != nil {
 		r.side.hold(s, remoteClaudeID(pane), *opened)
-	case body.late != nil:
-		r.side.close(s, body.late.ID)
-	case body.waiting != "":
+	}
+	if body.waiting != "" {
 		r.side.waitingDone(s, body.waiting)
-	case body.Side && text != "" && !sideCommand(text):
+	}
+	if body.late != nil {
+		r.side.close(s, body.late.ID)
+	}
+	open := r.side.open(s)
+	for _, a := range open {
+		if answering != "" && a.asks(answering) {
+			r.side.close(s, a.ID)
+		}
+	}
+	if body.Side && len(open) > 0 && text != "" && !sideCommand(text) {
 		r.side.told(s)
 	}
-	if !body.Side || r.side.open(s) == nil {
+	if !body.Side || len(open) == 0 {
 		// Beside an open question, a message is not what it waits for.
 		r.markAnswered(s, turn)
 	}
