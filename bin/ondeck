@@ -922,6 +922,47 @@ pane_cmd() {
   tmux display-message -p -t "$1" '#{pane_current_command}' 2>/dev/null || true
 }
 
+# tmux_fork ARGS... — `tmux ARGS...`, for the calls that make tmux start a
+# process (new-session, split-window, respawn-pane), tried again when it says
+# `fork failed`. macOS now and then refuses the server a terminal ("respawn pane
+# failed: fork failed: Device not configured") and grants the same request a
+# moment later; unretried, one such refusal ends a launch halfway. Any other
+# failure is returned at once.
+#
+# Only the last attempt is heard from, stdout and stderr both: the lobby reports
+# the last line of the launcher's stderr, and an earlier attempt's complaint is
+# not why anything happened. stderr goes through a file so that stdout stays
+# apart from it for the callers that capture a pane or session id.
+tmux_fork() {
+  local out err attempt=1 rc
+  err="$(mktemp)" || return
+  while :; do
+    rc=0
+    out="$(tmux "$@" 2>"$err")" || rc=$?
+    [ "$rc" -ne 0 ] && [ "$attempt" -lt 5 ] && grep -q 'fork failed' "$err" || break
+    attempt=$((attempt + 1))
+    sleep "${TMUX_FORK_DELAY:-0.3}"
+  done
+  [ -z "$out" ] || printf '%s\n' "$out"
+  cat "$err" >&2
+  rm -f "$err"
+  return "$rc"
+}
+
+# end_half_built_session — create_session's EXIT trap: end the session it
+# created and did not finish building, so a failed launch leaves no session
+# holding an idle shell under the project's name. HALF_BUILT_SESSION is that
+# session's id, never a name: an id cannot come to mean someone else's session.
+# Silent, so the error that stopped the build stays the last thing said, and it
+# always exits non-zero: bash 3.2 reports 0 to an EXIT trap on a `set -u` abort.
+HALF_BUILT_SESSION=""
+end_half_built_session() {
+  local rc=$?
+  [ -n "$HALF_BUILT_SESSION" ] || return "$rc"
+  tmux kill-session -t "$HALF_BUILT_SESSION" >/dev/null 2>&1 || true
+  exit "$((rc ? rc : 1))"
+}
+
 # run_in_pane PANE COMMAND — make PANE run COMMAND instead of a shell.
 #
 # Panes are created as shells and immediately replaced rather than being spawned
@@ -956,9 +997,9 @@ run_in_pane() {
   # the pane first (-C: resume claude from its recorded cwd); later respawns of
   # the same pane without -c keep that directory.
   if [ -n "${3:-}" ]; then
-    tmux respawn-pane -k -t "$1" -c "$(fmt_literal "$3")" "$(pane_cd "$1" "$3")exec $2"
+    tmux_fork respawn-pane -k -t "$1" -c "$(fmt_literal "$3")" "$(pane_cd "$1" "$3")exec $2"
   else
-    tmux respawn-pane -k -t "$1" "$(pane_cd "$1")exec $2"
+    tmux_fork respawn-pane -k -t "$1" "$(pane_cd "$1")exec $2"
   fi
 }
 
@@ -1008,7 +1049,7 @@ fmt_literal() {
 tmux_new_session() {
   (
     cd "${HOME:-/}" 2>/dev/null || cd /
-    tmux new-session "$@"
+    tmux_fork new-session "$@"
   )
 }
 
@@ -1067,7 +1108,7 @@ run_shell_in_pane() {
   # empty or vanished directory is a cd that fails quietly, not a lost pane.
   dir="$(tmux display-message -p -t "$1" '#{pane_start_path}' 2>/dev/null || true)"
   dir="${dir//$sq/$rep}"
-  tmux respawn-pane -k -t "$1" \
+  tmux_fork respawn-pane -k -t "$1" \
     "exec /bin/sh -c 'cd \"\$2\" 2>/dev/null; set -m; /bin/sh -c \"\$1\"; exec \"$shell\"' ondeck '$cmd' '$dir'"
 }
 
@@ -1123,6 +1164,9 @@ deferred_launch() {
   local session="$1" work_dir="$2" claude_pane="$3" shell_pane="$4" claude_cmd="$5" holder="$6"
   local shell_cmd="${7:-}" op_env="${8:-}" op_account="${9:-}"
   local shell_cmd0="" injected=0
+  # This is a background job of a launch that may still be building: ending a
+  # half-built session is that launch's business, never this job's.
+  trap - EXIT
   # shell_pane is "" in the no-shell layout — pane_cmd's own `2>/dev/null ||
   # true` would swallow a bad `-t ""` target anyway, but skipping the calls
   # outright is what keeps "no shell pane" and "shell pane that vanished"
@@ -1145,14 +1189,14 @@ deferred_launch() {
     if [ -n "$shell_cmd" ]; then
       run_shell_in_pane "$shell_pane" "$shell_cmd"
     else
-      tmux respawn-pane -k -t "$shell_pane"
+      tmux_fork respawn-pane -k -t "$shell_pane"
     fi
   fi
   # Either head name counts as the holder: a claudemux-head that is a link to
   # ondeck-head can report either one.
   case "$(pane_cmd "$claude_pane")" in
     "$holder" | ondeck-head | claudemux-head)
-      tmux respawn-pane -k -t "$claude_pane" "$(pane_cd "$claude_pane")exec $claude_cmd"
+      tmux_fork respawn-pane -k -t "$claude_pane" "$(pane_cd "$claude_pane")exec $claude_cmd"
       ;;
   esac
   return 0
@@ -1554,7 +1598,10 @@ create_session() {
   fi
   local work_dir_fmt
   work_dir_fmt="$(fmt_literal "$work_dir")"
-  tmux_new_session -d -s "$(fmt_literal "$session_name")" -c "$work_dir_fmt" "${size_args[@]+"${size_args[@]}"}"
+  # From here to the attach, a failure takes the new session with it (see
+  # end_half_built_session). -P makes new-session itself name what it made.
+  trap end_half_built_session EXIT
+  HALF_BUILT_SESSION="$(tmux_new_session -d -P -F '#{session_id}' -s "$(fmt_literal "$session_name")" -c "$work_dir_fmt" "${size_args[@]+"${size_args[@]}"}")"
   if [ -z "$EXACT_NAME" ]; then record_parent "$session_name"; fi
   claude_pane="$(tmux display-message -p -t "$session_name:0.0" '#{pane_id}')"
   tmux set-option -t "$session_name:" @claudemux_account "$ACCOUNT"
@@ -1567,19 +1614,19 @@ create_session() {
   shell_pane=""
   case "$layout" in
     shell-right)
-      head_pane="$(tmux split-window -v -b -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
-      shell_pane="$(tmux split-window -h -l "$shell_size" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
+      head_pane="$(tmux_fork split-window -v -b -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
+      shell_pane="$(tmux_fork split-window -h -l "$shell_size" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
       ;;
     no-shell)
-      head_pane="$(tmux split-window -v -b -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
+      head_pane="$(tmux_fork split-window -v -b -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
       ;;
     shell-bottom)
-      head_pane="$(tmux split-window -v -b -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
-      shell_pane="$(tmux split-window -v -l "$shell_size" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
+      head_pane="$(tmux_fork split-window -v -b -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
+      shell_pane="$(tmux_fork split-window -v -l "$shell_size" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
       ;;
     head-bottom)
-      head_pane="$(tmux split-window -v -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
-      shell_pane="$(tmux split-window -h -l "$shell_size" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
+      head_pane="$(tmux_fork split-window -v -l "$head_rows" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
+      shell_pane="$(tmux_fork split-window -h -l "$shell_size" -t "$claude_pane" -c "$work_dir_fmt" -P -F '#{pane_id}')"
       ;;
   esac
   # A copy of claude's command (see @claudemux_claude_cmd on claude's pane
@@ -1679,6 +1726,10 @@ create_session() {
   tmux set -t "$session_name:" set-titles on
   tmux set -t "$session_name:" set-titles-string \
     "$(session_title_name "$proj_name" "$session_name" "$clone_suffix") · #W"
+
+  # Built. Whatever happens from here on, the session stays.
+  HALF_BUILT_SESSION=""
+  trap - EXIT
 
   attach "$session_name" "$work_dir"
 }
