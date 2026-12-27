@@ -954,12 +954,13 @@ belongs to. When any of that can't be told, the session is restored. After the
 last launch it waits 3 seconds and checks that claude is running in each session;
 one where it isn't counts as failed. Whatever is left stays on the strip:
 
-    ⏻ restored 6/8 · 2 held: work is signed in to a different Claude login, run: ondeck-head account login work · r ↵ retry · x ↵ dismiss
+    ⏻ restored 6/8 · r ↵ retry · x ↵ dismiss · 2 held: work is signed in to a different Claude login, run: ondeck-head account login work
 
 Run the command it names, then `r` checks and restores what is left; sessions
 already restored are not touched. A session whose claude exited with an error is
 started again in its own pane, and a retry never ends a session. `x` gives up on
-the rest.
+the rest. A session that can never come back, because its launch directory is gone,
+say, is named with the reason once and not offered again.
 
 A session's record moves to `sessions/restored-<time>/` when it is restored, left
 unchecked in the checklist, or dismissed, so it isn't offered again. Held and

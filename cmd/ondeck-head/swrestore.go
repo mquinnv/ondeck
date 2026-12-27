@@ -56,6 +56,9 @@ type swRestoreOffer struct {
 	// restored is every session restored so far, this pass's from prior on.
 	restored []lostSession
 	prior    int
+	// dropped names the sessions that can never be restored.
+	dropped map[string]bool
+	started time.Time // when the pass did
 }
 
 type swRestoreScanMsg struct{ offer *swRestoreOffer }
@@ -67,6 +70,8 @@ type swRestoreStepMsg struct {
 	// and only a follow-up, the defer mark, failed): the error is reported,
 	// and the session is still relinked with the rest.
 	live bool
+	// gone marks a session that can never be restored: no retry.
+	gone bool
 }
 
 // swRestoreCheckMsg is the login check's answer: what to launch, what to hold.
@@ -83,6 +88,8 @@ type swRestoreConfirmMsg struct{ missing []string }
 var (
 	restoreCheckFn     = checkRestoreLogins
 	restoreConfirmWait = 3 * time.Second
+	// restoreTmuxDelay is the wait before a tmux call is tried again.
+	restoreTmuxDelay = 300 * time.Millisecond
 )
 
 func (o *swRestoreOffer) startPicking() {
@@ -125,7 +132,7 @@ func (o *swRestoreOffer) selected() []lostSession {
 	return out
 }
 
-// left is the selected sessions not restored yet.
+// left is the selected sessions not restored yet that still could be.
 func (o *swRestoreOffer) left() []lostSession {
 	restored := make(map[string]bool, len(o.restored))
 	for _, l := range o.restored {
@@ -133,7 +140,7 @@ func (o *swRestoreOffer) left() []lostSession {
 	}
 	var out []lostSession
 	for _, l := range o.lost {
-		if !restored[l.Rec.SessionName] {
+		if !restored[l.Rec.SessionName] && !o.dropped[l.Rec.SessionName] {
 			out = append(out, l)
 		}
 	}
@@ -174,6 +181,21 @@ func unarchiveRestoreRecord(r loadedRecord, cutoff int64) {
 	if recordHolds(archived, r.Rec.SessionID) && os.Link(archived, r.Path) == nil {
 		_ = os.Remove(archived)
 	}
+}
+
+// copyRestoreRecord keeps a copy of a held session's record in
+// restored-<cutoff>/: the record stays on offer, where a new session that
+// reuses the name overwrites it. Archiving it later replaces the copy.
+func copyRestoreRecord(r loadedRecord, cutoff int64) {
+	if !recordHolds(r.Path, r.Rec.SessionID) {
+		return
+	}
+	data, err := os.ReadFile(r.Path)
+	dir := restoredRecordDir(filepath.Dir(r.Path), cutoff)
+	if err != nil || os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, filepath.Base(r.Path)), data, 0o600)
 }
 
 // recordHolds reports whether the record file at path is for session id.
@@ -267,7 +289,7 @@ func liveSessionIDs(dir string, panes []string, cutoff int64) map[string]bool {
 func restoreArgs(l lostSession, cfg ClaudeConfig, dirExists func(string) bool) ([]string, error) {
 	r := l.Rec
 	if !resumeIDOK(r.SessionID) || r.SessionID == "" {
-		return nil, fmt.Errorf("bad session id %q", r.SessionID)
+		return nil, fmt.Errorf("%w %q", errBadSessionID, r.SessionID)
 	}
 	if r.LaunchDir == "" || !dirExists(r.LaunchDir) {
 		return nil, errLaunchDirGone
@@ -301,6 +323,16 @@ var errVoiceConductorRestore = errors.New("the voice conductor is not restored; 
 // errLaunchDirGone is restoreArgs' refusal for a record whose launch dir no
 // longer exists: such a session can never relaunch.
 var errLaunchDirGone = errors.New("launch dir gone")
+
+// errBadSessionID is restoreArgs' refusal for a record whose session id claude
+// could not have made.
+var errBadSessionID = errors.New("bad session id")
+
+// restoreRefusedForGood reports whether err, from restoreArgs, will be the
+// answer every time.
+func restoreRefusedForGood(err error) bool {
+	return errors.Is(err, errLaunchDirGone) || errors.Is(err, errVoiceConductorRestore) || errors.Is(err, errBadSessionID)
+}
 
 func dirExists(p string) bool {
 	info, err := os.Stat(p)
@@ -358,7 +390,46 @@ func swRestoreCheckCmd(sel []lostSession, cfg ClaudeConfig, archive []loadedReco
 		for _, r := range archive {
 			archiveRestoreRecord(r, cutoff)
 		}
+		for _, h := range held {
+			copyRestoreRecord(h.lost.loadedRecord, cutoff)
+		}
 		return swRestoreCheckMsg{ready: ready, held: held}
+	}
+}
+
+// runningIn reports whether session name's own claude is on conversation id
+// already. An error is why it must not be resumed: another session's is, or
+// tmux did not answer. They are the launcher's reasons, for the respawn that
+// does not go through it.
+func runningIn(name, id string) (bool, error) {
+	holder, err := liveHolderFn(id, "")
+	switch {
+	case err != nil:
+		return false, errors.New("couldn't check whether its conversation is open in another session (tmux did not answer); not resuming it")
+	case holder != "" && holder != name:
+		return false, fmt.Errorf("its conversation is open in session %s; not resuming it a second time", holder)
+	}
+	return holder == name, nil
+}
+
+// respawnDeadPane runs a dead pane's command again, without -k so nothing is
+// killed. Like the launcher's tmux_fork, it tries again on `fork failed`, and
+// its error is tmux's own last line.
+func respawnDeadPane(pane string) error {
+	for attempt := 1; ; attempt++ {
+		_, err := wakeTmuxOut("respawn-pane", "-t", pane)
+		noteTmuxWrite()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return err
+		}
+		if detail := swLastLine(string(exit.Stderr)); detail != "" {
+			err = errors.New(detail)
+		}
+		if attempt == 5 || !strings.Contains(string(exit.Stderr), "fork failed") {
+			return err
+		}
+		time.Sleep(restoreTmuxDelay)
 	}
 }
 
@@ -369,33 +440,47 @@ func swRestoreOneCmd(l lostSession, cfg ClaudeConfig, cutoff int64) tea.Cmd {
 		name := l.Rec.SessionName
 		args, err := restoreArgs(l, cfg, dirExists)
 		if err != nil {
-			return swRestoreStepMsg{name: name, err: err}
+			gone := restoreRefusedForGood(err)
+			if gone {
+				archiveRestoreRecord(l.loadedRecord, cutoff)
+			}
+			return swRestoreStepMsg{name: name, err: err, gone: gone}
 		}
 		// On a retry the session may be up. Running after all: it is restored.
-		// Its claude dead: that pane runs again (no -k, so nothing is killed).
-		// An unreadable listing goes on to the launcher, which refuses a name
-		// in use.
+		// Its claude dead: that pane runs again. An unreadable listing goes on
+		// to the launcher, which refuses a name in use.
 		all, _ := restorePanes()
 		panes := all[name]
-		if restoreStarted(panes, l.Rec.SessionID) {
-			return swRestoreStepMsg{name: name}
-		}
-		archiveRestoreRecord(l.loadedRecord, cutoff)
-		if i := slices.IndexFunc(panes, func(p restorePane) bool { return p.dead && strings.Contains(p.start, l.Rec.SessionID) }); i >= 0 {
-			if err = wakeTmuxRun([]string{"respawn-pane", "-t", panes[i].id}); err != nil {
-				err = fmt.Errorf("its claude pane did not run again: %w", err)
+		running := restoreStarted(panes, l.Rec.SessionID)
+		dead := slices.IndexFunc(panes, func(p restorePane) bool { return p.dead && strings.Contains(p.start, l.Rec.SessionID) })
+		if !running && dead >= 0 {
+			if running, err = runningIn(name, l.Rec.SessionID); err != nil {
+				return swRestoreStepMsg{name: name, err: err}
 			}
-		} else {
-			err = wakeLaunch(args)
 		}
-		if err != nil {
-			unarchiveRestoreRecord(l.loadedRecord, cutoff)
-			return swRestoreStepMsg{name: name, err: err}
+		if !running {
+			archiveRestoreRecord(l.loadedRecord, cutoff)
+			if dead >= 0 {
+				err = respawnDeadPane(panes[dead].id)
+			} else {
+				err = wakeLaunch(args)
+			}
+			if err != nil {
+				unarchiveRestoreRecord(l.loadedRecord, cutoff)
+				return swRestoreStepMsg{name: name, err: err}
+			}
 		}
 		if l.Rec.Deferred {
 			// The defer mark died with the old tmux server; put it back on
-			// the relaunched session.
-			if err := wakeTmuxRun(deferRestoreArgs(name, l.Rec)); err != nil {
+			// the relaunched session. One found running may have its own.
+			var mark string
+			if running {
+				mark, err = wakeTmuxOut("display-message", "-p", "-t", name+":", deferMarkFormat())
+			}
+			if err == nil && !isDeferValue(parseDeferMark(mark).Raw) {
+				err = wakeTmuxRun(deferRestoreArgs(name, l.Rec))
+			}
+			if err != nil {
 				return swRestoreStepMsg{name: name, err: fmt.Errorf("restored, but defer not reapplied: %w", err), live: true}
 			}
 		}
@@ -405,23 +490,41 @@ func swRestoreOneCmd(l lostSession, cfg ClaudeConfig, cutoff int64) tea.Cmd {
 
 // swRestoreConfirmCmd checks, after a wait, that each launched session's
 // claude is running, and puts the record of one that is not back on offer. A
-// listing that fails says nothing, so they all count as started.
-func swRestoreConfirmCmd(launched []lostSession, cutoff int64) tea.Cmd {
+// listing that keeps failing says nothing, so they all count as started. So
+// does a session the user has closed since the pass began, at since.
+func swRestoreConfirmCmd(launched []lostSession, cutoff int64, since time.Time) tea.Cmd {
 	return func() tea.Msg {
 		time.Sleep(restoreConfirmWait)
 		panes, err := restorePanes()
+		for i := 0; err != nil && i < 2; i++ {
+			time.Sleep(restoreTmuxDelay)
+			panes, err = restorePanes()
+		}
 		if err != nil {
 			return swRestoreConfirmMsg{}
 		}
 		var missing []string
 		for _, l := range launched {
-			if !restoreStarted(panes[l.Rec.SessionName], l.Rec.SessionID) {
-				unarchiveRestoreRecord(l.loadedRecord, cutoff)
-				missing = append(missing, l.Rec.SessionName)
+			name, id := l.Rec.SessionName, l.Rec.SessionID
+			if restoreStarted(panes[name], id) || closedSince(id, since) {
+				continue
 			}
+			// Resumed by hand in another of its panes.
+			if running, _ := runningIn(name, id); running {
+				continue
+			}
+			unarchiveRestoreRecord(l.loadedRecord, cutoff)
+			missing = append(missing, name)
 		}
 		return swRestoreConfirmMsg{missing: missing}
 	}
+}
+
+// closedSince reports whether session id was ended on purpose at or after t.
+func closedSince(id string, t time.Time) bool {
+	data, err := os.ReadFile(closedRecordFile(closedDirFn(), id))
+	var r sessionRecord
+	return err == nil && json.Unmarshal(data, &r) == nil && r.ClosedAt >= t.Unix()
 }
 
 // deferRestoreArgs is the tmux argv that puts a record's defer mark back on the
@@ -611,7 +714,7 @@ func (m *swModel) checkRestore(archive []loadedRecord) tea.Cmd {
 	o := m.restore
 	o.busy, o.phase = true, restoreChecking
 	o.held, o.failed = nil, nil
-	o.done, o.prior = 0, len(o.restored)
+	o.done, o.prior, o.started = 0, len(o.restored), time.Now()
 	return swRestoreCheckCmd(o.left(), m.claude, archive, o.cutoff)
 }
 
@@ -626,7 +729,7 @@ func (m *swModel) nextRestore() tea.Cmd {
 	}
 	if launched := o.restored[o.prior:]; len(launched) > 0 {
 		o.phase = restoreConfirming
-		return swRestoreConfirmCmd(slices.Clone(launched), o.cutoff)
+		return swRestoreConfirmCmd(slices.Clone(launched), o.cutoff, o.started)
 	}
 	return m.finishRestore()
 }
@@ -636,6 +739,12 @@ func (m *swModel) restoreStepped(msg swRestoreStepMsg) tea.Cmd {
 	o := m.restore
 	if msg.err != nil {
 		o.failed = append(o.failed, msg.name+": "+msg.err.Error())
+	}
+	if msg.gone {
+		if o.dropped == nil {
+			o.dropped = map[string]bool{}
+		}
+		o.dropped[msg.name] = true
 	}
 	if msg.err == nil || msg.live {
 		for _, l := range o.lost {
@@ -711,17 +820,19 @@ func swRestoreStripText(o *swRestoreOffer) string {
 		return fmt.Sprintf("⏻ restoring %d/%d…", o.done+1, o.done+1+len(o.queue))
 	case o.total > 0:
 		left := len(o.left())
-		parts := []string{fmt.Sprintf("⏻ restored %d/%d", o.total-left, o.total)}
+		parts := []string{fmt.Sprintf("⏻ restored %d/%d", o.total-left-len(o.dropped), o.total)}
+		// The keys come before the details: the row is clipped at the width.
+		if left > 0 {
+			parts = append(parts, "r ↵ retry")
+		}
+		parts = append(parts, "x ↵ dismiss")
 		if len(o.held) > 0 {
 			parts = append(parts, restoreHeldText(o.held))
 		}
 		if len(o.failed) > 0 {
 			parts = append(parts, "failed: "+strings.Join(o.failed, ", "))
 		}
-		if left > 0 {
-			parts = append(parts, "r ↵ retry")
-		}
-		return strings.Join(append(parts, "x ↵ dismiss"), " · ")
+		return strings.Join(parts, " · ")
 	}
 	n := len(o.lost)
 	noun := "sessions were"

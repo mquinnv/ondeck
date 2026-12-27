@@ -51,9 +51,12 @@ for the user, changing which account new sessions get, the reopen and wake paths
 `auth status` runs once per distinct account. Single-account setups get the same check.
 
 **Held and failed sessions stay on offer.** Their records are not archived, so a
-restarted lobby offers them again. The strip then reads, for example:
+restarted lobby offers them again; a held record is also copied to the archive, in
+case a new session takes the name. A session that can never be restored (its launch
+directory is gone, say) is archived, and its reason shown once. The strip then reads,
+for example (keys first, because the row is clipped):
 
-    ⏻ restored 6/32 · 26 held: bespoke is signed in to a different Claude login, run: ondeck-head account login bespoke · r ↵ retry · x ↵ dismiss
+    ⏻ restored 6/32 · r ↵ retry · x ↵ dismiss · 26 held: work is signed in to a different Claude login, run: ondeck-head account login work
 
 `r` runs the whole check again over what is left. `x` archives it, as today.
 No email address or UUID is ever shown.
@@ -62,7 +65,8 @@ No email address or UUID is ever shown.
 panes once. A session counts as started when one of its live panes was started with
 its conversation id (Claude itself, or the 1Password holder about to become Claude).
 Otherwise it is failed, "claude did not start". Retrying a session whose pane is dead
-runs that pane again; retry never ends a session.
+runs that pane again, unless its conversation is already open elsewhere; retry never ends
+a session. A session the user closed meanwhile is not a failure.
 
 **Launcher.** A tmux call that fails with `fork failed` is retried up to 5 times,
 0.3s apart. If creating a session still fails, the launcher ends the session it had

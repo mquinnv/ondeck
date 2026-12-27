@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -24,6 +27,12 @@ type restoreWorld struct {
 	onLaunch  func(name string)
 	panes     []string // extra list-panes lines
 	panesErr  error
+	panesFail int    // that many listings fail first
+	holder    string // the session liveHolderFn finds the conversation in
+	holderErr error
+	mark      string // the session's defer mark
+	forkFails int    // that many respawns say fork failed
+	respawn   func() error
 
 	checked  [][]string // the names of each check
 	launched []string
@@ -38,7 +47,13 @@ func newRestoreWorld(t *testing.T) *restoreWorld {
 	t.Setenv("PATH", t.TempDir()) // nothing real can run
 	useSleepDir(t)
 	oldCheck, oldWait, oldLaunch, oldOut, oldRun := restoreCheckFn, restoreConfirmWait, wakeLaunch, wakeTmuxOut, wakeTmuxRun
+	oldDelay, oldHolder, oldClosed := restoreTmuxDelay, liveHolderFn, closedDirFn
+	restoreTmuxDelay = 0
+	liveHolderFn = func(id, self string) (string, error) { return w.holder, w.holderErr }
+	closed := t.TempDir()
+	closedDirFn = func() string { return closed }
 	t.Cleanup(func() {
+		restoreTmuxDelay, liveHolderFn, closedDirFn = oldDelay, oldHolder, oldClosed
 		restoreCheckFn, restoreConfirmWait, wakeLaunch, wakeTmuxOut, wakeTmuxRun = oldCheck, oldWait, oldLaunch, oldOut, oldRun
 	})
 	restoreConfirmWait = 0
@@ -73,9 +88,24 @@ func newRestoreWorld(t *testing.T) *restoreWorld {
 	wakeTmuxOut = func(args ...string) (string, error) {
 		switch args[0] {
 		case "list-panes":
+			if w.panesFail > 0 {
+				w.panesFail--
+				return "", errors.New("timeout")
+			}
 			return strings.Join(w.panes, "\n") + "\n", w.panesErr
 		case "list-sessions":
 			return "a\t100\nb\t200\nc\t300\n", nil
+		}
+		if args[0] == "display-message" {
+			return w.mark + "\n", nil
+		}
+		if args[0] == "respawn-pane" {
+			w.ran = append(w.ran, strings.Join(args, " "))
+			if w.forkFails > 0 {
+				w.forkFails--
+				return "", &exec.ExitError{Stderr: []byte("respawn pane failed: fork failed: Device not configured\n")}
+			}
+			return "", w.respawn()
 		}
 		t.Errorf("unexpected tmux %v", args)
 		return "", errors.New("unexpected")
@@ -161,13 +191,13 @@ func TestRestoreLaunchesOnlyReadySessions(t *testing.T) {
 	if want := []bool{false, false}; !reflect.DeepEqual(w.onDisk, want) {
 		t.Errorf("records still there at launch: %v", w.onDisk)
 	}
-	if !w.archived("a") || !w.archived("c") || !w.archived("dup") || w.archived("b") || !w.has("b") {
-		t.Error("want a, c and the duplicate archived, and b left on offer")
+	if !w.archived("a") || !w.archived("c") || !w.archived("dup") || !w.archived("b") || !w.has("b") {
+		t.Error("want a, c and the duplicate archived, and b copied but left on offer")
 	}
 	if want := []string{"⏻ checking logins…", "⏻ restoring 1/2…", "⏻ restoring 2/2…", "⏻ checking they started…"}; !reflect.DeepEqual(strips[:4], want) {
 		t.Errorf("strips %q, want %q", strips, want)
 	}
-	want := "⏻ restored 2/3 · 1 held: home is signed in to a different Claude login, run: ondeck-head account login home · r ↵ retry · x ↵ dismiss"
+	want := "⏻ restored 2/3 · r ↵ retry · x ↵ dismiss · 1 held: home is signed in to a different Claude login, run: ondeck-head account login home"
 	if m.restore == nil || m.restore.busy || swRestoreStripText(m.restore) != want {
 		t.Fatalf("strip after: %+v", m.restore)
 	}
@@ -184,7 +214,7 @@ func TestRestoreWithNothingReady(t *testing.T) {
 	if len(w.launched) != 0 || len(w.ran) != 0 {
 		t.Errorf("launched %v, ran %v", w.launched, w.ran)
 	}
-	if m.restore == nil || m.restore.busy || !strings.HasPrefix(swRestoreStripText(m.restore), "⏻ restored 0/1 · 1 held: work is not signed in, run: ") {
+	if m.restore == nil || m.restore.busy || !strings.HasPrefix(swRestoreStripText(m.restore), "⏻ restored 0/1 · r ↵ retry · x ↵ dismiss · 1 held: work is not signed in, run: ") {
 		t.Errorf("strip: %+v", m.restore)
 	}
 }
@@ -208,7 +238,7 @@ func TestRestoreFailedLaunchPutsRecordBack(t *testing.T) {
 	if !w.has("a") || w.archived("a") {
 		t.Error("the failed session's record was not put back")
 	}
-	if want := "⏻ restored 0/1 · failed: a: fork failed · r ↵ retry · x ↵ dismiss"; m.restore == nil || swRestoreStripText(m.restore) != want {
+	if want := "⏻ restored 0/1 · r ↵ retry · x ↵ dismiss · failed: a: fork failed"; m.restore == nil || swRestoreStripText(m.restore) != want {
 		t.Errorf("strip: %+v", m.restore)
 	}
 }
@@ -271,7 +301,7 @@ func TestRestoreUnconfirmedSessionFails(t *testing.T) {
 	// Another session running b's conversation is not b.
 	w.panes = []string{"%8\t0\t42\tz\t\"exec claude --resume id-b\""}
 	m, _ := w.act(w.model([]lostSession{w.record("a", ""), w.record("b", "")}), swActRestoreAll)
-	if want := "⏻ restored 1/2 · failed: b: claude did not start · r ↵ retry · x ↵ dismiss"; m.restore == nil || swRestoreStripText(m.restore) != want {
+	if want := "⏻ restored 1/2 · r ↵ retry · x ↵ dismiss · failed: b: claude did not start"; m.restore == nil || swRestoreStripText(m.restore) != want {
 		t.Fatalf("strip: %+v", m.restore)
 	}
 	if !w.has("b") || w.has("a") {
@@ -297,7 +327,7 @@ func TestRestoreRetry(t *testing.T) {
 	a.Rec.Parent = "c" // earlier sessions are not restamped
 	b.Rec.Parent, b.Rec.Deferred, b.Rec.DeferOn = "a", true, "a"
 	m, _ := w.act(w.model([]lostSession{a, b, c}), swActRestoreAll)
-	want := "⏻ restored 1/3 · 2 held: home is signed in to a different Claude login, run: ondeck-head account login home; spare is not signed in, run: ondeck-head account login spare · r ↵ retry · x ↵ dismiss"
+	want := "⏻ restored 1/3 · r ↵ retry · x ↵ dismiss · 2 held: home is signed in to a different Claude login, run: ondeck-head account login home; spare is not signed in, run: ondeck-head account login spare"
 	if got := swRestoreStripText(m.restore); got != want {
 		t.Fatalf("strip %q, want %q", got, want)
 	}
@@ -311,7 +341,7 @@ func TestRestoreRetry(t *testing.T) {
 	if want := []string{"a", "b"}; !reflect.DeepEqual(w.launched, want) {
 		t.Errorf("launched %v, want %v", w.launched, want)
 	}
-	if got := swRestoreStripText(m.restore); !strings.HasPrefix(got, "⏻ restored 2/3 · 1 held: spare ") {
+	if got := swRestoreStripText(m.restore); !strings.HasPrefix(got, "⏻ restored 2/3 · r ↵ retry · x ↵ dismiss · 1 held: spare ") {
 		t.Errorf("strip %q", got)
 	}
 	ran := strings.Join(w.ran, "\n")
@@ -343,15 +373,13 @@ func TestRestoreRetryRespawnsDeadPane(t *testing.T) {
 		"%6\t1\t42\tz\t\"exec claude --resume id-a\"",
 		"%7\t1\t42\ta\t\"exec claude --resume id-a\"",
 	}
-	oldRun := wakeTmuxRun
-	wakeTmuxRun = func(args []string) error {
-		if args[0] == "respawn-pane" {
-			w.panes = []string{"%7\t0\t43\ta\t\"exec claude --resume id-a\""}
-		}
-		return oldRun(args)
+	w.respawn = func() error {
+		w.panes = []string{"%7\t0\t43\ta\t\"exec claude --resume id-a\""}
+		return nil
 	}
+	w.forkFails = 4 // a passing refusal, as in the launcher
 	m, _ = w.act(m, swActRestoreRetry)
-	if len(w.launched) != 0 || !slices.Contains(w.ran, "respawn-pane -t %7") {
+	if len(w.launched) != 0 || len(w.ran) < 5 || w.ran[4] != "respawn-pane -t %7" {
 		t.Errorf("launched %v, ran %v", w.launched, w.ran)
 	}
 	if m.restore != nil {
@@ -395,7 +423,7 @@ func TestRestoreNothingLeftToRetry(t *testing.T) {
 	a.Rec.Deferred = true
 	wakeTmuxRun = func([]string) error { return errors.New("boom") }
 	m, _ := w.act(w.model([]lostSession{a}), swActRestoreAll)
-	if want := "⏻ restored 1/1 · failed: a: restored, but defer not reapplied: boom · x ↵ dismiss"; m.restore == nil || swRestoreStripText(m.restore) != want {
+	if want := "⏻ restored 1/1 · x ↵ dismiss · failed: a: restored, but defer not reapplied: boom"; m.restore == nil || swRestoreStripText(m.restore) != want {
 		t.Fatalf("strip: %+v", m.restore)
 	}
 	if acts := m.palRestoreActions(); len(acts) != 1 || acts[0].kind != swActRestoreDismiss {
@@ -414,13 +442,205 @@ func TestSwRestoreHeldText(t *testing.T) {
 			o.held = append(o.held, heldSession{lost: l, account: "home", why: otherLogin})
 		}
 	}
-	want := "⏻ restored 6/32 · 26 held: home is signed in to a different Claude login, run: ondeck-head account login home · r ↵ retry · x ↵ dismiss"
+	want := "⏻ restored 6/32 · r ↵ retry · x ↵ dismiss · 26 held: home is signed in to a different Claude login, run: ondeck-head account login home"
 	if got := swRestoreStripText(o); got != want {
 		t.Errorf("strip %q, want %q", got, want)
 	}
 	o.failed = []string{"sB: boom"}
-	want = strings.Replace(want, " · r ↵", " · failed: sB: boom · r ↵", 1)
+	want += " · failed: sB: boom"
 	if got := swRestoreStripText(o); got != want {
 		t.Errorf("strip %q, want %q", got, want)
+	}
+}
+
+// deadPane is a finished restore whose session a sits with its claude dead.
+func (w *restoreWorld) deadPane(a lostSession) swModel {
+	w.t.Helper()
+	w.noStart["a"] = true
+	m, _ := w.act(w.model([]lostSession{a}), swActRestoreAll)
+	w.launched, w.ran = nil, nil
+	w.panes = []string{"%7\t1\t42\ta\t\"exec claude --resume id-a\""}
+	w.respawn = func() error { return nil }
+	return m
+}
+
+// Respawning a pane skips the launcher, so it asks what the launcher asks: is
+// the conversation running already?
+func TestRestoreRespawnAsksWhoHoldsTheConversation(t *testing.T) {
+	for _, c := range []struct {
+		name, holder string
+		err          error
+		strip        string
+	}{
+		{"another session", "z", nil, "a: its conversation is open in session z; not resuming it a second time"},
+		{"no answer", "", errors.New("timeout"), "a: couldn't check whether its conversation is open in another session (tmux did not answer); not resuming it"},
+	} {
+		w := newRestoreWorld(t)
+		m := w.deadPane(w.record("a", ""))
+		w.holder, w.holderErr = c.holder, c.err
+		m, _ = w.act(m, swActRestoreRetry)
+		if len(w.ran) != 0 || len(w.launched) != 0 {
+			t.Errorf("%s: ran %v, launched %v", c.name, w.ran, w.launched)
+		}
+		if m.restore == nil || !strings.HasSuffix(swRestoreStripText(m.restore), "failed: "+c.strip) {
+			t.Errorf("%s: restore %+v", c.name, m.restore)
+		}
+	}
+
+	// Its own claude, running in another pane of the session.
+	w := newRestoreWorld(t)
+	m := w.deadPane(w.record("a", ""))
+	w.holder = "a"
+	if m, _ = w.act(m, swActRestoreRetry); len(w.ran) != 0 || m.restore != nil {
+		t.Errorf("own session: ran %v, restore %+v", w.ran, m.restore)
+	}
+}
+
+func TestRestoreRespawnFailureSaysWhy(t *testing.T) {
+	w := newRestoreWorld(t)
+	m := w.deadPane(w.record("a", ""))
+	w.respawn = func() error { return &exec.ExitError{Stderr: []byte("noise\ncan't find pane: %7\n")} }
+	m, _ = w.act(m, swActRestoreRetry)
+	if m.restore == nil || !strings.HasSuffix(swRestoreStripText(m.restore), "failed: a: can't find pane: %7") || len(w.ran) != 1 {
+		t.Errorf("ran %v, restore %+v", w.ran, m.restore)
+	}
+
+	w.forkFails = 9
+	w.ran = nil
+	if m, _ = w.act(m, swActRestoreRetry); len(w.ran) != 5 || !strings.Contains(swRestoreStripText(m.restore), "fork failed") {
+		t.Errorf("ran %v, restore %+v", w.ran, m.restore)
+	}
+}
+
+// A session that can never be restored is archived, not offered again, and
+// says why once.
+func TestRestoreRefusedForGood(t *testing.T) {
+	w := newRestoreWorld(t)
+	gone, bad := w.record("a", ""), w.record("b", "")
+	gone.Rec.LaunchDir = filepath.Join(w.dir, "nope")
+	bad.Rec.SessionID = "not good"
+	_ = writeSessionRecord(w.dir, bad.Rec)
+	w.launchErr["c"] = "boom"
+	m, _ := w.act(w.model([]lostSession{gone, bad, w.record("c", "")}), swActRestoreAll)
+	want := "⏻ restored 0/3 · r ↵ retry · x ↵ dismiss · failed: a: launch dir gone, b: bad session id \"not good\", c: boom"
+	if got := swRestoreStripText(m.restore); got != want {
+		t.Errorf("strip %q, want %q", got, want)
+	}
+	if !w.archived("a") || !w.archived("b") || w.has("a") || w.has("b") {
+		t.Error("the refused records were not archived")
+	}
+	m, _ = w.act(m, swActRestoreRetry)
+	if got, want := swRestoreStripText(m.restore), "⏻ restored 0/3 · r ↵ retry · x ↵ dismiss · failed: c: boom"; got != want {
+		t.Errorf("strip after retry %q, want %q", got, want)
+	}
+
+	w = newRestoreWorld(t)
+	gone = w.record("a", "")
+	gone.Rec.LaunchDir = filepath.Join(w.dir, "nope")
+	m, _ = w.act(w.model([]lostSession{gone}), swActRestoreAll)
+	if got, want := swRestoreStripText(m.restore), "⏻ restored 0/1 · x ↵ dismiss · failed: a: launch dir gone"; got != want {
+		t.Errorf("strip %q, want %q", got, want)
+	}
+	if acts := m.palRestoreActions(); len(acts) != 1 {
+		t.Errorf("actions = %+v, want only Dismiss", acts)
+	}
+}
+
+// A launch that timed out left the session up without its defer mark.
+func TestRestoreRunningSessionGetsItsDeferMark(t *testing.T) {
+	for mark, want := range map[string]int{"": 1, deferWaitValue: 0} {
+		w := newRestoreWorld(t)
+		a := w.record("a", "")
+		a.Rec.Deferred, a.Rec.DeferReason = true, "ci"
+		w.panes = []string{"%7\t0\t42\ta\t\"exec claude --resume id-a\""}
+		w.mark = mark
+		m, _ := w.act(w.model([]lostSession{a}), swActRestoreAll)
+		if len(w.ran) != want || m.restore != nil {
+			t.Errorf("mark %q: ran %v, restore %+v", mark, w.ran, m.restore)
+		}
+	}
+}
+
+// A new session that reuses a held session's name replaces its record, so a
+// copy is kept.
+func TestRestoreHeldRecordIsCopied(t *testing.T) {
+	w := newRestoreWorld(t)
+	w.held["a"] = otherLogin
+	m, _ := w.act(w.model([]lostSession{w.record("a", "work")}), swActRestoreAll)
+	if !w.has("a") || !w.archived("a") {
+		t.Fatal("want the held record on offer and copied")
+	}
+	live, _ := os.Stat(sessionRecordFile(w.dir, "a"))
+	kept, _ := os.Stat(sessionRecordFile(filepath.Join(w.dir, "restored-77"), "a"))
+	if os.SameFile(live, kept) {
+		t.Error("the copy is a link")
+	}
+	m, _ = w.act(m, swActRestoreDismiss)
+	if m.restore != nil || w.has("a") || !w.archived("a") {
+		t.Error("dismissing did not archive over the copy")
+	}
+}
+
+func TestRestoreConfirmListsAgain(t *testing.T) {
+	w := newRestoreWorld(t)
+	w.noStart["a"] = true
+	w.onLaunch = func(string) { w.panesFail = 2 }
+	m, _ := w.act(w.model([]lostSession{w.record("a", "")}), swActRestoreAll)
+	if m.restore == nil || !strings.Contains(swRestoreStripText(m.restore), "claude did not start") {
+		t.Errorf("restore = %+v, want the third listing believed", m.restore)
+	}
+}
+
+func TestRestoreSessionClosedMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		closedAt time.Time
+		offered  bool
+	}{
+		{"during the pass", time.Now().Add(time.Minute), false},
+		{"long before", time.Now().Add(-time.Hour), true},
+	} {
+		w := newRestoreWorld(t)
+		w.noStart["a"] = true
+		a := w.record("a", "")
+		w.onLaunch = func(string) {
+			rec := a.Rec
+			rec.ClosedAt = c.closedAt.Unix()
+			_ = writeSessionRecordAt(closedDirFn(), closedRecordFile(closedDirFn(), rec.SessionID), rec)
+		}
+		m, _ := w.act(w.model([]lostSession{a}), swActRestoreAll)
+		if offered := m.restore != nil; offered != c.offered || w.has("a") != c.offered {
+			t.Errorf("%s: offered %v, record back %v, want %v", c.name, offered, w.has("a"), c.offered)
+		}
+	}
+}
+
+// Stopping a launcher that ran out of time lets its EXIT trap end the session
+// it had half built, and a child left holding stderr cannot block the lobby.
+func TestLauncherStoppedByTimeoutCleansUp(t *testing.T) {
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "cleaned")
+	fake := "#!/bin/bash\ntrap 'echo x > \"" + marker + "\"' EXIT\nsleep 60 &\nwait\n"
+	if err := os.WriteFile(filepath.Join(bin, launcherName), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/bin:/usr/bin")
+	for name, run := range map[string]func(context.Context) error{
+		"wakeLaunch":  func(ctx context.Context) error { return launchQuietly(ctx, nil) },
+		"runLauncher": func(ctx context.Context) error { _, err := runLauncher(ctx, nil); return err },
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		start := time.Now()
+		err := run(ctx)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Errorf("%s: err = %v, want a timeout", name, err)
+		}
+		if d := time.Since(start); d > 10*time.Second {
+			t.Errorf("%s: took %v", name, d)
+		}
+		if os.Remove(marker) != nil {
+			t.Errorf("%s: the EXIT trap did not run", name)
+		}
 	}
 }

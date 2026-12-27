@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -53,6 +54,7 @@ func TestTranscriptOwner(t *testing.T) {
 		"no owner":           {filler(2<<20) + quoted, ""},
 		"empty":              {"", ""},
 		"unfinished ignored": {ownerJSON(ownerWork) + strings.TrimSuffix(ownerJSON(ownerHome), "\n"), ownerWork},
+		"no uuid is unknown": {ownerJSON(ownerWork) + `{"type":"session-owner"}` + "\n", ""},
 		"unfinished only":    {strings.TrimSuffix(ownerJSON(ownerHome), "\n"), ""},
 	}
 	// The owner line straddles the edge between the last 1 MB block and the
@@ -100,9 +102,9 @@ func TestParseAuthStatus(t *testing.T) {
 // The real accountAuthFn, against a fake claude.
 func TestAccountAuthRunsClaude(t *testing.T) {
 	probe := filepath.Join(t.TempDir(), "probe")
-	old := usageProbeDirFn
-	usageProbeDirFn = func() string { return probe }
-	t.Cleanup(func() { usageProbeDirFn = old })
+	if err := os.Mkdir(probe, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("CLAUDE_CONFIG_DIR", "/inherited")
 	t.Setenv("TMUX_PANE", "%1")
 
@@ -118,12 +120,12 @@ exit 1
 	}
 	for _, dir := range []string{"", "/acct/work"} {
 		t.Setenv("WANT_DIR", dir)
-		got, ok := accountAuthFn(context.Background(), bin, dir)
+		got, ok := accountAuthFn(context.Background(), bin, dir, probe)
 		if !ok || !got.SignedOut {
 			t.Errorf("dir %q: got %+v, %v", dir, got, ok)
 		}
 	}
-	if _, ok := accountAuthFn(context.Background(), filepath.Join(probe, "nope"), ""); ok {
+	if _, ok := accountAuthFn(context.Background(), filepath.Join(probe, "nope"), "", probe); ok {
 		t.Error("missing binary: want unknown")
 	}
 }
@@ -150,10 +152,16 @@ func TestCheckRestoreLogins(t *testing.T) {
 		login(filepath.Join(dirs[n], ".claude.json"), ownerWork)
 	}
 
+	var probeUsed atomic.Value
 	var mu sync.Mutex
 	calls := map[string]int{}
 	oldAuth := accountAuthFn
-	accountAuthFn = func(_ context.Context, _, dir string) (accountAuth, bool) {
+	accountAuthFn = func(_ context.Context, _, dir, probeDir string) (accountAuth, bool) {
+		// Prepared before the first call and not emptied under it.
+		if err := os.WriteFile(filepath.Join(probeDir, "ran-"+filepath.Base(dir)), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		probeUsed.Store(probeDir)
 		mu.Lock()
 		defer mu.Unlock()
 		calls[dir]++
@@ -191,6 +199,12 @@ func TestCheckRestoreLogins(t *testing.T) {
 	gone := rec("gone", "nologin", launch, "")
 	gone.Rec.LaunchDir = filepath.Join(launch, "gone")
 
+	// Both resume from the launch dir's transcript.
+	cwdGone := rec("cwdgone", "work", launch, ownerHome)
+	cwdGone.Rec.ClaudeCwd = filepath.Join(launch, "gone")
+	inLaunchDir := rec("inlaunchdir", "work", launch, ownerHome)
+	inLaunchDir.Rec.ClaudeCwd = worktree
+
 	sel := []lostSession{
 		rec("match", "work", launch, ownerWork),
 		rec("other", "work", worktree, ownerHome),
@@ -208,6 +222,8 @@ func TestCheckRestoreLogins(t *testing.T) {
 		rec("nosuch", "nosuch", launch, ""),
 		bad,
 		gone,
+		cwdGone,
+		inLaunchDir,
 	}
 	ready, held := checkRestoreLogins(context.Background(), sel, cfg)
 
@@ -229,11 +245,18 @@ func TestCheckRestoreLogins(t *testing.T) {
 		"expired expired: needs signing in again",
 		"signedout signedout: is not signed in",
 		"noaccountother home: is signed in to a different Claude login",
+		"cwdgone work: is signed in to a different Claude login",
+		"inlaunchdir work: is signed in to a different Claude login",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("held = %q, want %q", got, want)
 	}
 	wantCalls := map[string]int{"": 1, dirs["work"]: 1, dirs["nologin"]: 1, dirs["nologinunknown"]: 1, dirs["nologinout"]: 1, dirs["expired"]: 1, dirs["signedout"]: 1, dirs["unknown"]: 1}
+	if dir, _ := probeUsed.Load().(string); dir != "" {
+		if left, _ := os.ReadDir(dir); len(left) != len(wantCalls) {
+			t.Errorf("probe dir emptied between calls: %v", left)
+		}
+	}
 	if !reflect.DeepEqual(calls, wantCalls) {
 		t.Errorf("auth calls = %v, want %v", calls, wantCalls)
 	}
@@ -249,7 +272,7 @@ func TestCheckRestoreLoginsSingleAccount(t *testing.T) {
 	oldAuth := accountAuthFn
 	var auth accountAuth
 	var known bool
-	accountAuthFn = func(context.Context, string, string) (accountAuth, bool) { return auth, known }
+	accountAuthFn = func(context.Context, string, string, string) (accountAuth, bool) { return auth, known }
 	t.Cleanup(func() { accountAuthFn = oldAuth })
 
 	sel := []lostSession{{loadedRecord: loadedRecord{Rec: sessionRecord{SessionName: "s", SessionID: "id", LaunchDir: t.TempDir()}}}}

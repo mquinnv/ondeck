@@ -1223,9 +1223,10 @@ func runLauncher(ctx context.Context, args []string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A child of the launcher that inherited the pipes must not keep Run
-	// blocked: after the launcher exits, or is killed at the deadline
-	// (SIGKILL reaches only the launcher), Run waits at most WaitDelay for
-	// the pipes to close.
+	// blocked: after the launcher exits, or is stopped at the deadline (the
+	// signal reaches only the launcher), Run waits at most WaitDelay for the
+	// pipes to close. That is also the time a stopped launcher has to clean up.
+	stopLauncherGently(cmd)
 	cmd.WaitDelay = swLaunchWaitDelay
 	err := cmd.Run()
 	// The launcher exited 0 (a child may still hold its pipes): the session

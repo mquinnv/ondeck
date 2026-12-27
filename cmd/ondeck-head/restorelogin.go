@@ -25,7 +25,8 @@ const (
 )
 
 // transcriptOwner is the accountUuid of the last session-owner line, "" when
-// unknown. It reads backwards in blocks: transcripts reach tens of megabytes.
+// unknown, as when that line names none. It reads backwards in blocks:
+// transcripts reach tens of megabytes.
 func transcriptOwner(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -54,7 +55,7 @@ func transcriptOwner(path string) string {
 				break
 			}
 			if !skip {
-				if id := ownerOfLine(data[i+1:], rest); id != "" {
+				if id, ok := ownerOfLine(data[i+1:], rest); ok {
 					return id
 				}
 			}
@@ -69,27 +70,28 @@ func transcriptOwner(path string) string {
 	if skip {
 		return ""
 	}
-	return ownerOfLine(nil, rest)
+	id, _ := ownerOfLine(nil, rest)
+	return id
 }
 
-// ownerOfLine is the accountUuid if head+tail is a session-owner line. The
-// type must be the line's own: conversation text can quote one.
-func ownerOfLine(head, tail []byte) string {
+// ownerOfLine is the accountUuid of head+tail, ok if that is a session-owner
+// line. The type must be the line's own: conversation text can quote one.
+func ownerOfLine(head, tail []byte) (id string, ok bool) {
 	line := head
 	if len(tail) > 0 {
 		line = slices.Concat(head, tail)
 	}
 	if len(line) > maxOwnerLine || !bytes.Contains(line, []byte(`"session-owner"`)) {
-		return ""
+		return "", false
 	}
 	var owner struct {
 		Type string `json:"type"`
 		UUID string `json:"accountUuid"`
 	}
 	if json.Unmarshal(line, &owner) != nil || owner.Type != "session-owner" {
-		return ""
+		return "", false
 	}
-	return owner.UUID
+	return owner.UUID, true
 }
 
 // accountAuth is what `claude auth status` says is wrong with a login.
@@ -98,13 +100,10 @@ type accountAuth struct{ SignedOut, Expired bool }
 const accountAuthTimeout = 10 * time.Second
 
 // accountAuthFn runs `claude auth status` for the account on configDir ("" is
-// ~/.claude); ok false means unknown. The output carries the email, so none of
+// ~/.claude) in probeDir, which prepareUsageProbeDir made; ok false means
+// unknown. The output carries the email, so none of
 // it is logged or returned. A var for tests.
-var accountAuthFn = func(ctx context.Context, claudeBin, configDir string) (accountAuth, bool) {
-	probeDir, err := prepareUsageProbeDir(usageProbeDirFn())
-	if err != nil {
-		return accountAuth{}, false
-	}
+var accountAuthFn = func(ctx context.Context, claudeBin, configDir, probeDir string) (accountAuth, bool) {
 	ctx, cancel := context.WithTimeout(ctx, accountAuthTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, claudeBin, "auth", "status")
@@ -160,6 +159,8 @@ func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig
 	home, homeErr := userHomeDirFn()
 	accounts := make([]string, len(sel)) // "" when the account cannot be checked
 	folders := map[string]*folder{}
+	// Once, before the calls below run in parallel: preparing it empties it.
+	probeDir, probeErr := prepareUsageProbeDir(usageProbeDirFn())
 	var wg sync.WaitGroup
 	for i, l := range sel {
 		if _, err := restoreArgs(l, cfg, dirExists); err != nil || homeErr != nil {
@@ -183,10 +184,13 @@ func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig
 		}
 		f := &folder{login: accountLoginID(home, dir)}
 		folders[account] = f
+		if probeErr != nil {
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if auth, ok := accountAuthFn(ctx, usageClaudeBin(), dir); ok {
+			if auth, ok := accountAuthFn(ctx, usageClaudeBin(), dir, probeDir); ok {
 				f.auth = auth
 			}
 		}()
@@ -202,15 +206,7 @@ func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig
 			case f.auth.Expired:
 				why = "needs signing in again"
 			case f.login != "":
-				cwd := l.Rec.ClaudeCwd
-				if cwd == "" {
-					cwd = l.Rec.LaunchDir
-				}
-				path, err := transcriptPath(cfg, account, cwd, l.Rec.SessionID)
-				if err != nil {
-					break
-				}
-				if owner := transcriptOwner(path); owner != "" && owner != f.login {
+				if owner := restoredTranscriptOwner(cfg, account, l.Rec); owner != "" && owner != f.login {
 					why = "is signed in to a different Claude login"
 				}
 			}
@@ -222,4 +218,19 @@ func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig
 		}
 	}
 	return ready, held
+}
+
+// restoredTranscriptOwner is the owner of the transcript claude will resume:
+// the one for its recorded cwd, or the launch dir's when that directory
+// (restoreArgs falls back the same way) or its transcript is gone.
+func restoredTranscriptOwner(cfg ClaudeConfig, account string, r sessionRecord) string {
+	for _, cwd := range []string{r.ClaudeCwd, r.LaunchDir} {
+		if cwd == "" || !dirExists(cwd) {
+			continue
+		}
+		if path, err := transcriptPath(cfg, account, cwd, r.SessionID); err == nil && fileExists(path) {
+			return transcriptOwner(path)
+		}
+	}
+	return ""
 }
