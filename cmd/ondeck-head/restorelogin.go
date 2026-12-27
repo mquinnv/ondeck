@@ -151,14 +151,14 @@ type heldSession struct {
 
 // checkRestoreLogins splits sel into the sessions safe to restore and those to
 // hold, keeping order. A record restoreArgs refuses stays in ready, so the
-// restore reports why. Expiry is judged by accountAuthFn, on its own clock.
-func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig, _ time.Time) (ready []lostSession, held []heldSession) {
+// restore reports why.
+func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig) (ready []lostSession, held []heldSession) {
 	type folder struct {
-		login string
+		login string      // "" when the folder names none, as with an API key
 		auth  accountAuth // zero, i.e. nothing wrong, when unknown
 	}
 	home, homeErr := userHomeDirFn()
-	accounts := make([]string, len(sel)) // "" when the login cannot be checked
+	accounts := make([]string, len(sel)) // "" when the account cannot be checked
 	folders := map[string]*folder{}
 	var wg sync.WaitGroup
 	for i, l := range sel {
@@ -183,9 +183,6 @@ func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig
 		}
 		f := &folder{login: accountLoginID(home, dir)}
 		folders[account] = f
-		if f.login == "" {
-			continue
-		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -200,11 +197,11 @@ func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig
 		account, why := accounts[i], ""
 		if f := folders[account]; f != nil {
 			switch {
-			case f.login == "" || f.auth.SignedOut:
+			case f.auth.SignedOut:
 				why = "is not signed in"
 			case f.auth.Expired:
 				why = "needs signing in again"
-			default:
+			case f.login != "":
 				cwd := l.Rec.ClaudeCwd
 				if cwd == "" {
 					cwd = l.Rec.LaunchDir

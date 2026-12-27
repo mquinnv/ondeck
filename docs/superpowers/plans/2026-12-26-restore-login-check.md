@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Never show or log an email address or account UUID.
-- Unknown never holds: only a positive finding (no login, signed out, expired, different owner) does.
+- Unknown never holds: only a positive finding (signed out, expired, different owner) does.
 - Retry never ends a tmux session. The launcher may end only the session it created itself in this run.
 - tmux session targets in bin/ondeck use `"$name:"` or `"=$name"` forms (launchertargets_test.go enforces this).
 - Tests never touch the real tmux server, `~/.claude`, or the real `claude`: use fakes on PATH, temp HOME, or function vars.
@@ -62,9 +62,9 @@ var accountAuthFn = func(ctx context.Context, claudeBin, configDir string) (acco
 func parseAuthStatus(out []byte, now time.Time) (accountAuth, bool)
 type heldSession struct { lost lostSession; account, why string }
 // checkRestoreLogins splits sel, keeping order.
-func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig, now time.Time) (ready []lostSession, held []heldSession)
+func checkRestoreLogins(ctx context.Context, sel []lostSession, cfg ClaudeConfig) (ready []lostSession, held []heldSession)
 ```
-- [ ] Failing tests: `TestTranscriptOwner` (last of two owners wins; owner followed by >8 MB of other lines; quoted owner text inside a user message ignored; missing file and no owner give ""; unfinished last line ignored); `TestParseAuthStatus` (`loggedIn:false` → SignedOut; `loginExpiresAt` in the past → Expired; future, absent or unparsable date → neither; bad JSON → ok false); `TestCheckRestoreLogins` (matching owner ready; different owner held; unknown owner ready; no login held; expired held; auth unknown ready; auth called once per account; a record with no account in multi mode uses HomeAccount; an unknown account name or bad record is left in ready for restoreArgs to report).
+- [ ] Failing tests: `TestTranscriptOwner` (last of two owners wins; owner followed by >8 MB of other lines; quoted owner text inside a user message ignored; missing file and no owner give ""; unfinished last line ignored); `TestParseAuthStatus` (`loggedIn:false` → SignedOut; `loginExpiresAt` in the past → Expired; future, absent or unparsable date → neither; bad JSON → ok false); `TestCheckRestoreLogins` (matching owner ready; different owner held; unknown owner ready; folder naming no login ready unless auth says signed out; expired held; auth unknown ready; auth called once per account; a record with no account in multi mode uses HomeAccount; an unknown account name or bad record is left in ready for restoreArgs to report).
 - [ ] Implement. `transcriptOwner` reads backwards in 1 MB blocks, joins lines across block edges, and JSON-decodes candidate lines, requiring top-level type `session-owner`. Path from `transcriptPath` using ClaudeCwd, or LaunchDir when ClaudeCwd is empty. Folder login from `accountLoginID`. `accountAuthFn` uses `usageClaudeBin()` with the env handling fetchPlanUsage uses, `auth status`, 10s timeout, and reads stdout even on a non-zero exit. Accounts are queried in parallel.
 - [ ] `why` values, exact: `is not signed in`, `needs signing in again`, `is signed in to a different Claude login`.
 - [ ] Run tests; commit.

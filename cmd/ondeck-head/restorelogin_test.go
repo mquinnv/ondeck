@@ -137,7 +137,7 @@ func TestCheckRestoreLogins(t *testing.T) {
 
 	dirs := map[string]string{}
 	accounts := map[string]ClaudeAccount{"home": {}}
-	for _, n := range []string{"work", "nologin", "expired", "signedout", "unknown"} {
+	for _, n := range []string{"work", "nologin", "nologinunknown", "nologinout", "expired", "signedout", "unknown"} {
 		dirs[n] = filepath.Join(home, ".claude-"+n)
 		accounts[n] = ClaudeAccount{ConfigDir: dirs[n]}
 	}
@@ -160,9 +160,9 @@ func TestCheckRestoreLogins(t *testing.T) {
 		switch dir {
 		case dirs["expired"]:
 			return accountAuth{Expired: true}, true
-		case dirs["signedout"]:
+		case dirs["signedout"], dirs["nologinout"]:
 			return accountAuth{SignedOut: true}, true
-		case dirs["unknown"]:
+		case dirs["unknown"], dirs["nologinunknown"]:
 			return accountAuth{SignedOut: true}, false
 		}
 		return accountAuth{}, true
@@ -195,7 +195,11 @@ func TestCheckRestoreLogins(t *testing.T) {
 		rec("match", "work", launch, ownerWork),
 		rec("other", "work", worktree, ownerHome),
 		rec("ownerless", "work", launch, ""),
-		rec("nologin", "nologin", launch, ""),
+		// A folder that names no login (API key, Bedrock) is unknown, not
+		// signed out, and has no login for an owner to differ from.
+		rec("nologin", "nologin", launch, ownerWork),
+		rec("nologinunknown", "nologinunknown", launch, ownerWork),
+		rec("nologinout", "nologinout", launch, ""),
 		rec("expired", "expired", launch, ownerWork),
 		rec("signedout", "signedout", launch, ""),
 		rec("authunknown", "unknown", launch, ownerWork),
@@ -205,13 +209,13 @@ func TestCheckRestoreLogins(t *testing.T) {
 		bad,
 		gone,
 	}
-	ready, held := checkRestoreLogins(context.Background(), sel, cfg, time.Now())
+	ready, held := checkRestoreLogins(context.Background(), sel, cfg)
 
 	var got []string
 	for _, l := range ready {
 		got = append(got, l.Rec.SessionName)
 	}
-	want := []string{"match", "ownerless", "authunknown", "noaccount", "nosuch", "bad", "gone"}
+	want := []string{"match", "ownerless", "nologin", "nologinunknown", "authunknown", "noaccount", "nosuch", "bad", "gone"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ready = %v, want %v", got, want)
 	}
@@ -221,7 +225,7 @@ func TestCheckRestoreLogins(t *testing.T) {
 	}
 	want = []string{
 		"other work: is signed in to a different Claude login",
-		"nologin nologin: is not signed in",
+		"nologinout nologinout: is not signed in",
 		"expired expired: needs signing in again",
 		"signedout signedout: is not signed in",
 		"noaccountother home: is signed in to a different Claude login",
@@ -229,7 +233,7 @@ func TestCheckRestoreLogins(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("held = %q, want %q", got, want)
 	}
-	wantCalls := map[string]int{"": 1, dirs["work"]: 1, dirs["expired"]: 1, dirs["signedout"]: 1, dirs["unknown"]: 1}
+	wantCalls := map[string]int{"": 1, dirs["work"]: 1, dirs["nologin"]: 1, dirs["nologinunknown"]: 1, dirs["nologinout"]: 1, dirs["expired"]: 1, dirs["signedout"]: 1, dirs["unknown"]: 1}
 	if !reflect.DeepEqual(calls, wantCalls) {
 		t.Errorf("auth calls = %v, want %v", calls, wantCalls)
 	}
@@ -243,12 +247,20 @@ func TestCheckRestoreLoginsSingleAccount(t *testing.T) {
 	userHomeDirFn = func() (string, error) { return home, nil }
 	t.Cleanup(func() { userHomeDirFn = oldHome })
 	oldAuth := accountAuthFn
-	accountAuthFn = func(context.Context, string, string) (accountAuth, bool) { return accountAuth{}, false }
+	var auth accountAuth
+	var known bool
+	accountAuthFn = func(context.Context, string, string) (accountAuth, bool) { return auth, known }
 	t.Cleanup(func() { accountAuthFn = oldAuth })
 
 	sel := []lostSession{{loadedRecord: loadedRecord{Rec: sessionRecord{SessionName: "s", SessionID: "id", LaunchDir: t.TempDir()}}}}
-	ready, held := checkRestoreLogins(context.Background(), sel, ClaudeConfig{}, time.Now())
+	ready, held := checkRestoreLogins(context.Background(), sel, ClaudeConfig{})
+	if len(ready) != 1 || len(held) != 0 {
+		t.Errorf("no login, auth unknown: ready %v, held %+v", ready, held)
+	}
+
+	auth, known = accountAuth{SignedOut: true}, true
+	ready, held = checkRestoreLogins(context.Background(), sel, ClaudeConfig{})
 	if len(ready) != 0 || len(held) != 1 || held[0].account != implicitAccount || held[0].why != "is not signed in" {
-		t.Errorf("no login: ready %v, held %+v", ready, held)
+		t.Errorf("signed out: ready %v, held %+v", ready, held)
 	}
 }

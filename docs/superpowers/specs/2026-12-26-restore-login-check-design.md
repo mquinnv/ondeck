@@ -41,8 +41,8 @@ for the user, changing which account new sessions get, the reopen and wake paths
 
 **Login check.** Before launching, for each selected session:
 
-- its account's folder has no login, or `claude auth status` says it is signed out
-  or past `loginExpiresAt`: held.
+- `claude auth status` says its account is signed out or past `loginExpiresAt`:
+  held. A folder that names no login (an API key, Bedrock) counts as unknown.
 - the transcript's last owner differs from the folder's `oauthAccount.accountUuid`:
   held.
 - anything unknown (no owner line, no transcript, `auth status` failing, timing out
