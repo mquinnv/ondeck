@@ -409,7 +409,13 @@ func runningIn(name, id string) (bool, error) {
 	case holder != "" && holder != name:
 		return false, fmt.Errorf("its conversation is open in session %s; not resuming it a second time", holder)
 	}
-	return holder == name, nil
+	if holder == "" {
+		return false, nil
+	}
+	// Its record alone does not say its claude is up: the failed restore put
+	// that back itself.
+	mapped, err := paneMapHolderFn(id)
+	return err == nil && mapped == name, nil
 }
 
 // respawnDeadPane runs a dead pane's command again, without -k so nothing is
@@ -556,6 +562,9 @@ func relinkArgs(restored []lostSession, created map[string]int64) [][]string {
 		if parent == "" || !names[parent] {
 			continue
 		}
+		if _, ok := created[child]; !ok {
+			continue // closed since: tmux would resolve its name by prefix
+		}
 		c, ok := created[parent]
 		if !ok {
 			continue
@@ -592,6 +601,9 @@ func deferRelinkArgs(restored []lostSession, created map[string]int64, asleep sl
 		child, on := l.Rec.SessionName, l.Rec.DeferOn
 		if !l.Rec.Deferred || on == "" {
 			continue
+		}
+		if _, ok := created[child]; !ok {
+			continue // as in relinkArgs
 		}
 		var stamp string
 		if names[on] {

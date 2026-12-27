@@ -306,6 +306,21 @@ func TestDeferRelinkArgsBlockerNotRestored(t *testing.T) {
 	}
 }
 
+// A child closed since it was restored is not stamped: tmux would resolve its
+// name to another session that starts with it.
+func TestRelinkSkipsAClosedChild(t *testing.T) {
+	child := deferredRec("a", "b", true)
+	child.Rec.Parent = "b"
+	restored := []lostSession{child, lostRec("b", "2", "/p", "", 1, false)}
+	created := map[string]int64{"a-2": 400, "b": 500}
+	if got := relinkArgs(restored, created); len(got) != 0 {
+		t.Errorf("relinkArgs = %v, want none", got)
+	}
+	if got := deferRelinkArgs(restored, created, nil); len(got) != 0 {
+		t.Errorf("deferRelinkArgs = %v, want none", got)
+	}
+}
+
 func TestDeferRelinkArgsNotDeferred(t *testing.T) {
 	restored := []lostSession{deferredRec("phenix-1", "phenix-2", false),
 		lostRec("phenix-2", "2", "/p", "", 1, false)}

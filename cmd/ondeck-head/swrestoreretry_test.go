@@ -29,6 +29,7 @@ type restoreWorld struct {
 	panesErr  error
 	panesFail int    // that many listings fail first
 	holder    string // the session liveHolderFn finds the conversation in
+	mapped    string // the session paneMapHolderFn finds it in
 	holderErr error
 	mark      string // the session's defer mark
 	forkFails int    // that many respawns say fork failed
@@ -47,13 +48,14 @@ func newRestoreWorld(t *testing.T) *restoreWorld {
 	t.Setenv("PATH", t.TempDir()) // nothing real can run
 	useSleepDir(t)
 	oldCheck, oldWait, oldLaunch, oldOut, oldRun := restoreCheckFn, restoreConfirmWait, wakeLaunch, wakeTmuxOut, wakeTmuxRun
-	oldDelay, oldHolder, oldClosed := restoreTmuxDelay, liveHolderFn, closedDirFn
+	oldDelay, oldHolder, oldMapped, oldClosed := restoreTmuxDelay, liveHolderFn, paneMapHolderFn, closedDirFn
 	restoreTmuxDelay = 0
 	liveHolderFn = func(id, self string) (string, error) { return w.holder, w.holderErr }
+	paneMapHolderFn = func(string) (string, error) { return w.mapped, w.holderErr }
 	closed := t.TempDir()
 	closedDirFn = func() string { return closed }
 	t.Cleanup(func() {
-		restoreTmuxDelay, liveHolderFn, closedDirFn = oldDelay, oldHolder, oldClosed
+		restoreTmuxDelay, liveHolderFn, paneMapHolderFn, closedDirFn = oldDelay, oldHolder, oldMapped, oldClosed
 		restoreCheckFn, restoreConfirmWait, wakeLaunch, wakeTmuxOut, wakeTmuxRun = oldCheck, oldWait, oldLaunch, oldOut, oldRun
 	})
 	restoreConfirmWait = 0
@@ -490,9 +492,18 @@ func TestRestoreRespawnAsksWhoHoldsTheConversation(t *testing.T) {
 	// Its own claude, running in another pane of the session.
 	w := newRestoreWorld(t)
 	m := w.deadPane(w.record("a", ""))
-	w.holder = "a"
+	w.holder, w.mapped = "a", "a"
 	if m, _ = w.act(m, swActRestoreRetry); len(w.ran) != 0 || m.restore != nil {
 		t.Errorf("own session: ran %v, restore %+v", w.ran, m.restore)
+	}
+
+	// Only its record says so, which the failed restore itself put back: a node
+	// program in its shell pane passes for claude there. Its claude is dead.
+	w = newRestoreWorld(t)
+	m = w.deadPane(w.record("a", ""))
+	w.holder = "a"
+	if m, _ = w.act(m, swActRestoreRetry); len(w.ran) != 1 || m.restore == nil {
+		t.Errorf("own session by record: ran %v, restore %+v", w.ran, m.restore)
 	}
 }
 
