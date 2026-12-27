@@ -71,8 +71,8 @@ var (
 	swSetDeferCmd     = setDeferCmd
 	swSleepSessionCmd = sleepSessionCmd
 	wakeDirExists     = dirExists
-	// wakeLaunch runs the launcher with swRestoreOneCmd's 30 s timeout, the
-	// error being its last stderr line.
+	// wakeLaunch runs the launcher with a 30 s timeout, the error being its
+	// last stderr line. swRestoreOneCmd uses it and the tmux calls below too.
 	wakeLaunch = func(args []string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

@@ -385,7 +385,7 @@ func (m swModel) palRun(it switcherItem) (swModel, tea.Cmd) {
 		// runSwitchboard re-exec the binary from disk.
 		m.restart = true
 		return m, tea.Quit
-	case swActRestoreAll, swActRestorePick, swActRestoreDismiss:
+	case swActRestoreAll, swActRestorePick, swActRestoreRetry, swActRestoreDismiss:
 		cmd := m.palRestore(a.kind)
 		return m, cmd
 	}
@@ -457,11 +457,12 @@ func (m *swModel) palRestore(kind switcherActionKind) tea.Cmd {
 		if o.total == 0 {
 			o.startPicking()
 		}
-	case swActRestoreDismiss:
-		if o.total == 0 {
-			m.restoreArchive(o)
+	case swActRestoreRetry:
+		if len(o.left()) > 0 && o.total > 0 {
+			return m.checkRestore(nil)
 		}
-		m.restore = nil
+	case swActRestoreDismiss:
+		return m.dismissRestore()
 	}
 	return nil
 }

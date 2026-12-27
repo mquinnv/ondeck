@@ -217,11 +217,15 @@ func pruneSessionRecords(dir string, now time.Time, maxAge time.Duration) {
 	}
 }
 
+func restoredRecordDir(dir string, cutoff int64) string {
+	return filepath.Join(dir, fmt.Sprintf("restored-%d", cutoff))
+}
+
 // archiveSessionRecords moves the offered records into restored-<cutoff>/,
 // so the offer is made once per boot and what was offered stays inspectable.
 // A move that fails is reported but does not stop the rest.
 func archiveSessionRecords(dir string, cutoff int64, paths []string) error {
-	dest := filepath.Join(dir, fmt.Sprintf("restored-%d", cutoff))
+	dest := restoredRecordDir(dir, cutoff)
 	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return err
 	}

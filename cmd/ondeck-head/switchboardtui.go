@@ -1656,38 +1656,23 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.palReselect() // its choices are rows
 		}
 		return m, nil
+	case swRestoreCheckMsg:
+		if o := m.restore; o != nil && o.busy {
+			o.queue, o.held = msg.ready, msg.held
+			cmd := m.nextRestore()
+			return m, cmd
+		}
+		return m, nil
 	case swRestoreStepMsg:
-		o := m.restore
-		if o == nil || !o.busy {
-			return m, nil
+		if m.restore != nil && m.restore.busy {
+			cmd := m.restoreStepped(msg)
+			return m, cmd
 		}
-		if msg.err != nil {
-			o.failed = append(o.failed, msg.name+": "+msg.err.Error())
-		}
-		if msg.err == nil || msg.live {
-			for _, l := range o.lost {
-				if l.Rec.SessionName == msg.name {
-					o.restored = append(o.restored, l)
-					break
-				}
-			}
-		}
-		o.done++
-		if len(o.queue) > 0 {
-			next := o.queue[0]
-			o.queue = o.queue[1:]
-			return m, swRestoreOneCmd(next, m.claude)
-		}
-		o.busy = false
-		restored := o.restored
-		if len(o.failed) == 0 {
-			m.restore = nil
-		}
-		if m.pal.active() {
-			m.palReselect()
-		}
-		if len(restored) > 0 {
-			return m, swRelinkCmd(restored)
+		return m, nil
+	case swRestoreConfirmMsg:
+		if m.restore != nil && m.restore.busy {
+			cmd := m.restoreConfirmed(msg.missing)
+			return m, cmd
 		}
 		return m, nil
 	case creditMsg:
@@ -1873,7 +1858,8 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case " ", "space":
 					o.toggle()
 				case "enter":
-					return m, m.startRestore()
+					cmd := m.startRestore()
+					return m, cmd
 				case "ctrl+c":
 					return m, tea.Quit
 				}

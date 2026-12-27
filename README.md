@@ -533,7 +533,8 @@ In the table below, `›` marks the ones that open a dialog (on screen every act
 Quit and Restart switchboard are deliberately hard to hit by accident: a single stray `q` or `r`
 typed into the search doesn't offer them, only the exact letter, or two or more characters that begin one
 of their words. While the reboot restore strip shows (see **After a reboot**), its choices, **Restore all**,
-**Restore…** and **Dismiss restore**, are rows too, answering to `r`, `s` and `x`.
+**Restore…** and **Dismiss restore**, are rows too, answering to `r`, `s` and `x`. When a finished restore
+left sessions behind they are **Retry restore** (`r`) and **Dismiss restore** (`x`).
 
 The single letters are the lobby's and status pane's own keys, from before every key was search
 text. Typed alone, a letter selects that action ahead of any session name; type a second letter and
@@ -931,7 +932,7 @@ Every session head keeps a small record of its session in
 reboots — an OS update, a crash — or the tmux server dies, the first switchboard
 you open finds the sessions that were running at the time and offers them back:
 
-    ⏻ 7 sessions were running before the reboot (Sep 18 13:52) · r restore all · s select · x dismiss
+    ⏻ 7 sessions were running before the reboot (Sep 18 13:52) · r ↵ restore all · s ↵ select · x ↵ dismiss
 
 `r` brings them all back, `s` opens a checklist (space toggles, enter restores),
 `x` dismisses. Each restored session gets its old name, its project's usual
@@ -946,8 +947,24 @@ left it. Sessions that were mid-turn when the machine went down are only marked
 `⚡ interrupted` in the checklist, for you to check on — Claude Code itself may
 pick the interrupted turn back up on its own when it resumes.
 
-The offer is made once per boot: whatever you choose, the records move to
-`sessions/restored-<time>/`. Sessions you ended with the head's teardown are
+Before launching, restore checks each session's Claude login. A session is held
+back when its account is signed out, when its login has expired, or when the
+account is signed in to a different Claude login than the one the conversation
+belongs to. When any of that can't be told, the session is restored. After the
+last launch it waits 3 seconds and checks that claude is running in each session;
+one where it isn't counts as failed. Whatever is left stays on the strip:
+
+    ⏻ restored 6/8 · 2 held: work is signed in to a different Claude login, run: ondeck-head account login work · r ↵ retry · x ↵ dismiss
+
+Run the command it names, then `r` checks and restores what is left; sessions
+already restored are not touched. A session whose claude exited with an error is
+started again in its own pane, and a retry never ends a session. `x` gives up on
+the rest.
+
+A session's record moves to `sessions/restored-<time>/` when it is restored, left
+unchecked in the checklist, or dismissed, so it isn't offered again. Held and
+failed sessions keep theirs: a switchboard you open later offers them again, except
+one that is still open with claude's error on screen. Sessions you ended with the head's teardown are
 never offered, and neither are sessions you closed well before the reboot —
 only the ones that stopped together, within ten minutes of the last.
 
