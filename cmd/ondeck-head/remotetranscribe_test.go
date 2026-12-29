@@ -26,7 +26,13 @@ import (
 // The fake earshot is this test binary run again, by a script that voice.earshot
 // names: a child gets no variable of ours, so the script sets them. It is an
 // init, not a test, so that it runs before TestMain makes its folders.
+//
+// A process run again must end by itself, whatever becomes of the test that
+// started it: a test that is killed cleans nothing up.
 func init() {
+	if os.Getenv("FAKE_EARSHOT") != "" || os.Getenv("FAKE_LOBBY") != "" {
+		time.AfterFunc(fakeLife, func() { os.Exit(95) })
+	}
 	switch {
 	case os.Getenv("FAKE_EARSHOT") != "":
 		fakeEarshotMain(os.Getenv("FAKE_EARSHOT"), os.Getenv("FAKE_EARSHOT_DIR"))
@@ -36,6 +42,10 @@ func init() {
 		os.Exit(0)
 	}
 }
+
+// fakeLife is longer than talkWaitFor waits, so that no test passes because a
+// fake's time was up.
+const fakeLife = 15 * time.Second
 
 const (
 	fakeWords = "the walrus plays bagpipes"
@@ -56,6 +66,7 @@ const (
 	pressCut      = 'j' // half a line, then exit 3
 	pressHuge     = 'k' // a line without an end
 	pressBoth     = 'l' // text and error in one
+	pressEarly    = 'm' // a line before the whole press is read, as one late from the press before
 )
 
 // press is n bytes of sound.
@@ -104,6 +115,10 @@ func fakeEarshotMain(mode, dir string) {
 			return
 		}
 		pcm := make([]byte, n)
+		if b, err := in.Peek(2); err == nil && b[0] == pressEarly {
+			fmt.Printf(`{"text":"%s of the press before"}`+"\n", fakeWords)
+			time.Sleep(200 * time.Millisecond)
+		}
 		if _, err := io.ReadFull(in, pcm); err != nil {
 			return
 		}
@@ -321,6 +336,7 @@ func TestTalkFailures(t *testing.T) {
 		{"an endless line", pressHuge, 503, "earshot", "", 2},
 		{"an exit", pressExit, 503, "earshot", "code 3", 2},
 		{"half a line, then an exit", pressCut, 503, "earshot", "code 3", 2},
+		{"a line before it had the whole press", pressEarly, 503, "earshot", "can't be read", 2},
 		{"no answer", pressHang, 504, "timeout", "", 2},
 	} {
 		t.Run(c.what, func(t *testing.T) {
@@ -432,14 +448,59 @@ func TestTalkFindsEarshot(t *testing.T) {
 
 func TestVoiceEarshotIsResolved(t *testing.T) {
 	home, _ := os.UserHomeDir()
-	writeVoiceConfig(t, "voice:\n  earshot: \" ~/bin/earshot \"\n")
-	cfg, err := loadConfig()
-	if err != nil || cfg.Voice.Earshot != filepath.Join(home, "bin", "earshot") {
-		t.Errorf("earshot = %q, %v", cfg.Voice.Earshot, err)
+	for written, want := range map[string]string{
+		`" ~/bin/earshot "`: filepath.Join(home, "bin", "earshot"),
+		"/opt/earshot":      "/opt/earshot",
+		"earshot":           "earshot",
+		"bin/earshot":       "bin/earshot", // refused when it is looked for
+		`""`:                "",
+	} {
+		writeVoiceConfig(t, "voice:\n  earshot: "+written+"\n")
+		if cfg, err := loadConfig(); err != nil || cfg.Voice.Earshot != want {
+			t.Errorf("%s = %q, %v, want %q", written, cfg.Voice.Earshot, err, want)
+		}
 	}
-	writeVoiceConfig(t, "voice:\n  account: work\n")
-	if cfg, err = loadConfig(); err != nil || cfg.Voice.Earshot != "" {
-		t.Errorf("unset: %q, %v", cfg.Voice.Earshot, err)
+}
+
+// The lobby's folder is often a project of somebody's. What lies there under
+// the right name must never run.
+func TestEarshotIsNotTakenFromTheCurrentFolder(t *testing.T) {
+	path, _ := fakeEarshot(t, "ok")
+	here := filepath.Dir(path)
+	t.Chdir(here)
+	t.Setenv("PATH", t.TempDir())
+	for name, has := range map[string]string{
+		"":                                       "not found on the lobby's PATH",
+		"earshot":                                "not found on the lobby's PATH",
+		"./earshot":                              "full path",
+		"../" + filepath.Base(here) + "/earshot": "full path",
+		"~someone/earshot":                       "full path",
+	} {
+		if got, why := newTranscriber(name).find(); got != "" || !strings.Contains(why, has) || !strings.Contains(why, "voice.earshot") {
+			t.Errorf("%q: found %q, why %q", name, got, why)
+		}
+	}
+	t.Setenv("PATH", ".")
+	if got, why := newTranscriber("").find(); got != "" || why == "" {
+		t.Errorf("by a PATH with the current folder in it: %q, %q", got, why)
+	}
+	t.Setenv("PATH", here)
+	if got, why := newTranscriber("earshot").find(); got != path || why != "" {
+		t.Errorf("a name on PATH: %q, %q", got, why)
+	}
+}
+
+func TestTalkIdleStopAfterACrash(t *testing.T) {
+	r, h, dir := newTalkRemote(t, "ok")
+	wantTalk(t, "a crash", talk(h, press(pressExit, '1', 10_000)), 503, "earshot", "code 3")
+	noFakeLeft(t, dir)
+	log := captureTeardown(t)
+	r.talk.mu.Lock()
+	uses := r.talk.uses
+	r.talk.mu.Unlock()
+	r.talk.stopIdle(uses)
+	if got := log(); got != "" {
+		t.Errorf("logged about an earshot long gone: %s", got)
 	}
 }
 
@@ -730,18 +791,35 @@ func TestTheLobbyStopsEarshot(t *testing.T) {
 	}
 }
 
+// fakeEnv is this process's environment with vars in place of its own by those
+// names. Added at the end they would lose: syscall.Exec keeps both, and Getenv
+// gives the first.
+func fakeEnv(vars ...string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(vars, func(v string) bool { return strings.HasPrefix(v, name+"=") })
+	})
+	return append(env, vars...)
+}
+
 // fakeLobbyMain is a lobby that starts earshot and another child, and then goes
 // without stopping either.
 func fakeLobbyMain(how, earshot, dir string) {
 	if how == "after" {
-		time.Sleep(20 * time.Second) // the re-exec'd lobby lives on
+		fakeNote(dir, "after", strconv.Itoa(os.Getpid()))
+		time.Sleep(8 * time.Second) // the re-exec'd lobby lives on
 		return
+	}
+	// Before anything is started: a lobby that execs itself again and again
+	// would start more children each time.
+	if os.Getenv("FAKE_LOBBY_EXECED") != "" {
+		os.Exit(94)
 	}
 	tr := newTranscriber(earshot)
 	if err := tr.warm(context.Background()); err != nil {
 		os.Exit(91)
 	}
-	other := exec.Command("/bin/sleep", "20")
+	other := exec.Command("/bin/sleep", "8")
 	if other.Start() != nil {
 		os.Exit(92)
 	}
@@ -751,7 +829,7 @@ func fakeLobbyMain(how, earshot, dir string) {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	case "exec":
 		self, _ := os.Executable()
-		_ = syscall.Exec(self, []string{self}, append(os.Environ(), "FAKE_LOBBY=after"))
+		_ = syscall.Exec(self, []string{self}, fakeEnv("FAKE_LOBBY=after", "FAKE_LOBBY_EXECED=1"))
 	}
 	os.Exit(93)
 }
@@ -762,7 +840,7 @@ func TestEarshotGoesWithTheLobby(t *testing.T) {
 			path, dir := fakeEarshot(t, "ok")
 			self, _ := os.Executable()
 			cmd := exec.Command(self)
-			cmd.Env = append(os.Environ(), "FAKE_LOBBY="+how, "FAKE_LOBBY_EARSHOT="+path, "FAKE_EARSHOT_DIR="+dir)
+			cmd.Env = fakeEnv("FAKE_LOBBY="+how, "FAKE_LOBBY_EARSHOT="+path, "FAKE_EARSHOT_DIR="+dir)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -780,6 +858,12 @@ func TestEarshotGoesWithTheLobby(t *testing.T) {
 			talkWaitFor(t, "earshot gone", func() bool { return !pidRunning(pid) })
 			if !pidRunning(fakeNotes(dir, "other")[0]) {
 				t.Error("the other child went too, so this shows nothing")
+			}
+			if how == "exec" {
+				talkWaitFor(t, "the re-exec'd lobby", func() bool { return len(fakeNotes(dir, "after")) == 1 })
+			}
+			if p, o := fakeNotes(dir, "pids"), fakeNotes(dir, "other"); len(p) != 1 || len(o) != 1 {
+				t.Errorf("started earshot %d times and the other child %d times, want once each", len(p), len(o))
 			}
 		})
 	}

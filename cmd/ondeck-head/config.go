@@ -64,7 +64,8 @@ type Config struct {
 // folder under the state directory, whose files voice start writes. Account is
 // the Claude account it runs on, whatever claude.select would pick; empty
 // leaves it to the launcher. Earshot is the program that turns what he says on
-// the phone into words (remotetranscribe.go); empty is `earshot` on PATH.
+// the phone into words (remotetranscribe.go): a full path or a name on PATH;
+// empty is `earshot` on PATH.
 type VoiceConfig struct {
 	Dir     string `yaml:"dir"`
 	Account string `yaml:"account"`
@@ -606,19 +607,20 @@ func resolveProjectDirs(cfg *Config) {
 	cfg.Launch.ProjectDirs = dirs
 }
 
-// resolveVoicePaths makes voice.dir and voice.earshot absolute, as
-// resolveProjectDirs does its roots.
+// resolveVoicePaths makes voice.dir absolute, as resolveProjectDirs does its
+// roots. voice.earshot is a program to run, so it is never taken from the
+// current folder: a name is left for PATH, and transcriber.find refuses any
+// other relative path.
 func resolveVoicePaths(cfg *Config) {
-	for _, p := range []*string{&cfg.Voice.Dir, &cfg.Voice.Earshot} {
-		d := strings.TrimSpace(*p)
-		if d != "" {
-			d = expandTilde(d)
-			if abs, err := filepath.Abs(d); err == nil {
-				d = abs
-			}
+	cfg.Voice.Earshot = expandTilde(strings.TrimSpace(cfg.Voice.Earshot))
+	d := strings.TrimSpace(cfg.Voice.Dir)
+	if d != "" {
+		d = expandTilde(d)
+		if abs, err := filepath.Abs(d); err == nil {
+			d = abs
 		}
-		*p = d
 	}
+	cfg.Voice.Dir = d
 }
 
 // validate rejects configurations that parse but cannot mean what they say.

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -77,7 +78,7 @@ const (
 // idleLimit and with the lobby. A lobby that dies or re-execs closes its pipes,
 // which ends it too.
 type transcriber struct {
-	path                                         string // voice.earshot, "" to look on PATH
+	path                                         string // voice.earshot, "" for earshot on PATH
 	uploadLimit, readyLimit, askLimit, idleLimit time.Duration
 
 	held chan struct{} // a slot for each press whose sound is held
@@ -104,14 +105,19 @@ func (t *transcriber) find() (path, why string) {
 	if name == "" {
 		name = "earshot"
 	}
-	path, err := exec.LookPath(name)
+	onPath := !strings.Contains(name, "/")
+	if !onPath && !filepath.IsAbs(name) {
+		// Whatever lies in the lobby's current folder must not run.
+		return "", "voice.earshot in config.yml must be a full path, or one that starts with ~/"
+	}
+	path, err := exec.LookPath(name) // refuses what it finds by a relative PATH entry
 	switch {
 	case err == nil:
 		return path, ""
-	case t.path != "":
-		return "", "voice.earshot in config.yml names a file that is not there or can't be run"
+	case onPath:
+		return "", name + " was not found on the lobby's PATH; set voice.earshot in config.yml to its full path and restart the lobby"
 	}
-	return "", "earshot was not found on the lobby's PATH; set voice.earshot in config.yml to its full path and restart the lobby"
+	return "", "voice.earshot in config.yml names a file that is not there or can't be run"
 }
 
 // take gives the running earshot, or a new one, which may not be ready yet.
@@ -157,7 +163,7 @@ func (t *transcriber) give() {
 func (t *transcriber) stopIdle(uses int) {
 	t.mu.Lock()
 	c := t.child
-	if t.users > 0 || t.uses != uses || c == nil {
+	if t.users > 0 || t.uses != uses || c == nil || c.isOver() {
 		t.mu.Unlock()
 		return
 	}
@@ -257,7 +263,7 @@ type earshotChild struct {
 	exit    int           // set before gone is closed; -1 when a signal ended it
 
 	mu   sync.Mutex
-	owed bool       // a press was given and its line has not come
+	owed bool       // it has a whole press, or all but its end, and has not answered
 	over bool       // killed, or its output has ended: not to be asked again
 	why  *talkError // why the lobby ended it, nil when it did not say
 }
@@ -427,14 +433,20 @@ func (c *earshotChild) waitReady(ctx context.Context) *talkError {
 func (c *earshotChild) ask(ctx context.Context, pcm []byte, limit time.Duration) ([]byte, *talkError) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	c.mu.Lock()
-	c.owed = true
-	c.mu.Unlock()
 	wrote := make(chan error, 1)
 	go func() {
+		last := max(len(pcm)-2, 0)
 		err := binary.Write(c.stdin, binary.BigEndian, uint32(len(pcm)))
 		if err == nil {
-			_, err = c.stdin.Write(pcm)
+			_, err = c.stdin.Write(pcm[:last])
+		}
+		if err == nil {
+			// It can't answer before it has the last sample. A line from before
+			// that is a late one of an earlier press.
+			c.mu.Lock()
+			c.owed = true
+			c.mu.Unlock()
+			_, err = c.stdin.Write(pcm[last:])
 		}
 		wrote <- err
 	}()
