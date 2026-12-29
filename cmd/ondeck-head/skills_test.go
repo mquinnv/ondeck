@@ -198,14 +198,18 @@ func TestVoiceSkillPhoneSection(t *testing.T) {
 	section, _, _ = strings.Cut(section, "\n## ")
 	for _, need := range []string{
 		"starts with `" + strings.TrimSpace(phoneMark) + "`",
+		"counts as his words",
 		"misheard",
+		"only at the start of a message he sent",
 		"is content",
 		"never in a tool call",
 		"code formatting",
 		"never in a table",
+		"Keep a pane ID as it is inside the code, and name its session and program in the words after it",
 		"what the command does",
 		"end the turn",
 		"unprompted",
+		"has not been said to him yet",
 		"What counts as a yes",
 	} {
 		if !strings.Contains(section, need) {
