@@ -76,11 +76,11 @@ func readConductorPlace(path string) (conductorPlace, error) {
 		if _, err := io.ReadFull(io.NewSectionReader(f, start, int64(len(data))), data); err != nil {
 			return conductorPlace{}, err
 		}
-		at, resting, err := newestTurn(data, start > 0)
+		at, found, resting, err := newestTurn(data, start > 0)
 		if err != nil {
 			return conductorPlace{}, err
 		}
-		if at >= 0 || start == 0 {
+		if found || start == 0 {
 			// at is -1 for a transcript with no turn in it: a place too.
 			return conductorPlace{
 				name:    fmt.Sprintf("%s-%x-%d", strings.TrimSuffix(filepath.Base(path), ".jsonl"), inode, start+at),
@@ -93,14 +93,23 @@ func readConductorPlace(path string) (conductorPlace, error) {
 	}
 }
 
-// newestTurn finds the last line in data that is part of a turn, and whether
-// it ends one. at is -1 when there is none. cut says data starts inside a
-// line. A last line still being written, or a message on its way in, means the
-// conductor is not resting.
-func newestTurn(data []byte, cut bool) (at int64, resting bool, err error) {
+// newestTurn finds the last line in data that is part of the conversation (at,
+// -1 when there is none), whether data holds a turn, and whether the newest one
+// is over with nothing on its way in. cut says data starts inside a line.
+//
+// The queue is what shows a turn first: Claude Code writes the dequeue at once,
+// and the turn's own records up to some seconds after. So a dequeue counts as a
+// turn that began until something else is seen to have taken it, and no age
+// makes it harmless. What takes one without a turn is talk on a voice call,
+// which goes to the transcript only, and a command Claude Code answers itself.
+func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error) {
+	at = -1
 	end := bytes.LastIndexByte(data, '\n')
 	resting = end == len(data)-1
-	taken, allTaken := 0, false // messages that left the queue again
+	settled := 0              // records that took a dequeue further up
+	left, allLeft := 0, false // messages that left the queue
+	restarted := false        // the queue further up went with an earlier run
+	output := false           // a command's output, its command further up
 	for end >= 0 {
 		start := bytes.LastIndexByte(data[:end], '\n') + 1
 		if start == 0 && cut {
@@ -113,32 +122,103 @@ func newestTurn(data []byte, cut bool) (at int64, resting bool, err error) {
 		}
 		ev, ok := parseEvent(string(line))
 		if !ok {
-			return -1, false, errors.New("a transcript line can't be read")
+			return -1, false, false, errors.New("a transcript line can't be read")
+		}
+		if ev.IsSidechain || ev.IsCompactSummary {
+			continue
+		}
+		mark := talkMark{}
+		switch ev.Type {
+		case "user", "assistant":
+			over := endsTurn(ev, line) || output && isCommandLine(ev, line)
+			return max(at, int64(start)), true, resting && over, nil
+		case "attachment", "system", "queue-operation":
+			if json.Unmarshal(line, &mark) != nil {
+				return -1, false, false, errors.New("a transcript line can't be read")
+			}
+		default:
+			continue
 		}
 		switch {
-		case ev.IsSidechain, ev.IsCompactSummary:
-		case ev.Type == "user", ev.Type == "assistant":
-			return int64(start), resting && endsTurn(ev, line), nil
-		case ev.Type == "attachment" && queuedCommand(line):
-			return int64(start), false, nil
-		case ev.Type == "queue-operation":
-			switch ev.QueueOp {
-			case "remove":
-				taken++
-			case "popAll":
-				allTaken = true
-			case "enqueue":
-				if taken > 0 {
-					taken--
-				} else if !allTaken {
-					resting = false
-				}
-			default: // dequeue: it is being handed over
+		case mark.Attachment.Type == "queued_command":
+			return max(at, int64(start)), true, false, nil
+		case mark.startsRun():
+			restarted = true
+		case mark.Subtype == "voice_call_talk":
+			at = max(at, int64(start))
+			if len(mark.Fold) == 0 {
+				settled++
+			}
+		case mark.Subtype == "local_command":
+			at = max(at, int64(start))
+			var text string
+			_ = json.Unmarshal(mark.Content, &text)
+			if localCommandOutput(text) {
+				output = true
+			} else if output {
+				output = false
+				settled++
+			}
+		case ev.QueueOp == "remove":
+			left++
+			if mark.Reason == "absorbed_mid_turn" && !restarted {
+				resting = false // a turn took it whose records are not here yet
+			}
+		case ev.QueueOp == "popAll":
+			allLeft = true
+		case ev.QueueOp == "dequeue":
+			left++
+			if settled > 0 {
+				settled--
+			} else if !restarted {
 				resting = false
 			}
+		case ev.QueueOp == "enqueue":
+			if left > 0 {
+				left--
+			} else if !allLeft && !restarted {
+				resting = false
+			}
+		case ev.QueueOp != "":
+			resting = false
 		}
 	}
-	return -1, resting, nil
+	return at, false, resting, nil
+}
+
+// talkMark is what newestTurn reads of a line that is not a turn's own.
+type talkMark struct {
+	Subtype    string          `json:"subtype"`
+	Reason     string          `json:"reason"`  // queue-operation remove
+	Content    json.RawMessage `json:"content"` // local_command
+	Fold       json.RawMessage `json:"fold"`    // voice_call_talk handed over inside a turn
+	Attachment struct {
+		Type     string `json:"type"`
+		HookName string `json:"hookName"`
+	} `json:"attachment"`
+}
+
+// startsRun reports the record a SessionStart hook leaves when Claude Code
+// comes up, before any prompt. The message queue is in memory, so what an
+// earlier run left in it is gone. Compaction runs the hook in a live session,
+// and an async hook can answer long after.
+func (m talkMark) startsRun() bool {
+	if m.Attachment.Type == "async_hook_response" {
+		return false
+	}
+	switch m.Attachment.HookName {
+	case "SessionStart:startup", "SessionStart:resume", "SessionStart:fork":
+		return true
+	}
+	return false
+}
+
+// isCommandLine reports a user line that is a slash command as Claude Code
+// writes one. Skills are written so too: only output right after it shows that
+// Claude Code answered it by itself.
+func isCommandLine(ev Event, line []byte) bool {
+	return ev.Type == "user" && !ev.IsMeta && len(ev.ToolResults) == 0 &&
+		strings.HasPrefix(ev.UserText, "/") && bytes.Contains(line, []byte("command-name"))
 }
 
 // endsTurn reports whether a user or assistant line leaves the conductor at
@@ -163,15 +243,6 @@ func endsTurn(ev Event, line []byte) bool {
 		return false
 	}
 	return true
-}
-
-func queuedCommand(line []byte) bool {
-	var raw struct {
-		Attachment struct {
-			Type string `json:"type"`
-		} `json:"attachment"`
-	}
-	return json.Unmarshal(line, &raw) == nil && raw.Attachment.Type == "queued_command"
 }
 
 // conductorPlaceNow is the place of the conductor s, false when it can't be
@@ -210,6 +281,9 @@ func (r *webRemote) conductorTurn(s swSession) string {
 // phoneSendRefusal is why a phone message to s for turn may not be typed now,
 // "" when it may. Whatever can't be told is a reason.
 func (r *webRemote) phoneSendRefusal(s swSession, turn string) string {
+	if _, limited := publishedLimit(s.State); limited {
+		return "the conductor has reached its usage limit and waits for the reset; nothing was sent"
+	}
 	p, ok := r.conductorPlaceNow(s)
 	if !ok {
 		return "can't tell where the conductor's conversation is, so nothing was sent"
@@ -233,13 +307,24 @@ func (r *webRemote) phoneSendRecheck(name, episode, turn string) string {
 	return r.phoneSendRefusal(s, turn)
 }
 
+// After a failed start the list is looked at talkStartPolls times,
+// talkStartPoll apart, for a conductor started elsewhere.
+const (
+	talkStartPolls = 8
+	talkStartPoll  = 500 * time.Millisecond
+)
+
+func (r *webRemote) conductorListed() bool {
+	return slices.ContainsFunc(r.fleet.rawSessions(), func(s swSession) bool { return s.VoiceConductor })
+}
+
 // handleConductorStart is POST /api/remote/conductor/start: the palette's
 // "Start voice conductor", without the lobby then going to the session.
 func (r *webRemote) handleConductorStart(w http.ResponseWriter, req *http.Request) {
 	if !decodeRemote(w, req, &struct{}{}) {
 		return
 	}
-	if i := slices.IndexFunc(r.fleet.rawSessions(), func(s swSession) bool { return s.VoiceConductor }); i >= 0 {
+	if r.conductorListed() {
 		remoteError(w, http.StatusConflict, "running", "the conductor is already running")
 		return
 	}
@@ -255,7 +340,16 @@ func (r *webRemote) handleConductorStart(w http.ResponseWriter, req *http.Reques
 	}
 	if err := swVoiceStart(); err != nil {
 		teardownLogf("remote: starting the conductor failed: %v", err)
-		remoteError(w, http.StatusBadGateway, "launch", "couldn't start the conductor: "+truncateRunes(err.Error(), 200))
+		// The lobby's own start may be under way, its session made and not yet
+		// marked, which reads as a stranger by that name.
+		for range talkStartPolls {
+			r.sleep(talkStartPoll)
+			if r.conductorListed() {
+				remoteError(w, http.StatusConflict, "running", "the conductor is already running")
+				return
+			}
+		}
+		remoteError(w, http.StatusBadGateway, "launch", "couldn't start the conductor: "+truncateRunes(err.Error(), 200)+"; check the list before retrying")
 		return
 	}
 	teardownLogf("remote: started the conductor")

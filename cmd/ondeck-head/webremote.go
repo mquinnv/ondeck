@@ -1878,6 +1878,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		// A blocked session and an open question are refused below, each with
 		// what is open.
 		if why := r.phoneSendRefusal(s, body.Turn); why != "" {
+			teardownLogf("remote: phone send to %s refused: %s", s.Name, why)
 			remoteError(w, http.StatusConflict, "moved", why)
 			return
 		}
@@ -2096,7 +2097,7 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if body.Phone {
 		// Again, now that the screen has been read: that took time.
 		if why := r.phoneSendRecheck(body.Name, body.Episode, body.Turn); why != "" {
-			teardownLogf("remote: send to %s refused just before typing: the conductor moved on", s.Name)
+			teardownLogf("remote: send to %s refused just before typing: %s", s.Name, why)
 			remoteError(w, http.StatusConflict, "moved", why)
 			return
 		}

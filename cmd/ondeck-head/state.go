@@ -186,6 +186,8 @@ var clientOnlyCommands = map[string]bool{
 	"/terminal-setup": true, "/login": true, "/exit": true,
 	"/mcp": true, "/permissions": true, "/hooks": true, "/agents": true,
 	"/plugin": true, "/memory": true, "/theme": true,
+	// Starts or ends a voice call. What is said on it comes in records of its own.
+	"/voice": true,
 }
 
 // clientOnlyCommand reports whether text is an invocation of one. text is

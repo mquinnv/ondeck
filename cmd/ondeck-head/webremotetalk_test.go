@@ -347,6 +347,118 @@ func TestConductorTurnKeepsOtherSends(t *testing.T) {
 	}
 }
 
+const (
+	talkEnqueue = `{"type":"queue-operation","operation":"enqueue","content":"x"}`
+	talkDequeue = `{"type":"queue-operation","operation":"dequeue"}`
+	talkOnCall  = `{"type":"system","subtype":"voice_call_talk","isMeta":true,"queueTranscriptOnly":true,"origin":{"kind":"voice-call"},"content":"x"}`
+	// talkFolded is call talk handed over inside a turn; it left the queue by a
+	// remove, not a dequeue.
+	talkFolded = `{"type":"system","subtype":"voice_call_talk","isMeta":true,"origin":{"kind":"voice-call"},"content":"x","fold":{"renderedRole":"user"}}`
+	talkCaveat = `{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>x</local-command-caveat>"}}`
+	talkOutput = `{"type":"system","subtype":"local_command","content":"<local-command-stdout>x</local-command-stdout>"}`
+	talkColor  = `{"type":"system","subtype":"local_command","content":"<command-name>/color</command-name><command-args>red</command-args>"}`
+	talkResume = `{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","hookName":"SessionStart:resume"}}`
+)
+
+func talkCommand(name string) string {
+	return fmt.Sprintf(`{"type":"user","message":{"role":"user","content":"<command-name>%s</command-name><command-args>x</command-args>"}}`, name)
+}
+
+// After any of these the conductor sits at its prompt: a turn from before is
+// old, and the one the next poll gives is taken.
+func TestPhoneReachesAConductorAtItsPrompt(t *testing.T) {
+	for what, lines := range map[string][]string{
+		"talk on a call":                      {talkEnqueue, talkDequeue, talkOnCall},
+		"several, handed over together":       {talkEnqueue, talkEnqueue, talkDequeue, talkDequeue, talkOnCall, talkOnCall},
+		"/voice, then talk":                   {talkCaveat, talkCommand("/voice"), talkOutput, talkEnqueue, talkDequeue, talkOnCall},
+		"/voice alone":                        {talkCaveat, talkCommand("/voice"), talkOutput},
+		"a command nobody listed":             {talkCaveat, talkCommand("/brand-new"), talkOutput},
+		"a command that was queued":           {talkEnqueue, talkDequeue, talkColor, talkOutput},
+		"a queued command, talk behind it":    {talkEnqueue, talkDequeue, talkCaveat, talkCommand("/voice"), talkOutput, talkOnCall},
+		"a notice for an agent":               {talkEnqueue, `{"type":"queue-operation","operation":"remove","reason":"delivered_to_agent"}`, talkOnCall},
+		"a notice lost with an earlier run":   {talkEnqueue, talkResume, talkOnCall},
+		"a handover lost with an earlier run": {talkEnqueue, talkDequeue, talkResume, talkOnCall},
+	} {
+		g := newTalkRig(t, conductorSession(), talkSaid("hi"), talkReply("Hello."))
+		turn := g.turn()
+		g.add(lines...)
+		g.refused(what+", old turn", g.say(turn, "yes"), http.StatusConflict, "moved")
+		if rec := g.say(g.turn(), "yes"); rec.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+	// A notice lost with an earlier run is no turn: the reply is still newest.
+	g := newTalkRig(t, conductorSession(), talkReply("Hello."), talkEnqueue)
+	turn := g.turn()
+	g.refused("the notice waiting", g.say(turn, "yes"), http.StatusConflict, "moved")
+	g.add(talkResume)
+	if rec := g.say(turn, "yes"); rec.Code != http.StatusOK {
+		t.Errorf("after the resume: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Call talk and local commands beside a turn that is running, or about to,
+// say nothing about that turn.
+func TestPhoneWaitsBesideTalkAndCommands(t *testing.T) {
+	for what, lines := range map[string][]string{
+		"talk, then a notice handed over":      {talkEnqueue, talkDequeue, talkOnCall, talkEnqueue, talkDequeue},
+		"two handed over, one of them talk":    {talkEnqueue, talkEnqueue, talkDequeue, talkDequeue, talkOnCall},
+		"a notice handed over, talk folded":    {talkEnqueue, talkDequeue, talkFolded},
+		"talk during a turn":                   {talkNotice, talkEnqueue, talkDequeue, talkOnCall},
+		"a command during a turn":              {talkNotice, talkColor, talkOutput},
+		"a command during a skill's turn":      {talkCommand("/done"), talkColor, talkOutput},
+		"a skill":                              {talkCommand("/done")},
+		"a command with no output yet":         {talkCaveat, talkCommand("/brand-new")},
+		"output with no command":               {talkNotice, talkOutput},
+		"a turn not written yet took a notice": {talkEnqueue, `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn"}`},
+		"a notice after the resume":            {talkResume, talkEnqueue},
+		"a hook that answered late":            {talkEnqueue, talkDequeue, strings.Replace(talkResume, "hook_success", "async_hook_response", 1)},
+		"a compaction is not a new run":        {talkEnqueue, talkDequeue, strings.Replace(talkResume, ":resume", ":compact", 1)},
+	} {
+		g := newTalkRig(t, conductorSession(), talkSaid("hi"), talkReply("Hello."))
+		g.add(lines...)
+		g.refused(what, g.say(g.turn(), "yes"), http.StatusConflict, "moved")
+	}
+}
+
+// /voice starts or ends the call and no reply follows it: what is said on the
+// call comes in records of its own.
+func TestVoiceCommandLeavesTheConductorIdle(t *testing.T) {
+	ev, ok := parseEvent(talkCommand("/voice"))
+	if !ok {
+		t.Fatal("not read")
+	}
+	if s := classifyState([]Event{ev}, 0, time.Time{}, 0, time.Now()); s.Kind != StateIdle {
+		t.Errorf("after /voice: %+v, want idle", s)
+	}
+	spoken, _ := parseEvent(`{"type":"user","spokenOnCall":{},"message":{"content":"hello"}}`)
+	if s := classifyState([]Event{ev, spoken}, 0, time.Time{}, 0, time.Now()); s.Kind != StateThinking {
+		t.Errorf("after words on the call: %+v, want thinking", s)
+	}
+}
+
+func TestPhoneSendWhileLimited(t *testing.T) {
+	s := conductorSession()
+	s.State = "Limited:1795198200"
+	g := newTalkRig(t, s, talkReply("Hello."))
+	rec := g.say(g.turn(), "yes")
+	g.refused("limited", rec, http.StatusConflict, "moved")
+	if !strings.Contains(rec.Body.String(), "usage limit") || strings.Contains(rec.Body.String(), "working") {
+		t.Errorf("limited: %s", rec.Body)
+	}
+}
+
+func TestPhoneRefusalLogsNoWords(t *testing.T) {
+	log := captureTeardown(t)
+	g := newTalkRig(t, conductorSession(), talkReply("Hello."))
+	turn := g.turn()
+	g.add(talkNotice)
+	g.refused("working", g.say(turn, "walnut"), http.StatusConflict, "moved")
+	if got := log(); !strings.Contains(got, "still working") || strings.Contains(got, "walnut") {
+		t.Errorf("log %q", got)
+	}
+}
+
 func TestConductorPlaceReadsBack(t *testing.T) {
 	// The newest turn is further up than the first read goes.
 	pad := `{"type":"file-history-snapshot","x":"` + strings.Repeat("x", talkTailMin) + `"}`
@@ -447,6 +559,29 @@ func TestConductorStart(t *testing.T) {
 		if rec := start(h); rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "launch" || !strings.Contains(rec.Body.String(), "a session named voice already exists") {
 			t.Errorf("failed: %d %s", rec.Code, rec.Body)
 		}
+	}
+}
+
+// The lobby's own start may be making the session at that moment, not marked
+// yet: that is a conductor, not a stranger in its place.
+func TestConductorStartBesideTheLobbys(t *testing.T) {
+	fakeVoiceStart(t, errors.New("a session named voice already exists that isn't the conductor; rename or close it"))
+	fleet := testFleet()
+	r, _, h := newTestRemote(t, fleet, nil)
+	start := func() *httptest.ResponseRecorder {
+		return remoteDoRaw(t, h, "POST", talkStartPath, "Bearer "+testRemoteToken, "{}")
+	}
+	if rec := start(); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "check the list") {
+		t.Errorf("a stranger: %d %s", rec.Code, rec.Body)
+	}
+	looks := 0
+	r.sleep = func(time.Duration) {
+		if looks++; looks == 2 {
+			fleet.publish(swSnapshot{Sessions: []swSession{conductorSession()}}, RateLimits{}, false, nil, rt0)
+		}
+	}
+	if rec := start(); rec.Code != http.StatusConflict || remoteCode(t, rec) != "running" {
+		t.Errorf("marked meanwhile: %d %s", rec.Code, rec.Body)
 	}
 }
 
