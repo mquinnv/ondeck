@@ -18,9 +18,14 @@ N.prototype.querySelector = function (sel) { return this.querySelectorAll(sel)[0
 N.prototype.prepend = function (x) { this.insertBefore(x, this.childNodes[0] || null); };
 const WIDE = { matches: false };
 const S = { replies: ['go on'], suggestOn: true, detailError: '' };
-const sent = [], sendWithUndo = (n, l, f) => f(), doKey = () => {}, doSend = (n, e, t, o) => sent.push([t, o && o.turn]), loadIntoComposer = () => {}, attachLongPress = () => {};
+const sent = [], sendWithUndo = (n, l, f) => f(), doKey = () => {}, loadIntoComposer = () => {};
+const doSend = (n, e, t, o) => { sent.push([t, o && o.turn, o && o.answer]); return Promise.resolve(true); };
+// What would be opened for editing, and each button's long-press.
+const edited = [], editAnswer = t => { edited.push(t); }, attachLongPress = (b, fn) => { b.hold = fn; };
+// The Other box, down to what it answers and how it sends.
+const others = [], heldHere = () => null, otherNode = (n, what, digit, send) => { others.push({ what, send }); return el('button', 'opt other'); };
 `
-	for _, f := range []string{"termButton", "termNote", "answerNodes", "atPrompt", "liveChips", "markKeyChip", "svNumberChips", "suggestionChip", "offeredQuestion", "dialogFocusQuestion"} {
+	for _, f := range []string{"termButton", "termNote", "answerNodes", "atPrompt", "liveChips", "markKeyChip", "svNumberChips", "suggestionChip", "offeredQuestion", "dialogFocusQuestion", "nextDigit"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	src += `
@@ -60,12 +65,17 @@ for (const wide of [false, true]) {
 // a turn runs, neither.
 const rest = { name: 'a', episode: 'e', waiting: false, resting: true };
 out.resting = [rest, { ...rest, resting: false }].map(s => { const q = draw(s, { kind: 'message', text: 'hi' }, ready('', [{ label: 'Go', text: 'go' }]), true); return [labels(q), classed(q, 'sugg').length]; });
-// Both kinds of one-tap reply carry the turn they were offered for.
+// Both kinds of one-tap reply, and the prompt's Other box, carry the turn they
+// were offered for and say they are answers: without that, the lobby does not
+// name or close the question. Editing either reply first opens it as an answer.
 {
   const d = { ...rest, turn: 't1' }, fc = { kind: 'message', text: 'hi' };
-  const root = el('div'); root.append(answerNodes(rest, { session: d, screen: 'x', focus: fc, ...ready('', [{ label: 'Go', text: 'go' }]) }, fc, false, true));
+  const root = el('div'); root.append(answerNodes(rest, { session: d, screen: 'x', focus: fc, question: 'Ship it?', ...ready('', [{ label: 'Go', text: 'go' }]) }, fc, false, true));
   classed(root, 'sugg-send')[0].onclick(); classed(root, 'fixed')[0].onclick();
-  out.turns = sent;
+  others.forEach(o => o.send('my own'));
+  out.turns = sent; out.others = others.map(o => o.what);
+  classed(root, 'sugg-edit')[0].onclick(); classed(root, 'fixed')[0].hold();
+  out.edited = edited;
 }
 // Blocked sessions still show no suggestions.
 const blocked = { name: 'a', episode: 'e', waiting: true, blocked: 'on a dialog' };
@@ -75,7 +85,9 @@ console.log(JSON.stringify(out));
 `
 	got := runPageHarness(t, src)
 	want := map[string]any{"blocked": []any{false, 0.0},
-		"turns":   []any{[]any{"go", "t1"}, []any{"go on", "t1"}},
+		"turns":   []any{[]any{"go", "t1", true}, []any{"go on", "t1", true}, []any{"my own", "t1", true}},
+		"others":  []any{"p:Ship it?"},
+		"edited":  []any{"go", "go on"},
 		"resting": []any{[]any{[]any{"✦ Suggested", "Quick replies"}, 1.0}, []any{[]any{}, 0.0}}}
 	for _, w := range []string{"phone", "wide"} {
 		want[w+"Section"] = []any{[]any{"Answer"}, 0.0, 0.0, 0.0}

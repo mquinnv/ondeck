@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Messages beside a question. The remote's message box never answers what a
@@ -39,7 +40,8 @@ type heldQuestion struct {
 	Header   string       `json:"header,omitempty"`
 	Options  []heldOption `json:"options,omitempty"`
 	Multi    bool         `json:"multi,omitempty"`
-	// Answer is one already given in the dialog, which closing it threw away.
+	// Answer is one already given from the page, which closing the dialog
+	// threw away.
 	Answer string `json:"answer,omitempty"`
 }
 
@@ -50,7 +52,8 @@ type heldAsk struct {
 	// Told is set once a message has told the session it is still open.
 	Told bool `json:"told,omitempty"`
 	// Reply is the hash of the session's last reply when it was held: the same
-	// question in a later one has been asked again (reasked).
+	// question in a later one has been asked again (sideView). sideState.done
+	// is keyed on it.
 	Reply uint32 `json:"reply,omitempty"`
 	At    int64  `json:"at"` // when it was held, unix ms
 }
@@ -61,12 +64,16 @@ type waitingSend struct {
 	Error string `json:"error,omitempty"` // set: it stopped trying
 	// Ask is the held question this message answers, if any: held again
 	// should the message be taken back.
-	Ask   *heldAsk `json:"ask,omitempty"`
-	tries int
+	Ask *heldAsk `json:"ask,omitempty"`
+	// Cleared is set once /clear has ended that question: it is not held again.
+	Cleared bool `json:"cleared,omitempty"`
+	tries   int
 }
 
 // sideState is what is kept for one session.
 type sideState struct {
+	// Created is the tmux session it belongs to. What at returns may not be
+	// its caller's yet: compare Created before using it.
 	Created int64         `json:"created,omitempty"`
 	Claude  string        `json:"claude,omitempty"` // the claude session id: /clear ends the question
 	Asks    []heldAsk     `json:"asks,omitempty"`   // oldest first
@@ -74,8 +81,10 @@ type sideState struct {
 	// done is the replies (heldAsk.Reply) whose questions were answered or let
 	// go, until there is a newer one: they are not held again.
 	done map[uint32]bool
-	// answers are those given from the page in the dialog now open, by
+	// answers are those given from the page in the dialog of episode, by
 	// question; typed is the last one typed, which Esc leaves in the prompt.
+	// Read them after inDialog.
+	episode string
 	answers map[string]string
 	typed   string
 	missing time.Time // when the session was first not listed
@@ -87,7 +96,13 @@ type remoteSide struct {
 	loaded bool
 	seq    int64
 	m      map[string]*sideState
+	dirty  bool // the last save failed: deliverWaiting tries again
+	// taken is the last messages taken back, so that asking twice is no error.
+	taken []string
 }
+
+// remoteTakenMax is how many ids taken keeps.
+const remoteTakenMax = 32
 
 func remoteSidePath() string {
 	dir, err := claudemuxStateDir()
@@ -105,6 +120,7 @@ func (d *remoteSide) at(s swSession) *sideState {
 	d.loadLocked()
 	st := d.m[s.Name]
 	if st == nil || !st.of(s) {
+		d.discardLocked(s.Name, "a new session has its name")
 		st = &sideState{Created: s.Created}
 		d.m[s.Name] = st
 	}
@@ -118,10 +134,56 @@ func (d *remoteSide) at(s swSession) *sideState {
 func (d *remoteSide) own(s swSession) *sideState {
 	st := d.at(s)
 	if st.Created != s.Created {
+		d.discardLocked(s.Name, "a new session has its name")
 		st = &sideState{Created: s.Created}
 		d.m[s.Name] = st
 	}
 	return st
+}
+
+// discardLocked forgets what is kept under name, and logs each message that
+// is lost with it.
+func (d *remoteSide) discardLocked(name, why string) {
+	st := d.m[name]
+	if st == nil {
+		return
+	}
+	for _, m := range st.Waiting {
+		warnLogf("remote: a message of %d chars waiting for %s is dropped: %s", len(m.Text), name, why)
+	}
+	delete(d.m, name)
+	if st.view() != nil {
+		d.saveLocked()
+	}
+}
+
+// claudeLocked records that s runs claude now. Another one than before means
+// /clear, which ended the questions held under the old id; it returns how many.
+// An empty id is one not known, and changes nothing.
+func (d *remoteSide) claudeLocked(st *sideState, s swSession, claude string) (cleared int) {
+	if st.Created != s.Created || claude == "" || claude == st.Claude {
+		return 0
+	}
+	kept := st.view() != nil
+	if st.Claude != "" {
+		cleared = d.dropLocked(st, func(heldAsk, string) bool { return true })
+		for i := range st.Waiting {
+			st.Waiting[i].Cleared = st.Waiting[i].Ask != nil
+		}
+	}
+	st.Claude = claude
+	if kept {
+		d.saveLocked()
+	}
+	return cleared
+}
+
+// inDialog forgets the answers of any dialog but the one s has open now. All
+// the questions of one dialog share its episode.
+func (st *sideState) inDialog(s swSession) {
+	if ep := webRemoteEpisode(s); st.episode != ep {
+		st.episode, st.answers, st.typed = ep, nil, ""
+	}
 }
 
 // of reports that st is, or may be, s's: it is once Created agrees (at).
@@ -149,7 +211,13 @@ func (d *remoteSide) loadLocked() {
 		err = json.Unmarshal(blob, &d.m)
 	}
 	if err != nil {
-		warnLogf("remote: reading %s: %v; open questions and waiting messages are lost", d.path, err)
+		// Out of the way of the next save: it may be good, or mendable.
+		bad := d.path + ".bad"
+		if mvErr := os.Rename(d.path, bad); mvErr != nil {
+			warnLogf("remote: reading %s: %v; open questions and waiting messages are lost, and it could not be kept as %s: %v", d.path, err, bad, mvErr)
+		} else {
+			warnLogf("remote: reading %s: %v; open questions and waiting messages are lost; the file is kept as %s", d.path, err, bad)
+		}
 	}
 	if d.m == nil {
 		d.m = map[string]*sideState{}
@@ -178,9 +246,10 @@ func (d *remoteSide) saveLocked() {
 	if err == nil {
 		err = writeHookFile(d.path, blob)
 	}
-	if err != nil {
-		warnLogf("remote: saving %s: %v", d.path, err)
+	if err != nil && !d.dirty { // once, not at every retry
+		warnLogf("remote: saving %s: %v; trying again until it works", d.path, err)
 	}
+	d.dirty = err != nil
 }
 
 func (d *remoteSide) idLocked() string {
@@ -194,12 +263,14 @@ func (d *remoteSide) hold(s swSession, claude string, ask heldAsk) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	st := d.own(s)
+	d.claudeLocked(st, s, claude)
+	st.inDialog(s)
 	ask.ID, ask.At = d.idLocked(), time.Now().UnixMilli()
 	for i, q := range ask.Questions {
 		ask.Questions[i].Answer = st.answers[sideKey(q.Question)]
 	}
 	d.dropLocked(st, func(_ heldAsk, q string) bool { return ask.asks(q) })
-	st.Asks, st.Claude, st.answers = append(st.Asks, ask), claude, nil
+	st.Asks, st.answers = append(st.Asks, ask), nil
 	d.saveLocked()
 }
 
@@ -252,13 +323,49 @@ func (d *remoteSide) close(s swSession, id string) {
 func (st *sideState) closeLocked(id string) {
 	st.Asks = slices.DeleteFunc(st.Asks, func(a heldAsk) bool {
 		if a.ID == id {
-			if st.done == nil {
-				st.done = map[uint32]bool{}
-			}
-			st.done[a.Reply] = true
+			st.markDone(a.Reply)
 		}
 		return a.ID == id
 	})
+}
+
+func (st *sideState) markDone(reply uint32) {
+	if st.done == nil {
+		st.done = map[uint32]bool{}
+	}
+	st.done[reply] = true
+}
+
+// answeredReply marks what reply asks as answered, held or not.
+func (d *remoteSide) answeredReply(s swSession, reply string) {
+	if reply == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if st := d.at(s); st.Created == s.Created {
+		st.markDone(replyHash(reply))
+	}
+}
+
+// reopenLocked holds a again, in its old place, without what has been held
+// anew meanwhile.
+func (d *remoteSide) reopenLocked(st *sideState, a heldAsk) {
+	delete(st.done, a.Reply)
+	left := slices.DeleteFunc(slices.Clone(a.Questions), func(q heldQuestion) bool {
+		return slices.ContainsFunc(st.Asks, func(h heldAsk) bool { return h.asks(q.Question) })
+	})
+	if len(left) == 0 {
+		return
+	}
+	if len(left) < len(a.Questions) {
+		a.ID, a.Questions = d.idLocked(), left // a new set, as in dropLocked
+	}
+	i := slices.IndexFunc(st.Asks, func(h heldAsk) bool { return h.At > a.At })
+	if i < 0 {
+		i = len(st.Asks)
+	}
+	st.Asks = slices.Insert(st.Asks, i, a)
 }
 
 // told marks every question held for s as one the session knows is open.
@@ -280,6 +387,9 @@ func (d *remoteSide) question(s swSession, reply string) string {
 		return ""
 	}
 	st := d.at(s)
+	if st.Created != s.Created {
+		return lastQuestion(reply) // what is done there may not be its
+	}
 	if st.done[replyHash(reply)] {
 		return ""
 	}
@@ -298,9 +408,7 @@ func (d *remoteSide) wait(s swSession, text string, ask *heldAsk) string {
 	if ask != nil {
 		st.closeLocked(ask.ID)
 	}
-	if st.Claude == "" {
-		st.Claude = remoteClaudeID(s.ClaudePane)
-	}
+	d.claudeLocked(st, s, remoteClaudeID(s.ClaudePane))
 	d.saveLocked()
 	return id
 }
@@ -310,6 +418,7 @@ func (d *remoteSide) answered(s swSession, question, answer string, typed bool) 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	st := d.at(s)
+	st.inDialog(s)
 	if st.answers == nil {
 		st.answers = map[string]string{}
 	}
@@ -322,11 +431,28 @@ func (d *remoteSide) answered(s swSession, question, answer string, typed bool) 
 func (d *remoteSide) typed(s swSession) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.at(s).typed
+	st := d.at(s)
+	st.inDialog(s)
+	return st.typed
 }
 
-// sideKey is a question as answered and hold compare it: the pane wraps it.
-func sideKey(q string) string { return strings.Join(strings.Fields(q), " ") }
+// sideKey is a question as answered and hold compare it: the pane wraps it,
+// and shows no control characters.
+func sideKey(q string) string { return strings.Join(strings.Fields(sideText(q)), " ") }
+
+// sideText is a question or option without the control characters that may not
+// be typed (hasControlRunes), as an answer repeats it.
+func sideText(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case !hasControlRunes(string(r)):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, s)
+}
 
 // remoteSideView is a session's side state as the page gets it.
 type remoteSideView struct {
@@ -342,28 +468,28 @@ func (r *webRemote) sideView(s swSession, reply string) *remoteSideView {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	st := d.at(s)
-	if !remoteDialog(s.State) {
-		st.answers, st.typed = nil, ""
+	if st.Created != s.Created {
+		return nil // not known yet to be its
 	}
+	claude := remoteClaudeID(s.ClaudePane)
+	cleared := d.claudeLocked(st, s, claude)
+	again := 0
 	if len(st.Asks) > 0 {
-		claude := remoteClaudeID(s.ClaudePane)
-		cleared := claude != "" && st.Claude != "" && claude != st.Claude
 		marker, asking := readAskMarker(askMarkerDir(), claude)
 		last := sideKey(lastQuestion(reply))
-		n := d.dropLocked(st, func(a heldAsk, q string) bool {
+		again = d.dropLocked(st, func(a heldAsk, q string) bool {
 			// The marker of a question closed with Esc stays until the next
 			// prompt, so only one written since is a new asking.
-			return cleared || replyHash(reply) != a.Reply && sideKey(q) == last ||
+			return replyHash(reply) != a.Reply && sideKey(q) == last ||
 				asking && remoteDialog(s.State) && askMarkerSince(claude, a.At) &&
 					slices.ContainsFunc(marker.Questions, func(m askQuestion) bool { return sideKey(m.Question) == sideKey(q) })
 		})
-		if n > 0 {
-			teardownLogf("remote: %d questions held for %s are let go (cleared: %v, else asked again)", n, s.Name, cleared)
+		if again > 0 {
 			d.saveLocked()
 		}
 	}
-	if st.Created != s.Created {
-		return nil // not known yet to be its
+	if n := cleared + again; n > 0 {
+		teardownLogf("remote: %d questions held for %s are let go (cleared: %v, else asked again)", n, s.Name, cleared > 0)
 	}
 	return st.view()
 }
@@ -413,32 +539,36 @@ func replyHash(s string) uint32 {
 
 // dialogAskOf is the ask in the dialog on s's pane, every question of it when
 // the hook recorded them, else the one showing; ok is false when neither says
-// what is asked (the review of the answers, which has no question of its own).
+// what is asked (the review of the answers, which has no question of its own),
+// or a question is blank.
 func dialogAskOf(s swSession, dlg paneDialog) (_ heldAsk, ok bool) {
 	ask := heldAsk{Dialog: true}
 	if m, ok := readAskMarker(askMarkerDir(), remoteClaudeID(s.ClaudePane)); ok &&
 		(len(dlg.Rows) == 0 && len(m.Questions) > 0 ||
 			slices.ContainsFunc(m.Questions, func(q askQuestion) bool { return sideKey(q.Question) == sideKey(dlg.Prompt) })) {
 		for _, q := range m.Questions {
-			h := heldQuestion{Question: q.Question, Header: q.Header, Multi: q.MultiSelect}
+			h := heldQuestion{Question: sideText(q.Question), Header: sideText(q.Header), Multi: q.MultiSelect}
+			if sideKey(h.Question) == "" {
+				return heldAsk{}, false
+			}
 			for _, o := range q.Options {
-				h.Options = append(h.Options, heldOption{Label: o.Label, Desc: o.Description})
+				h.Options = append(h.Options, heldOption{Label: sideText(o.Label), Desc: sideText(o.Description)})
 			}
 			ask.Questions = append(ask.Questions, h)
 		}
 		return ask, true
 	}
-	if len(dlg.Rows) == 0 {
+	h := heldQuestion{Question: strings.TrimSpace(sideText(dlg.Prompt))}
+	if len(dlg.Rows) == 0 || h.Question == "" {
 		return heldAsk{}, false
 	}
-	h := heldQuestion{Question: strings.TrimSpace(dlg.Prompt)}
 	for _, row := range dlg.Rows {
 		if row.FreeText {
 			continue
 		}
 		label := dialogBoxRe.ReplaceAllString(row.Label, "")
 		h.Multi = h.Multi || label != row.Label
-		h.Options = append(h.Options, heldOption{Label: label, Desc: row.Desc})
+		h.Options = append(h.Options, heldOption{Label: sideText(label), Desc: sideText(row.Desc)})
 	}
 	ask.Questions = []heldQuestion{h}
 	return ask, true
@@ -460,9 +590,9 @@ func (r *webRemote) replyAskOf(s swSession, reply string) (heldAsk, bool) {
 		if it.Key != "" || it.Text == "" {
 			continue
 		}
-		o := heldOption{Label: it.Label}
+		o := heldOption{Label: sideText(it.Label)}
 		if it.Text != it.Label {
-			o.Desc, o.Text = it.Text, it.Text
+			o.Desc, o.Text = sideText(it.Text), sideText(it.Text)
 		}
 		h.Options = append(h.Options, o)
 	}
@@ -477,11 +607,12 @@ var (
 )
 
 // lastQuestion is the last question near the end of a reply (its last two
-// paragraphs), without its markdown; "" when it ends asking nothing.
+// paragraphs), without its markdown or control characters; "" when it ends
+// asking nothing.
 func lastQuestion(reply string) string {
 	var lines []string
 	paras := 0
-	all := strings.Split(strings.TrimSpace(fencedRe.ReplaceAllString(reply, "")), "\n")
+	all := strings.Split(strings.TrimSpace(fencedRe.ReplaceAllString(sideText(reply), "")), "\n")
 	for i := len(all) - 1; i >= 0 && paras < 2; i-- {
 		if l := strings.TrimSpace(all[i]); l != "" {
 			lines = append(lines, l)
@@ -567,6 +698,9 @@ func (r *webRemote) lastReply(s swSession) string {
 	}
 	_, text, err := r.convo.stampErr(s.ClaudePane)
 	if err != nil {
+		if !errors.Is(err, errNoConvo) {
+			teardownLogf("remote: reading the last reply of %s: %v", s.Name, err)
+		}
 		return ""
 	}
 	return text
@@ -744,27 +878,37 @@ func (r *webRemote) handleWaiting(w http.ResponseWriter, req *http.Request) {
 	// One being typed right now is past taking back.
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
-	s, ok := r.lookup(body.Name)
-	if !ok {
-		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
+	if req.Context().Err() != nil {
+		teardownLogf("remote: change to a message waiting for %s dropped, client gone", body.Name)
 		return
 	}
 	d := &r.side
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if !body.Retry && slices.Contains(d.taken, body.ID) {
+		remoteJSON(w, remoteOK{OK: true}) // the page did not hear it the first time
+		return
+	}
+	s, ok := r.lookup(body.Name)
+	if !ok {
+		remoteError(w, http.StatusNotFound, "gone", "no session named "+strconv.Quote(body.Name))
+		return
+	}
 	st := d.at(s)
 	i := slices.IndexFunc(st.Waiting, func(x waitingSend) bool { return x.ID == body.ID })
-	if i < 0 {
-		remoteError(w, http.StatusConflict, "moved", "that message is no longer waiting: it has been sent")
+	if i < 0 || st.Created != s.Created {
+		remoteError(w, http.StatusConflict, "moved", "that message is no longer waiting: it was sent, or its session ended")
 		return
 	}
 	if body.Retry {
 		st.Waiting[i].Error, st.Waiting[i].tries = "", 0
 	} else {
-		if a := st.Waiting[i].Ask; a != nil {
-			st.Asks = append(st.Asks, *a)
+		if m := st.Waiting[i]; m.Ask != nil && !m.Cleared {
+			d.reopenLocked(st, *m.Ask)
 		}
 		st.Waiting = slices.Delete(st.Waiting, i, i+1)
+		d.taken = append(d.taken, body.ID)
+		d.taken = d.taken[max(0, len(d.taken)-remoteTakenMax):]
 	}
 	d.saveLocked()
 	remoteJSON(w, remoteOK{OK: true})
@@ -793,13 +937,19 @@ func (r *webRemote) runWaiting(stop <-chan struct{}) {
 }
 
 // deliverWaiting tries the first waiting message of each session: send finds
-// out whether its dialog is gone. It forgets sessions that have ended.
+// out whether its dialog is gone. It forgets sessions that have ended, and
+// retries a save that failed.
 func (r *webRemote) deliverWaiting(now time.Time) {
+	d := &r.side
+	d.mu.Lock()
+	if d.dirty {
+		d.saveLocked()
+	}
+	d.mu.Unlock()
 	fleet := r.fleet.rawSessions()
 	if len(fleet) == 0 {
 		return // no listing yet
 	}
-	d := &r.side
 	type job struct {
 		s swSession
 		m waitingSend
@@ -813,11 +963,7 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 			if st.missing.IsZero() {
 				st.missing = now
 			} else if now.Sub(st.missing) > remoteWaitingGone {
-				for _, m := range st.Waiting {
-					warnLogf("remote: %s ended with a message of %d chars still waiting", name, len(m.Text))
-				}
-				delete(d.m, name)
-				d.saveLocked()
+				d.discardLocked(name, "its session ended")
 			}
 			continue
 		}
@@ -854,6 +1000,7 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 			// The screen may still be on its way from the dialog to the prompt.
 			if e.Code != "unrecognized" && e.Code != "tmux" || m.tries >= remoteWaitingTries {
 				m.Error = e.Message
+				warnLogf("remote: the message waiting for %s is not sent (%s, %d chars)", j.s.Name, e.Code, len(m.Text))
 				d.saveLocked()
 			}
 		}
@@ -866,12 +1013,26 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 func (d *remoteSide) isWaiting(s swSession, id string) (ok, answers bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, x := range d.at(s).Waiting {
+	st := d.at(s)
+	if st.Created != s.Created {
+		return false, false
+	}
+	for _, x := range st.Waiting {
 		if x.ID == id {
 			return true, x.Ask != nil
 		}
 	}
 	return false, false
+}
+
+// unsent is whether a message waiting for s has stopped trying.
+func (d *remoteSide) unsent(s swSession) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.loadLocked()
+	st := d.m[s.Name]
+	return st != nil && st.Created == s.Created &&
+		slices.ContainsFunc(st.Waiting, func(m waitingSend) bool { return m.Error != "" })
 }
 
 // waitingDone takes message id out once it has been sent.

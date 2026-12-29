@@ -188,7 +188,7 @@ func sendingSource(t *testing.T) string {
 	src := fakeDOM + `
 const ids = {}, $ = id => ids[id] = ids[id] || el('div');
 const input = $('input'); input.value = '';
-const toasts = [], sent = [], toast = m => toasts.push(m), setComposerHeight = () => {}, autosize = () => {}, renderDetail = () => {}, afterAnswer = () => {}, pollQueue = () => {}, pollDetail = () => {}, handleWriteFailure = () => false;
+const toasts = [], sent = [], flags = [], answered = [], toast = m => toasts.push(m), setComposerHeight = () => {}, autosize = () => {}, renderDetail = () => {}, afterAnswer = n => answered.push(n), pollQueue = () => {}, pollDetail = () => {}, handleWriteFailure = () => false;
 let sheet = null; const confirmSheet = (a, b, c, go) => { sheet = go; };
 const sessions = { a: { name: 'a', episode: 'e', pane: true, waiting: true }, b: { name: 'b', episode: 'f', pane: true }, cx: { name: 'cx', codex: true, pane: true }, q: { name: 'q', dialog: true, pane: true } };
 const byName = n => sessions[n];
@@ -197,7 +197,7 @@ const DEC = { node: null, on: ['a'], for: 'q1' };
 const CV = { cv: { name: 'a', id: '' }, view: { view: 'chat' }, pending: [], keys: 0 };
 let ups = [], posts = [];
 const api = (path, b, t, ctl) => new Promise((ok, no) => {
-  if (path === '/api/remote/send') { sent.push([b.name, b.text, b.images || []]); posts.push({ ok, no }); return; }
+  if (path === '/api/remote/send') { sent.push([b.name, b.text, b.images || []]); flags.push([b.side, b.answer].map(Boolean)); posts.push({ ok, no }); return; }
   ups.push({ ok, no }); ctl.signal.addEventListener('abort', () => no({ code: 'unconfirmed' }));
 });
 globalThis.FileReader = class { readAsDataURL() { this.result = 'data:x'; this.onload(); } };
@@ -333,6 +333,29 @@ const later = () => new Promise(r => setTimeout(r, 20));
 		"picked":     []any{"picking", []any{"opt", "opt picked"}}, "redrawn": []any{"picking", []any{"opt", "opt picked"}},
 		"unpicked": []any{"", []any{"opt", "opt"}}, "pickRefused": []any{"", []any{"opt", "opt"}},
 		"pickLanded": []any{"picking pick-gone", true}, "nextQuestion": []any{"", []any{"opt", "opt"}},
+	})
+}
+
+// A typed message says it goes beside an open question, never that it answers
+// one, and still does after "Replace and send". The session counts as answered
+// only when the reply left no question open.
+func TestWebRemoteTypedGoesBeside(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
+(async () => {
+  const out = {};
+  input.value = 'one'; let p = sendTyped(); posts[0].no(err('draft', '')); await p;
+  out.refused = answered.length;
+  p = sheet(); posts[1].ok({ ok: true, side: { asks: [{ id: 'h1' }] } }); await p;
+  out.beside = answered.length;
+  input.value = 'two'; p = sendTyped(); posts[2].ok({ ok: true }); await p;
+  out.plain = answered; out.sent = sent.map(x => x[1]); out.flags = flags;
+  console.log(JSON.stringify(out));
+})();
+`)
+	side := []any{true, false} // side, answer
+	wantHarness(t, got, map[string]any{
+		"refused": 0.0, "beside": 0.0, "plain": []any{"a"},
+		"sent": []any{"one", "one", "two"}, "flags": []any{side, side, side},
 	})
 }
 

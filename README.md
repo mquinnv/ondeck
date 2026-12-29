@@ -1496,7 +1496,8 @@ For each waiting session it shows:
   background work it started runs on), they're the next things
   you'd likely type, listed under Suggested. Tap one to send it.
   You get about two seconds to undo it, on the message itself, since a mis-tap on a phone is easy.
-  Tap ✎ on a typed suggestion to load it into the keyboard and edit it first. There's at most one
+  Tap ✎ on a typed suggestion to edit it first: in the question's **Other…** box when one
+  is open, else in the message box. There's at most one
   successful call per screen: a multi-question dialog drafts again after each
   number key or Enter you press, and a failed call retries after a back-off,
   and the next session in the queue is drafted while you read this one.
@@ -1532,7 +1533,7 @@ For each waiting session it shows:
 - **Quick replies**, the canned answers in `web.replies` (default
   `yes, go ahead`, `continue`, `commit and push`), shown when the session is
   at its prompt, background work or not (not on an open question or a busy session). Long-press one to edit it
-  before sending.
+  before sending, in the same box as ✎ on a suggestion.
 - **Answer keys** when a question is open: `1`–`4`, Up/Down, Enter and Esc.
   The number keys get the same undo window; Up/Down, Enter and Esc go
   straight through.
@@ -1699,9 +1700,12 @@ the only place that answers it.
   while the dialog is up, so the remote closes it (Esc), sends your message with a
   note that the question is still open, and keeps the question under **Still open**
   with all its choices. Answering there sends `Answering your earlier question "…": …`.
-  Several questions asked together stay together and go in one message; answers you
-  had already given are kept. With no message sent, answers go into Claude's own
-  dialog as before, Other… in its "Type something" row.
+  Several questions asked together stay together and go in one message. Answers already
+  given from the page are kept (a choice picked by its number, or one typed in Other…),
+  but not multi-select ticks or answers given at the desk. If another dialog is up when
+  you answer under Still open, the answer waits like a message (below), with **Undo**.
+  With no message sent, answers go into Claude's own dialog as before, Other… in its
+  "Type something" row.
 - **A permission or plan prompt** is never closed for a message. The message waits,
   marked **Sends after you answer this**, with **Undo**. It goes in on its own once
   the prompt is answered. A dialog the remote can't read is treated the same way.
@@ -1716,8 +1720,8 @@ takes the number keys and the open one stays under it. Several can be open at on
 restart. Conducting stays on a session while you have its question open. Images still
 can't be sent while a dialog is up.
 
-Every reply carries the waiting spell it was meant for. If the session has
-moved on by the time the request arrives (someone answered it at the desk,
+A reply to what a session is asking or doing now carries the waiting spell it was
+meant for. If the session has moved on by the time the request arrives (someone answered it at the desk,
 say), the send is refused rather than landing on the next question, and a
 second typed reply to the same question is refused (keys can still step through
 a multi-question dialog). The **Esc** / **Interrupt** button and Defer don't
@@ -1726,7 +1730,10 @@ doing now. Tap
 **☰** to open any session, including busy ones, and type to it. A busy
 session's state changes often, so if it changes before your send lands, the
 send is refused and your text stays in the box to resend; only one follow-up
-is accepted per busy spell. **Conduct** pauses and resumes the walk.
+is accepted per busy spell. Two things differ around open questions. An answer under
+**Still open**, and a message that waited for a dialog, carry no spell: they go to the
+session whatever it is doing by then, unless a dialog is up. And while a question is still open, you can send
+more than one message in the same spell. **Conduct** pauses and resumes the walk.
 
 The remote can also end a session. **End session** shows once a session's `/done` wrap-up
 has finished and it is `closing · ready` at its prompt; after a confirm it does what the

@@ -223,25 +223,35 @@ console.log(JSON.stringify(out));
 }
 
 // On a phone the header names the session, so the composer has only its
-// warnings; and the Esc beside Send is the action row's.
+// warnings; and the Esc beside Send is the action row's. A message never
+// answers an open question, and the line says so.
 func TestWebRemoteComposerLine(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := fakeDOM + `
 const WIDE = { matches: false }, ids = {}, $ = id => ids[id] = ids[id] || el('div');
 const S = { viewByConductor: true, doneCommand: '' }, renderEndBtn = () => {}, svChips = () => {}, setComposerHeight = () => {}, noImages = () => '', renderThumbs = () => {}, renderNote = () => {};
 const hid = id => $(id).classList.contains('hidden');
-` + jsWhole(t, page, "renderComposer") + `
+` + jsWhole(t, page, "openQuestion") + "\n" + jsWhole(t, page, "renderComposer") + `
 const look = s => { $('composer').classList.toggle('hidden', false); renderComposer({ name: 'a', ...s }); return [hid('target'), $('target').textContent, hid('escBtn'), hid('escNear'), $('escNear').textContent]; };
 const out = {}, states = { idle: { waiting: true }, asking: { waiting: true, dialog: true }, busy: {}, blocked: { waiting: true, blocked: 'x' } };
 for (const [k, s] of Object.entries(states)) { WIDE.matches = false; out[k] = look(s); WIDE.matches = true; out[k + 'Wide'] = look(s).slice(0, 2); }
+WIDE.matches = false;
+const says = (s, detail) => { S.detail = { session: { name: 'a' }, ...detail }; return look({ waiting: true, ...s })[1]; };
+out.says = [
+  says({ dialog: true }, { focus: { kind: 'ask' }, question: 'Which?' }), says({ dialog: true }, { focus: { kind: 'permit' }, question: 'Which?' }),
+  says({}, { question: 'Which?' }), says({}, { side: { asks: [{ questions: [{ question: 'Size?' }] }] } }),
+  says({}, {}), says({}, { session: { name: 'b' }, question: 'Which?' }),
+];
 console.log(JSON.stringify(out));
 `
 	const ask, busy, blocked = "goes in once you have answered the prompt", "busy: your message queues behind the turn", "blocked: nothing can be typed into this dialog"
+	const noAnswer, noOpen = "a message: it won’t answer the question", "a message: it won’t answer the open question"
 	wantHarness(t, runPageHarness(t, src), map[string]any{
 		"idle": []any{true, "", true, true, "Esc"}, "idleWide": []any{false, "to a"},
 		"asking": []any{false, ask, false, false, "Esc"}, "askingWide": []any{false, "to a · " + ask},
 		"busy": []any{false, busy, false, false, "Interrupt"}, "busyWide": []any{false, "to a · " + busy},
 		"blocked": []any{false, blocked, true, true, "Esc"}, "blockedWide": []any{false, "to a · " + blocked},
+		"says": []any{noAnswer, ask, noOpen, noOpen, "", ""},
 	})
 }
 

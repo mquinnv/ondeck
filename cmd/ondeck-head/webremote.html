@@ -422,6 +422,8 @@ main {
 .fam-gone { color: var(--faint); font-style: italic; }
 .row-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .row-name .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* A message to it stopped trying: open it to see why. */
+.row-unsent { color: var(--bad); font-size: 12px; font-weight: 700; flex: none; white-space: nowrap; }
 /* The session's PR, tinted by state as on the status page and lobby. */
 .prchip { color: var(--pr); font-size: 12px; font-weight: 700; flex: none; text-decoration: none; white-space: nowrap; }
 a.prchip:hover { text-decoration: underline; }
@@ -773,7 +775,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     --sw-border: #d0d7de; --sw-bar-empty: #c4cbd3;
     --sw-green: #1a7f37; --sw-yellow: #bf8700; --sw-red: #cf222e;
     /* Badge fills: the terminal's bright hues, under dark ink. */
-    --sw-badge-wait: #ffaf00; --sw-badge-defer: #00d7ff; --sw-badge-close: #ff5f87; --sw-badge-conduct: #00af5f;
+    --sw-badge-wait: #ffaf00; --sw-badge-defer: #00d7ff; --sw-badge-close: #ff5f87; --sw-badge-conduct: #00af5f; --sw-badge-unsent: #ff6b6b;
   }
   /* Session, family and account colours arrive inline, picked for a dark
      terminal; darken them to read on white. Not the live screen's spans. */
@@ -831,6 +833,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   .sw-badge.first, .sw-badge.close-wait { background: var(--sw-badge-wait, var(--sw-wait)); }
   .sw-badge.defer, .sw-badge.sleep { background: var(--sw-badge-defer, var(--sw-defer)); }
   .sw-badge.voice { background: #af87ff; }
+  .sw-badge.unsent { background: var(--sw-badge-unsent, var(--sw-red)); }
   .sw-badge.close-ready { background: var(--sw-badge-close, var(--sw-close)); }
   .sw-badge.close-run { background: var(--sw-close-run-bg); color: var(--sw-close); }
   .sw-badge.close-wait, .sw-badge.close-ready, .sw-badge.close-run { display: inline-block; min-width: 9ch; }
@@ -1486,8 +1489,10 @@ function pruneDrafts() {
 // says so, so it is sent only by hand to a target you can see. An answered
 // episode reads as handed back (snapFor), so the view moves on before the
 // session's state catches up. A search on the switchboard and an open palette
-// hold it too (palHolds). The move is applied (goView) before anything steps
-// again, so the conductor never mistakes its own move for a walk-away.
+// hold it too (palHolds), as does a question left open on the session on screen
+// or an answer being typed there (sideHolds). The move is applied (goView)
+// before anything steps again, so the conductor never mistakes its own move
+// for a walk-away.
 function conductTick() {
   const draft = composerDraft();
   if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: palHolds() || sideHolds() })) return;
@@ -1714,6 +1719,10 @@ async function pollQueue() {
   // Applying and rendering sit outside the fetch's try: a bug here is a
   // page error, not a failed refresh.
   try {
+    // A waiting message that has just stopped trying, on a session not on
+    // screen. One already so when the page loaded has only its mark.
+    const unsent = q.sessions.filter(s => s.unsent && s.name !== S.current && S.sessions.some(o => o.name === s.name && !o.unsent)).map(s => s.name);
+    if (unsent.length) toast('A message to ' + unsent.join(', ') + ' was not sent; open the session to see why', { err: true, duration: 8000 });
     S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.suggestOff = q.suggest_off || ''; S.banner = WebConductor.bannerStyle(q.banner);
     applyPriorityHolds();
     S.headless = q.headless || [];
@@ -2104,17 +2113,20 @@ async function doSend(name, episode, text, opts = {}) {
 }
 
 // After "Dismiss and send" found a draft behind the dialog: fetch the
-// session's new episode and offer to replace the draft, with escape off.
+// session's new episode and offer to replace the draft, with escape off. The
+// question went with the dialog, unless this was a message (opts.side): then
+// it is kept under Still open.
 async function offerReplaceAfterDismiss(name, text, opts) {
+  const was = opts.side ? 'The question is kept under Still open, but ' : 'Dialog dismissed, but ';
   let ep;
   try {
     const d = await api('/api/remote/session?name=' + encodeURIComponent(name));
     ep = d && d.session && d.session.episode;
   } catch (e2) {
-    sendErr(name, 'Dialog dismissed, but ' + name + ' couldn’t be re-read: ' + e2.message);
+    sendErr(name, was + name + ' couldn’t be re-read: ' + e2.message);
     pollQueue(); return;
   }
-  if (!ep) { sendErr(name, 'Dialog dismissed, but ' + name + ' has no current episode.'); pollQueue(); return; }
+  if (!ep) { sendErr(name, was + name + ' has no current episode.'); pollQueue(); return; }
   pollQueue(); pollDetail();
   confirmSheet(opts.side ? 'There is a draft in ' + name : 'Dialog dismissed in ' + name, (opts.side ? 'The question is kept for you to answer' : 'The question is gone') + ', but the prompt isn’t empty. Replace what’s there with your message?',
     'Replace and send', () => doSend(name, ep, text, { ...opts, replace: true, escape: false, noEscape: true }));
@@ -2154,9 +2166,10 @@ async function doKey(name, episode, key, advance, okMsg, offer) {
   }
 }
 
-// Any successful send (typed, a text chip, or a quick reply) answers the
-// episode: hold it so conduction moves on even before the session's state
-// catches up.
+// A successful send answers the episode: hold it so conduction moves on even
+// before the session's state catches up. One that leaves something open (a
+// question, or a message that waits) does not: doSend skips this when the
+// lobby answers with side.
 function afterAnswer(name, episode) {
   S.answered.set(name, { ep: episode, at: Date.now() });
   pollQueue();
@@ -2509,6 +2522,7 @@ function sessionRow(s, fam) {
   const mid = el('div', 'row-main');
   const nm = el('div', 'row-name');
   nm.append(el('span', 'nm', (s.emoji ? s.emoji + ' ' : '') + s.name));
+  if (s.unsent) nm.append(el('span', 'row-unsent', 'not sent'));
   // Not a link inside the row button (nested interactive); o opens it.
   const pc = prChip(s, false);
   if (pc) nm.append(pc);
@@ -3676,7 +3690,7 @@ function answerNodes(ds, d, fc, term, can) {
   // answered in your own words.
   if (atPrompt(ds) && d && d.question && !heldHere(d)) {
     const box = el('div', 'suggestions'), n = nextDigit(after);
-    box.append(otherNode(ds.name, 'p:' + d.question, n, text => doSend(ds.name, ds.episode, text, { turn, answer: true })));
+    box.append(otherNode(ds.name, 'p:' + d.question, n, (text, landed) => doSend(ds.name, ds.episode, text, { turn, answer: true, onSent: landed })));
     after.append(box);
   }
   // Fixed replies: always available at a prompt.
@@ -3687,7 +3701,7 @@ function answerNodes(ds, d, fc, term, can) {
       const b = el('button', 'fixed', r);
       b.dataset.pick = 'r:' + r;
       b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend, answer: true }), r, b.dataset.pick);
-      attachLongPress(b, () => loadIntoComposer(r));
+      attachLongPress(b, () => editAnswer(r));
       row.append(b);
     });
     after.append(row);
@@ -3720,12 +3734,16 @@ function otherOf(name, what) {
   return o;
 }
 function fitOther(o) { o.node.style.height = 'auto'; o.node.style.height = Math.min(o.node.scrollHeight + 2, 160) + 'px'; }
+// shutOther empties and closes a box whose answer has landed.
+function shutOther(o) { o.node.value = ''; o.open = false; o.node.blur(); }
 // otherNode is the last choice: a card that opens into a box. digit is its
 // number key on a wide screen, 0 for none. send(text) answers with it and
-// resolves to true once it has landed; without send, the text is part of a
+// resolves to true once it has landed, or calls landed when it lands later
+// (after "Replace and send"); without send, the text is part of a
 // larger answer, and typed is told of each change.
 function otherNode(name, what, digit, send, typed) {
   const o = otherOf(name, what);
+  const landed = () => { shutOther(o); renderDetail(); };
   if (!o.open) {
     const b = el('button', 'opt other');
     if (digit) { b.dataset.key = String(digit); b.append(el('span', 'keynum', String(digit))); }
@@ -3743,11 +3761,9 @@ function otherNode(name, what, digit, send, typed) {
     const text = o.node.value.trim();
     if (!text || o.busy) return;
     o.busy = go.disabled = true;
-    const ok = await send(text);
+    const ok = await send(text, landed);
     o.busy = go.disabled = false;
-    if (ok !== true) return;
-    o.node.value = ''; o.open = false; o.node.blur();
-    renderDetail();
+    if (ok === true) landed();
   };
   const go = el('button', 'other-go', 'Answer');
   // The keyboard stays up until it is known to have gone.
@@ -3759,6 +3775,18 @@ function otherNode(name, what, digit, send, typed) {
   if (send) box.append(go);
   box.append(no);
   return box;
+}
+// editAnswer puts a drafted or fixed reply where it can be changed first: the
+// Other… box of the question it answers, since the message box answers nothing.
+function editAnswer(text) {
+  const d = S.detail && S.detail.session && S.detail.session.name === S.current ? S.detail : null;
+  const ask = heldHere(d);
+  if (!ask && !(d && d.question)) { loadIntoComposer(text); return; }
+  const o = otherOf(S.current, ask ? 'h:' + ask.id + ask.questions[0].question : 'p:' + d.question);
+  o.open = true; o.node.value = text;
+  renderDetail();
+  o.node.focus(); fitOther(o);
+  o.node.setSelectionRange(text.length, text.length);
 }
 // keepOther remembers which box is being typed in over a redraw, which takes
 // it out of the page; what it returns puts the caret back.
@@ -3815,16 +3843,17 @@ function lateAnswers(name, ask) {
       .concat(o && o.open ? o.node.value.trim() : '').filter(Boolean).join(', ');
   });
 }
-// openQuestion is what s is waiting to be told, outside a dialog, '' for
-// nothing: a question left open, else the one its last reply ends with.
+// openQuestion is what s is waiting to be told, '' for nothing: the questions
+// left open, during a dialog too, else, outside one, the one its last reply
+// ends with. (A dialog's own question is not given here.)
 function openQuestion(s) {
   const d = S.detail && S.detail.session && S.detail.session.name === s.name ? S.detail : null;
   const held = d && d.side && d.side.asks || [];
   return held.length ? held.flatMap(a => a.questions.map(q => q.question)).join(' ') : !s.dialog && d && d.question || '';
 }
-// heldHere: the question left open is the one the last reply still ends with,
-// so its suggestions are already on its card.
-function heldHere(d) { return !!(d && d.side && d.side.asks || []).find(a => !a.dialog && a.questions[0].question === d.question); }
+// heldHere is the question left open that the last reply still ends with, if
+// any: its suggestions are already on its card.
+function heldHere(d) { return (d && d.side && d.side.asks || []).find(a => !a.dialog && a.questions[0].question === d.question); }
 // sideSig is what the answers draw besides the session itself.
 function sideSig(name) { return [[...OTHERS].filter(([, o]) => o.name === name && o.open).map(([k]) => k), [...LATE]]; }
 // sideHolds keeps the conductor here: a question is left open on this session,
@@ -3874,12 +3903,12 @@ function heldCard(ds, ask, next) {
   const one = ask.questions.length === 1 && !ask.questions[0].multi, late = lateOf(ask);
   const go = one ? null : el('button', 'held-go', ask.questions.length > 1 ? 'Send answers' : 'Send answer');
   const ready = () => { if (go) go.disabled = lateAnswers(name, ask).includes(''); };
-  const send = (answers, pend) => doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend }).then(ok => {
-    // Waiting for a dialog it can still be undone, back to what was typed.
-    if (ok === true && S.detail && S.detail.side && (S.detail.side.waiting || []).some(m => m.ask && m.ask.id === ask.id)) return 'waits';
-    if (ok === true) ask.questions.forEach(q => { const o = otherOf(name, 'h:' + ask.id + q.question); o.open = false; o.node.value = ''; });
-    return ok;
-  });
+  // Waiting for a dialog it can still be undone, back to what was typed.
+  const waits = () => !!(S.detail && S.detail.side && (S.detail.side.waiting || []).some(m => m.ask && m.ask.id === ask.id));
+  const landed = () => { if (!waits()) { ask.questions.forEach(q => shutOther(otherOf(name, 'h:' + ask.id + q.question))); renderDetail(); } };
+  // landed is doSend's onSent, so that it also runs after "Replace and send".
+  const send = (answers, pend) => doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend, onSent: landed })
+    .then(ok => { if (ok !== true) return ok; landed(); return waits() ? 'waits' : ok; });
   ask.questions.forEach((q, i) => {
     card.append(el('div', 'held-q', q.question));
     const opts = el('div', 'opts');
@@ -3921,15 +3950,38 @@ async function sideCall(name, path, body) {
   catch (e) { if (!handleWriteFailure(e, name)) sendErr(name, e.message); }
   finally { pollDetail(); }
 }
+// TAKEN is the waiting messages being taken back ('busy') or whose text is back
+// in the box ('back'), by id: a second tap must not put it there twice.
+const TAKEN = new Map();
+// takeBack undoes a waiting message. The lobby deletes it before it answers, so
+// a lost answer is asked for again (asking twice is safe), and one never heard
+// still gives the text back: it may be nowhere else.
+async function takeBack(name, m) {
+  const was = TAKEN.get(m.id);
+  if (was === 'busy') return;
+  TAKEN.set(m.id, 'busy');
+  let err = null, lost = false;
+  for (let tries = 3; tries > 0; tries--) {
+    try { await api('/api/remote/waiting', { name, id: m.id, retry: false }); err = null; break; }
+    catch (e) { err = e; if (e.code !== 'unconfirmed') break; lost = true; }
+  }
+  // Signed out after a lost answer says nothing about the first try.
+  const unsure = !!err && lost && (err.code === 'unconfirmed' || err.code === 'signedout');
+  // An answer taken back is a question left open again; a message goes back in
+  // the box.
+  const back = !m.ask && (!err || unsure);
+  if (back && was !== 'back') giveBack(name, m.text, []);
+  if (back || was) TAKEN.set(m.id, 'back'); else TAKEN.delete(m.id);
+  if (unsure) sendErr(name, 'Couldn’t confirm that ' + (m.ask ? 'answer' : 'message') + ' was taken back; check the conversation before sending it again.');
+  else if (err && !handleWriteFailure(err, name)) sendErr(name, err.message);
+  pollDetail();
+}
 // waitingRows is the messages held back until a prompt is answered.
 function waitingRows(name, side) {
   return (side && side.waiting || []).map((m, i, all) => {
-    const call = retry => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry });
-    // An answer taken back is a question left open again; a message goes back
-    // in the box.
-    const back = async () => { if (await call(false) && !m.ask) giveBack(name, m.text, []); };
+    const again = () => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry: true }), back = () => takeBack(name, m);
     return { id: m.id, text: m.text, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : all[0].error && i ? 'Sends after the one above' : 'Sends after you answer this',
-      acts: m.error ? [['Try again', () => call(true)], ['Take back', back]] : [['Undo', back]] };
+      acts: m.error ? [['Try again', again], ['Take back', back]] : [['Undo', back]] };
   });
 }
 
@@ -4016,7 +4068,7 @@ function suggestionChip(s, it, fc, question, turn) {
     send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend, answer: true }), it.text, send.dataset.pick);
     const edit = el('button', 'sugg-edit', '✎');
     edit.setAttribute('aria-label', 'Edit before sending');
-    edit.onclick = () => loadIntoComposer(it.text);
+    edit.onclick = () => editAnswer(it.text);
     wrap.append(send, edit);
   }
   return wrap;
@@ -4033,6 +4085,8 @@ function attachLongPress(node, fn) {
   let t = null, fired = false;
   node.addEventListener('touchstart', () => { fired = false; t = setTimeout(() => { fired = true; fn(); }, 500); }, { passive: true });
   ['touchend', 'touchmove', 'touchcancel'].forEach(ev => node.addEventListener(ev, () => clearTimeout(t), { passive: true }));
+  // fn may have redrawn the node away: no click for what is now under the finger.
+  node.addEventListener('touchend', e => { if (fired && e.cancelable) e.preventDefault(); });
   node.addEventListener('click', e => { if (fired) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 }
 
@@ -4520,7 +4574,7 @@ function renderSidebar() {
   const side = $('sidebar'), list = $('sideList');
   const sig = JSON.stringify([S.current, S.sessions.length, sessionGroups().map(([label, rows, note]) => [label, note, rows.map(s =>
     [s.name, s.emoji, s.color, stateText(s), stateClass(s), s.queue, !!s.deferred, s.defer_reason, s.summary, s.topic, s.prompt,
-     s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children, s.family_group, s.returns, s.returns_at])])]);
+     s.pr, s.pr_state, s.pr_checks, s.parent, s.from, s.children, s.family_group, s.returns, s.returns_at, !!s.unsent])])]);
   if (sig === sidebarSig && list.childNodes.length) {
     // A countdown moves with the clock, so it is written in place: signing it
     // would rebuild the list every second.
@@ -4746,6 +4800,7 @@ function swRow(s, cols, prW, acctW, now) {
   }
   l1.append(ctx, swCell('sw-model', s.model || ''));
   const badges = el('span');
+  if (s.unsent) badges.append(swCell('sw-badge unsent', 'NOT SENT'));
   (s.badges || []).forEach(b => badges.append(swCell('sw-badge ' + (b.k === 'close' ? swCloseLook(b.t) : b.k), b.t)));
   l1.append(badges, el('span'));
   row.append(l1);

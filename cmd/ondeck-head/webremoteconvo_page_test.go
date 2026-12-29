@@ -573,6 +573,36 @@ console.log(JSON.stringify(out));
 	})
 }
 
+// A message waiting for the prompt on screen is a row at the conversation's
+// end, saying when it goes in or why it did not, and Undo takes it back.
+func TestWebRemoteWaitingInConversation(t *testing.T) {
+	src := string(webConvoJS) + fakeDOM + placingSource(t) + pageSlice(t, string(webRemoteHTML), "// OTHERS is the", "\n// liveChips builds") + placingHarness + unconfirmedHarness
+	got := runPageHarness(t, src+`
+const posts = [], back = [];
+const api = async (path, body) => { posts.push([path, body]); return { ok: true }; };
+const pollDetail = () => {}, giveBack = (name, text) => back.push([name, text]);
+const row = () => tailRows().map((r, i) => [r[0], r[1], tags(tail().children[i], 'button').map(b => b.textContent)]);
+const waits = (...waiting) => { extra = { side: { waiting } }; poll(permit(4)); return row(); };
+(async () => {
+  start(); load(); poll(); out.none = row();
+  out.failed = waits({ id: 'x', text: 'too late', error: 'the session is gone' });
+  out.waits = waits({ id: 'w', text: 'and the tests' });
+  await tags(tail(), 'button')[0].onclick();
+  out.posts = posts; out.back = back;
+  extra = {}; poll(); out.gone = row();
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"none":   []any{},
+		"failed": []any{[]any{"Not sent: the session is gone", "too late", []any{"Try again", "Take back"}}},
+		"waits":  []any{[]any{"Sends after you answer this", "and the tests", []any{"Undo"}}},
+		"posts":  []any{[]any{"/api/remote/waiting", map[string]any{"name": "a", "id": "w", "retry": false}}},
+		"back":   []any{[]any{"a", "and the tests"}},
+		"gone":   []any{},
+	})
+}
+
 // jsWhole is the page's top-level function name up to the brace that closes it
 // at the start of a line, which jsFunction gets wrong when a parameter is a
 // pattern.
