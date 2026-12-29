@@ -56,6 +56,8 @@ type remoteWakeMsg struct {
 type remoteSleepReq struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	// Until is the picker's time in Unix seconds, 0 for none.
+	Until int64 `json:"until,omitempty"`
 }
 
 type remoteWakeReq struct {
@@ -161,10 +163,23 @@ func remoteReasonOK(w http.ResponseWriter, text, what string) bool {
 	return true
 }
 
+// remoteTimed puts the picker's time, if any, on reason, answering a time that
+// can't be set. It runs after remoteReasonOK: the length limit is on what was
+// typed.
+func remoteTimed(w http.ResponseWriter, reason *string, until int64) bool {
+	text, err := remoteBlockerText(*reason, until, time.Now())
+	if err != nil {
+		remoteError(w, http.StatusBadRequest, "when", err.Error())
+		return false
+	}
+	*reason = text
+	return true
+}
+
 // handleSleep is POST /api/remote/sleep: the lobby's `s` on an awake row.
 func (r *webRemote) handleSleep(w http.ResponseWriter, req *http.Request) {
 	var body remoteSleepReq
-	if !decodeRemote(w, req, &body) || !remoteReasonOK(w, body.Reason, "reason") {
+	if !decodeRemote(w, req, &body) || !remoteReasonOK(w, body.Reason, "reason") || !remoteTimed(w, &body.Reason, body.Until) {
 		return
 	}
 	// writeMu covers the checks only: the lobby serializes the sleep in its
