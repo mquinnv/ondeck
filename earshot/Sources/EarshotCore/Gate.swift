@@ -35,8 +35,10 @@ public struct Gate: Sendable {
 
         var length: Double { isAnswer ? 10 : 8 }
 
-        func accepts(_ speaker: Speaker) -> Bool {
-            switch speaker {
+        /// Speech begun before the window opened is not meant for it.
+        func accepts(_ speaker: Speaker, from start: Double) -> Bool {
+            if start < opened { return false }
+            return switch speaker {
             case .known(let name): person == nil || person == name
             case .unsure(let name): isAnswer && person == name
             case .unknown, .mixed: false
@@ -55,7 +57,7 @@ public struct Gate: Sendable {
     /// Lets `speaker` answer without the name. `time` is when the question ended.
     public mutating func openAnswer(for speaker: String, at time: Double) {
         if isQuiet { return }
-        open(Window(person: speaker, opened: time, isAnswer: true))
+        open(Window(person: speaker, opened: time, isAnswer: true), from: time)
     }
 
     public mutating func hear(_ utterance: Utterance) -> GateAction {
@@ -86,13 +88,13 @@ public struct Gate: Sendable {
         case ["come", "back"], ["go", "ahead"]:
             if utterance.overlapsAgent { return .ignore }
             guard utterance.speaker.enrolledName != nil else { return .didNotCatch }
-            if case .known(let person) = utterance.speaker { closeWindows(of: person) }
+            if case .known(let person) = utterance.speaker { closeWindows(of: person, asOf: utterance.start) }
             return command == ["come", "back"] ? .comeBack : .goAhead
         default:
             guard case .known(let person) = utterance.speaker else {
                 return utterance.overlapsAgent ? .ignore : .didNotCatch
             }
-            closeWindows(of: person)
+            closeWindows(of: person, asOf: utterance.start)
             return .call(speaker: person, sure: true, text: text)
         }
     }
@@ -105,14 +107,16 @@ public struct Gate: Sendable {
         case .unsure: person = nil
         case .unknown, .mixed: return .didNotCatch
         }
-        open(Window(person: person, opened: utterance.end, isAnswer: false))
+        open(Window(person: person, opened: utterance.end, isAnswer: false), from: utterance.start)
         return .opened
     }
 
     /// A sentence without the name, which counts only inside a window.
     private mutating func followUp(_ utterance: Utterance) -> GateAction {
         // A person's own window goes before one that anyone may use.
-        let usable = windows.indices.filter { windows[$0].accepts(utterance.speaker) }
+        let usable = windows.indices.filter {
+            windows[$0].accepts(utterance.speaker, from: utterance.start)
+        }
         guard let index = usable.first(where: { windows[$0].person != nil }) ?? usable.first else {
             return .ignore
         }
@@ -138,13 +142,14 @@ public struct Gate: Sendable {
         return .quiet
     }
 
-    private mutating func open(_ window: Window) {
-        windows.removeAll { $0.person == window.person }
+    /// Speech that began at `start` leaves alone any window opened after that.
+    private mutating func open(_ window: Window, from start: Double) {
+        windows.removeAll { $0.person == window.person && $0.opened <= start }
         windows.append(window)
     }
 
-    private mutating func closeWindows(of person: String) {
-        windows.removeAll { $0.person == person || $0.person == nil }
+    private mutating func closeWindows(of person: String, asOf start: Double) {
+        windows.removeAll { ($0.person == person || $0.person == nil) && $0.opened <= start }
     }
 }
 

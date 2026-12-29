@@ -58,8 +58,12 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
         ("Claude, where next? Claude, quiet!", "quiet!"),
         ("Claude, quiet. Claude, stop.", "quiet."),
         ("Claude, stop. Claude, quiet.", "quiet."),
+        ("Claude, stop. Seriously.", "stop."),
+        ("Claude, quiet. I mean it.", "quiet."),
+        ("Claude, where next? Claude, stop. Thanks.", "stop."),
+        ("Claude, stop. Claude, where next?", "stop."),
     ])
-    func aLaterStopOrQuietWins(heard: String, text: String) {
+    func stopOrQuietWinsWhereverItIs(heard: String, text: String) {
         #expect(claude.parse(heard) == .called(text))
     }
 

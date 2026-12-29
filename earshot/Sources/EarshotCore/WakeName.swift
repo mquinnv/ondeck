@@ -27,14 +27,14 @@ public struct WakeName: Sendable {
 
     public func parse(_ text: String) -> Address {
         let sentences = sentences(of: text)
-        for (index, sentence) in sentences.enumerated() {
+        // A "stop" or "quiet" wins wherever it is: it can only make the agent
+        // quieter. "quiet" includes "stop", so it wins over that.
+        let commands = sentences.compactMap(command)
+        if let winner = commands.first(where: { words($0) == ["quiet"] }) ?? commands.first {
+            return .called(winner)
+        }
+        for sentence in sentences {
             guard let start = endOfName(in: sentence) else { continue }
-            // A later "stop" or "quiet" wins: it can only make the agent quieter.
-            let later = sentences[(index + 1)...].compactMap(command)
-            if !later.isEmpty {
-                let all = [command(sentence)].compactMap { $0 } + later
-                return .called(all.first { words($0) == ["quiet"] } ?? later[0])
-            }
             let rest = afterPunctuation(text[start...])
             return words(rest).isEmpty ? .nameOnly : .called(rest)
         }

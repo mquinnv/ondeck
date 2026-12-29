@@ -67,6 +67,11 @@ private func asked() -> Gate {
         #expect(g.hear(said("Claude, go ahead.", speaker)) == (acts ? .goAhead : .didNotCatch))
     }
 
+    @Test func stopFollowedByMoreTalkStillStops() {
+        var g = gate()
+        #expect(g.hear(said("Claude, stop. Seriously.", alex)) == .stopSpeaking)
+    }
+
     @Test func commandsAreOnlyCommandsWhenNothingElseFollows() {
         var g = gate()
         #expect(g.hear(said("Claude, stop me if I'm wrong", alex)) == call("alex", "stop me if I'm wrong"))
@@ -157,6 +162,39 @@ private func asked() -> Gate {
     @Test func itClosesAfterTenSeconds() {
         var g = asked()
         #expect(g.hear(said("yes", alex, at: 10.1)) == .ignore)
+    }
+}
+
+@Suite struct GateWindowStartTests {
+    private static func askedAtFive() -> Gate {
+        var g = gate()
+        g.openAnswer(for: "alex", at: 5)
+        return g
+    }
+
+    @Test(arguments: ["yes", "stop"])
+    func aSentenceBegunBeforeTheWindowIsIgnoredAndLeavesIt(text: String) {
+        var g = Self.askedAtFive()
+        #expect(g.hear(said(text, alex, at: 4.9)) == .ignore)
+        #expect(g.hear(said("yes", alex, at: 5)) == call("alex", "yes"))
+    }
+
+    @Test func theSameHoldsAfterTheNameAlone() {
+        var g = named()
+        #expect(g.hear(said("over here", alex, at: 0.9)) == .ignore)
+        #expect(g.hear(said("where next?", alex, at: 1)) == call("alex", "where next?"))
+    }
+
+    @Test func aCallBegunBeforeTheWindowDoesNotCloseIt() {
+        var g = Self.askedAtFive()
+        #expect(g.hear(said("Claude, where next?", alex, at: 3)) == call("alex", "where next?"))
+        #expect(g.hear(said("yes", alex, at: 6)) == call("alex", "yes"))
+    }
+
+    @Test func theNameAloneBegunBeforeTheWindowDoesNotReplaceIt() {
+        var g = Self.askedAtFive()
+        #expect(g.hear(said("Claude.", alex, at: 3)) == .opened)
+        #expect(g.hear(said("yes", maybeAlex, at: 6)) == call("alex", "yes", sure: false))
     }
 }
 
