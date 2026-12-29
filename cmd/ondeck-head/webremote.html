@@ -120,7 +120,7 @@ header {
 .hbtn { white-space: nowrap; flex: none; }
 /* Before anyone is let in there is nothing to count, conduct, start or list.
    Only the colour scheme is left, so it sits on the line with nothing to open. */
-body.no-token :is(#count, #conductBtn, #newBtn, #listBtn) { display: none; }
+body.no-token :is(#count, #conductBtn, #newBtn, #voiceBtn, #listBtn) { display: none; }
 body.no-token :is(#headSub, #headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }
 body.no-token header { display: flex; align-items: center; }
 body.no-token .head-line { flex: 1; }
@@ -683,8 +683,9 @@ body.chat.kb-open .esc-near { display: block; }
      footer and keys land. */
   #listBtn, #headMore { display: none; }
   /* The footers' space and n keys (clickable) replace Conduct and +; the
-     elements stay for the phone and the code that reads them. */
-  #conductBtn, #newBtn { display: none; }
+     elements stay for the phone and the code that reads them. The palette
+     has the voice conductor. */
+  #conductBtn, #newBtn, #voiceBtn { display: none; }
   #newSheet {
     inset: 8vh auto auto 50%; transform: translateX(-50%);
     width: min(640px, 92vw); max-height: 80vh;
@@ -1095,6 +1096,7 @@ body.chat.kb-open .esc-near { display: block; }
     <div class="head-acts" id="headActs">
       <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
       <button class="hbtn" id="newBtn" title="New session"><span>＋</span><span class="lbl">New</span></button>
+      <button class="hbtn" id="voiceBtn" aria-label="Start voice conductor" title="Start voice conductor"><span>🎙</span><span class="lbl">Voice</span></button>
       <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark"><span>◐</span><span class="lbl">Colour scheme</span></button>
       <a class="hbtn hidden" id="cfLink" rel="noopener noreferrer" title="Open this page through Cloudflare Access">Sign in with Cloudflare</a>
     </div>
@@ -2174,6 +2176,9 @@ function setHeadOpen(on) {
   store.set(HEAD_KEY, on ? 'open' : 'folded');
   renderHead(byName(S.current));
 }
+// closeHead folds it out of the way of what a button in it opens. The choice
+// kept is still the reader's.
+function closeHead() { HEAD.open = false; renderHead(byName(S.current)); }
 // foldHead shows or hides what folds, as headOpen says.
 function foldHead() {
   const open = headOpen();
@@ -2258,6 +2263,8 @@ function renderHead(s) {
   if (cf.parentNode !== home) home.append(cf);
   cf.classList.toggle('hidden', !inside || !S.accessUrl);
   if (S.accessUrl) cf.href = S.accessUrl;
+
+  $('voiceBtn').classList.toggle('hidden', voiceListed());
 
   // A sleeping session's facts are its whole view, so they stay in main.
   const info = !wide && !!ds && !ds.sleeping;
@@ -5929,6 +5936,8 @@ async function wakeSleeper(name) {
   } finally { wakingNow = false; }
 }
 
+// voiceListed: the conductor is running, so nothing offers to start it.
+function voiceListed() { return S.sessions.some(s => s.voice); }
 // startVoice is the lobby's Start voice conductor (voiceremote.go). The session
 // opens once it is listed, unless the reader opened another meanwhile.
 let voiceStarting = false;
@@ -5951,6 +5960,7 @@ async function startVoice() {
     sleepFailure(e, '');
   } finally { voiceStarting = false; }
 }
+$('voiceBtn').onclick = () => { closeHead(); startVoice(); };
 
 // Undefer: the lobby's s on a sleeper. The note is typed once the session
 // is up and its prompt is empty; a blank one just clears the defer.
@@ -6232,7 +6242,7 @@ function paletteActions(s, where) {
   add('new', 'n', 'New session', ['create', 'project'], () => openNewSheet());
   add('new-account', 'N', 'New session, choose account', ['account'], () => openNewSheet({ accounts: true }));
   // Not while it is listed: its own row is what "voice" should find then.
-  if (!S.sessions.some(x => x.voice)) add('voice', '', 'Start voice conductor', ['voice', 'conductor', 'call'], () => startVoice());
+  if (!voiceListed()) add('voice', '', 'Start voice conductor', ['voice', 'conductor', 'call'], () => startVoice());
   add('conduct', '', S.conduct ? 'Pause conducting' : 'Resume conducting', ['conduct', 'standby', 'pause', 'resume'], () => toggleConduct());
   add('theme', 'T', 'Colour scheme: auto, light, dark', ['theme', 'color'], () => cycleTheme());
   add('help', '?', 'Help', ['keys', 'shortcuts'], () => showHelp());

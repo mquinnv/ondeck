@@ -1255,7 +1255,8 @@ ondeck-head voice start
 ```
 
 or, in the lobby or the browser remote's palette (on a wide screen), type `voice` and
-pick **Start voice conductor**. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
+pick **Start voice conductor**. On a phone, tap **Voice** beside New, under the
+header's ⌄. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
 `$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers
 it to itself; the lobby, phone and glasses still show it, so a prompt in the
 conductor itself is visible at the desk. They never conduct to it, and never
@@ -1601,8 +1602,8 @@ For each waiting session it shows:
 **The header.** On a phone, two pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
 waiting, the list button, `>_` and a ⌄ that opens the rest (topic, activity,
-related sessions, PR, facts, usage meters, and Conduct, New, Sign in with
-Cloudflare and the colour scheme). It starts folded, and remembers your choice in
+related sessions, PR, facts, usage meters, and Conduct, New, Voice
+(starts the voice conductor), Sign in with Cloudflare and the colour scheme). It starts folded, and remembers your choice in
 that browser. The second says what the session is about: its topic, or else what
 it is doing now, or else your last prompt, or else the project's description. It
 is cut with an ellipsis when it is too long, and it isn't there when the session
@@ -1666,7 +1667,7 @@ Both list only what the web can already do, and leave out what doesn't apply:
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
 
-**Start voice conductor** is the lobby's action, run by the lobby without moving the
+**Start voice conductor**, a phone's **Voice** button, is the lobby's action, run by the lobby without moving the
 desk. The page opens the session once it is listed and tells you to type `/voice call`
 there; if it can't start, the page shows the lobby's reason. It isn't offered while
 the conductor is running. It uses `POST /api/remote/voice {}`, which answers
