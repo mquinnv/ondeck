@@ -211,6 +211,23 @@ func pruneStale(dir string, match func(name string) bool) {
 // themselves and any `.json.tmp.<pid>` a crashed run left behind.
 func jsonFileName(name string) bool { return strings.Contains(name, ".json") }
 
+// mapSource is how the payload's session started, "" when that is not known.
+// Only SessionStart says; a prompt keeps what pane's record says of the same
+// session. A record that is missing or unreadable says nothing.
+func mapSource(obj map[string]json.RawMessage, dir, pane string) string {
+	var source, sid string
+	if json.Unmarshal(obj["source"], &source) == nil && source != "" {
+		return source
+	}
+	if json.Unmarshal(obj["session_id"], &sid) != nil {
+		return ""
+	}
+	if rec, ok := readPaneRecord(dir, pane); ok && rec.SessionID == sid {
+		return rec.Source
+	}
+	return ""
+}
+
 // runHookMap implements `ondeck-head hook map` (SessionStart +
 // UserPromptSubmit): record which session lives in which tmux pane so
 // ondeck-head can follow its sibling pane's transcript. Keyed by
@@ -248,7 +265,8 @@ func runHookMap(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 
 	// The three fields in this order, compact, a missing one as null: what
 	// `jq -c '{session_id: .session_id, transcript_path: ..., cwd: .cwd}'`
-	// wrote, and what panemap.go reads back.
+	// wrote, and what panemap.go reads back. The source goes after them, only
+	// when there is one.
 	var out bytes.Buffer
 	out.WriteByte('{')
 	for i, key := range []string{"session_id", "transcript_path", "cwd"} {
@@ -259,6 +277,11 @@ func runHookMap(stdin io.Reader, _, stderr io.Writer, getenv func(string) string
 		out.Write(bytes.TrimSuffix(k, []byte("\n")))
 		out.WriteByte(':')
 		out.Write(compactJQ(obj[key]))
+	}
+	if source := mapSource(obj, dir, pane); source != "" {
+		v, _ := marshalJQ(source, false)
+		out.WriteString(`,"source":`)
+		out.Write(bytes.TrimSuffix(v, []byte("\n")))
 	}
 	out.WriteString("}\n")
 

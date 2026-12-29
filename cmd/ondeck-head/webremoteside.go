@@ -74,12 +74,11 @@ type waitingSend struct {
 // sideState is what is kept for one session.
 type sideState struct {
 	// Created is the tmux session it belongs to. What at returns may not be
-	// known yet to be its caller's: compare Created before showing or sending
-	// what is kept. close and waitingDone go by a unique id, told follows an
-	// open that compared, and answered and typed touch only the open dialog's
-	// answers.
+	// known yet to be its caller's: compare Created before showing, sending or
+	// changing what is kept, unless it is picked by its unique id or the
+	// caller has just compared. The open dialog's answers go by its episode.
 	Created int64         `json:"created,omitempty"`
-	Claude  string        `json:"claude,omitempty"` // the claude session id: /clear ends the question
+	Claude  string        `json:"claude,omitempty"` // the claude session id last seen in its pane (claudeLocked)
 	Asks    []heldAsk     `json:"asks,omitempty"`   // oldest first
 	Waiting []waitingSend `json:"waiting,omitempty"`
 	// done is the replies (heldAsk.Reply) whose questions were answered or let
@@ -125,7 +124,8 @@ func remoteSidePath() string {
 
 // at is s's state, made when missing. A session that slept comes back under
 // its name as a new tmux session with the same claude, and keeps its state;
-// until its hooks have said which claude it is, so does whatever is there.
+// until its hooks have said which claude it is, so does any state that has a
+// claude id recorded. Without one it counts as another session's.
 // What is another session's stays, as s may be out of date: s then gets an
 // empty state that is not stored, so keep nothing new in it (own).
 // The caller holds mu.
@@ -156,12 +156,19 @@ func (d *remoteSide) own(s swSession) *sideState {
 	return st
 }
 
-// discardLocked forgets what is kept under name, and logs each message that
-// is lost with it.
+// discardLocked forgets what is kept under name, and logs the open questions
+// and each message lost with it.
 func (d *remoteSide) discardLocked(name, why string) {
 	st := d.m[name]
 	if st == nil {
 		return
+	}
+	open := 0
+	for _, a := range st.Asks {
+		open += len(a.Questions)
+	}
+	if open > 0 {
+		warnLogf("remote: %d open questions held for %s are dropped: %s", open, name, why)
 	}
 	for _, m := range st.Waiting {
 		warnLogf("remote: a message of %d chars waiting for %s is dropped: %s", len(m.Text), name, why)
@@ -172,15 +179,18 @@ func (d *remoteSide) discardLocked(name, why string) {
 	}
 }
 
-// claudeLocked records that s runs claude now. Another one than before means
-// /clear, which ended the questions held under the old id; it returns how many.
-// An empty id is one not known, and changes nothing.
+// claudeLocked records that s's pane names claude now. Another one than before
+// ends the held questions only when its record says /clear started it; it
+// returns how many. Any other may be a `claude -p` run by the session's own
+// Bash, which inherits TMUX_PANE and is recorded there until the next prompt,
+// or claude restarted. An empty id is one not known, and changes nothing.
 func (d *remoteSide) claudeLocked(st *sideState, s swSession, claude string) (cleared int) {
 	if st.Created != s.Created || claude == "" || claude == st.Claude {
 		return 0
 	}
 	kept := st.view() != nil
-	if st.Claude != "" {
+	rec, _ := readPaneRecord(paneMapDir(), s.ClaudePane)
+	if st.Claude != "" && rec.SessionID == claude && rec.Source == "clear" {
 		cleared = d.dropLocked(st, func(heldAsk, string) bool { return true })
 		for i := range st.Waiting {
 			st.Waiting[i].Cleared = st.Waiting[i].Ask != nil
@@ -654,8 +664,8 @@ var (
 )
 
 // lastQuestion is the last question near the end of a reply (its last two
-// paragraphs), without its markdown or control characters; "" when it ends
-// asking nothing.
+// paragraphs), without its markdown or control characters and cut to 240
+// runes; "" when it ends asking nothing.
 func lastQuestion(reply string) string {
 	var lines []string
 	paras := 0
@@ -1037,9 +1047,9 @@ func (r *webRemote) runWaiting(stop <-chan struct{}) {
 }
 
 // deliverWaiting tries the first waiting message of each session: send finds
-// out whether its dialog is gone. It forgets sessions that have ended, but not
-// one it has yet to see (a reboot, not restored yet) nor one that only lost its
-// head pane, and retries a save that failed.
+// out whether its dialog is gone. It notices a /clear, forgets sessions that
+// have ended, but not one it has yet to see (a reboot, not restored yet) nor
+// one that only lost its head pane, and retries a save that failed.
 func (r *webRemote) deliverWaiting(now time.Time) {
 	d := &r.side
 	d.mu.Lock()
@@ -1079,6 +1089,12 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 			continue // a new session of the name, or the one that slept: not known yet
 		}
 		st.seen = true
+		// Every tick: a nested claude may soon overwrite the record of a /clear.
+		if st.view() != nil {
+			if n := d.claudeLocked(st, s, remoteClaudeID(s)); n > 0 {
+				teardownLogf("remote: %d questions held for %s are let go (cleared)", n, name)
+			}
+		}
 		if len(st.Waiting) == 0 || st.Waiting[0].Error != "" || s.Sleeping || s.ClaudePane == "" {
 			continue
 		}

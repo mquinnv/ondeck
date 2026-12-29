@@ -13,6 +13,7 @@ import (
 const pageStubs = `for (const [k, v] of Object.entries({
   markPick() {}, sideCame() {}, sideSig: () => '', sideHolds: () => false, openQuestion: () => '',
   waitingRows: () => [], keepOther: () => () => {}, nextDigit: () => 0, heldHere: () => false,
+  freeOthers() {}, OTHERS: new Map(),
 })) globalThis[k] ||= v;
 `
 

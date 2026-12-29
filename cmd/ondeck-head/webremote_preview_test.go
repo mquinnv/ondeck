@@ -131,7 +131,8 @@ func TestRemotePreviewServer(t *testing.T) {
 	stop := make(chan struct{})
 	defer close(stop)
 	go r.runWaiting(stop)
-	// Esc or a choice closes a dialog, as it does for a real session.
+	// Esc or a choice closes a dialog, as in a real session, except that a
+	// real two-question one goes on to its second question at a choice.
 	ft.onKeys = func(pane, key string) {
 		list := fleet.rawSessions()
 		i := slices.IndexFunc(list, func(s swSession) bool { return s.ClaudePane == pane })

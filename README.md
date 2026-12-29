@@ -1708,21 +1708,25 @@ answers it.
   answer under Still open, the answer waits like a message (below), with **Undo**. With
   no message sent, answers go into Claude's own dialog as before, Other… in its "Type
   something" row.
+- **Text typed in Other…** goes to the message box, with a note, when its question goes
+  away before you send it.
 - **A permission or plan prompt** is never closed for a message. The message waits,
   marked **Sends after you answer this**, with **Undo**. It goes in on its own once the
   prompt is answered. A dialog the remote can't read is treated the same way. If it
   can't be typed then (there is a draft in the prompt, say), it stops and is marked
   **Not sent**, with **Try again** and **Take back**, and the session list marks the
   session too. Messages already waiting behind it, and new ones after those, wait until
-  you do either. An answer taken back goes back to its question; if that has been asked
-  again or has ended, it goes in the message box instead. An answer still waiting when
-  you `/clear` is not sent: it stops the same way.
+  you do either; answers, and messages with images, don't wait behind them. An answer
+  taken back goes back to its question; if that has been asked again or has ended, it
+  goes in the message box instead. An answer still waiting when you `/clear` is not
+  sent: it stops the same way.
 - **A question in Claude's reply**: it stays with its suggestions after a message, and
   an answer says which question it is for. A reply that asks nothing is answered as
   typed, and a command you send (`/`, `!`, `#`) goes in as it is.
 
 An open question goes when you answer it, press its ✕, clear or end the session, or when
-Claude asks it again (noticed while its session is on screen); sleep and wake keep it.
+Claude asks it again (noticed while its session is on screen); sleep and wake, or
+restarting Claude in its pane, keep it.
 Ending a session also drops the messages waiting for it. If another dialog comes up,
 that takes the number keys and the open one stays under it; if Claude asks in a reply,
 the open one comes first and its answers are numbered first. Several can be open at
