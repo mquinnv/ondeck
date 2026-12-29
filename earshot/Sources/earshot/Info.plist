@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>ondeck.earshot</string>
+	<key>CFBundleName</key>
+	<string>earshot</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>earshot listens for people who are enrolled and call it by name. The sound stays on this Mac and is not recorded.</string>
+</dict>
+</plist>
