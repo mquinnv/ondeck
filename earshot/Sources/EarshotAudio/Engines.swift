@@ -23,10 +23,18 @@ public protocol Transcriber: Sendable {
     func transcribe(_ samples: [Float], words: [String]) async throws -> String
 }
 
-/// Who said `piece`. From 3 s up it is also matched in windows of 1.5 s, to
-/// notice two people in one piece.
+/// Who said `piece`.
 public func identify(_ piece: Piece, embedder: any Embedder, voices: [Voice],
                      config: MatchConfig) async throws -> Speaker {
+    let (whole, windows) = try await embeddings(of: piece, embedder: embedder)
+    return matchSpeaker(whole: whole, windows: windows, seconds: piece.speechSeconds,
+                        voices: voices, config: config)
+}
+
+/// What `matchSpeaker` needs to know of `piece`. From 3 s up that includes
+/// windows of 1.5 s, to notice two people in one piece.
+public func embeddings(of piece: Piece,
+                       embedder: any Embedder) async throws -> (whole: [Float], windows: [[Float]]) {
     let whole = try await embedder.embed(piece.samples)
     var windows: [[Float]] = []
     if piece.end - piece.start >= 3 {
@@ -38,6 +46,5 @@ public func identify(_ piece: Piece, embedder: any Embedder, voices: [Voice],
             windows.append(try await embedder.embed(Array(piece.samples[start..<end])))
         }
     }
-    return matchSpeaker(whole: whole, windows: windows, seconds: piece.speechSeconds,
-                        voices: voices, config: config)
+    return (whole, windows)
 }

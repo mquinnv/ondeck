@@ -21,6 +21,7 @@ private func silenceLog() {
 
 /// Silero voice activity detection, on a quarter of a second at a time.
 public actor SileroDetector: SpeechDetector {
+    public static let chunkSize = VadManager.chunkSize
     public nonisolated let chunkSize = VadManager.chunkSize
     private let detector: VadManager
     private var state = VadStreamState.initial()
@@ -43,7 +44,8 @@ public actor SileroDetector: SpeechDetector {
 
 /// WeSpeaker voice embeddings: 256 numbers.
 public actor WeSpeakerEmbedder: Embedder {
-    public nonisolated let model = ModelNames.Diarizer.embedding
+    public static let modelName = ModelNames.Diarizer.embedding
+    public nonisolated let model = modelName
     /// The most the model takes in at once.
     private static let longest = sampleRate * 10
     private let extractor = DiarizerManager()

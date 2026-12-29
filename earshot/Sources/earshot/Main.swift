@@ -13,9 +13,12 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
               earshot enroll NAME [--label LABEL] [--owner] [--spelling TEXT ...]
               earshot voices
               earshot forget NAME
+              earshot bench record DIR [--hey]
+              earshot bench score DIR
+              earshot bench delete DIR
             """
         case .labelNeeded: "Player One and Player Two are taken: choose a label with --label"
-        case .nobodyThere: "enrolling needs someone at the terminal"
+        case .nobodyThere: "this needs someone at the terminal"
         case .notEnrolled: "nobody of that name is enrolled"
         }
     }
@@ -45,6 +48,8 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
         case "forget" where rest.count == 1:
             guard try VoiceStore(directory: directory).forget(rest[0]) else { throw CommandError.notEnrolled }
             print("Forgotten.")
+        case "bench":
+            try await bench(rest, directory: directory)
         default:
             throw CommandError.usage
         }
@@ -55,6 +60,7 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
 func message(for error: any Error) -> String {
     switch error {
     case let error as CommandError: error.description
+    case let error as BenchError: error.description
     case let error as ConfigError: error.description
     case let error as MicrophoneError: error.description
     case let error as EnrollerError: error.description

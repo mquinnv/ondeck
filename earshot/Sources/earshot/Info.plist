@@ -7,6 +7,6 @@
 	<key>CFBundleName</key>
 	<string>earshot</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>earshot listens for people who are enrolled and call it by name. The sound stays on this Mac and is not recorded.</string>
+	<string>earshot listens for people who are enrolled and call it by name. The sound stays on this Mac, and is recorded only for the room test, after someone has typed yes.</string>
 </dict>
 </plist>
