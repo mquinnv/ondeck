@@ -35,6 +35,8 @@ wrong, from that session:
 - Silence unless called. This matters more than catching every call.
 - Works with a Claude Code session that is already running, without restarting it.
 - No audio leaves the Mac, and none is written to disk in normal use.
+- **Voiceprints, enrolled people's names and recordings stay on this Mac.** Michael set this as
+  the condition for enrolling a second family member, who may be a minor (2026-12-28).
 
 ## Not in the first version
 
@@ -90,11 +92,13 @@ Sources: [ElevenLabs diarization](https://elevenlabs.io/docs/eleven-api/guides/h
    two people?", which is an easier question. Free, private, and nothing to sign up for. The
    risk is accuracy with short sentences, two people at once, and game noise.
 2. **Cloud: Speechmatics with enrolled speakers.** Less to build and strong word lists, for
-   about $3.20 an evening. Everything said in the room is streamed out, children included.
-   This is the fallback if the room test fails on accuracy.
+   about $3.20 an evening. Everything said in the room is streamed out, and enrolling sends
+   voices to the vendor. That breaks the condition above, so it is **not** an automatic
+   fallback. Using it at all, even with only Michael enrolled, would be a new decision for him,
+   because the other person's voice would still be streamed.
 3. **One microphone per person.** Who is talking comes from the hardware, so there is no
    voice matching. The most reliable, but everyone wears or holds something, and the two
-   microphones hear each other. This is the fallback if voices prove too alike.
+   microphones hear each other. This is the fallback if the room test fails on voices, and it can stay local.
 
 The brief's starting idea (cloud diarization, then a gate) loses to all three. It gives
 "speaker 0", which still has to be matched to a person.
@@ -120,7 +124,8 @@ program as a command, over a private socket on the Mac.
 
 ### Who is speaking
 
-- **Enrolling:** `earshot enroll NAME` asks the person to read three passages of about ten
+- **Two people in the first version:** Michael and a second family member.
+- **Enrolling:** `earshot enroll NAME --label LABEL` asks the person to read three passages of about ten
   seconds, in the room, on the microphone that will be used. It keeps only the voice
   embedding (256 numbers), in a file only Michael's account can read. The recording is
   never written down.
@@ -157,7 +162,7 @@ the name goes on a list.
 | "Juno, go ahead" | Plays the updates it is holding |
 | Anything else | Forgotten. Not logged, not sent, not counted by content |
 
-Anyone may stop it, a child included, because that can only make it quieter. "Yes" is too
+Anyone may stop it, enrolled or not, because that can only make it quieter. "Yes" is too
 short for a sure match, so inside an answer window only, a short sentence is sent as `sure=no`, and the session has to check
 before it relies on it.
 
@@ -170,9 +175,13 @@ to be helpful.
 Monitor tool, so each line wakes the session, just as `ondeck-head voice watch` does today:
 
 ```
-CALL c7 speaker="player one" sure=yes text="where do I go next?"
+CALL c7 speaker="Player One" sure=yes text="where do I go next?"
 ```
 
+- **The session never gets the stored name,** only the label. If a stored name is heard in the
+  words of a call, it is replaced by the label before the line is sent. When a reply contains a
+  label, the Mac speaks the real name. A misheard name can slip past this, so likely misspellings
+  can be listed for each person.
 - Monitor stops after at most 30 minutes, so the skill starts it again. Calls made in the
   gap are kept for 60 seconds; one that expires gets the low tone. If no session has listened
   for 60 seconds, or none has yet, a call gets the low tone at once and is not kept.
@@ -231,16 +240,22 @@ A busy session may not see a call until its current step ends. The chime covers 
 - In normal use no audio is written to disk or sent anywhere. The models download once from
   Hugging Face; after that the program works offline.
 - What passes the gate goes into the Claude session, and so to Anthropic and into that
-  session's transcript, like typed text. That includes the speaker label, so use a nickname.
-- Only enrolled people can call it. By default no child is enrolled, so a child's words are
-  dropped even if they say the name, except "stop" and "quiet". One gap: a very short word
+  session's transcript, like typed text. That is true for both
+  people: what the second family member asks it leaves the Mac as text. Their voice, voiceprint
+  and stored name do not.
+- Only the two enrolled people can call it. Anyone else's words are dropped even if they say the
+  name, except "stop" and "quiet". One gap: a very short word
   from someone else, inside an answer window, could be taken for the person asked. It is
   marked `sure=no`.
 - It runs in a visible terminal. Closing it turns the microphone off. Nothing starts at login.
 - A log holds counts and timings only, never words.
-- `earshot forget NAME` deletes a voice.
-- The room test needs one recording. It happens only if Michael says yes and both adults
-  agree, stays on this Mac, and is deleted when the numbers are written down.
+- **Deleting one person:** `earshot forget NAME` removes that person's voiceprint, name, label
+  and spellings, and nobody else's. It works at once, even while listening, and drops their open
+  calls. `earshot voices` lists who is stored. Text already in a Claude session is not removed.
+- The voice file is left out of Time Machine backups, so no copy of it leaves with a backup disk
+  and a deleted voice does not live on in one.
+- The room test needs one recording. It happens only if Michael says yes and both people agree, stays on
+  this Mac and out of its backups, and is deleted when the numbers are written down.
 
 ### What it costs
 
@@ -251,7 +266,7 @@ of 150 characters, and would send the reply text to them.
 
 ## The room test decides
 
-Each adult reads 60 short lines that call the agent, in one continuous take, with the game
+Each person reads 60 short lines that call the agent, in one continuous take, with the game
 playing at its usual volume. Then come five minutes of ordinary talk. The first 10 lines from
 each person set the matching values, and the other 100 are scored. The recording goes through
 the real pause cutting and the real gate.
@@ -264,8 +279,10 @@ the real pause cutting and the real gate.
 | Woke during ordinary talk | 0 |
 | Heard chime, median | 1.5 s or less after the line ends |
 
-- **Wrong person fails:** go to one microphone per person.
-- **Words fail but voices pass:** try another local transcriber, then Speechmatics.
+- **Wrong person fails:** propose one microphone per person, still local.
+- **Words fail but voices pass:** try another local transcriber.
+- **Nothing local passes:** stop. A cloud service is a new decision for Michael, not the next
+  step. The second family member's voiceprint, name and recordings must not go to one.
 - **A model's licence does not allow personal use:** swap that model before going on.
 
 One hundred lines is a small sample, so the first real evening counts as a second test. The
@@ -273,7 +290,7 @@ pass mark there is no speech that nobody asked for, and no swapped names.
 
 ## Smallest first version
 
-One Mac, one microphone, two enrolled adults, one session, the built-in voice, two chimes,
+One Mac, one microphone, two enrolled people, one session, the built-in voice, two chimes,
 and the rules above. It fixes who is talking and staying silent.
 
 Later, if wanted: a better voice, spoken urgent alerts, a phone as a microphone, starting it
@@ -281,14 +298,15 @@ from ondeck.
 
 ## Decisions for Michael
 
-1. **Go ahead with the room test?** It needs both adults' agreement to one recording, kept on
+**Decided 2026-12-28:** a second family member may be enrolled, with their name, as long as it
+all stays on this Mac. Still open:
+
+1. **Go ahead with the room test?** It needs both people's agreement to one recording, kept on
    this Mac and deleted afterwards. Suggested: yes.
-2. **Is local-only right,** with Speechmatics as a fallback that would need a new yes?
+2. **Is local-only right,** with any cloud service ruled out unless he decides again?
    Suggested: yes.
 3. **A new private repository for it?** Suggested: yes, a personal one, not a company one.
 4. **What name should it answer to?** Two or three syllables, not a name used at home or in the
    game. "Claude" is a poor choice, because you say it about other sessions.
-5. **Should any child be able to call it?** Suggested: not in the first version. It would mean
-   storing a child's voiceprint.
-6. **Chime and hold for unasked updates, with nothing urgent enough to be spoken?** Suggested:
+5. **Chime and hold for unasked updates, with nothing urgent enough to be spoken?** Suggested:
    yes, for the first evening at least.
