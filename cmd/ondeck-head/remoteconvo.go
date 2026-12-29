@@ -28,6 +28,7 @@ type convoItem struct {
 	QA     []convoQA `json:"qa,omitempty"`      // kind question
 	Cut    bool      `json:"cut,omitempty"`     // Text was capped
 	Phone  bool      `json:"phone,omitempty"`   // prompt: sent from the phone's conductor screen (phoneMark, not in Text)
+	End    bool      `json:"end,omitempty"`     // text: the last words of a turn, so what follows is another turn's
 }
 
 type convoQA struct {
@@ -216,7 +217,8 @@ func parseConvoLine(line []byte, off int64) (convoRec, bool) {
 // order. Thinking and anything unrecognised is dropped.
 func convoAssistantItems(message json.RawMessage) []convoItem {
 	var msg struct {
-		Content []json.RawMessage `json:"content"`
+		Content    []json.RawMessage `json:"content"`
+		StopReason string            `json:"stop_reason"`
 	}
 	if json.Unmarshal(message, &msg) != nil {
 		return nil
@@ -264,6 +266,15 @@ func convoAssistantItems(message json.RawMessage) []convoItem {
 				items = append(items, convoItem{Kind: "tool", Tool: blk.Name,
 					Text: remoteToolLabel(ToolUse{ID: blk.ID, Name: blk.Name, Input: in})})
 			}
+		}
+	}
+	// The same stop reasons as endsTurn. Every record of a message carries the
+	// message's own, so text before a tool call says tool_use.
+	switch msg.StopReason {
+	case "", "tool_use", "pause_turn":
+	default:
+		if n := len(items); n > 0 && items[n-1].Kind == "text" {
+			items[n-1].End = true
 		}
 	}
 	return items
