@@ -1720,9 +1720,10 @@ answers it.
   taken back goes back to its question; if that has been asked again or has ended, it
   goes in the message box instead. An answer still waiting when you `/clear` is not
   sent: it stops the same way.
-- **A question in Claude's reply**: it stays with its suggestions after a message, and
-  an answer says which question it is for. A reply that asks nothing is answered as
-  typed, and a command you send (`/`, `!`, `#`) goes in as it is.
+- **A question in Claude's reply**: it stays with its suggestions after a message, or
+  after a late answer to another question, and an answer says which question it is for.
+  A reply that asks nothing is answered as typed, and a command you send (`/`, `!`,
+  `#`) goes in as it is.
 
 An open question goes when you answer it, press its ✕, clear or end the session, or when
 Claude asks it again (noticed while its session is on screen); sleep and wake, or

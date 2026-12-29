@@ -656,6 +656,22 @@ func (r *webRemote) replyAskOf(s swSession, reply convoReply) (heldAsk, bool) {
 	return heldAsk{Questions: []heldQuestion{h}, Reply: reply.Key}, true
 }
 
+// unheldAsk is what s's last reply asks while s sits at its prompt, nil when
+// that is nothing or is among held already.
+func (r *webRemote) unheldAsk(s swSession, held []heldAsk) *heldAsk {
+	if remoteDialog(s.State) || !isWaiting(s.State) && !remoteResting(s.State) {
+		return nil
+	}
+	reply := r.lastReply(s)
+	if slices.ContainsFunc(held, func(a heldAsk) bool { return a.Reply == reply.Key }) {
+		return nil
+	}
+	if a, ok := r.replyAskOf(s, reply); ok {
+		return &a
+	}
+	return nil
+}
+
 var (
 	fencedRe   = regexp.MustCompile("(?ms)^[ \t]*```.*?(^[ \t]*```[ \t]*$|\\z)")
 	askLeadRe  = regexp.MustCompile(`^(?:[-*+>#]+\s+|\d+[.)]\s+)+`)
@@ -1121,10 +1137,10 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 		}
 		if i := slices.IndexFunc(st.Waiting, func(x waitingSend) bool { return x.ID == j.m.ID }); i >= 0 {
 			m := &st.Waiting[i]
-			if e.Code == "dialog" {
+			if e.Code == "dialog" || e.Code == "blocked" {
 				m.tries = 0
 				d.mu.Unlock()
-				continue // what it waits for
+				continue // what it waits for, published yet or not
 			}
 			m.tries++
 			// The screen may still be on its way from the dialog to the prompt.

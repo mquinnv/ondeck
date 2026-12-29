@@ -2121,6 +2121,7 @@ async function doSend(name, episode, text, opts = {}) {
       sendErr(name, e.message); pollQueue(); pollDetail();
     } else if (e.code === 'unconfirmed') {
       // It may have landed: refresh now so the screen shows whether it did.
+      if (opts.onUnsure) opts.onUnsure();
       sendErr(name, e.message); pollDetail();
     } else if (!handleWriteFailure(e, name)) {
       sendErr(name, e.message);
@@ -3604,7 +3605,7 @@ function answerNodes(ds, d, fc, term, can) {
         opts.append(b);
       });
       const own = fc.options.find(o => o.free && /^(\[.?\] )?Type something/.test(o.label));
-      if (own) opts.append(otherNode(ds.name, 'd:' + fc.text, own.n <= 9 ? own.n : 0, text => sendOther(ds.name, ds.episode, fc.text, text)));
+      if (own) opts.append(otherNode(ds.name, 'd:' + fc.text, own.n <= 9 ? own.n : 0, (text, landed, unsure) => sendOther(ds.name, ds.episode, fc.text, text, unsure)));
       after.append(opts);
     }
     const keys = el('div', 'keys');
@@ -3714,7 +3715,7 @@ function answerNodes(ds, d, fc, term, can) {
   // answered in your own words.
   if (atPrompt(ds) && d && d.question && !heldHere(d)) {
     const box = el('div', 'suggestions'), n = nextDigit(after);
-    box.append(otherNode(ds.name, 'p:' + d.question, n, (text, landed) => doSend(ds.name, ds.episode, text, { turn, answer: true, onSent: landed })));
+    box.append(otherNode(ds.name, 'p:' + d.question, n, (text, landed, unsure) => doSend(ds.name, ds.episode, text, { turn, answer: true, onSent: landed, onUnsure: unsure })));
     after.append(box);
   }
   // Fixed replies: always available at a prompt.
@@ -3735,10 +3736,11 @@ function answerNodes(ds, d, fc, term, can) {
 
 // ---------- answers in your own words, and questions left open ----------
 // OTHERS is the "Other…" boxes by session and what each answers: { name, node,
-// open, busy, sent, gave, go, typed }, where busy is while its answer is on its
-// way, sent is the text that waits for a dialog (heldCard), gave is the text
-// moved to the message box (freeOthers), and go (sends it) and typed (told of
-// each change) are otherNode's, new at each draw.
+// open, busy, sent, unsure, gave, go, typed }, where busy is while its answer is
+// on its way, sent is the text that waits for a dialog (heldCard), unsure is
+// when what was sent may have landed, gave is the text moved to the message box
+// (freeOthers), and go (sends it) and typed (told of each change) are
+// otherNode's, new at each draw.
 // The box itself is kept, so a redraw leaves what was typed and the caret.
 const OTHERS = new Map();
 const otherKey = (name, what) => JSON.stringify([name, what]);
@@ -3751,7 +3753,7 @@ function otherOf(name, what) {
     o.node.enterKeyHint = 'send';
     o.node.addEventListener('focus', () => document.body.classList.add('othering'));
     o.node.addEventListener('blur', () => document.body.classList.remove('othering'));
-    o.node.addEventListener('input', () => { fitOther(o); if (o.typed) o.typed(); });
+    o.node.addEventListener('input', () => { fitOther(o); if (!o.node.value.trim()) o.unsure = false; if (o.typed) o.typed(); });
     o.node.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.repeat) return;
       e.preventDefault();
@@ -3763,31 +3765,37 @@ function otherOf(name, what) {
 }
 function fitOther(o) { o.node.style.height = 'auto'; o.node.style.height = Math.min(o.node.scrollHeight + 2, 160) + 'px'; }
 // shutOther empties and closes a box whose answer has landed.
-function shutOther(o) { o.node.value = ''; o.open = false; o.node.blur(); }
+function shutOther(o) { o.node.value = ''; o.open = o.unsure = false; o.node.blur(); }
 // freeOthers moves what is typed in a box here whose question has gone to the
 // message box, as the box is not drawn any more. The questions left open first
 // take over the boxes typed for them (lateOf). The last goes first, since
-// giveBack puts each before the others.
+// giveBack puts each before the others. A sleeping session's detail doesn't say
+// what is held, and is still here when it has just been woken.
 function freeOthers(ds, d) {
+  if (ds.sleeping || d.session && d.session.sleeping) return;
   const asks = d.side && d.side.asks || [];
   asks.forEach(ask => lateOf(ask));
-  let any = false;
+  let any = false, unsure = false;
   [...OTHERS].reverse().forEach(([key, o]) => {
     const text = o.node.value.trim();
     if (o.name !== ds.name || !o.open || !text || o.busy || o.node.value === o.sent || !otherGone(JSON.parse(key)[1], ds, d, asks)) return;
+    unsure = unsure || !!o.unsure;
     shutOther(o);
     o.gave = text; any = true;
     giveBack(ds.name, text, []);
   });
-  if (any) sendErr(ds.name, 'That question has gone, so your answer is in the message box.');
+  if (any) sendErr(ds.name, unsure ? 'Couldn’t confirm that your answer reached ' + ds.name + '. It is in the message box; check the conversation before sending it again.'
+    : 'That question has gone, so your answer is in the message box.');
 }
 // otherGone is whether the question of a box (what) is known to have gone. A
-// conversation or a dialog that can't be read proves nothing.
+// conversation or a dialog that can't be read proves nothing. One whose answer
+// waits is not gone: just taken back, it is open again at the next look.
 function otherGone(what, ds, d, asks) {
   const q = what.slice(2), fc = d.focus;
   if (what.startsWith('p:')) return !d.conversation_error && d.question !== q && !asks.some(a => a.questions.some(x => x.question === q));
   if (what.startsWith('d:')) return !ds.dialog || !!fc && fc.kind === 'ask' && !!fc.text && fc.text !== q;
-  return !asks.some(a => a.questions.some(x => what === 'h:' + a.id + x.question));
+  const waiting = (d.side && d.side.waiting || []).map(m => m.ask).filter(Boolean);
+  return !asks.concat(waiting).some(a => a.questions.some(x => what === 'h:' + a.id + x.question));
 }
 // ungive puts text that freeOthers moved back in its box, once a "Replace and
 // send" offered before that has sent it: the message box must not send it again.
@@ -3802,11 +3810,13 @@ function ungive(o) {
 // otherNode is the last choice: a card that opens into a box. digit is its
 // number key on a wide screen, 0 for none. send(text) answers with it and
 // resolves to true once it has landed, or calls landed when it lands later
-// (after "Replace and send"); without send, the text is part of a
-// larger answer, and typed is told of each change, opening it with text too.
+// (after "Replace and send"), and unsure when it may have; without send, the
+// text is part of a larger answer, and typed is told of each change, opening it
+// with text too.
 function otherNode(name, what, digit, send, typed) {
   const o = otherOf(name, what);
   const landed = () => { ungive(o); shutOther(o); renderDetail(); };
+  const unsure = () => { o.unsure = !!o.node.value.trim(); };
   if (!o.open) {
     const b = el('button', 'opt other');
     if (digit) { b.dataset.key = String(digit); b.append(el('span', 'keynum', String(digit))); }
@@ -3823,8 +3833,8 @@ function otherNode(name, what, digit, send, typed) {
   o.go = !send ? null : async () => {
     const text = o.node.value.trim();
     if (!text || o.busy) return;
-    o.busy = go.disabled = true; o.gave = '';
-    const ok = await send(text, landed);
+    o.busy = go.disabled = true; o.gave = ''; o.unsure = false;
+    const ok = await send(text, landed, unsure);
     o.busy = go.disabled = false;
     if (ok === true) landed();
   };
@@ -3875,7 +3885,7 @@ function nextDigit(root) {
   const n = Math.max(0, ...Array.from(root.querySelectorAll('[data-key]')).map(b => Number(b.dataset.key) || 0)) + 1;
   return n <= 9 ? n : 0;
 }
-async function sendOther(name, episode, question, text) {
+async function sendOther(name, episode, question, text, unsure) {
   clearNote(name);
   S.outgoing = name;
   try {
@@ -3885,6 +3895,7 @@ async function sendOther(name, episode, question, text) {
     return true;
   } catch (e) {
     S.outgoing = '';
+    if (e.code === 'unconfirmed' && unsure) unsure();
     if (!handleWriteFailure(e, name)) sendErr(name, e.message);
     pollQueue(); pollDetail();
   }
@@ -4009,8 +4020,11 @@ function heldCard(ds, ask, next) {
   // The boxes are busy meanwhile: the question goes just before it runs.
   const send = (answers, pend) => {
     const boxes = mine();
-    boxes.forEach(o => { o.busy = true; o.gave = ''; });
-    return doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend, onSent: landed })
+    boxes.forEach(o => { o.busy = true; o.gave = ''; o.unsure = false; });
+    // A choice tapped beside a box sends nothing of what is typed there.
+    const typed = boxes.filter((o, i) => o.open && o.node.value.trim() && answers[i].endsWith(o.node.value.trim()));
+    const onUnsure = () => typed.forEach(o => { o.unsure = !!o.node.value.trim(); });
+    return doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend, onSent: landed, onUnsure })
       .then(ok => { if (ok !== true) return ok; landed(); return waits() ? 'waits' : ok; })
       .finally(() => boxes.forEach(o => { o.busy = false; }));
   };
@@ -4080,6 +4094,8 @@ async function takeBack(name, m) {
   const given = res && res.back || '';
   const back = !!given || (err ? unsure || err.code === 'gone' : !m.ask || m.cleared);
   if (back && was !== 'back') giveBack(name, given || m.text, []);
+  // Open again, what is typed on its card waits for nothing.
+  if (!err && !back && m.ask) m.ask.questions.forEach(q => { const o = OTHERS.get(otherKey(name, 'h:' + m.ask.id + q.question)); if (o) o.sent = ''; });
   if (given) sendErr(name, 'That question was asked again or has ended, so your answer is in the message box.');
   if (back || was) TAKEN.set(m.id, 'back'); else TAKEN.delete(m.id);
   if (unsure) sendErr(name, 'Couldn’t confirm that ' + (m.ask ? 'answer' : 'message') + ' was taken back; check the conversation before sending it again.');

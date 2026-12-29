@@ -385,6 +385,11 @@ func TestSideMessageAtThePrompt(t *testing.T) {
 	if got := send("/compact", "side"); got != "/compact" || len(r.side.open(*s)) != 0 {
 		t.Errorf("command: %q", got)
 	}
+	s.State = "Thinking" // the reply is not its last yet
+	if got := send("go on", "side"); got != "go on" || len(r.side.open(*s)) != 0 {
+		t.Errorf("side, while thinking: %q", got)
+	}
+	s.State = "Idle"
 	if got := send("which host?", "side"); !strings.HasPrefix(got, `which host? (Your question "Want me to publish it?" is still open.`) {
 		t.Errorf("side: %q", got)
 	}
@@ -675,6 +680,29 @@ func TestLateAnswerOnce(t *testing.T) {
 	}
 	if left := r.side.open(*s); len(left) != 1 || left[0].Questions[0].Question != "Which size?" {
 		t.Errorf("left %+v", left)
+	}
+}
+
+// A late answer leaves what the last reply asks open, and says nothing of it,
+// unless that is what it answers: held already, or in the words of an older one.
+func TestLateAnswerKeepsTheReplysQuestion(t *testing.T) {
+	const size, publish = "Which size?", "Want me to publish it?"
+	for _, first := range []string{size, publish} {
+		r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+		sideReply(t, r, "Built it. "+publish)
+		r.side.hold(*s, "sid-1", heldAsk{Reply: 1, Questions: []heldQuestion{{Question: first}}})
+		for q := first; q != ""; {
+			ft.calls = nil
+			sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"yes"}}, 200)
+			if got, want := ft.log()[0], `type %1 Answering your earlier question "`+q+`": yes`; got != want {
+				t.Errorf("typed %q, want %q", got, want)
+			}
+			open := r.side.open(*s)
+			if q == publish && len(open) != 0 || q == size && (len(open) != 1 || open[0].Questions[0].Question != publish || open[0].Told) {
+				t.Fatalf("%s answered: held %+v", q, open)
+			}
+			q = map[string]string{size: publish}[q]
+		}
 	}
 }
 
@@ -1077,9 +1105,9 @@ func TestWaitingMessageTries(t *testing.T) {
 // The page is told what the last reply asks only where it can be answered as a
 // reply: a dialog has its own question.
 func TestSessionQuestion(t *testing.T) {
-	for state, want := range map[string]any{"Idle": "Want me to publish it?", "Background:1": "Want me to publish it?", "Asking": nil} {
+	for state, want := range map[string]any{"Idle": "Want me to publish it?", "Background:1": "Want me to publish it?", "Asking": nil, "Thinking": nil} {
 		screen := idleScreen("")
-		if want == nil {
+		if state == "Asking" {
 			screen = readFixture(t, "dialog_ask_single.txt")
 		}
 		r, _, h, _ := sideRemote(t, state, screen)
@@ -1376,6 +1404,8 @@ func TestWaitingMessageTakenBackTooLate(t *testing.T) {
 func TestWaitingMessageWhileBlocked(t *testing.T) {
 	r, ft, _, s := sideRemote(t, blockedPublishPrefix+blockedAccount, readFixture(t, "dialog_account.txt"))
 	r.side.wait(*s, "hm", nil)
+	r.deliverWaiting(rt0)
+	r.sideMove(s, "Awaiting") // the dialog is up before it is published
 	r.deliverWaiting(rt0)
 	if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error != "" || len(ft.log()) != 0 {
 		t.Fatalf("while blocked: %+v, calls %q", v, ft.log())
@@ -2333,6 +2363,10 @@ func TestMessageAfterOneOfTwoAnswers(t *testing.T) {
 	send("side", 200)
 	send("side", 200)
 	ft.calls = nil
+	old := sidePost(t, h, "send", map[string]any{"name": "a", "episode": "old", "text": "hm", "side": true}, 409)
+	if old["code"] != "moved" || len(ft.log()) != 0 || len(r.side.open(*s)) != 1 {
+		t.Errorf("an old episode: %v, calls %q, held %+v", old, ft.log(), r.side.open(*s))
+	}
 	send("answer", 409)
 	late()
 	send("side", 409) // nothing is open now: one follow-up a spell
@@ -2515,7 +2549,18 @@ const after = (first, then) => { type(first); then(); then(); return left(); };
     dialogToCard: after(dialog, () => draw(idle, { side: { asks: [ask('1')] } }, said)),
     cardToCard: after(card, () => draw(idle, { side: { asks: [ask('1')] } }, said)),
     otherSession: after(inReply, () => { S.current = 'b'; draw({ ...idle, name: 'b' }, {}, said); }),
+    asleep: after(card, () => draw({ ...idle, sleeping: true }, {}, said)),
+    justWoken: after(card, () => draw(idle, { session: { name: 'a', sleeping: true } }, said)),
   };
+  // Waiting for a dialog it stays put; taken back, it is typed text again.
+  const side = { waiting: [{ id: 'w', ask: ask('0') }] };
+  type(card);
+  meanwhile = () => { S.detail.side = side; };
+  await classed(card(), 'other-go')[0].onclick();
+  none(); out.waits = left();
+  await waitingRows('a', side)[0].acts[0][1]();
+  draw(idle, { side }, said); card(); out.takenBack = left();
+  none(); out.thenGone = left();
   type(inReply); classed(inReply(), 'other-input')[0].value = '  '; none(); out.blank = left().slice(1);
   type(inReply); classed(inReply(), 'other-no')[0].onclick(); none(); out.closed = left().slice(1);
   // On its way it stays; refused, it moves at the next look.
@@ -2541,10 +2586,44 @@ const after = (first, then) => { type(first); then(); then(); return left(); };
 	wantHarness(t, got, map[string]any{
 		"moved": each(moved, "reply", "otherReply", "dialog", "otherDialog", "card", "otherCard"),
 		"stays": each(stays, "reply", "dialog", "card", "transcriptUnread", "screenUnread", "dialogUnread",
-			"replyToCard", "dialogToCard", "cardToCard", "otherSession"),
+			"replyToCard", "dialogToCard", "cardToCard", "otherSession", "asleep", "justWoken"),
+		"waits": stays, "takenBack": stays, "thenGone": moved,
 		"blank": []any{none, none}, "closed": []any{none, none},
 		"sending": []any{stays, moved}, "landed": []any{stays, []any{none, none, none}},
 	})
+}
+
+// An answer that may have landed says so when its question goes, from whichever
+// box, after "Replace and send" too. One sent again, and refused, does not.
+func TestWebRemoteUnconfirmedAnswer(t *testing.T) {
+	src := strings.Replace(sideAnswersHarness(t), "const doSend =", "const stubSend =", 1) +
+		pageSlice(t, string(webRemoteHTML), "async function doSend(", "// After \"Dismiss and send\"")
+	got := runPageHarness(t, src+`
+let sheet;
+const pendSend = () => null, pendGo = pendSend, pendSettle = () => {}, confirmSheet = (a, b, c, fn) => { sheet = fn; };
+const firsts = {
+  reply: () => draw(idle, { question: 'Ship it?' }, said), card: () => draw(idle, { side: { asks: [held] } }, said),
+  dialog: () => draw(asking, {}, { kind: 'ask', text: 'Ship it?', options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'Type something.', free: true }] }),
+};
+const gone = () => { errs.splice(0); draw(idle, {}, said); return [back.splice(0), errs.splice(0)]; };
+(async () => {
+  for (const [name, first] of Object.entries(firsts)) {
+    const go = async code => { answer = () => code; await classed(first(), 'other-go')[0].onclick(); };
+    const type = () => { classed(first(), 'other')[0].onclick(); classed(first(), 'other-input')[0].value = 'not yet'; };
+    type(); await go('unconfirmed'); out[name] = [gone()];
+    type(); await go('unconfirmed'); await go('moved'); out[name].push(gone());
+    if (name === 'dialog') continue;
+    type(); await go('draft'); answer = () => 'unconfirmed'; await sheet(); out[name].push(gone());
+  }
+  // A choice was sent, not what is typed beside it.
+  classed(firsts.card(), 'other')[0].onclick(); classed(firsts.card(), 'other-input')[0].value = 'not yet';
+  answer = () => 'unconfirmed'; await classed(firsts.card(), 'opt')[0].onclick(); out.choice = gone();
+  console.log(JSON.stringify(out));
+})();
+`)
+	unsure := []any{[]any{"not yet"}, []any{"Couldn’t confirm that your answer reached a. It is in the message box; check the conversation before sending it again."}}
+	sure := []any{[]any{"not yet"}, []any{"That question has gone, so your answer is in the message box."}}
+	wantHarness(t, got, map[string]any{"reply": []any{unsure, sure, unsure}, "card": []any{unsure, sure, unsure}, "dialog": []any{unsure, sure}, "choice": sure})
 }
 
 // A session that ended takes the answers being typed to it along, quoted in a

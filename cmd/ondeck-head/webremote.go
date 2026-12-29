@@ -2209,13 +2209,17 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 	switch {
 	case body.Side:
 		held := r.side.open(s)
-		if reply := r.lastReply(s); !sideCommand(text) && !remoteDialog(s.State) && (isWaiting(s.State) || remoteResting(s.State)) &&
-			!slices.ContainsFunc(held, func(a heldAsk) bool { return a.Reply == reply.Key }) {
-			if a, ok := r.replyAskOf(s, reply); ok {
-				opened, held = &a, append(held, a)
+		if !sideCommand(text) {
+			if opened = r.unheldAsk(s, held); opened != nil {
+				held = append(held, *opened)
 			}
 		}
 		text = sideNote(text, held)
+	case body.late != nil:
+		// The last reply may ask something else, which stays open, unsaid.
+		if a := r.unheldAsk(s, r.side.open(s)); a != nil && !body.late.asks(a.Questions[0].Question) {
+			opened = a
+		}
 	case body.Answer:
 		if !sideCommand(text) { // a command answers nothing
 			reply = r.lastReply(s)
