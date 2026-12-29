@@ -154,6 +154,18 @@ private final class FakeInput: AudioInput, Sendable {
         #expect(!input.isObserved)
     }
 
+    /// The engine fails too then, but the device is what matters.
+    @Test(arguments: [(headset, .changed), (nil, .notFound)] as [(InputDevice?, MicrophoneError)])
+    func aFailureBecauseOfAnotherDeviceSaysSo(device: InputDevice?, error: MicrophoneError) async {
+        let input = FakeInput { _, state in
+            state.device = device
+            throw NSError(domain: "engine", code: -7)
+        }
+        await #expect(throws: error) { try await microphone(input).start() }
+        #expect(!input.isRunning)
+        #expect(!input.isObserved)
+    }
+
     @Test func itStartsAgainIfAChangeStoppedItWhileStarting() async throws {
         let input = FakeInput { connection, state in state.isRunning = connection > 1 }
         let microphone = microphone(input)

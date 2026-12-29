@@ -161,7 +161,13 @@ public actor Microphone {
     /// while it starts can stop it again, so it gets a second try.
     private func connect(_ feed: SoundFeed) throws {
         for _ in 0..<2 {
-            try input.connect(to: feed)
+            do {
+                try input.connect(to: feed)
+            } catch {
+                // If the device is gone, that is why.
+                try checkDevice()
+                throw error
+            }
             try checkDevice()
             feed.restart()
             if input.isRunning { return }
