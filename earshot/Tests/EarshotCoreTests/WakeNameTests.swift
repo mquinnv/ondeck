@@ -1,0 +1,80 @@
+import Testing
+@testable import EarshotCore
+
+private let claude = WakeName(name: "Claude", aliases: ["Claud"])
+
+@Suite struct WakeNameTests {
+    @Test(arguments: [
+        ("Claude, where next?", "where next?"),
+        ("hey Claude where next", "where next"),
+        ("okay Claude, where next", "where next"),
+        ("ok Claude, where next", "where next"),
+        ("Hey, Claude, where next?", "where next?"),
+        ("Claude is api two done?", "is api two done?"),
+        ("Claude, was that right?", "was that right?"),
+        ("Claud, where next?", "where next?"),
+        ("CLAUDE, where next?", "where next?"),
+        ("Cloud, where next?", "where next?"),
+        ("hey cloud where next", "where next"),
+        ("I'm going north. Claude, where next?", "where next?"),
+        ("Claude. Where next?", "Where next?"),
+        ("Claude, go north. Then tell Claude about it.", "go north. Then tell Claude about it."),
+        ("Claude said no. Claude, where next?", "where next?"),
+    ])
+    func called(heard: String, text: String) {
+        #expect(claude.parse(heard) == .called(text))
+    }
+
+    @Test(arguments: ["Claude.", "claude", "Hey Claude!", "Cloud.", "Claud?", "I'm going north. Claude."])
+    func nameOnly(heard: String) {
+        #expect(claude.parse(heard) == .nameOnly)
+    }
+
+    @Test(arguments: [
+        "where next, Claude?",
+        "ask Claude about it",
+        "I told him Claude said so",
+        "Claude's wrong again",
+        "Claude\u{2019}s wrong again",
+        "Claude Code is slow",
+        "Claude said no",
+        "Claude says no",
+        "Claude thinks so",
+        "Claude was wrong",
+        "hey Claude was wrong",
+        "where next",
+        "Claudette, where next?",
+        "Cloud saves are on",
+        "Cloud",
+        "hey, the Claude thing",
+        "",
+    ])
+    func notCalled(heard: String) {
+        #expect(claude.parse(heard) == .none)
+    }
+
+    @Test(arguments: [
+        ("Claude, where next? Claude, stop.", "stop."),
+        ("Claude, where next? Claude, quiet!", "quiet!"),
+        ("Claude, quiet. Claude, stop.", "quiet."),
+        ("Claude, stop. Claude, quiet.", "quiet."),
+    ])
+    func aLaterStopOrQuietWins(heard: String, text: String) {
+        #expect(claude.parse(heard) == .called(text))
+    }
+
+    @Test func aListedCloudCountsLikeTheName() {
+        let listed = WakeName(name: "Claude", aliases: ["cloud"])
+        #expect(listed.parse("Cloud saves are on") == .called("saves are on"))
+    }
+
+    @Test func cloudMeansNothingForAnotherName() {
+        #expect(WakeName(name: "Jarvis", aliases: []).parse("Cloud, where next?") == .none)
+    }
+
+    @Test func heyOnlyNeedsTheGreeting() {
+        let strict = WakeName(name: "Claude", aliases: [], heyOnly: true)
+        #expect(strict.parse("Claude, where next?") == .none)
+        #expect(strict.parse("Hey Claude, where next?") == .called("where next?"))
+    }
+}
