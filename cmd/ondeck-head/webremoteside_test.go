@@ -345,9 +345,18 @@ func TestHeldQuestionLetGo(t *testing.T) {
 	if v = sideOf(t, h); v == nil || len(v.Asks) != 1 {
 		t.Errorf("taken back: %+v", v)
 	}
-	sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Asks[0].ID, "drop": true}, 200)
-	if v = sideOf(t, h); v != nil {
-		t.Errorf("dropped: %+v", v)
+	// An old id lets go of nothing, and says so only while there is something.
+	if out := sidePost(t, h, "late", map[string]any{"name": "a", "id": "old", "drop": true}, 409); out["code"] != "moved" {
+		t.Errorf("an old id: %v", out)
+	}
+	if left := sideOf(t, h); left == nil || len(left.Asks) != 1 {
+		t.Errorf("an old id let go: %+v", left)
+	}
+	for range 2 {
+		sidePost(t, h, "late", map[string]any{"name": "a", "id": v.Asks[0].ID, "drop": true}, 200)
+		if left := sideOf(t, h); left != nil {
+			t.Errorf("dropped: %+v", left)
+		}
 	}
 }
 
@@ -449,6 +458,49 @@ func TestOtherAnswersInTheDialog(t *testing.T) {
 	}
 }
 
+// An answer that fails on its way in is reported and not remembered as typed;
+// one that goes in drops the suggestions, which were for the question before.
+func TestOtherFailsOnItsWay(t *testing.T) {
+	screen := readFixture(t, "dialog_v2_ask_single.txt")
+	r, ft, h, s := sideRemote(t, "Asking", screen)
+	r.suggest = newRemoteSuggestions(&fakeSuggester{out: []remoteSuggestion{{Label: "Apple", Key: "1"}}})
+	waitFor(t, "a draft", func() bool {
+		return decodeSessionView(t, remoteDo(t, h, "GET", "/api/remote/session?name=a", testRemoteToken, nil)).Suggestions.Status == suggestStatusReady
+	})
+	ft.onKeys = func(_, k string) {
+		if k == "3" {
+			ft.screens["%1"] = moveMarker(ft.screens["%1"], "1.", "3.")
+		}
+	}
+	const typing = "type %1 2 of each"
+	for _, c := range []struct {
+		what     string
+		failType bool
+		failKeys map[string]bool
+		status   int
+		code     any
+		calls    []string
+		typed    string
+		drafted  int
+	}{
+		{"typing fails", true, nil, 502, "partial", []string{"keys %1 3"}, "", 1},
+		{"Enter fails", false, map[string]bool{"Enter": true}, 502, "partial", []string{"keys %1 3", typing}, "", 1},
+		{"it goes in", false, nil, 200, nil, []string{"keys %1 3", typing, "keys %1 Enter"}, "2 of each", 0},
+	} {
+		ft.calls, ft.screens["%1"], ft.failType, ft.failKeys = nil, screen, c.failType, c.failKeys
+		out := sidePost(t, h, "other", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "question": dialogQuestion(screen), "text": "2 of each"}, c.status)
+		if got := ft.log(); out["code"] != c.code || !reflect.DeepEqual(got, c.calls) {
+			t.Errorf("%s: reply %v, calls %q, want code %v and %q", c.what, out, got, c.code, c.calls)
+		}
+		if got := r.side.typed(*s); got != c.typed {
+			t.Errorf("%s: typed %q, want %q", c.what, got, c.typed)
+		}
+		if got := r.suggest.get(*s); len(got.Items) != c.drafted {
+			t.Errorf("%s: suggestions %+v, want %d", c.what, got, c.drafted)
+		}
+	}
+}
+
 // A capture with its colours is read like a plain one.
 func TestSideMessageReadsColours(t *testing.T) {
 	r, _, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_single_ansi.txt"))
@@ -526,8 +578,14 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
   out.ready = btn(d, 'Send answers').disabled;
   await btn(d, 'Send answers').onclick(); out.two = calls.splice(0);
   out.emptied = [...OTHERS.values()].filter(o => o.open || o.node.value).length;
-  btn(d, 'Small').onclick(); d = draw({ asks: [two] });
+  // Open again, it has the answer it is kept with, which a choice replaces.
+  d = draw({ asks: [two] }); out.again = classed(d, 'other-input').map(n => n.value);
+  for (const l of ['Small', 'Round', 'Square']) { btn(d, l).onclick(); d = draw({ asks: [two] }); }
   out.changed0 = btn(d, 'Send answers').disabled; await btn(d, 'Send answers').onclick(); out.changed = calls.splice(0);
+  // A kept answer that is a choice's label, or its text, is that choice.
+  const go = [opt('Small'), { label: 'Go', text: 'Go on then' }];
+  d = draw({ asks: [{ id: '4', dialog: true, questions: [{ question: 'Crust?', answer: 'Small', options: go }, { question: 'Sauce?', answer: 'Go on then', options: go }] }] });
+  out.chosen = [classed(d, 'chosen').map(b => b.lastChild.textContent), classed(d, 'other-input').length, btn(d, 'Send answers').disabled];
 
   // Behind a dialog the answer waits: what was typed stays, for an Undo.
   const own = otherOf('a', 'h:1Size?'); own.open = true; own.node.value = 'mine';
@@ -571,7 +629,9 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
 		"drop":   []any{[]any{"late", map[string]any{"name": "a", "id": "1", "drop": true}}},
 		"notYet": true, "ready": false,
 		"two":     []any{[]any{"2", other("extra large", "Round, Square")}},
+		"again":   []any{"extra large"},
 		"changed": []any{[]any{"2", other("Small", "Round, Square")}},
+		"chosen":  []any{[]any{"Small", "Go"}, 0.0, false},
 		"rows":    []any{[]any{"Sends after you answer this", []any{"Undo"}}, []any{"Not sent: no", []any{"Try again", "Take back"}}},
 		"undo":    []any{"w", "hi", "x"},
 		"term": []any{
@@ -811,6 +871,21 @@ func TestAnsweredReplyIsNotHeldLater(t *testing.T) {
 	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "thanks", "side": true}, 200)
 	if got := ft.log()[0]; got != "type %1 thanks" || len(r.side.open(*s)) != 0 {
 		t.Errorf("sent %q, held %+v", got, r.side.open(*s))
+	}
+}
+
+// A quick reply typed but not submitted has answered nothing: the reply's
+// question is still offered.
+func TestReplyAnswerNotSubmitted(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	sideReply(t, r, "Built it. Want me to publish it?")
+	ft.failKeys = map[string]bool{"Enter": true}
+	out := sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "yes", "answer": true}, 502)
+	if got := ft.log(); out["code"] != "partial" || !reflect.DeepEqual(got, []string{`type %1 Answering your question "Want me to publish it?": yes`}) {
+		t.Errorf("reply %v, calls %q", out, got)
+	}
+	if v := sideGet(t, h, "session?name=a"); v["question"] != "Want me to publish it?" {
+		t.Errorf("no longer offered: %v", v["question"])
 	}
 }
 
@@ -1078,6 +1153,14 @@ func TestHeldQuestionMissingSession(t *testing.T) {
 
 // sizeOpen is what a message says of the question "Which size?".
 const sizeOpen = ` (Your question "Which size?" is still open. I'll answer it separately, so don't assume an answer.)`
+
+// After a message of several lines, the note is a paragraph of its own.
+func TestSideNoteAfterSeveralLines(t *testing.T) {
+	ask := []heldAsk{{Questions: []heldQuestion{{Question: "Which size?"}}}}
+	if got, want := sideNote("one\ntwo", ask), "one\ntwo\n\n"+strings.TrimSpace(sizeOpen); got != want {
+		t.Errorf("sideNote = %q, want %q", got, want)
+	}
+}
 
 // After a reboot a session can take long to be restored: what is kept for one
 // this lobby has not seen yet stays, and goes to it once it is back.
@@ -1387,6 +1470,37 @@ func TestLateAnswerAfterClear(t *testing.T) {
 	}
 }
 
+// A waiting answer whose question /clear ended is not typed into the new
+// conversation, even when no page has looked since, until you try it again.
+func TestWaitingAnswerAfterClear(t *testing.T) {
+	for _, viewed := range []bool{true, false} {
+		r, ft, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+		r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+		out := sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"Large"}}, 200)
+		writeSidePane(t, "sid-2")
+		if viewed {
+			sideOf(t, h)
+		}
+		r.sideMove(s, "Idle")
+		ft.screens["%1"] = idleScreen("")
+		r.deliverWaiting(rt0)
+		r.deliverWaiting(rt0)
+		if got := ft.log(); len(got) != 0 {
+			t.Fatalf("viewed=%v: typed %q", viewed, got)
+		}
+		const why = "its question ended with /clear; take it back to use the text"
+		if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error != why {
+			t.Fatalf("viewed=%v: kept %+v, want error %q", viewed, v, why)
+		}
+		sidePost(t, h, "waiting", map[string]any{"name": "a", "id": sideRaw(t, out, "waiting")["id"], "retry": true}, 200)
+		r.deliverWaiting(rt0)
+		if got := ft.log(); !reflect.DeepEqual(got, []string{`type %1 Answering your earlier question "Which size?": Large`, "keys %1 Enter"}) {
+			t.Errorf("viewed=%v: tried again: calls %q", viewed, got)
+		}
+		r.sideKept(t, "tried again", *s, 0, 0)
+	}
+}
+
 // An answer is kept for the dialog it was given in, not for a later one that
 // asks the same.
 func TestAnswerStaysInItsDialog(t *testing.T) {
@@ -1650,10 +1764,10 @@ func TestKeptForAnotherClaude(t *testing.T) {
 func TestCommandLeavesTheQuestionUntold(t *testing.T) {
 	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
 	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
-	for _, text := range []string{"/compact", "hm"} {
+	for _, text := range []string{"/compact", "!git status", "# note", "hm"} {
 		sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": text, "side": true}, 200)
 	}
-	want := []string{"type %1 /compact", "keys %1 Enter", `type %1 hm (Your question "Which size?" is still open. I'll answer it separately, so don't assume an answer.)`, "keys %1 Enter"}
+	want := []string{"type %1 /compact", "keys %1 Enter", "type %1 !git status", "keys %1 Enter", "type %1 # note", "keys %1 Enter", `type %1 hm (Your question "Which size?" is still open. I'll answer it separately, so don't assume an answer.)`, "keys %1 Enter"}
 	if got := ft.log(); !reflect.DeepEqual(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
@@ -1707,14 +1821,14 @@ globalThis.setTimeout = fn => { queueMicrotask(fn); };
 const WIDE = { matches: true };
 const S = { current: 'a', sessions: [{ name: 'a' }], replies: [], suggestOn: true, detailError: '', detail: null };
 const calls = [], sent = [], loaded = [], back = [], errs = [], out = {};
-let detailSeq = 0, landed = true, answer = () => '', reply = {};
+let detailSeq = 0, landed = true, meanwhile = () => {}, answer = () => '', reply = {};
 const api = async (path, body) => {
   calls.push([path, body]);
   const code = answer();
   if (code) throw Object.assign(new Error('it says ' + code), { code });
   return { ok: true, ...reply };
 };
-const doSend = async (name, ep, text, o) => { sent.push([text, o]); if (landed && o.onSent) await o.onSent(); return landed; };
+const doSend = async (name, ep, text, o) => { sent.push([text, o]); meanwhile(); if (landed && o.onSent) await o.onSent(); return landed; };
 const sendWithUndo = (name, label, fn) => fn({}), doKey = () => {}, attachLongPress = (b, fn) => { b.press = fn; };
 const loadIntoComposer = t => loaded.push(t), giveBack = (name, t) => back.push(t), sendErr = (name, m) => errs.push(m);
 const renderDetail = () => {}, pollDetail = () => {}, pollQueue = () => {}, clearNote = () => {}, handleWriteFailure = () => false;
@@ -1807,7 +1921,8 @@ console.log(JSON.stringify(out));
 }
 
 // Editing a drafted reply opens the box that answers its question, filled in:
-// from the message box it would answer nothing.
+// from the message box it would answer nothing. What was typed there already
+// stays, after it, and a second tap adds nothing.
 func TestWebRemoteEditAnswer(t *testing.T) {
 	got := runPageHarness(t, sideAnswersHarness(t)+`
 const drafted = 'use postgres';
@@ -1825,11 +1940,16 @@ out.other = tap({ question: 'Which host?', side: { asks: [held] } }, edit);
 out.none = tap({}, edit);
 out.pen = tap({ question: 'Ship it?' }, pen);
 out.press = tap({ question: 'Ship it?' }, press);
+const over = (what, fn) => r => { const o = otherOf('a', what); o.open = true; o.node.value = 'mine'; fn(r); };
+out.penOver = tap({ question: 'Ship it?' }, over('p:Ship it?', pen));
+out.pressOver = tap({ question: 'Ship it?' }, over('p:Ship it?', press));
+out.heldOver = tap({ question: 'Ship it?', side: { asks: [held] } }, over('h:1Ship it?', edit));
+out.twice = tap({ question: 'Ship it?' }, over('p:Ship it?', r => { pen(r); pen(r); }));
 console.log(JSON.stringify(out));
 `)
-	box := func(what, text string) []any {
-		end := float64(len(text))
-		return []any{[]any{[]any{what, text, true, []any{end, end}}}, []any{}}
+	box := func(what, drafted string, typed ...string) []any {
+		end := float64(len(drafted))
+		return []any{[]any{[]any{what, strings.Join(append([]string{drafted}, typed...), "\n"), true, []any{end, end}}}, []any{}}
 	}
 	wantHarness(t, got, map[string]any{
 		"prompt": box("p:Ship it?", "use postgres"),
@@ -1838,12 +1958,87 @@ console.log(JSON.stringify(out));
 		"none":   []any{[]any{}, []any{"use postgres"}},
 		"pen":    box("p:Ship it?", "use postgres"),
 		"press":  box("p:Ship it?", "go on"),
+
+		"penOver":   box("p:Ship it?", "use postgres", "mine"),
+		"pressOver": box("p:Ship it?", "go on", "mine"),
+		"heldOver":  box("h:1Ship it?", "use postgres", "mine"),
+		"twice":     box("p:Ship it?", "use postgres", "mine"),
 	})
 }
 
-// Undo gives the text back only when the message was not sent, once, asks again
-// when it can't tell, and says so when it never could. An answer's goes back to
-// its question, unless /clear has ended that.
+// What was typed for a question is in the box of its card once it is held,
+// wherever it was typed: under the reply, in the dialog, or on the card of the
+// set it was in before. A set still held keeps its own, and text already sent,
+// waiting for a dialog, is no answer to a later asking.
+func TestWebRemoteTypedMovesToTheCard(t *testing.T) {
+	got := runPageHarness(t, sideAnswersHarness(t)+`
+const Q = 'Which size do you want?';
+const ask = (id, answer) => ({ id, dialog: true, questions: [{ question: Q, options: [{ label: 'Small' }], answer }] });
+const cards = (...asks) => draw(idle, { side: { asks } }, said);
+// type opens the Other… box of what first draws, and types in it.
+const type = first => {
+  OTHERS.clear(); LATE.clear();
+  classed(first(), 'other')[0].onclick();
+  classed(first(), 'other-input')[0].value = 'both';
+};
+// boxes is what is in the box of each card, and how many boxes elsewhere are
+// open or have text.
+const boxes = r => {
+  const on = classed(r, 'other-input');
+  return [classed(r, 'held').map(c => classed(c, 'other-input').map(n => n.value)), [...OTHERS.values()].filter(o => !on.includes(o.node) && (o.open || o.node.value)).length];
+};
+const move = (first, ...asks) => { type(first); return boxes(cards(...asks)); };
+const inReply = () => draw(idle, { question: Q }, said);
+// The dialog's question is as the pane wraps it.
+const dialog = () => draw(asking, {}, { kind: 'ask', text: 'Which size do\n  you want?', options: [{ n: 1, label: 'Small' }, { n: 2, label: 'Type something.', free: true }] });
+const card = () => cards(ask('0'));
+(async () => {
+  out.reply = move(inReply, ask('1'));
+  const old = otherOf('a', 'p:' + Q); out.old = [old.open, old.node.value];
+  out.dialog = move(dialog, ask('1'));
+  out.newId = move(card, ask('1'));
+  out.overKept = move(inReply, ask('1', 'huge'));
+  out.stillHeld = move(card, ask('0'), ask('1'));
+  type(card);
+  meanwhile = () => { S.detail.side = { waiting: [{ id: 'w', ask: ask('0') }] }; };
+  await classed(card(), 'other-go')[0].onclick();
+  out.waits = boxes(cards(ask('1')));
+  console.log(JSON.stringify(out));
+})();
+`)
+	moved := []any{[]any{[]any{"both"}}, 0.0}
+	wantHarness(t, got, map[string]any{
+		"reply": moved, "old": []any{false, ""}, "dialog": moved, "newId": moved, "overKept": moved,
+		"stillHeld": []any{[]any{[]any{"both"}, []any{}}, 0.0},
+		"waits":     []any{[]any{[]any{}}, 1.0},
+	})
+}
+
+// An answer that lands while another session is on screen, and is then taken
+// back, is on its card again.
+func TestWebRemoteAnswerBackOnItsCard(t *testing.T) {
+	got := runPageHarness(t, sideAnswersHarness(t)+`
+(async () => {
+  const card = answer => draw(idle, { side: { asks: [{ ...held, questions: [{ ...held.questions[0], answer }] }] } }, said);
+  classed(card(), 'other')[0].onclick();
+  const r = card();
+  classed(r, 'other-input')[0].value = 'not yet';
+  meanwhile = () => { S.current = 'b'; S.detail = { session: { name: 'b' } }; };
+  await classed(r, 'other-go')[0].onclick();
+  out.sent = sent.map(x => x[1].answers);
+  S.current = 'a';
+  out.back = classed(card('not yet'), 'other-input').map(n => n.value);
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{"sent": []any{[]any{"not yet"}}, "back": []any{"not yet"}})
+}
+
+// Undo gives the text back once, unless the message was sent. When it can't
+// tell it asks again, and if it still can't, gives the text back and says so: it
+// may be nowhere else. An answer's goes back to its question instead, unless it
+// can't tell, the session is gone, /clear has ended the question, or it was
+// asked again.
 func TestWebRemoteUndoWaiting(t *testing.T) {
 	got := runPageHarness(t, sideAnswersHarness(t)+`
 // undo answers the page's tries with codes in turn, the last for good.
@@ -1860,7 +2055,12 @@ const undo = async (codes, ask, cleared) => {
   out.ok = brief(await undo(['']));
   out.moved = brief(await undo(['moved']));
   out.second = brief(await undo(['unconfirmed', '']));
-  out.sent = brief(await undo(['unconfirmed', 'moved']));
+  // Not there after a lost reply: sent, or taken back by the try nobody heard.
+  const lost = await undo(['unconfirmed', 'moved']);
+  out.lostThenMoved = brief(lost); out.lostSays = /confirm/i.test(lost.errs.at(-1));
+  out.answerLostThenMoved = brief(await undo(['unconfirmed', 'moved'], held));
+  out.answerMoved = brief(await undo(['moved'], held));
+  out.answerGone = brief(await undo(['gone'], held));
   const never = await undo(['unconfirmed']);
   out.never = brief(never); out.says = /confirm/i.test(never.errs.at(-1));
   out.answer = brief(await undo(['unconfirmed'], held));
@@ -1882,12 +2082,15 @@ const undo = async (codes, ask, cleared) => {
 })();
 `)
 	wantHarness(t, got, map[string]any{
-		"ok":     []any{1.0, true, []any{"hi"}, false},
-		"moved":  []any{1.0, true, []any{}, true},
-		"second": []any{2.0, true, []any{"hi"}, false},
-		"sent":   []any{2.0, true, []any{}, true},
-		"never":  []any{3.0, true, []any{"hi"}, true}, "says": true,
-		"answer":      []any{3.0, true, []any{}, true},
+		"ok":            []any{1.0, true, []any{"hi"}, false},
+		"moved":         []any{1.0, true, []any{}, true},
+		"second":        []any{2.0, true, []any{"hi"}, false},
+		"lostThenMoved": []any{2.0, true, []any{"hi"}, true}, "lostSays": true,
+		"answerLostThenMoved": []any{2.0, true, []any{"hi"}, true},
+		"answerMoved":         []any{1.0, true, []any{}, true},
+		"answerGone":          []any{1.0, true, []any{"hi"}, true},
+		"never":               []any{3.0, true, []any{"hi"}, true}, "says": true,
+		"answer":      []any{3.0, true, []any{"hi"}, true},
 		"reopened":    []any{1.0, true, []any{}, false},
 		"cleared":     []any{1.0, true, []any{"hi"}, false},
 		"gone":        []any{1.0, true, []any{"hi"}, true},
@@ -1942,7 +2145,9 @@ func TestRemovedIsNotKept(t *testing.T) {
 }
 
 // A message with an image can't wait, as only text is kept, and an answer need
-// not, as it names its question: both go in ahead of a message that waits.
+// not, as it is for what is asked now: both go in ahead of a message that
+// waits. So does a quick reply to a reply that asks nothing, which names no
+// question.
 func TestSentAheadOfAWaitingMessage(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	id, err := saveRemoteImage([]byte(testPNG), "png")
@@ -1959,6 +2164,8 @@ func TestSentAheadOfAWaitingMessage(t *testing.T) {
 			[]string{"paste %1 " + filepath.Join(dir, id), "type %1 what is this?", "keys %1 Enter"}},
 		"answer": {"Built it. Want me to publish it?", map[string]any{"text": "yes", "answer": true},
 			[]string{`type %1 Answering your question "Want me to publish it?": yes`, "keys %1 Enter"}},
+		"unnamed": {"Done.", map[string]any{"text": "go on", "answer": true},
+			[]string{"type %1 go on", "keys %1 Enter"}},
 	} {
 		r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
 		ft.onPaste = func(string) string { return idleScreen("[Image #1] ") }
@@ -2016,14 +2223,18 @@ func TestWaitingMessageOfAnotherSession(t *testing.T) {
 }
 
 // A late answer taken back after one question of its set was asked and held
-// again: that one is not there twice, and the older ones come first.
+// again: that one is not there twice, its answer is handed to the page, and the
+// older ones come first.
 func TestLateAnswerTakenBackInPart(t *testing.T) {
 	r, _, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
 	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Which crust?"}, {Question: "Which sauce?"}}})
 	r.side.m["a"].Asks[0].At -= 1000 // not in the same millisecond as the next
 	out := sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"Large", "Thin", "Red"}}, 200)
 	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which crust?"}}})
-	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": sideRaw(t, out, "waiting")["id"]}, 200)
+	out = sidePost(t, h, "waiting", map[string]any{"name": "a", "id": sideRaw(t, out, "waiting")["id"]}, 200)
+	if want := `Answering your earlier question "Which crust?": Thin`; out["back"] != want {
+		t.Errorf("back %v, want %q", out["back"], want)
+	}
 	var got []string
 	for _, a := range r.side.open(*s) {
 		for _, q := range a.Questions {
@@ -2037,7 +2248,8 @@ func TestLateAnswerTakenBackInPart(t *testing.T) {
 }
 
 // An answer taken back whose question can't have it any more is handed to the
-// page, however often it asks: it is kept nowhere else.
+// page, however often it asks, even once the session is gone: it is kept nowhere
+// else.
 func TestTakenBackAnswerIsNotLost(t *testing.T) {
 	const text = `Answering your earlier question "Which size?": Large`
 	size := func() heldAsk { return heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}} }
@@ -2055,9 +2267,12 @@ func TestTakenBackAnswerIsNotLost(t *testing.T) {
 		r.side.hold(*s, "sid-1", size())
 		out := sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"Large"}}, 200)
 		c.meanwhile(t, r, s)
-		for range 2 {
+		for _, gone := range []bool{false, false, true} {
+			if gone {
+				r.fleet.publish(swSnapshot{Sessions: []swSession{{Name: "b"}}}, RateLimits{}, false, nil, rt0)
+			}
 			if got := sidePost(t, h, "waiting", map[string]any{"name": "a", "id": sideRaw(t, out, "waiting")["id"]}, 200); got["back"] != c.back {
-				t.Errorf("%s: back %v, want %v", name, got["back"], c.back)
+				t.Errorf("%s, gone=%v: back %v, want %v", name, gone, got["back"], c.back)
 			}
 		}
 		if asks := r.side.open(*s); len(asks) != c.held || c.back == nil && asks[0].Questions[0].Answer != "Large" {

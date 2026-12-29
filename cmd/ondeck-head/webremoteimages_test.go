@@ -399,17 +399,22 @@ func TestWebRemoteSendTakesInReply(t *testing.T) {
 
 // A send whose reply was lost settles on its prompt as the lobby typed it: with
 // the note about the open question after it, or as an answer after the question
-// it names. A plain send is typed as it is, so only its own text will do.
+// it names, or each answer of a set after its own. A plain send is typed as it
+// is, so only its own text will do.
 func TestWebRemoteLostReplySettles(t *testing.T) {
 	ask := []heldAsk{{Questions: []heldQuestion{{Question: "Which size?"}}}}
 	two := []heldAsk{{Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Which crust?"}}}}
-	late, err := lateAnswer(&ask[0], []string{"hm"})
-	if err != nil {
-		t.Fatal(err)
+	late := func(ask heldAsk, answers ...string) string {
+		text, err := lateAnswer(&ask, answers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
 	}
 	prompts, err := json.Marshal(map[string]string{
 		"exact": "hm", "beside": sideNote("hm", ask), "besideTwo": sideNote("hm", two),
-		"answer": answerText("Which size?", "hm"), "late": late, "longer": "hm and more", "ends": "well hm",
+		"answer": answerText("Which size?", "hm"), "late": late(ask[0], "hm"), "longer": "hm and more", "ends": "well hm",
+		"lateTwo": late(two[0], "hm", "thin"), "lateWrong": late(two[0], "huge", "thin"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -422,11 +427,12 @@ const prompts = `+string(prompts)+`;
   const ways = [
     ['side', { side: true }, ['exact', 'beside', 'besideTwo', ...not]], ['answer', { answer: true }, ['exact', 'answer', ...not]],
     ['tap', { answer: true, held: true }, ['exact', 'answer', ...not]], // a quick reply, held for its Undo first
-    ['late', { late: 'h1', answers: ['hm'] }, ['exact', 'late', ...not]], ['plain', {}, Object.keys(prompts)],
+    ['late', { late: 'h1', answers: ['hm'] }, ['exact', 'late', ...not]],
+    ['lateTwo', { late: 'h2', answers: ['hm', 'thin'] }, ['lateTwo', 'lateWrong', ...not]], ['plain', {}, Object.keys(prompts)],
   ];
   for (const [way, opts, tries] of ways) {
     CV.pending = [];
-    const p = doSend('a', 'e', 'hm', { ...opts, pend: opts.held && pendSend('a', 'hm', [], 'held') }); posts[posts.length - 1].no(err('unconfirmed', 'timed out')); await p;
+    const p = doSend('a', 'e', (opts.answers || ['hm']).join(', '), { ...opts, pend: opts.held && pendSend('a', 'hm', [], 'held') }); posts[posts.length - 1].no(err('unconfirmed', 'timed out')); await p;
     const lost = CV.pending, at = text => WebConvo.settlePending(lost, { ...WebConvo.create('a'), id: 'c', rev: 50, items: [{ id: '20-0', kind: 'prompt', text }], queued: [] }, Date.now())[0].state;
     out[way] = [lost.map(x => x.state), tries.filter(k => at(prompts[k]) === 'seen')];
   }
@@ -435,11 +441,12 @@ const prompts = `+string(prompts)+`;
 `)
 	lost := []any{"unconfirmed"}
 	wantHarness(t, got, map[string]any{
-		"side":   []any{lost, []any{"exact", "beside", "besideTwo"}},
-		"answer": []any{lost, []any{"exact", "answer"}},
-		"tap":    []any{lost, []any{"exact", "answer"}},
-		"late":   []any{lost, []any{"exact", "late"}},
-		"plain":  []any{lost, []any{"exact"}},
+		"side":    []any{lost, []any{"exact", "beside", "besideTwo"}},
+		"answer":  []any{lost, []any{"exact", "answer"}},
+		"tap":     []any{lost, []any{"exact", "answer"}},
+		"late":    []any{lost, []any{"exact", "late"}},
+		"lateTwo": []any{lost, []any{"lateTwo"}},
+		"plain":   []any{lost, []any{"exact"}},
 	})
 }
 

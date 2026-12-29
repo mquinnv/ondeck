@@ -691,33 +691,34 @@ const WebConvo = (() => {
   }
 
   // settlePending returns pending brought up to date with cv: the page keeps
-  // the result, and draws what shownSends picks from it. pending is
-  // [{ name, text, images, id, rev, state, at, seen, queued, side, answers }]; id and rev are cv's
-  // when the text was sent, or '' and -1 when no conversation was held. state is 'held' (not sent
-  // yet: undoable, or waiting for its images), 'sending' (the POST is out), 'sent',
-  // 'seen' (its prompt is in the conversation) or 'unconfirmed'; queued is
-  // set while the message waits in Claude Code's queue. side is set on what is sent
-  // from the message box, and answers, one a question, on one sent as an answer:
-  // the lobby may have added words to those (asTyped).
+  // the result, and draws what shownSends picks from it. pending is [{ name,
+  // text, images, id, rev, state, at, seen, queued, side, answers }]; id and
+  // rev are cv's when the text was sent, or '' and -1 when no conversation was
+  // held. state is 'held' (not sent yet: undoable, or waiting for its images),
+  // 'sending' (the POST is out), 'sent', 'seen' (its prompt is in the
+  // conversation) or 'unconfirmed'; queued is set while the message waits in
+  // Claude Code's queue. side is set on what is sent from the message box, and
+  // answers, one a question, on one sent as an answer: the lobby may have added
+  // words to those (asTyped).
   //
   // An entry of cv's session is seen once a prompt item past that offset
   // (anywhere, in another transcript: the offset is of the one it was sent
   // from) carries the same text, whitespace runs collapsed, or that text as the
-  // lobby typed it (asTyped). seen records that prompt's { id, off }, so no other entry takes it on a later call. An entry
-  // is queued while a queued message matches it; the server lists those
-  // trimmed and cut to 500 runes, so they are compared on that basis, and on the
-  // exact text only: one the lobby added words to, unknown here as the reply was
-  // lost, settles when its prompt appears. A queued
-  // entry still goes on to take its prompt; one that leaves the queue with no
-  // prompt for it, in its session's loaded conversation, is not queued any
-  // more, and its `at` restarts, so it has 30 s more for its prompt to turn up
-  // (Claude Code takes it out of the queue a moment before it writes the
-  // prompt). Being queued proves the send arrived, so an `unconfirmed` entry
-  // (its POST timed out) that is seen in the queue is `sent` again. With
-  // opts.keepQueued, a queued entry with no prompt for it stays
-  // as it is: for a cv that is being left, whose queue says nothing of where
-  // the entry is now. Each prompt and each queued message settles one entry,
-  // oldest first, so two identical sends settle one each.
+  // lobby typed it (asTyped). seen records that prompt's { id, off }, so no
+  // other entry takes it on a later call. An entry is queued while a queued
+  // message matches it; the server lists those trimmed and cut to 500 runes, so
+  // they are compared on that basis, and on the exact text only: one the lobby
+  // added words to, unknown here as the reply was lost, settles when its prompt
+  // appears. A queued entry still goes on to take its prompt; one that leaves
+  // the queue with no prompt for it, in its session's loaded conversation, is
+  // not queued any more, and its `at` restarts, so it has 30 s more for its
+  // prompt to turn up (Claude Code takes it out of the queue a moment before it
+  // writes the prompt). Being queued proves the send arrived, so an
+  // `unconfirmed` entry (its POST timed out) that is seen in the queue is
+  // `sent` again. With opts.keepQueued, a queued entry with no prompt for it
+  // stays as it is: for a cv that is being left, whose queue says nothing of
+  // where the entry is now. Each prompt and each queued message settles one
+  // entry, oldest first, so two identical sends settle one each.
   //
   // A `sent` entry becomes `unconfirmed` only when, 30 s after `at`, cv is its
   // own session's conversation, loaded, holding where its prompt would be

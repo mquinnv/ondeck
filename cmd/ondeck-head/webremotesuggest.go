@@ -675,17 +675,17 @@ func (c *remoteSuggestions) screenRetryDue(e *remoteSuggestEntry, sig string) bo
 		c.now().Sub(e.at) >= suggestScreenRetry
 }
 
-// keyPressed drops the chips of name's episode after the remote pressed a
-// key that can advance a dialog (webremote.go calls it only for digits and
-// Enter in a dialog state), or answered one in its own words (handleOther):
-// a multi-question dialog keeps one episode across its questions, so the
-// chips drafted for one question would otherwise stay up for the next. The entry goes pending and is held for suggestKeyHold, so
-// the pane can redraw before a new screen is captured; once the hold has
-// passed, the next ensureScreen starts a call. The episode is unchanged. A call in
-// flight from before the key press is discarded when it finishes (see
-// finishCall). An entry in error whose back-off a key press can't shorten
-// (see keepsBackoff) is left alone. No-op when name has no entry or
-// suggestions are off.
+// keyPressed drops the chips of name's episode after the remote pressed a key
+// that can advance a dialog (webremote.go calls it only for digits and Enter
+// in a dialog state), or answered one in its own words (handleOther): a
+// multi-question dialog keeps one episode across its questions, so the chips
+// drafted for one question would otherwise stay up for the next. The entry
+// goes pending and is held for suggestKeyHold, so the pane can redraw before a
+// new screen is captured; once the hold has passed, the next ensureScreen
+// starts a call. The episode is unchanged. A call in flight from before the
+// key press is discarded when it finishes (see finishCall). An entry in error
+// whose back-off a key press can't shorten (see keepsBackoff) is left alone.
+// No-op when name has no entry or suggestions are off.
 func (c *remoteSuggestions) keyPressed(name string) {
 	if !c.enabled() {
 		return

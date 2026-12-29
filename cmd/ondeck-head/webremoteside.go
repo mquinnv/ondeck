@@ -66,7 +66,9 @@ type waitingSend struct {
 	Ask *heldAsk `json:"ask,omitempty"`
 	// Cleared is set once /clear has ended that question: it is not held again.
 	Cleared bool `json:"cleared,omitempty"`
-	tries   int
+	// anyway is set once the user has tried it again knowing that: it is sent.
+	anyway bool
+	tries  int
 }
 
 // sideState is what is kept for one session.
@@ -329,12 +331,17 @@ func (d *remoteSide) find(s swSession, id string) *heldAsk {
 	return nil
 }
 
-// close drops the question id held for s.
-func (d *remoteSide) close(s swSession, id string) {
+// close drops the question id held for s. moved is set when it is not held but
+// others are: what is left of a set, or asked again, has a new id.
+func (d *remoteSide) close(s swSession, id string) (moved bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.at(s).closeLocked(id)
+	st := d.at(s)
+	d.claudeLocked(st, s, remoteClaudeID(s)) // what /clear ended is not held
+	n := len(st.Asks)
+	st.closeLocked(id)
 	d.saveLocked()
+	return st.Created == s.Created && n > 0 && len(st.Asks) == n
 }
 
 // closeQuestion drops only question from what is held for s: the rest of its
@@ -766,7 +773,10 @@ func (r *webRemote) handleLate(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if body.Drop {
-		r.side.close(s, body.ID)
+		if r.side.close(s, body.ID) {
+			remoteError(w, http.StatusConflict, "moved", "that question has changed since you looked, or is no longer open; nothing was let go")
+			return
+		}
 		remoteJSON(w, remoteOK{OK: true})
 		return
 	}
@@ -959,7 +969,8 @@ func (r *webRemote) handleWaiting(w http.ResponseWriter, req *http.Request) {
 	}
 	back := ""
 	if body.Retry {
-		st.Waiting[i].Error, st.Waiting[i].tries = "", 0
+		m := &st.Waiting[i]
+		m.Error, m.tries, m.anyway = "", 0, m.Cleared
 	} else {
 		d.claudeLocked(st, s, remoteClaudeID(s)) // /clear may be news
 		m := st.Waiting[i]
@@ -1127,6 +1138,16 @@ func (d *remoteSide) isWaiting(s swSession, id string) (ok, answers bool) {
 		}
 	}
 	return false, false
+}
+
+// ended is whether /clear has ended the question waiting message id answers,
+// and the user has not tried it again since: it is not to be sent.
+func (d *remoteSide) ended(s swSession, id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st := d.at(s)
+	d.claudeLocked(st, s, remoteClaudeID(s)) // /clear may be news
+	return slices.ContainsFunc(st.Waiting, func(m waitingSend) bool { return m.ID == id && m.Cleared && !m.anyway })
 }
 
 // queued is whether a message waits for s that is still to go in, so that a

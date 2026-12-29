@@ -1693,57 +1693,57 @@ possibly started (check the list), not as failed. The status page
 links to the picker (**＋ New session**) for someone who may control sessions: signed
 in and listed, or with the token saved in that browser. Read-only viewers don't see it.
 
-**Messages beside a question.** The message box and the answers are separate. What
-you send from the box leaves an open question open; the answers (choices,
-suggestions, quick replies and **Other…**, a box for an answer in your own words) are
-the only place that answers it.
+**Messages beside a question.** The message box and the answers are separate. What you
+send from the box leaves an open question open; the answers (choices, suggestions, quick
+replies and **Other…**, a box for an answer in your own words) are the only place that
+answers it.
 
 - **One of Claude's own questions** (`AskUserQuestion`): Claude Code takes no message
-  while the dialog is up, so the remote closes it (Esc), sends your message with a
-  note that the question is still open, and keeps the question under **Still open**
-  with all its choices. Answering there sends `Answering your earlier question "…": …`.
-  Several questions asked together stay together and go in one message. Answers already
-  given from the page are kept (a choice picked by its number, or one typed in Other…),
-  but not multi-select ticks or answers given at the desk. If another dialog is up when
-  you answer under Still open, the answer waits like a message (below), with **Undo**.
-  With no message sent, answers go into Claude's own dialog as before, Other… in its
-  "Type something" row.
+  while the dialog is up, so the remote closes it (Esc), sends your message with a note
+  that the question is still open, and keeps the question under **Still open** with all
+  its choices. Answering there sends `Answering your earlier question "…": …`. Several
+  questions asked together stay together and go in one message. Answers already given
+  from the page are kept (a choice picked by its number, or one typed in Other…), but
+  not multi-select ticks or answers given at the desk. If another dialog is up when you
+  answer under Still open, the answer waits like a message (below), with **Undo**. With
+  no message sent, answers go into Claude's own dialog as before, Other… in its "Type
+  something" row.
 - **A permission or plan prompt** is never closed for a message. The message waits,
-  marked **Sends after you answer this**, with **Undo**. It goes in on its own once
-  the prompt is answered. A dialog the remote can't read is treated the same way.
-  If it can't be typed then (there is a draft in the prompt, say), it stops and is
-  marked **Not sent**, with **Try again** and **Take back**, and the session list marks
-  the session too. Messages already waiting behind it, and new ones after those, wait
-  until you do either.
-  An answer taken back goes back to its question; if that has been asked again or has
-  ended, it goes in the message box instead.
+  marked **Sends after you answer this**, with **Undo**. It goes in on its own once the
+  prompt is answered. A dialog the remote can't read is treated the same way. If it
+  can't be typed then (there is a draft in the prompt, say), it stops and is marked
+  **Not sent**, with **Try again** and **Take back**, and the session list marks the
+  session too. Messages already waiting behind it, and new ones after those, wait until
+  you do either. An answer taken back goes back to its question; if that has been asked
+  again or has ended, it goes in the message box instead. An answer still waiting when
+  you `/clear` is not sent: it stops the same way.
 - **A question in Claude's reply**: it stays with its suggestions after a message, and
   an answer says which question it is for. A reply that asks nothing is answered as
   typed, and a command you send (`/`, `!`, `#`) goes in as it is.
 
-An open question goes when you answer it, press its ✕, clear or end the session, or
-when Claude asks it again (noticed while its session is on screen); sleep and wake keep
-it. Ending a session also drops the messages waiting for it. If another dialog comes up, that
-takes the number keys and the open one stays under it; if Claude asks in a reply, the
-open one comes first and its answers are numbered first. Several can be open at once. The lobby keeps open questions and waiting messages in
+An open question goes when you answer it, press its ✕, clear or end the session, or when
+Claude asks it again (noticed while its session is on screen); sleep and wake keep it.
+Ending a session also drops the messages waiting for it. If another dialog comes up,
+that takes the number keys and the open one stays under it; if Claude asks in a reply,
+the open one comes first and its answers are numbered first. Several can be open at
+once. The lobby keeps open questions and waiting messages in
 `~/.claude/claudemux/remote-side.json`, so they show on every device and outlive a
 restart. Conducting stays on a session while you have its question open. Images still
 can't be sent while a dialog is up.
 
-A reply to what a session is asking or doing now carries the waiting spell it was
-meant for. If the session has moved on by the time the request arrives (someone answered it at the desk,
-say), the send is refused rather than landing on the next question, and a
-second typed reply to the same question is refused (keys can still step through
-a multi-question dialog). The **Esc** / **Interrupt** button and Defer don't
-carry a spell (the Answer row's Esc does): they act on whatever the session is
-doing now. Tap
-**☰** to open any session, including busy ones, and type to it. A busy
-session's state changes often, so if it changes before your send lands, the
-send is refused and your text stays in the box to resend; only one follow-up
-is accepted per busy spell. Two things differ around open questions. An answer under
-**Still open**, and a message that waited for a dialog, carry no spell: they go to the
-session whatever it is doing by then, unless a dialog is up. And while a question is still open, you can send
-more than one message in the same spell. **Conduct** pauses and resumes the walk.
+A reply to what a session is asking or doing now carries the waiting spell it was meant
+for. If the session has moved on by the time the request arrives (someone answered it at
+the desk, say), the send is refused rather than landing on the next question, and a
+second typed reply to the same question is refused (keys can still step through a
+multi-question dialog). The **Esc** / **Interrupt** button and Defer don't carry a spell
+(the Answer row's Esc does): they act on whatever the session is doing now. Tap **☰** to
+open any session, including busy ones, and type to it. A busy session's state changes
+often, so if it changes before your send lands, the send is refused and your text stays
+in the box to resend; only one follow-up is accepted per busy spell. Two things differ
+around open questions. An answer under **Still open**, and a message that waited for a
+dialog, carry no spell: they go to the session whatever it is doing by then, unless a
+dialog is up. And while a question is still open, you can send more than one message in
+the same spell. **Conduct** pauses and resumes the walk.
 
 The remote can also end a session. **End session** shows once a session's `/done` wrap-up
 has finished and it is `closing · ready` at its prompt; after a confirm it does what the

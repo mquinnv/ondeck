@@ -1643,12 +1643,12 @@ func decodeRemote(w http.ResponseWriter, req *http.Request, v any) bool {
 // stopped or the dialog closed, whichever it is now. A stale Esc can therefore
 // interrupt a turn that started after the page last polled.
 //
-// With send set (send only, and not for a message beside an open question) and an episode given, the write is also refused if
-// an earlier send already landed in this same episode (see
-// webRemote.answered). Late answers and waiting messages carry no episode on
-// purpose, which skips both checks: they are for the session, whatever it is
-// doing now. Keys and handleOther rely on the plain episode check alone. The
-// caller holds writeMu.
+// With send set (send only, and not for a message beside an open question) and
+// an episode given, the write is also refused if an earlier send already
+// landed in this same episode (see webRemote.answered). Late answers and
+// waiting messages carry no episode on purpose, which skips both checks: they
+// are for the session, whatever it is doing now. Keys and handleOther rely on
+// the plain episode check alone. The caller holds writeMu.
 func (r *webRemote) target(w http.ResponseWriter, name, episode string, send bool) (swSession, bool) {
 	s, ok := r.lookup(name)
 	if !ok {
@@ -1900,6 +1900,10 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		ok, answers := r.side.isWaiting(s, body.waiting)
 		if !ok {
 			return // taken back
+		}
+		if r.side.ended(s, body.waiting) {
+			remoteError(w, http.StatusConflict, "cleared", "its question ended with /clear; take it back to use the text")
+			return
 		}
 		body.Side = !answers
 	}
@@ -2173,7 +2177,9 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 	if body.Side && body.waiting == "" && len(images) == 0 && r.side.queued(s) {
 		// Not ahead of one sent earlier: deliverWaiting sends both, in order.
 		// One with images can't wait, as waitingSend keeps only text. Answers
-		// skip the queue on purpose: each names its question.
+		// skip the queue on purpose: they are for what is asked now, and most
+		// name it. A quick reply to a reply that asks nothing, and a command,
+		// go ahead too, though they name no question.
 		r.side.wait(s, text, nil)
 		teardownLogf("remote: %d chars for %s wait for the message before them", len(text), s.Name)
 		remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})

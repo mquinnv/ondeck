@@ -3568,6 +3568,8 @@ function answerNodes(ds, d, fc, term, can) {
   // The resting turn the replies below are offered for: sent with them.
   const turn = d && d.session ? d.session.turn : undefined;
   const after = document.createDocumentFragment();
+  // First, as it may take the text of an Other… box drawn before the cards.
+  (d && d.side && d.side.asks || []).forEach(ask => lateOf(ask));
   // Dialog: its choices as labelled buttons, then the raw keys, right under
   // what they answer.
   if (ds.dialog && !can) {
@@ -3724,8 +3726,9 @@ function answerNodes(ds, d, fc, term, can) {
 
 // ---------- answers in your own words, and questions left open ----------
 // OTHERS is the "Other…" boxes by session and what each answers: { name, node,
-// open, busy, go, typed }, where busy is while its answer is on its way, and go
-// (sends it) and typed (told of each change) are otherNode's, new at each draw.
+// open, busy, sent, go, typed }, where busy is while its answer is on its way,
+// sent is the text that waits for a dialog (heldCard), and go (sends it) and
+// typed (told of each change) are otherNode's, new at each draw.
 // The box itself is kept, so a redraw leaves what was typed and the caret.
 const OTHERS = new Map();
 const otherKey = (name, what) => JSON.stringify([name, what]);
@@ -3734,7 +3737,7 @@ function otherOf(name, what) {
   let o = OTHERS.get(key);
   if (!o) {
     o = { name, open: false, node: el('textarea', 'other-input') };
-    o.node.rows = 1; o.node.placeholder = 'Your answer'; o.node.setAttribute('aria-label', 'Your answer');
+    o.node.rows = 1; o.node.value = ''; o.node.placeholder = 'Your answer'; o.node.setAttribute('aria-label', 'Your answer');
     o.node.enterKeyHint = 'send';
     o.node.addEventListener('focus', () => document.body.classList.add('othering'));
     o.node.addEventListener('blur', () => document.body.classList.remove('othering'));
@@ -3793,12 +3796,16 @@ function otherNode(name, what, digit, send, typed) {
 }
 // editAnswer puts a drafted or fixed reply where it can be changed first: the
 // Other… box of the question it answers, since the message box answers nothing.
+// It goes before what is typed there already, as in giveBack.
 function editAnswer(text) {
   const d = S.detail && S.detail.session && S.detail.session.name === S.current ? S.detail : null;
   const ask = heldHere(d);
   if (!ask && !(d && d.question)) { loadIntoComposer(text); return; }
   const o = otherOf(S.current, ask ? 'h:' + ask.id + ask.questions[0].question : 'p:' + d.question);
-  o.open = true; o.node.value = text;
+  const had = o.node.value;
+  o.open = true;
+  if (!had.trim()) o.node.value = text;
+  else if (!(had + '\n').startsWith(text + '\n')) o.node.value = text + '\n' + had; // not twice
   renderDetail();
   o.node.focus(); fitOther(o);
   o.node.setSelectionRange(text.length, text.length);
@@ -3839,17 +3846,41 @@ async function sendOther(name, episode, question, text) {
 }
 
 // LATE is what is chosen so far for the questions left open, by their id: the
-// labels by question.
+// labels by question. A question first seen here takes over the Other… box its
+// answer was being typed in, if any, else it starts from q.answer.
 const LATE = new Map();
 function lateOf(ask) {
   if (!LATE.has(ask.id)) {
     LATE.set(ask.id, ask.questions.map(q => {
+      const from = typedFor(ask, q.question);
+      if (from) {
+        // The box itself moves, so the caret does too (keepOther).
+        const o = OTHERS.get(from);
+        OTHERS.delete(from); OTHERS.set(otherKey(S.current, 'h:' + ask.id + q.question), o);
+        o.open = true;
+        return [];
+      }
       const has = (q.options || []).find(o => o.label === q.answer || o.text && o.text === q.answer);
       if (q.answer && !has) { const o = otherOf(S.current, 'h:' + ask.id + q.question); o.open = true; o.node.value = q.answer; }
       return has ? [has.label] : [];
     }));
   }
   return LATE.get(ask.id);
+}
+// typedFor is the key of the newest Other… box here with text typed for
+// question before ask held it: as a reply's, as a dialog's (off the pane, which
+// wraps it), or under an id that is no longer held (a set gets a new one).
+function typedFor(ask, question) {
+  const bare = q => q.replace(/[\s\x00-\x1f\x7f-\x9f]/g, '');
+  const held = (S.detail && S.detail.side && S.detail.side.asks || []).concat(ask).map(a => a.id);
+  return [...OTHERS.keys()].filter(key => {
+    const [name, what] = JSON.parse(key), o = OTHERS.get(key);
+    if (name !== S.current || !o.node.value.trim() || o.node.value === o.sent) return false;
+    if (what.startsWith('d:')) return bare(what.slice(2)) === bare(question);
+    if (what.startsWith('p:')) return what.slice(2) === question;
+    const id = what.endsWith(question) ? what.slice(2, -question.length) : '';
+    return /^[0-9a-z-]+$/.test(id) && !held.includes(id);
+  }).pop();
 }
 function lateAnswers(name, ask) {
   return ask.questions.map((q, i) => {
@@ -3920,7 +3951,13 @@ function heldCard(ds, ask, next) {
   const ready = () => { if (go) go.disabled = lateAnswers(name, ask).includes(''); };
   // Waiting for a dialog it can still be undone, back to what was typed.
   const waits = () => !!(S.detail && S.detail.side && (S.detail.side.waiting || []).some(m => m.ask && m.ask.id === ask.id));
-  const landed = () => { if (!waits()) { ask.questions.forEach(q => shutOther(otherOf(name, 'h:' + ask.id + q.question))); renderDetail(); } };
+  // waits can't tell once another session is on screen: LATE goes with the text,
+  // so that an answer taken back is filled in again from q.answer.
+  const landed = () => {
+    const boxes = ask.questions.map(q => otherOf(name, 'h:' + ask.id + q.question));
+    if (waits()) { boxes.forEach(o => { o.sent = o.node.value; }); return; }
+    boxes.forEach(shutOther); LATE.delete(ask.id); renderDetail();
+  };
   // landed is doSend's onSent, so that it also runs after "Replace and send".
   const send = (answers, pend) => doSend(name, ds.episode, answers.join(', '), { late: ask.id, answers, pend, onSent: landed })
     .then(ok => { if (ok !== true) return ok; landed(); return waits() ? 'waits' : ok; });
@@ -3969,9 +4006,9 @@ async function sideCall(name, path, body) {
 // in the box ('back'), by id: a second tap must not put it there twice.
 const TAKEN = new Map();
 // takeBack undoes a waiting message. The lobby deletes it before it answers, so
-// a lost answer is asked for again (asking twice is safe), and one never heard
-// still gives the text back: it may be nowhere else. So does one whose session
-// is gone, as the message goes with it.
+// a lost reply is asked for again (asking twice is safe). When it still can't
+// tell, the text is given back, an answer's too, with a note to check: it may be
+// nowhere else. So is that of one whose session is gone, as it goes with it.
 async function takeBack(name, m) {
   const was = TAKEN.get(m.id);
   if (was === 'busy') return;
@@ -3981,13 +4018,14 @@ async function takeBack(name, m) {
     try { res = await api('/api/remote/waiting', { name, id: m.id, retry: false }); err = null; break; }
     catch (e) { err = e; if (e.code !== 'unconfirmed') break; lost = true; }
   }
-  // Signed out after a lost answer says nothing about the first try.
-  const unsure = !!err && lost && (err.code === 'unconfirmed' || err.code === 'signedout');
-  // An answer taken back is a question left open again; a message goes back in
-  // the box, and so does what the lobby says its question can't have again, or
-  // an answer whose question /clear has ended.
+  // After a lost reply, signed out says nothing about the first try, and moved
+  // may be a lobby that took it back and has restarted since.
+  const unsure = !!err && lost && ['unconfirmed', 'signedout', 'moved'].includes(err.code);
+  // An answer known to be taken back is a question left open again; a message
+  // goes back in the box, and so does what the lobby says its question can't
+  // have again, or an answer whose question /clear has ended.
   const given = res && res.back || '';
-  const back = !!given || (!m.ask || m.cleared) && (!err || unsure || err.code === 'gone');
+  const back = !!given || (err ? unsure || err.code === 'gone' : !m.ask || m.cleared);
   if (back && was !== 'back') giveBack(name, given || m.text, []);
   if (given) sendErr(name, 'That question was asked again or has ended, so your answer is in the message box.');
   if (back || was) TAKEN.set(m.id, 'back'); else TAKEN.delete(m.id);
