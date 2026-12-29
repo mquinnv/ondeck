@@ -733,7 +733,7 @@ func TestHeldSetAskedAgainInPart(t *testing.T) {
 	if got := names(); !reflect.DeepEqual(got, []string{"Which crust?", "Which size?"}) {
 		t.Errorf("held %q", got)
 	}
-	r.sideView(*s, "Fine. Which crust?")
+	r.sideView(*s, convoReply{Text: "Fine. Which crust?", Key: 1})
 	if got := names(); !reflect.DeepEqual(got, []string{"Which size?"}) {
 		t.Errorf("after the reply: %q", got)
 	}
@@ -744,11 +744,11 @@ func TestHeldSetAskedAgainInPart(t *testing.T) {
 func TestAnsweredReplyQuestion(t *testing.T) {
 	r, _, h, s := sideRemote(t, "Idle", idleScreen(""))
 	const one, two = "Shall I go on?", "Shall I stop?"
-	for _, q := range []string{one, two} {
-		r.side.hold(*s, "sid-1", heldAsk{Reply: replyHash(q), Questions: []heldQuestion{{Question: q}}})
+	sideReply(t, r, two)
+	first, second := convoReply{Text: one, Key: 1}, r.lastReply(*s)
+	for _, q := range []convoReply{first, second} {
+		r.side.hold(*s, "sid-1", heldAsk{Reply: q.Key, Questions: []heldQuestion{{Question: q.Text}}})
 	}
-	path := writeTranscriptLines(t, userLine("go"), assistantLine(two))
-	r.convo = newConvoStore(func(string) (string, bool) { return path, true })
 	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "/compact", "answer": true}, 200)
 	asks := r.side.open(*s)
 	if len(asks) != 2 {
@@ -756,9 +756,12 @@ func TestAnsweredReplyQuestion(t *testing.T) {
 	}
 	r.side.close(*s, asks[1].ID)
 	r.side.close(*s, asks[0].ID)
-	for _, c := range []struct{ reply, want string }{{two, ""}, {one, ""}, {"Now what?", "Now what?"}, {one, one}} {
+	for _, c := range []struct {
+		reply convoReply
+		want  string
+	}{{second, ""}, {first, ""}, {convoReply{Text: "Now what?", Key: 2}, "Now what?"}, {first, one}} {
 		if got := r.side.question(*s, c.reply); got != c.want {
-			t.Errorf("question(%q) = %q, want %q", c.reply, got, c.want)
+			t.Errorf("question(%q) = %q, want %q", c.reply.Text, got, c.want)
 		}
 	}
 }
@@ -1704,12 +1707,12 @@ globalThis.setTimeout = fn => { queueMicrotask(fn); };
 const WIDE = { matches: true };
 const S = { current: 'a', sessions: [{ name: 'a' }], replies: [], suggestOn: true, detailError: '', detail: null };
 const calls = [], sent = [], loaded = [], back = [], errs = [], out = {};
-let detailSeq = 0, landed = true, answer = () => '';
+let detailSeq = 0, landed = true, answer = () => '', reply = {};
 const api = async (path, body) => {
   calls.push([path, body]);
   const code = answer();
   if (code) throw Object.assign(new Error('it says ' + code), { code });
-  return { ok: true };
+  return { ok: true, ...reply };
 };
 const doSend = async (name, ep, text, o) => { sent.push([text, o]); if (landed && o.onSent) await o.onSent(); return landed; };
 const sendWithUndo = (name, label, fn) => fn({}), doKey = () => {}, attachLongPress = (b, fn) => { b.press = fn; };
@@ -1871,6 +1874,10 @@ const undo = async (codes, ask, cleared) => {
   await Promise.all([tap(), tap()]);
   out.twice = [calls.splice(0).length, back.splice(0)];
   await tap(); out.later = back.splice(0);
+  // Its question was asked again: the lobby hands the answer over, and the page says where it is.
+  reply = { back: 'Large' };
+  await waitingRows('a', { waiting: [{ id: 'again', text: 'hi', ask: held }] })[0].acts[0][1]();
+  out.returned = [back.splice(0), /message box/.test(errs.at(-1))];
   console.log(JSON.stringify(out));
 })();
 `)
@@ -1887,6 +1894,7 @@ const undo = async (codes, ask, cleared) => {
 		"signedout":   []any{1.0, true, []any{}, true},
 		"lostThenOut": []any{2.0, true, []any{"hi"}, true},
 		"twice":       []any{1.0, []any{"hi"}}, "later": []any{},
+		"returned": []any{[]any{"Large"}, true},
 	})
 }
 
@@ -2026,4 +2034,87 @@ func TestLateAnswerTakenBackInPart(t *testing.T) {
 		t.Errorf("held %q, want %q", got, want)
 	}
 	r.sideKept(t, "taken back", *s, 2, 0)
+}
+
+// An answer taken back whose question can't have it any more is handed to the
+// page, however often it asks: it is kept nowhere else.
+func TestTakenBackAnswerIsNotLost(t *testing.T) {
+	const text = `Answering your earlier question "Which size?": Large`
+	size := func() heldAsk { return heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}} }
+	for name, c := range map[string]struct {
+		meanwhile func(t *testing.T, r *webRemote, s *swSession)
+		back      any
+		held      int
+	}{
+		"nothing":    {func(*testing.T, *webRemote, *swSession) {}, nil, 1},
+		"held again": {func(_ *testing.T, r *webRemote, s *swSession) { r.side.hold(*s, "sid-1", size()) }, text, 1},
+		"in a reply": {func(t *testing.T, r *webRemote, _ *swSession) { sideReply(t, r, "Which size?") }, text, 0},
+		"cleared":    {func(t *testing.T, _ *webRemote, _ *swSession) { writeSidePane(t, "sid-2") }, text, 0},
+	} {
+		r, _, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+		r.side.hold(*s, "sid-1", size())
+		out := sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"Large"}}, 200)
+		c.meanwhile(t, r, s)
+		for range 2 {
+			if got := sidePost(t, h, "waiting", map[string]any{"name": "a", "id": sideRaw(t, out, "waiting")["id"]}, 200); got["back"] != c.back {
+				t.Errorf("%s: back %v, want %v", name, got["back"], c.back)
+			}
+		}
+		if asks := r.side.open(*s); len(asks) != c.held || c.back == nil && asks[0].Questions[0].Answer != "Large" {
+			t.Errorf("%s: held %+v", name, asks)
+		}
+	}
+}
+
+// The same words at the end of a later reply are a new question.
+func TestSameReplyAsksAgain(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	path := writeTranscriptLines(t, userLine("go"), assistantLine("Shall I continue?"))
+	r.convo = newConvoStore(func(string) (string, bool) { return path, true })
+	answer := func() {
+		t.Helper()
+		ft.calls = nil
+		sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "yes", "answer": true}, 200)
+		if got := ft.log()[0]; got != `type %1 Answering your question "Shall I continue?": yes` {
+			t.Errorf("answer: %q", got)
+		}
+		r.sideMove(s, "Idle")
+	}
+	answer()
+	appendTranscript(t, path, userLine("yes")+"\n")
+	if v := sideGet(t, h, "session?name=a"); v["question"] != nil {
+		t.Errorf("answered, still offered: %v", v["question"])
+	}
+	appendTranscript(t, path, assistantLine("Shall I continue?")+"\n")
+	if v := sideGet(t, h, "session?name=a"); v["question"] != "Shall I continue?" {
+		t.Errorf("asked again: %v", v["question"])
+	}
+	answer()
+}
+
+// Answering one of two open questions doesn't hold up a message in the same
+// busy spell, but a second quick reply is still refused.
+func TestMessageAfterOneOfTwoAnswers(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Working", idleScreen(""))
+	for _, q := range []string{"Which route?", "Which size?"} {
+		r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: q}}})
+	}
+	send := func(as string, status int) {
+		t.Helper()
+		sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", as: true}, status)
+	}
+	late := func() {
+		t.Helper()
+		sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"North"}}, 200)
+	}
+	late()
+	send("side", 200)
+	send("side", 200)
+	ft.calls = nil
+	send("answer", 409)
+	late()
+	send("side", 409) // nothing is open now: one follow-up a spell
+	if got := ft.log(); len(got) != 2 {
+		t.Errorf("calls %q", got)
+	}
 }

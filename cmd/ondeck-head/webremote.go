@@ -1277,11 +1277,12 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	captured := false
 	question := "" // dialogQuestion of the captured screen
 	lastText := "" // the newest assistant text
+	reply := convoReply{}
 	if s.ClaudePane != "" {
 		if r.convo != nil && !preview {
-			switch st, text, err := r.convo.stampErr(s.ClaudePane); {
+			switch st, last, err := r.convo.replyErr(s.ClaudePane); {
 			case err == nil:
-				v.Conversation, lastText = &st, text
+				v.Conversation, reply, lastText = &st, last, last.Text
 			case !errors.Is(err, errNoConvo):
 				v.ConversationError = convoReadError(err)
 			}
@@ -1300,9 +1301,9 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if !preview {
-		v.Side = r.sideView(s, lastText)
+		v.Side = r.sideView(s, reply)
 		if isWaiting(s.State) && !remoteDialog(s.State) || remoteResting(s.State) {
-			v.Question = r.side.question(s, lastText)
+			v.Question = r.side.question(s, reply)
 		}
 	}
 	// suggestWaiting, not isWaiting: a Blocked session is never drafted for,
@@ -1620,6 +1621,9 @@ type remoteOK struct {
 	Text    string          `json:"text,omitempty"`
 	Waiting bool            `json:"waiting,omitempty"`
 	Side    *remoteSideView `json:"side,omitempty"`
+	// Back is an answer taken back that its question did not get back
+	// (handleWaiting), for the page to put in the message box.
+	Back string `json:"back,omitempty"`
 }
 
 func decodeRemote(w http.ResponseWriter, req *http.Request, v any) bool {
@@ -1639,7 +1643,7 @@ func decodeRemote(w http.ResponseWriter, req *http.Request, v any) bool {
 // stopped or the dialog closed, whichever it is now. A stale Esc can therefore
 // interrupt a turn that started after the page last polled.
 //
-// With send set (send only) and an episode given, the write is also refused if
+// With send set (send only, and not for a message beside an open question) and an episode given, the write is also refused if
 // an earlier send already landed in this same episode (see
 // webRemote.answered). Late answers and waiting messages carry no episode on
 // purpose, which skips both checks: they are for the session, whatever it is
@@ -1880,7 +1884,15 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		teardownLogf("remote: send to %s dropped, client gone: %v", body.Name, err)
 		return
 	}
-	s, ok := r.target(w, body.Name, body.Episode, true)
+	// Beside an open question a message is not what the session waits for, so
+	// one answered in this spell, another of the set say, doesn't refuse it.
+	beside := false
+	if body.Side {
+		if s, ok := r.lookup(body.Name); ok {
+			beside = len(r.side.open(s)) > 0
+		}
+	}
+	s, ok := r.target(w, body.Name, body.Episode, !beside)
 	if !ok {
 		return
 	}
@@ -2018,7 +2030,7 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		}
 		done = "dialog dismissed"
 		if ask != nil {
-			ask.Reply = replyHash(r.lastReply(s))
+			ask.Reply = r.lastReply(s).Key
 			r.side.hold(s, remoteClaudeID(s), *ask)
 			done = "question set aside"
 		}
@@ -2187,12 +2199,12 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 	}
 	// What the message says of the question it leaves open, or answers.
 	var opened *heldAsk
-	answering, reply := "", ""
+	answering, reply := "", convoReply{}
 	switch {
 	case body.Side:
 		held := r.side.open(s)
 		if reply := r.lastReply(s); !sideCommand(text) && !remoteDialog(s.State) && (isWaiting(s.State) || remoteResting(s.State)) &&
-			!slices.ContainsFunc(held, func(a heldAsk) bool { return a.Reply == replyHash(reply) }) {
+			!slices.ContainsFunc(held, func(a heldAsk) bool { return a.Reply == reply.Key }) {
 			if a, ok := r.replyAskOf(s, reply); ok {
 				opened, held = &a, append(held, a)
 			}

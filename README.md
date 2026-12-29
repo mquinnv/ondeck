@@ -1715,6 +1715,8 @@ the only place that answers it.
   marked **Not sent**, with **Try again** and **Take back**, and the session list marks
   the session too. Messages already waiting behind it, and new ones after those, wait
   until you do either.
+  An answer taken back goes back to its question; if that has been asked again or has
+  ended, it goes in the message box instead.
 - **A question in Claude's reply**: it stays with its suggestions after a message, and
   an answer says which question it is for. A reply that asks nothing is answered as
   typed, and a command you send (`/`, `!`, `#`) goes in as it is.

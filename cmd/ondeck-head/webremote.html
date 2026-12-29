@@ -3976,17 +3976,20 @@ async function takeBack(name, m) {
   const was = TAKEN.get(m.id);
   if (was === 'busy') return;
   TAKEN.set(m.id, 'busy');
-  let err = null, lost = false;
+  let err = null, lost = false, res = null;
   for (let tries = 3; tries > 0; tries--) {
-    try { await api('/api/remote/waiting', { name, id: m.id, retry: false }); err = null; break; }
+    try { res = await api('/api/remote/waiting', { name, id: m.id, retry: false }); err = null; break; }
     catch (e) { err = e; if (e.code !== 'unconfirmed') break; lost = true; }
   }
   // Signed out after a lost answer says nothing about the first try.
   const unsure = !!err && lost && (err.code === 'unconfirmed' || err.code === 'signedout');
   // An answer taken back is a question left open again; a message goes back in
-  // the box, and so does an answer whose question /clear has ended.
-  const back = (!m.ask || m.cleared) && (!err || unsure || err.code === 'gone');
-  if (back && was !== 'back') giveBack(name, m.text, []);
+  // the box, and so does what the lobby says its question can't have again, or
+  // an answer whose question /clear has ended.
+  const given = res && res.back || '';
+  const back = !!given || (!m.ask || m.cleared) && (!err || unsure || err.code === 'gone');
+  if (back && was !== 'back') giveBack(name, given || m.text, []);
+  if (given) sendErr(name, 'That question was asked again or has ended, so your answer is in the message box.');
   if (back || was) TAKEN.set(m.id, 'back'); else TAKEN.delete(m.id);
   if (unsure) sendErr(name, 'Couldn’t confirm that ' + (m.ask ? 'answer' : 'message') + ' was taken back; check the conversation before sending it again.');
   else if (err && !handleWriteFailure(err, name)) sendErr(name, err.message);
