@@ -5973,13 +5973,15 @@ function sleepFailure(e, name) {
 }
 
 // Sleep: the lobby's s (withBlocker: S, pre-filled with the recorded
-// blocker). A busy session is refused (409 busy) with the lobby's reason in
-// the sheet's error line, and the sheet stays open. The composer's text
-// seeds the reason only for the session on screen.
+// blocker). A blocker with a time is pre-filled either way, as the lobby's s
+// does: without its time the session would never wake. A busy session
+// is refused (409 busy) with the lobby's reason in the sheet's error line, and
+// the sheet stays open. The composer's text seeds the reason only for the
+// session on screen.
 function sleepSession(name, withBlocker, opts) {
   const s = byName(name); if (!s || s.sleeping) return;
   const fromComposer = name === S.current ? input.value.trim() : '';
-  const was = withBlocker && s.deferred ? blockerParts(s) : { at: 0, reason: '' };
+  const was = s.deferred && (withBlocker || s.defer_until) ? blockerParts(s) : { at: 0, reason: '' };
   reasonSheet({ title: 'Sleep ' + name, body: 'What is it waiting on? It is deferred and its tmux session shut down; wake it from the list.', goLabel: 'Sleep', until: { at: was.at, pick: !!(opts && opts.pick) } }, fromComposer || was.reason, async (reason, showErr, until) => {
     try {
       await api('/api/remote/sleep', { name, reason, until });

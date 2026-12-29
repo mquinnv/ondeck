@@ -218,7 +218,7 @@ api = async (path, body) => {
 		"edit":          row("on Ana", "Pick…*", "Not saved", deferAPI, jan5, "toast Saved late’s blocker"),
 		"editNew":       row("", "Pick…*", "Not saved", deferAPI, tomorrow9, "toast Saved api’s blocker"),
 		"sleep":         row("on Ana", "Pick…*", "Not slept", sleepAPI, jan5, "toast Put late to sleep: on Ana"),
-		"sleepPlain":    row("", "No time*", "Not slept", sleepAPI, 0, "toast Put late to sleep"),
+		"sleepPlain":    row("on Ana", "Pick…*", "Not slept", sleepAPI, jan5, "toast Put late to sleep: on Ana"),
 		"sleepPick":     row("", "Pick…*", "Not slept", sleepAPI, tomorrow9, "toast Put api to sleep"),
 		"editAsleep":    row("on Ana", "Pick…*", "Not saved", deferAPI, jan5, "toast Saved zed’s blocker"),
 		"undefer":       []any{"", "", 0.0},
@@ -228,4 +228,28 @@ api = async (path, body) => {
 	if reflect.DeepEqual(got["defer"], got["deferPick"]) {
 		t.Error("opts.pick changes nothing")
 	}
+}
+
+// The s key keeps a time already set, or the session would sleep past it and
+// never wake; a blocker with no time is still asked for afresh.
+func TestWebUntilPlainSleepKeepsTime(t *testing.T) {
+	got := runPageHarness(t, untilSource(t, true)+`
+S.sessions = [row('late', { deferred: true, defer_until: JAN5, defer_reason: 'until Tue Jan 5 9:00 AM · on Ana' }), row('held', { deferred: true, defer_reason: 'on Bo' })];
+api = async (path, body) => { calls.push([path, body.name, body.reason, body.until]); };
+const slept = async (name, draft) => {
+  S.view = draft ? name : WebConductor.LOBBY; $('input').value = draft; calls.length = 0;
+  sleepSession(name, false); await host.querySelector('.cbtn.go').onclick();
+  return calls[0];
+};
+(async () => {
+  out.timed = await slept('late', ''); out.composer = await slept('late', 'typed'); out.untimed = await slept('held', '');
+  console.log(JSON.stringify(out));
+})();
+`)
+	const path, jan5 = "/api/remote/sleep", 1799157600.0
+	wantHarness(t, got, map[string]any{
+		"timed":    []any{path, "late", "on Ana", jan5},
+		"composer": []any{path, "late", "typed", jan5},
+		"untimed":  []any{path, "held", "", 0.0},
+	})
 }
