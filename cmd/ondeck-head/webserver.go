@@ -32,8 +32,9 @@ const (
 	webReadHeaderTimeout = 5 * time.Second
 	webWriteTimeout      = 10 * time.Second
 	// webReadTimeout bounds reading a whole request, body included (bodies
-	// are small, webRemoteBodyMax). Nothing streams: the handlers that
-	// outlast the timeouts (wake, New) extend only their write deadline,
+	// are small, webRemoteBodyMax; image and talk, whose are not, extend it).
+	// Nothing streams: the other handlers that outlast the timeouts (wake,
+	// New, the conductor's start) extend only their write deadline,
 	// and net/http lifts the read deadline once a body has been read, so
 	// it never cancels a held request's context.
 	webReadTimeout = 10 * time.Second
@@ -489,6 +490,10 @@ func (w *swWeb) addr() string {
 func (w *swWeb) stop() {
 	if w == nil {
 		return
+	}
+	// First, so that a press in hand is answered while the server still waits.
+	if w.phone != nil {
+		w.phone.talk.stop()
 	}
 	w.server.stop()
 	w.sum.stop()

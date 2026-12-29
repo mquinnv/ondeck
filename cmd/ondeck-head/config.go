@@ -63,10 +63,12 @@ type Config struct {
 // settings; ondeck checks them and writes neither. Empty is ondeck's own
 // folder under the state directory, whose files voice start writes. Account is
 // the Claude account it runs on, whatever claude.select would pick; empty
-// leaves it to the launcher.
+// leaves it to the launcher. Earshot is the program that turns what he says on
+// the phone into words (remotetranscribe.go); empty is `earshot` on PATH.
 type VoiceConfig struct {
 	Dir     string `yaml:"dir"`
 	Account string `yaml:"account"`
+	Earshot string `yaml:"earshot"`
 }
 
 // ConductorConfig configures the conductor. Banner is the card shown on
@@ -507,7 +509,7 @@ func loadConfig() (Config, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			resolveAPIKeyFile(&cfg, dir)
 			resolveProjectDirs(&cfg)
-			resolveVoiceDir(&cfg)
+			resolveVoicePaths(&cfg)
 			return cfg, nil
 		}
 		return defaultConfig(), fmt.Errorf("opening %s: %w", path, err)
@@ -528,7 +530,7 @@ func loadConfig() (Config, error) {
 			cfg = defaultConfig()
 			resolveAPIKeyFile(&cfg, dir)
 			resolveProjectDirs(&cfg)
-			resolveVoiceDir(&cfg)
+			resolveVoicePaths(&cfg)
 			return cfg, nil
 		}
 		return defaultConfig(), fmt.Errorf("parsing %s: %w", path, err)
@@ -542,7 +544,7 @@ func loadConfig() (Config, error) {
 	}
 	resolveAPIKeyFile(&cfg, dir)
 	resolveProjectDirs(&cfg)
-	resolveVoiceDir(&cfg)
+	resolveVoicePaths(&cfg)
 	return cfg, nil
 }
 
@@ -604,17 +606,19 @@ func resolveProjectDirs(cfg *Config) {
 	cfg.Launch.ProjectDirs = dirs
 }
 
-// resolveVoiceDir makes voice.dir absolute, as resolveProjectDirs does its
-// roots.
-func resolveVoiceDir(cfg *Config) {
-	d := strings.TrimSpace(cfg.Voice.Dir)
-	if d != "" {
-		d = expandTilde(d)
-		if abs, err := filepath.Abs(d); err == nil {
-			d = abs
+// resolveVoicePaths makes voice.dir and voice.earshot absolute, as
+// resolveProjectDirs does its roots.
+func resolveVoicePaths(cfg *Config) {
+	for _, p := range []*string{&cfg.Voice.Dir, &cfg.Voice.Earshot} {
+		d := strings.TrimSpace(*p)
+		if d != "" {
+			d = expandTilde(d)
+			if abs, err := filepath.Abs(d); err == nil {
+				d = abs
+			}
 		}
+		*p = d
 	}
-	cfg.Voice.Dir = d
 }
 
 // validate rejects configurations that parse but cannot mean what they say.

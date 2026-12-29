@@ -297,6 +297,8 @@ type webRemote struct {
 	// launch starts a session (launchSession; swapped out by tests).
 	// newWebRemote always sets it, so it is never nil.
 	launch func(ctx context.Context, query, account string) (string, error)
+	// talk turns the sound of a press into words (remotetranscribe.go).
+	talk *transcriber
 	// launchMu serializes the remote's own launches (see handleNew) and those
 	// by voice, which take it too (remoteHub.launchMu).
 	launchMu sync.Mutex
@@ -433,6 +435,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		projectDirs: slices.Clone(cfg.Launch.ProjectDirs),
 		claude:      cfg.Claude,
 		launch:      launchSession,
+		talk:        newTranscriber(cfg.Voice.Earshot),
 		doneCommand: remoteDoneCommand(cfg.Teardown.Command),
 		banner:      cfg.Conductor.Banner,
 	}
@@ -538,6 +541,8 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	api("GET /api/remote/projects", r.handleProjects)
 	api("POST /api/remote/new", r.handleNew)
 	api("POST /api/remote/conductor/start", r.handleConductorStart)
+	apiOf("POST /api/remote/talk", "audio/", "send sound", r.handleTalk)
+	api("POST /api/remote/talk/warm", r.handleTalkWarm)
 }
 
 // setupReason is why the API is off right now, or "" when it may run: the
@@ -951,6 +956,9 @@ type remoteQueueView struct {
 	// accounts a row per account.
 	Budget   *webBudget       `json:"budget,omitempty"`
 	Accounts []webAccountView `json:"accounts,omitempty"`
+	// Talk is whether hold to talk can work for this request, so handleQueue
+	// fills it in.
+	Talk remoteTalkView `json:"talk"`
 }
 
 // conductQueue is the lobby's own order (waitingQueue) with no snoozes: the
@@ -989,8 +997,10 @@ func (r *webRemote) queueView() remoteQueueView {
 	return v
 }
 
-func (r *webRemote) handleQueue(w http.ResponseWriter, _ *http.Request) {
-	remoteJSON(w, r.queueView())
+func (r *webRemote) handleQueue(w http.ResponseWriter, req *http.Request) {
+	v := r.queueView()
+	v.Talk = r.talkView(req)
+	remoteJSON(w, v)
 }
 
 func (r *webRemote) lookup(name string) (swSession, bool) {
