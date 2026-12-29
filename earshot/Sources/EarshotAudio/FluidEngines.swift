@@ -1,8 +1,9 @@
+import struct EarshotCore.WakeName
 import FluidAudio
 import Foundation
 
-// FluidAudio downloads each model from Hugging Face the first time it is
-// loaded. After that nothing here uses the network.
+// Each model is downloaded from Hugging Face the first time it is needed, and
+// again only if files of it are missing. Otherwise nothing here uses the network.
 
 /// Our own folder, not the one FluidAudio shares between programs: a release
 /// pinned to other model files deletes the ones it finds there.
@@ -26,8 +27,10 @@ public actor SileroDetector: SpeechDetector {
 
     public init() async throws {
         silenceLog()
-        // It adds "Models" itself.
-        detector = try await VadManager(modelDirectory: modelDirectory.deletingLastPathComponent())
+        detector = try await ModelLoader.shared.load {
+            // It adds "Models" itself.
+            try await VadManager(modelDirectory: modelDirectory.deletingLastPathComponent())
+        }
     }
 
     public func isSpeech(_ chunk: [Float]) async throws -> Bool {
@@ -47,7 +50,9 @@ public actor WeSpeakerEmbedder: Embedder {
 
     public init() async throws {
         silenceLog()
-        extractor.initialize(models: try await DiarizerModels.download(to: folder(.diarizer)))
+        extractor.initialize(models: try await ModelLoader.shared.load {
+            try await DiarizerModels.download(to: folder(.diarizer))
+        })
     }
 
     /// For more than 10 s, the mean over equal parts.
@@ -78,26 +83,32 @@ private func withFaintNoise(_ samples: ArraySlice<Float>) -> [Float] {
 /// Parakeet, English, one whole piece at a time. A second, smaller model then
 /// checks whether a word it wrote was really one of the terms to listen for.
 public actor ParakeetTranscriber: Transcriber {
-    private let agentName: String
+    private let name: WakeName
     private let recognizer: AsrManager
-    private let spotter: CtcModels
-    private var boost: (words: [String], session: VocabularyBoostingSession)?
+    private var spotter: CtcModels?
+    private var boost: (terms: [String], session: VocabularyBoostingSession)?
 
-    /// `agentName` is listened for besides the words of each call.
-    public init(agentName: String) async throws {
+    /// The agent's name is never listened for in particular: that would turn
+    /// words like it, such as "clause", into calls.
+    public init(name: WakeName) async throws {
         silenceLog()
-        self.agentName = agentName
-        recognizer = AsrManager(
-            models: try await AsrModels.downloadAndLoad(to: folder(.parakeetV2), version: .v2))
-        spotter = try await CtcModels.downloadAndLoad(to: folder(.parakeetCtc110m), variant: .ctc110m)
+        self.name = name
+        recognizer = AsrManager(models: try await ModelLoader.shared.load {
+            try await AsrModels.downloadAndLoad(to: folder(.parakeetV2), version: .v2)
+        })
     }
 
+    /// The smaller model is loaded, and the first time downloaded, by the first
+    /// call that has terms to listen for.
     public func transcribe(_ samples: [Float], words: [String]) async throws -> String {
         guard samples.count >= ASRConstants.minimumRequiredSamples(forSampleRate: sampleRate) else { return "" }
         let heard = try await recognize(samples)
-        let boosted = try await session(for: words)
+        let terms = words.filter { !name.isName($0) }
+        guard !terms.isEmpty else { return heard.text }
+        let boosted = try await session(for: terms)
             .rescore(text: heard.text, tokenTimings: heard.tokenTimings ?? [], audioSamples: samples)
-        return boosted?.text ?? heard.text
+        guard let boosted, !name.isAdded(by: boosted.text, to: heard.text) else { return heard.text }
+        return boosted.text
     }
 
     /// What it hears before the terms are looked at.
@@ -107,16 +118,18 @@ public actor ParakeetTranscriber: Transcriber {
         return (result.text, result.tokenTimings)
     }
 
-    private func session(for words: [String]) async throws -> VocabularyBoostingSession {
-        if let boost, boost.words == words { return boost.session }
-        // Of the agent's name only a near miss may be corrected. By default
-        // "Cloud saves are on" becomes "Claude saves are on", which is a call.
-        let name = CustomVocabularyTerm(text: agentName, minSimilarity: 0.8)
-        let others = words.filter { $0.caseInsensitiveCompare(agentName) != .orderedSame }
-        let terms = [name] + others.map { CustomVocabularyTerm(text: $0) }
+    private func session(for terms: [String]) async throws -> VocabularyBoostingSession {
+        if let boost, boost.terms == terms { return boost.session }
+        let spotter = if let spotter { spotter } else {
+            try await ModelLoader.shared.load {
+                try await CtcModels.downloadAndLoad(to: folder(.parakeetCtc110m), variant: .ctc110m)
+            }
+        }
+        self.spotter = spotter
         let session = try await VocabularyBoostingSession(
-            vocabulary: CustomVocabularyContext(terms: terms), ctcModels: spotter)
-        boost = (words, session)
+            vocabulary: CustomVocabularyContext(terms: terms.map { CustomVocabularyTerm(text: $0) }),
+            ctcModels: spotter)
+        boost = (terms, session)
         return session
     }
 }

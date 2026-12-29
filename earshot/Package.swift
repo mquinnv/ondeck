@@ -20,7 +20,7 @@ let package = Package(
                               "-Xlinker", "\(Context.packageDirectory)/Sources/earshot/Info.plist",
                           ])]),
         .testTarget(name: "EarshotCoreTests", dependencies: ["EarshotCore"]),
-        .testTarget(name: "EarshotAudioTests", dependencies: ["EarshotAudio"]),
+        .testTarget(name: "EarshotAudioTests", dependencies: ["EarshotAudio", "FluidAudio"]),
         .testTarget(name: "earshotTests", dependencies: ["earshot"]),
     ]
 )

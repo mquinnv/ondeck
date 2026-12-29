@@ -90,22 +90,23 @@ private let folder = ProcessInfo.processInfo.environment["EARSHOT_SPEECH"].map {
 
     @Test func syntheticSpeechIsTranscribed() async throws {
         let detector = try await SileroDetector()
-        let transcriber = try await ParakeetTranscriber(agentName: "Claude")
         let name = WakeName(name: "Claude", aliases: [])
-        for voice in [Self.alex, Self.sam] {
+        let transcriber = try await ParakeetTranscriber(name: name)
+        for voice in [Self.alex, Self.sam, "Karen", "Moira"] {
             let tests: [(line: String, isCall: Bool)] = [
                 (Self.lines[0], true), (Self.lines[1], false), (Self.lines[2], true), ("Claude.", true),
                 ("Hey Claude, where is Hyrule castle?", true),
                 ("Cloud saves are on.", false), ("The clouds look dark today.", false),
                 ("Close the door, please.", false), ("Clearly that was called off.", false),
                 ("Could you pass the salt?", false), ("Clyde told me to wait here.", false),
+                ("Clause four is unclear.", false), ("Claus is coming tonight.", false),
                 ("Loud music is playing next door.", false), ("I called him earlier today.", false),
             ]
             for test in tests {
                 for piece in try await pieces(speech(test.line, by: voice), detector) {
                     let (plain, first) = try await milliseconds { try await transcriber.recognize(piece.samples).text }
                     let (text, time) = try await milliseconds {
-                        try await transcriber.transcribe(piece.samples, words: ["Hyrule"])
+                        try await transcriber.transcribe(piece.samples, words: ["Hyrule", "Claude"])
                     }
                     print("said", test.line, "| plain", plain, Int(first), "ms | boosted", text, Int(time), "ms |",
                           name.parse(text))
