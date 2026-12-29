@@ -552,6 +552,20 @@ a.cbtn { display: flex; align-items: center; justify-content: center; text-decor
 .reason-meta { display: flex; gap: 8px; font-size: 12px; color: var(--dim); margin-bottom: 14px; min-height: 16px; }
 .reason-meta .reason-err { flex: 1; color: var(--bad); font-weight: 600; }
 .reason-meta .reason-count { margin-left: auto; }
+/* When a defer or sleep comes back: choices to tap, then the browser's own
+   date and time field with how far off that is. */
+.until { margin: 2px 0 8px; }
+.until-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.until-chips button {
+  flex: 1 1 auto; min-height: 44px; padding: 0 8px; border-radius: 12px; border: 1px solid var(--line);
+  color: var(--dim); font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.until-chips button[aria-pressed="true"] { background: var(--chip); color: var(--text); border-color: var(--defer); }
+.until-when { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.until-when .reason-input { flex: 1; min-width: 0; height: 46px; margin: 0; }
+.until-when .reason-input[hidden] { display: none; }
+.until-left { flex: none; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.until-left:empty { display: none; }
 
 /* ---------- an open session on a phone (body.chat) ----------
    It fills what is visible of the window, the keyboard left out (fitView sets
@@ -1373,6 +1387,14 @@ const forceRests = st => FORCE_RESTING.has(st) || st.startsWith('Background:') |
 // led by a valid @name, as eventInText in deferpub.go), so it reads
 // differently from free text; otherwise the caller's own.
 function blockerGlyph(reason, other) { return /^\s*@[a-z0-9][a-z0-9._-]{0,63}(\s|$)|^until ([A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} )?\d{1,2}:\d{2} [AP]M( \u00b7 |$)/.test(reason || '') ? '⧗' : other; }
+// blockerParts is a session's blocker as the sheets edit it: the time it waits
+// for (Unix seconds, 0 for none) and the reason without the "until <time> ·"
+// that leads its text. It goes by blockerGlyph's pattern, so the two must
+// change together.
+function blockerParts(s) {
+  const at = s.defer_until || 0, reason = s.defer_reason || '';
+  return { at, reason: at ? reason.replace(/^until ([A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} )?\d{1,2}:\d{2} [AP]M( \u00b7 |$)/, '').trim() : reason };
+}
 
 function endMode(s) {
   if (s.closing === 'exiting' || s.blocked) return '';
@@ -5178,9 +5200,10 @@ function confirmSheet(title, body, goLabel, onGo) {
 // blocker, or what unblocked it. The caller words it ({title, body,
 // goLabel}). It opens with prefill, keeps the typed text on a failed save
 // so it can be shortened, and closes only when onGo resolves to true.
-// Return saves; the line may be left empty.
+// Return saves; the line may be left empty. With until ({at, pick}) it also
+// asks when (untilRow), and onGo gets that time last.
 const DEFER_REASON_MAX = 200; // remoteDeferReasonMaxRunes in webremote.go
-function reasonSheet({ title, body, goLabel }, prefill, onGo) {
+function reasonSheet({ title, body, goLabel, until }, prefill, onGo) {
   const host = $('confirmHost'); host.textContent = '';
   const back = el('div', 'confirm-back');
   const c = el('div', 'confirm');
@@ -5198,32 +5221,97 @@ function reasonSheet({ title, body, goLabel }, prefill, onGo) {
     count.textContent = n > DEFER_REASON_MAX - 40 ? n + '/' + DEFER_REASON_MAX : '';
     count.style.color = n > DEFER_REASON_MAX ? 'var(--bad)' : '';
   };
-  box.addEventListener('input', () => { err.textContent = ''; recount(); });
+  // The sheet may be taller than what is visible, so what went wrong is
+  // brought into view.
+  const showErr = m => { err.textContent = m; if (m) err.scrollIntoView({ block: 'nearest' }); };
+  box.addEventListener('input', () => { showErr(''); recount(); });
+  const when = until && untilRow(until, box, () => showErr(''));
   const btns = el('div', 'confirm-btns');
   const go = el('button', 'cbtn go', goLabel);
   const no = el('button', 'cbtn', 'Cancel');
   let busy = false;
   const submit = async () => {
     if (busy) return;
-    if (runes() > DEFER_REASON_MAX) { err.textContent = 'Over ' + DEFER_REASON_MAX + ' characters; shorten it.'; return; }
+    if (runes() > DEFER_REASON_MAX) { showErr('Over ' + DEFER_REASON_MAX + ' characters; shorten it.'); return; }
+    const bad = when && when.problem();
+    if (bad) { showErr(bad); return; }
     busy = true; go.disabled = true;
     try {
-      const r = await onGo(box.value.trim(), m => { err.textContent = m; });
+      const r = await onGo(box.value.trim(), showErr, ...(when ? [when.at()] : []));
       if (r) host.textContent = '';
     } finally { busy = false; go.disabled = false; }
   };
-  box.addEventListener('keydown', e => {
+  const onKey = e => {
     // Not a held Enter: it may be the one that opened this.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!e.repeat) submit(); }
     else if (e.key === 'Escape') { e.preventDefault(); host.textContent = ''; }
-  });
+  };
+  box.addEventListener('keydown', onKey);
+  if (when) when.field.addEventListener('keydown', onKey);
   go.onclick = submit;
   no.onclick = () => { host.textContent = ''; };
   back.onclick = e => { if (e.target === back) host.textContent = ''; };
-  btns.append(go, no); c.append(box, meta, btns); back.append(c); host.append(back);
+  btns.append(go, no); c.append(box, ...(when ? [when.node] : []), meta, btns); back.append(c); host.append(back);
   recount();
   box.focus();
   box.setSelectionRange(box.value.length, box.value.length);
+  if (until && until.pick) when.pick();
+}
+
+// localStamp is at (Unix seconds) as a datetime-local field holds it, in this
+// device's zone.
+function localStamp(at) {
+  const d = new Date(at * 1000), two = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + 'T' + two(d.getHours()) + ':' + two(d.getMinutes());
+}
+
+// untilRow is reasonSheet's choice of when a defer or sleep comes back. It
+// starts from at (Unix seconds, 0 for no time). box is the sheet's text box,
+// which has the focus when the field goes away, and onChange hears of every
+// change. problem is what is wrong with the time chosen, if anything.
+function untilRow({ at: start }, box, onChange) {
+  let at = start; // NaN while the field is not a whole date and time
+  const node = el('div', 'until'), chips = el('div', 'until-chips'), when = el('div', 'until-when');
+  const field = el('input', 'reason-input'), left = el('span', 'until-left');
+  field.type = 'datetime-local'; field.setAttribute('aria-label', 'Until');
+  chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Until');
+  const passed = () => at * 1000 <= Date.now();
+  // chosen is the chip that is on.
+  const show = chosen => {
+    for (const b of chips.children) b.setAttribute('aria-pressed', String(b === chosen));
+    field.hidden = chosen === none;
+    left.textContent = !at ? '' : passed() ? 'passed' : 'in ' + swCountdown(at, Date.now());
+  };
+  const set = (chip, to) => { at = to; field.value = at ? localStamp(at) : ''; show(chip); onChange(); };
+  const chip = (label, onclick) => {
+    const b = el('button', null, label);
+    b.type = 'button'; b.onclick = onclick;
+    // A tap leaves the focus where it is: the keyboard stays up, and Enter in
+    // the text box still saves.
+    b.addEventListener('mousedown', e => e.preventDefault());
+    chips.append(b);
+    return b;
+  };
+  const tomorrow9 = () => { const d = new Date(Date.now()); d.setDate(d.getDate() + 1); return Math.floor(d.setHours(9, 0, 0, 0) / 1000); };
+  const none = chip('No time', () => { if (document.activeElement === field) box.focus(); set(none, 0); });
+  const hour = chip('In 1 hour', () => set(hour, Math.ceil((Date.now() / 1000 + 3600) / 60) * 60));
+  const morning = chip('Tomorrow 9 AM', () => set(morning, tomorrow9()));
+  const pick = () => {
+    set(other, at || tomorrow9());
+    field.focus();
+    // Not every browser has it, and it may refuse without a tap; the field
+    // works by itself.
+    try { if (field.showPicker) field.showPicker(); } catch (e) {}
+  };
+  const other = chip('Pick…', pick);
+  field.addEventListener('input', () => {
+    at = field.value ? Math.floor(new Date(field.value).getTime() / 1000) : NaN;
+    show(other); onChange();
+  });
+  when.append(field, left); node.append(chips, when);
+  set(at ? other : none, at);
+  const problem = () => Number.isNaN(at) ? 'Pick a date and time, or No time.' : at && passed() ? 'That time has passed.' : '';
+  return { node, field, pick, at: () => at, problem };
 }
 
 // ---------- composer wiring ----------
@@ -5775,6 +5863,8 @@ function settleEndPending() {
 // is the session on screen (the composer is addressed to it).
 // opts.ask (the d key) asks what unblocked a deferred session first, as
 // the terminal's d does (undeferWithNote); the button undefers at once.
+// opts.pick, here and in editBlocker and sleepSession, opens the sheet on
+// its date and time field.
 async function deferSession(name, opts) {
   // A sleeper's defer is cleared by Undefer (it has to wake first).
   const s = byName(name); if (!s || s.sleeping) return;
@@ -5793,9 +5883,9 @@ async function deferSession(name, opts) {
   // Text typed in the composer seeds the reason; it is cleared from the
   // composer only once the defer lands.
   const fromComposer = s.name === S.current ? input.value.trim() : '';
-  reasonSheet({ title: 'Defer ' + s.name, body: 'Why are you parking it? Shown beside the DEFER badge.', goLabel: 'Defer' }, fromComposer, async (reason, showErr) => {
+  reasonSheet({ title: 'Defer ' + s.name, body: 'Why are you parking it? Shown beside the DEFER badge.', goLabel: 'Defer', until: { at: 0, pick: !!(opts && opts.pick) } }, fromComposer, async (reason, showErr, until) => {
     try {
-      await api('/api/remote/defer', { name: s.name, on: true, reason });
+      await api('/api/remote/defer', { name: s.name, on: true, reason, until });
       if (fromComposer && input.value.trim() === fromComposer) { input.value = ''; autosize(); }
       toast('Deferred ' + s.name + (reason ? ': ' + reason : ''), { duration: 1600 });
       pollQueue();
@@ -5806,6 +5896,7 @@ async function deferSession(name, opts) {
         showErr('Not deferred: ' + e.message + '. Shorten it and try again.');
         return false;
       }
+      if (e.code === 'when') { showErr('Not deferred: ' + e.message); return false; }
       if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
       else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
       return true;
@@ -5852,17 +5943,19 @@ function undeferWithNote(name) {
 // editBlocker is the terminal's D: the defer prompt pre-filled with the
 // recorded blocker, so it can be corrected in place; on a row that is not
 // deferred it defers with what is typed. A sleeper's is edited asleep.
-function editBlocker(name) {
+function editBlocker(name, opts) {
   const s = byName(name); if (!s) return;
   if (s.sleeping) { editSleeperBlocker(name); return; }
-  reasonSheet({ title: 'Edit blocker for ' + s.name, body: s.deferred ? 'What is it waiting on now? It stays deferred.' : 'What is it waiting on? This defers it.', goLabel: 'Save' }, s.deferred ? s.defer_reason || '' : '', async (reason, showErr) => {
+  const was = s.deferred ? blockerParts(s) : { at: 0, reason: '' };
+  reasonSheet({ title: 'Edit blocker for ' + s.name, body: s.deferred ? 'What is it waiting on now? It stays deferred.' : 'What is it waiting on? This defers it.', goLabel: 'Save', until: { at: was.at, pick: !!(opts && opts.pick) } }, was.reason, async (reason, showErr, until) => {
     try {
-      await api('/api/remote/defer', { name: s.name, on: true, reason });
+      await api('/api/remote/defer', { name: s.name, on: true, reason, until });
       toast('Saved ' + s.name + '’s blocker', { duration: 1400 });
       pollQueue();
       return true;
     } catch (e) {
       if (e.code === 'long') { showErr('Not saved: ' + e.message + '. Shorten it and try again.'); return false; }
+      if (e.code === 'when') { showErr('Not saved: ' + e.message); return false; }
       if (e.code === 'unconfirmed') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
       else if (!handleWriteFailure(e, s.name)) toast(e.message, { err: true });
       return true;
@@ -5883,19 +5976,19 @@ function sleepFailure(e, name) {
 // blocker). A busy session is refused (409 busy) with the lobby's reason in
 // the sheet's error line, and the sheet stays open. The composer's text
 // seeds the reason only for the session on screen.
-function sleepSession(name, withBlocker) {
+function sleepSession(name, withBlocker, opts) {
   const s = byName(name); if (!s || s.sleeping) return;
   const fromComposer = name === S.current ? input.value.trim() : '';
-  const prefill = fromComposer || (withBlocker && s.deferred && s.defer_reason) || '';
-  reasonSheet({ title: 'Sleep ' + name, body: 'What is it waiting on? It is deferred and its tmux session shut down; wake it from the list.', goLabel: 'Sleep' }, prefill, async (reason, showErr) => {
+  const was = withBlocker && s.deferred ? blockerParts(s) : { at: 0, reason: '' };
+  reasonSheet({ title: 'Sleep ' + name, body: 'What is it waiting on? It is deferred and its tmux session shut down; wake it from the list.', goLabel: 'Sleep', until: { at: was.at, pick: !!(opts && opts.pick) } }, fromComposer || was.reason, async (reason, showErr, until) => {
     try {
-      await api('/api/remote/sleep', { name, reason });
+      await api('/api/remote/sleep', { name, reason, until });
       if (fromComposer && input.value.trim() === fromComposer) { input.value = ''; autosize(); }
       toast('Put ' + name + ' to sleep' + (reason ? ': ' + reason : ''), { duration: 1600 });
       pollQueue();
       return true;
     } catch (e) {
-      if (e.code === 'busy' || e.code === 'sleep' || e.code === 'long') {
+      if (e.code === 'busy' || e.code === 'sleep' || e.code === 'long' || e.code === 'when') {
         showErr('Not slept: ' + e.message);
         return false;
       }
@@ -5946,14 +6039,15 @@ function undeferSleeper(name) {
 // Edit blocker: the lobby's S on a sleeper. It stays asleep.
 function editSleeperBlocker(name) {
   const s = byName(name); if (!s || !s.sleeping) return;
-  reasonSheet({ title: 'Edit blocker for ' + name, body: 'What is it waiting on? It stays asleep.', goLabel: 'Save' }, s.defer_reason || '', async (reason, showErr) => {
+  const was = blockerParts(s);
+  reasonSheet({ title: 'Edit blocker for ' + name, body: 'What is it waiting on? It stays asleep.', goLabel: 'Save', until: { at: was.at } }, was.reason, async (reason, showErr, until) => {
     try {
-      await api('/api/remote/defer', { name, on: true, reason });
+      await api('/api/remote/defer', { name, on: true, reason, until });
       toast('Saved ' + name + '’s blocker', { duration: 1400 });
       pollQueue();
       return true;
     } catch (e) {
-      if (e.code === 'long') { showErr('Not saved: ' + e.message); return false; }
+      if (e.code === 'long' || e.code === 'when') { showErr('Not saved: ' + e.message); return false; }
       sleepFailure(e, name);
       return true;
     }

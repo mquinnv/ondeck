@@ -485,7 +485,7 @@ func TestRemotePageSleepControls(t *testing.T) {
 		}
 	}
 	// reasonSheet takes its words from the caller now.
-	if strings.Contains(page, "function reasonSheet(name, prefill, onGo)") || !strings.Contains(page, "function reasonSheet({ title, body, goLabel }, prefill, onGo)") {
+	if strings.Contains(page, "function reasonSheet(name, prefill, onGo)") || !strings.Contains(page, "function reasonSheet({ title, body, goLabel, until }, prefill, onGo)") {
 		t.Error("reasonSheet is not generalised")
 	}
 }
