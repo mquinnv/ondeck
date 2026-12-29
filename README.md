@@ -884,6 +884,7 @@ reason alone in the text box. **No time** removes it. The time is the moment the
 even when the phone's time zone is not the Mac's. A time that has passed, or is more than 300
 days off, is refused, and the sheet stays open. The palette opens the sheet on **Pick…** with
 **Defer \<name> until a date and time…** and **Sleep \<name> until a date and time…**.
+If the session is already deferred, **Defer \<name> until…** opens **Edit blocker**.
 
 For a defer you make often, set a key for it in `defer.presets`:
 
@@ -1586,7 +1587,8 @@ For each waiting session it shows:
   its tmux session down. Like the lobby, it only sleeps an idle session; a busy
   one is refused, with the reason under the blocker box. On a wide screen the
   `s` key opens the same box with only what you have typed filled in; `S` uses
-  the current blocker when nothing is typed.
+  the current blocker when nothing is typed. For a session deferred until a
+  time, `s` opens with its time, and with its reason when nothing is typed.
 - **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
   since it has no pane: its view shows the summary, the blocker and the last
   prompt, with **Wake** (brings it back, still deferred, without moving the

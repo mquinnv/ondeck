@@ -121,13 +121,31 @@ func parseUntil(text string, now time.Time) (time.Time, bool) {
 // "until <time> · <reason>". Anything after the time without the separator
 // ("until 5pm ET", "until Ana replies") stays free text.
 func untilInText(text string, now time.Time) (at time.Time, reason string, ok bool) {
-	text = sanitizeDeferReason(text)
-	if len(text) < 6 || !strings.EqualFold(text[:6], "until ") {
+	when, reason, ok := cutUntil(text)
+	if !ok {
 		return time.Time{}, "", false
 	}
-	when, reason, _ := strings.Cut(text[6:], strings.TrimRight(untilSep, " "))
 	at, ok = parseUntil(when, now)
-	return at, strings.TrimSpace(reason), ok
+	return at, reason, ok
+}
+
+// cutUntil splits blocker text led by "until " into what follows it and the
+// reason; ok says only that it is led by it, not that when is a time.
+func cutUntil(text string) (when, reason string, ok bool) {
+	text = sanitizeDeferReason(text)
+	if len(text) < 6 || !strings.EqualFold(text[:6], "until ") {
+		return "", "", false
+	}
+	when, reason, _ = strings.Cut(text[6:], strings.TrimRight(untilSep, " "))
+	return strings.Join(strings.Fields(when), " "), strings.TrimSpace(reason), true
+}
+
+// untilNamesDay reports whether "until <time>" text gives a day ("tomorrow",
+// "Wed Dec 30") and not a clock time alone.
+func untilNamesDay(text string) bool {
+	when, _, _ := cutUntil(text)
+	f := untilClockRE.FindStringSubmatch(when)
+	return f != nil && f[1] != ""
 }
 
 func sameDay(a, b time.Time) bool {

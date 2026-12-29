@@ -161,15 +161,19 @@ func deferSubmit(input, self string, rows []fleetRow, now time.Time) (reason str
 // blocker, so enter on unchanged text must not restamp it: an emit that
 // landed but has not been acted on yet (inside the grace, or before a
 // sleeper's next look) would be lost. A different event is stamped afresh.
-func keepEventSince(ev, cur deferEvent) deferEvent {
+// input is the text as submitted, not deferSubmit's reason: that one has a
+// date even when the user gave none.
+func keepEventSince(ev, cur deferEvent, input string) deferEvent {
 	if ev.set() && cur.set() && cur.Name == ev.Name {
 		ev.Since = cur.Since
 	}
 	// "until 3:30 PM" reads as tomorrow's once 3:30 has passed, so enter on
 	// unchanged text would push a defer that is just coming due back a day.
+	// Text that names the day ("until tomorrow 3:30 PM", every picker's
+	// "until Wed Dec 30 3:30 PM") means that day and is taken as it is.
 	evAt, ok1 := untilEventTime(ev.Name)
 	curAt, ok2 := untilEventTime(cur.Name)
-	if ok1 && ok2 && evAt.Equal(curAt.AddDate(0, 0, 1)) && !curAt.After(time.Now()) {
+	if ok1 && ok2 && !untilNamesDay(input) && evAt.Equal(curAt.AddDate(0, 0, 1)) && !curAt.After(time.Now()) {
 		return cur
 	}
 	return ev
@@ -185,7 +189,7 @@ func keepEventSince(ev, cur deferEvent) deferEvent {
 // the mark waits on now: resubmitting it keeps its set-time (keepEventSince).
 func deferSubmitCmd(target, editValue, input, self string, rows []fleetRow, now time.Time, cur deferEvent) tea.Cmd {
 	reason, link, ev := deferSubmit(input, self, rows, now)
-	ev = keepEventSince(ev, cur)
+	ev = keepEventSince(ev, cur, input)
 	value := editValue
 	if value == "" {
 		value = deferOnValue

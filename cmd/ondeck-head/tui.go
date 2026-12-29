@@ -4169,7 +4169,7 @@ func (m model) sleepEnter() (model, tea.Cmd) {
 	}
 	self, rows := m.deferScope()
 	reason, link, ev := deferSubmit(m.deferInput, self, rows, time.Now())
-	ev = keepEventSince(ev, m.currentEvent())
+	ev = keepEventSince(ev, m.currentEvent(), m.deferInput)
 	if !ev.set() {
 		link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
 	}
