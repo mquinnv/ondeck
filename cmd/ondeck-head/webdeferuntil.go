@@ -29,6 +29,9 @@ func remoteBlockerText(reason string, until int64, now time.Time) (string, error
 	}
 	if _, rest, ok := untilInText(reason, now); ok {
 		reason = rest
+	} else {
+		// A stored date more than a week past no longer parses.
+		reason = afterUntilText(reason)
 	}
 	// Always dated: a time that passes on the way reads as due, not as the
 	// same time tomorrow.

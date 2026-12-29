@@ -5274,6 +5274,7 @@ function untilRow({ at: start }, box, onChange) {
   const node = el('div', 'until'), chips = el('div', 'until-chips'), when = el('div', 'until-when');
   const field = el('input', 'reason-input'), left = el('span', 'until-left');
   field.type = 'datetime-local'; field.setAttribute('aria-label', 'Until');
+  field.max = '9999-12-31T23:59'; // or the year segment takes six digits
   chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Until');
   const passed = () => at * 1000 <= Date.now();
   // chosen is the chip that is on.

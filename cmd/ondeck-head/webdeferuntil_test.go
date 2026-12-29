@@ -21,6 +21,9 @@ func TestRemoteBlockerText(t *testing.T) {
 		{"on Ana", "until Tue Jan 5 9:00 AM · on Ana"},
 		{"", "until Tue Jan 5 9:00 AM"},
 		{"until 5pm · x", "until Tue Jan 5 9:00 AM · x"},
+		// A stored date long past no longer parses, and still goes.
+		{"until Mon Dec 14 9:00 AM · x", "until Tue Jan 5 9:00 AM · x"},
+		{"until Mon Dec 14 9:00 AM", "until Tue Jan 5 9:00 AM"},
 	} {
 		// Seconds within the minute are dropped.
 		got, err := remoteBlockerText(tc.reason, jan5.Unix()+30, now)

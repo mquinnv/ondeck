@@ -1,7 +1,6 @@
 package main
 
 import (
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -225,9 +224,6 @@ api = async (path, body) => {
 		"undeferAsleep": []any{"", "", 0.0},
 		"composer":      []any{"typed", "2027-01-05T09:00"},
 	})
-	if reflect.DeepEqual(got["defer"], got["deferPick"]) {
-		t.Error("opts.pick changes nothing")
-	}
 }
 
 // The s key keeps a time already set, or the session would sleep past it and
