@@ -6282,7 +6282,8 @@ function paletteActions(s, where) {
       if (s.deferred) on('blocker', 'D', 'Edit ' + name + '’s blocker…', ['edit blocker', 'reason'], () => editBlocker(name));
       // The same sheets, opened on Pick….
       const dated = ['until', 'date', 'time', 'schedule', 'snooze'];
-      on('defer-until', '', 'Defer ' + name + ' until a date and time…', dated, () => editBlocker(name, { pick: true }));
+      // On a deferred session deferSession would undefer it.
+      on('defer-until', '', 'Defer ' + name + ' until a date and time…', dated, now => (now.deferred ? editBlocker : deferSession)(name, { pick: true }));
       on('sleep', 's', 'Sleep ' + name + '…', ['park'], () => sleepSession(name, false));
       if (s.deferred) on('sleep-blocker', 'S', 'Sleep ' + name + ', edit blocker…', [], () => sleepSession(name, true));
       on('sleep-until', '', 'Sleep ' + name + ' until a date and time…', dated, () => sleepSession(name, true, { pick: true }));
