@@ -1430,7 +1430,7 @@ The lobby enforces what it covers, by a list of what is allowed rather than of
 what isn't. It never covers another session or pane, a permission prompt, a
 question or a plan, slash, `!` and `#` commands, any key but Enter, a prompt that
 holds unsent text of yours, text that names a migration, deploy, merge, push to
-main or `tmux`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
+main, `tmux` or `ondeck-head`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
 Enter is pressed only once the prompt shows just that message. What it can't tell
 is what a message in plain words would set off, so asking a session to merge,
 deploy, delete, write to people, act on another session or wrap up still gets a read-back, as a rule in

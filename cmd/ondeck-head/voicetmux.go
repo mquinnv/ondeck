@@ -825,6 +825,14 @@ func (h *remoteHub) proposeTmux(ctx context.Context, args []string) (voiceDraft,
 	for _, w := range append(h.voiceEndWarnings(ctx, c, targets), warns...) {
 		lines = append(lines, "WARN "+w)
 	}
+	if c.name == "send-keys" && !c.set['l'] {
+		for _, a := range c.args[min(c.first, len(c.args)):] {
+			if strings.ContainsRune(a, ' ') && voiceMaybeKey.MatchString(a) {
+				lines = append(lines, "WARN tmux may read that text as a key and not type it; give it with -l")
+				break
+			}
+		}
+	}
 	return voiceDraft{lines: lines, run: func(ctx context.Context) voiceRunResult {
 		return h.runVoiceTmux(ctx, c, targets)
 	}, standing: func(ctx context.Context) (voiceGrant, string, bool) {

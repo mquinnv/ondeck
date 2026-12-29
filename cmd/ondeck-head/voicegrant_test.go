@@ -534,3 +534,35 @@ func TestVoiceGrantsClockAndRevoke(t *testing.T) {
 		t.Error("granted after it was withdrawn")
 	}
 }
+
+// On a call he says things that are no yes to this. A covered run stays the
+// careful one, and a lone Enter after it is still covered.
+func TestVoiceStandingWhileHeTalks(t *testing.T) {
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.spoke = true
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "-l", "continue"); res != "done" {
+		t.Fatal(res)
+	}
+	g.spoke = false
+	if res, line := g.tryRun(t, "send-keys", "-t", "%3", "Enter"); res != "done" {
+		t.Errorf("Enter after it: %s %q", res, line)
+	}
+	g = newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.spoke = true
+	g.onType = func() { g.fr.commandPane(t, "%3", "go test ./...") }
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "go on then", "Enter"); res != "typed, not submitted" || len(g.ft.ran()) != 1 {
+		t.Errorf("a prompt came up: %s, ran %q", res, g.ft.ran())
+	}
+}
+
+func TestVoiceTmuxWarnsOfTextReadAsAKey(t *testing.T) {
+	g := newGrantHub(t)
+	for text, want := range map[string]bool{"User 42 cannot log in": true, "0x3 stop that": true, "the user 42 is out": false} {
+		_, lines := proposeID(t, g.h, "tmux", "send-keys", "-t", "%3", text, "Enter")
+		if got := strings.Contains(strings.Join(lines, "\n"), "read that text as a key"); got != want {
+			t.Errorf("%q: %q", text, lines)
+		}
+	}
+}

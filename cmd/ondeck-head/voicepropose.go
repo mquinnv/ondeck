@@ -293,7 +293,7 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	// whose call this is, so a standing permission does not stand in for one.
 	var g voiceGrant
 	covered := false
-	if err == nil && !spoke && p.standing != nil && h.hasVoiceConductor() {
+	if err == nil && p.standing != nil && h.hasVoiceConductor() {
 		allowVoiceTime(w, voiceRunClientTimeout)
 		check, cancel := context.WithTimeout(r.Context(), voiceProposeBudget)
 		var why string
@@ -319,15 +319,17 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	ctx = context.WithValue(ctx, voiceRunIDKey{}, p.ID)
 	// Logged before as well: the action may end the lobby.
 	what := voiceRunLogText(p)
-	if !spoke {
+	if covered {
 		what += "; under his standing permission until " + g.until.Format(time.RFC3339)
 	}
 	teardownLogf("remote: voice run %s (%s) starting: %s", p.ID, p.Kind, what)
 	var res voiceRunResult
-	if spoke {
-		res = p.run(ctx)
-	} else {
+	if covered {
+		// Also when he has spoken: on a call he says things that are no yes to
+		// this, and the careful way does the same.
 		res = p.runStanding(ctx, g)
+	} else {
+		res = p.run(ctx)
 	}
 	teardownLogf("remote: voice run %s (%s): %s %s: %s", p.ID, p.Kind, res.Result, res.Note, what)
 	writeVoiceRun(w, res)
