@@ -17,7 +17,7 @@ import (
 )
 
 // Images sent from the web remote. The page uploads each one here as it is
-// added to the composer; the send then names them, and handleSend pastes each
+// added to the composer; the send then names them, and send pastes each
 // file's path into claude's prompt, which claude turns into an attachment.
 
 const (

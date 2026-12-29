@@ -1532,7 +1532,7 @@ For each waiting session it shows:
   press ⌘V.
 - **Quick replies**, the canned answers in `web.replies` (default
   `yes, go ahead`, `continue`, `commit and push`), shown when the session is
-  at its prompt, background work or not (not on an open question or a busy session). Long-press one to edit it
+  at its prompt, background work or not (not while a dialog is up or on a busy session). Long-press one to edit it
   before sending, in the same box as ✎ on a suggestion.
 - **Answer keys** when a question is open: `1`–`4`, Up/Down, Enter and Esc.
   The number keys get the same undo window; Up/Down, Enter and Esc go
@@ -1709,6 +1709,9 @@ the only place that answers it.
 - **A permission or plan prompt** is never closed for a message. The message waits,
   marked **Sends after you answer this**, with **Undo**. It goes in on its own once
   the prompt is answered. A dialog the remote can't read is treated the same way.
+  If it can't be typed then (there is a draft in the prompt, say), it stops and is
+  marked **Not sent**, with **Try again** and **Take back**, and the session list marks
+  the session too.
 - **A question in Claude's reply**: it stays with its suggestions after a message, and
   an answer says which question it is for. A reply that asks nothing is answered as
   typed, and a command you send (`/`, `!`, `#`) goes in as it is.

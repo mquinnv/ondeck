@@ -2071,7 +2071,7 @@ async function doSend(name, episode, text, opts = {}) {
     if (opts.clearInput) { S.outgoing = ''; giveBack(name, text, images); }
     if (e.code === 'dismissed_draft') {
       // The Esc has already landed and the dialog is gone, so the session
-      // is on a new episode. Never offer Esc again in this chain: on a
+      // may be on a new episode. Never offer Esc again in this chain: on a
       // plain prompt it would interrupt the session.
       await offerReplaceAfterDismiss(name, text, opts);
     } else if (e.code === 'draft') {
@@ -3955,7 +3955,8 @@ async function sideCall(name, path, body) {
 const TAKEN = new Map();
 // takeBack undoes a waiting message. The lobby deletes it before it answers, so
 // a lost answer is asked for again (asking twice is safe), and one never heard
-// still gives the text back: it may be nowhere else.
+// still gives the text back: it may be nowhere else. So does one whose session
+// is gone, as the message goes with it.
 async function takeBack(name, m) {
   const was = TAKEN.get(m.id);
   if (was === 'busy') return;
@@ -3969,7 +3970,7 @@ async function takeBack(name, m) {
   const unsure = !!err && lost && (err.code === 'unconfirmed' || err.code === 'signedout');
   // An answer taken back is a question left open again; a message goes back in
   // the box.
-  const back = !m.ask && (!err || unsure);
+  const back = !m.ask && (!err || unsure || err.code === 'gone');
   if (back && was !== 'back') giveBack(name, m.text, []);
   if (back || was) TAKEN.set(m.id, 'back'); else TAKEN.delete(m.id);
   if (unsure) sendErr(name, 'Couldn’t confirm that ' + (m.ask ? 'answer' : 'message') + ' was taken back; check the conversation before sending it again.');

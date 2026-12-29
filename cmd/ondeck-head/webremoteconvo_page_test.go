@@ -603,6 +603,64 @@ const waits = (...waiting) => { extra = { side: { waiting } }; poll(permit(4)); 
 	})
 }
 
+// What the answers draw besides the session itself is redrawn when it changes,
+// by a poll or a tap: the reply's question, an open Other… box, the questions
+// left open and what is chosen for them. Each step changes one of them only.
+func TestWebRemoteDecisionRedrawsAnswers(t *testing.T) {
+	src := string(webConvoJS) + fakeDOM + placingSource(t) + pageSlice(t, string(webRemoteHTML), "// OTHERS is the", "\n// liveChips builds") + placingHarness + unconfirmedHarness
+	got := runPageHarness(t, src+`
+Object.assign(N.prototype, { focus() {}, blur() {} });
+const boxes = () => [classed(main, 'other').length, classed(main, 'other-box').length];
+start(); load(); poll(); out.none = boxes();
+extra = { question: 'Ship it?' }; poll(); out.asked = boxes();
+classed(main, 'other')[0].onclick(); out.opened = boxes();
+poll(); out.polled = boxes();
+classed(main, 'other-no')[0].onclick(); out.shut = boxes();
+const cards = () => classed(main, 'held').map(c => classed(c, 'held-q').map(q => q.textContent));
+const chosen = () => classed(main, 'chosen').map(b => b.textContent);
+const q = (question, ...labels) => ({ question, options: labels.map(label => ({ label })) });
+extra = { ...extra, side: { asks: [{ id: 'h1', questions: [q('Which size?', 'Small', 'Large'), q('Which crust?', 'Thin', 'Thick')] }] } };
+poll(); out.card = [cards(), chosen()];
+classed(main, 'held')[0].all(n => n.tag === 'button' && n.textContent === 'Large')[0].onclick(); out.chosen = chosen();
+poll(); out.chosenPolled = chosen();
+extra = { question: 'Ship it?' }; poll(); out.gone = [cards(), chosen()];
+console.log(JSON.stringify(out));
+`)
+	large := []any{"Large"}
+	wantHarness(t, got, map[string]any{
+		"none": []any{0.0, 0.0}, "asked": []any{1.0, 0.0}, "opened": []any{0.0, 1.0}, "polled": []any{0.0, 1.0}, "shut": []any{1.0, 0.0},
+		"card":   []any{[]any{[]any{"Which size?", "Which crust?"}}, []any{}},
+		"chosen": large, "chosenPolled": large, "gone": []any{[]any{}, []any{}},
+	})
+}
+
+// A message that stops trying on a session not on screen is said once: not at
+// every poll after, nor for one already so when the page loaded, nor for the
+// session on screen, which shows it itself.
+func TestWebRemoteUnsentToast(t *testing.T) {
+	got := runPageHarness(t, `
+globalThis.setTimeout = () => 0;
+const nop = () => {}, document = { hidden: false }, WebConductor = { bannerStyle: nop }, S = { current: 'c', sessions: [] }, toasts = [];
+const applyPriorityHolds = nop, renderMeters = nop, setSignedOut = nop, forgetStale = nop, pruneDrafts = nop, settleEndPending = nop, awaitNewTick = nop, conductTick = nop, render = nop;
+const toast = m => toasts.push(m), byName = n => S.sessions.find(s => s.name === n), handleApiFailure = e => { throw e; }, pageError = e => { throw e; };
+let inside = true, queueSeq = 0, queueTimer = 0, unsent = [];
+const api = async () => ({ queue: [], sessions: ['a', 'b', 'c'].map(name => ({ name, unsent: unsent.includes(name) })) });
+`+jsFunction(t, string(webRemoteHTML), "pollQueue")+`
+(async () => {
+  const out = {};
+  const poll = async (...names) => { unsent = names; await pollQueue(); return toasts.splice(0).map(m => ['a', 'b', 'c'].filter(n => m.includes(' ' + n + ' '))); };
+  out.loaded = await poll('a');
+  out.turned = await poll('a', 'b');
+  out.next = await poll('a', 'b');
+  out.onScreen = await poll('a', 'b', 'c');
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"loaded": []any{}, "turned": []any{[]any{"b"}}, "next": []any{}, "onScreen": []any{},
+	})
+}
+
 // jsWhole is the page's top-level function name up to the brace that closes it
 // at the start of a line, which jsFunction gets wrong when a parameter is a
 // pattern.

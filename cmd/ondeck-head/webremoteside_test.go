@@ -947,6 +947,337 @@ func TestTickIsNoAnswer(t *testing.T) {
 	}
 }
 
+// The lobby itself starts the delivery of waiting messages: no page has to ask.
+func TestLobbyDeliversWaiting(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(remoteTokenKey, testRemoteToken)
+	cfg := defaultConfig()
+	cfg.Web.Listen = "127.0.0.1:0"
+	cfg.Web.Control = true
+	cfg.Summary.Enabled = false
+	cfg.Summary.APIKeyFile = filepath.Join(t.TempDir(), "env")
+	w, err := startSwitchboardWeb(cfg, func() (string, error) { return "", nil }, func() (webAllow, error) { return webAllow{}, nil })
+	if err != nil || w == nil || w.phone == nil {
+		t.Fatalf("got %+v, %v", w, err)
+	}
+	defer w.stop()
+	// Without a pane: the tmux here is the real one.
+	w.fleet.publish(swSnapshot{Sessions: []swSession{{Name: "a", State: "Idle", Since: rt0}}}, RateLimits{}, false, nil, rt0)
+	waitFor(t, "a delivery tick", func() bool {
+		w.phone.side.mu.Lock()
+		defer w.phone.side.mu.Unlock()
+		return w.phone.side.loaded
+	})
+}
+
+// A session missing from the fleet for a moment keeps its questions, and each
+// absence is timed on its own.
+func TestHeldQuestionMissingSession(t *testing.T) {
+	r, _, _, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}}})
+	for _, c := range []struct {
+		after        time.Duration
+		listed, kept bool
+	}{
+		{0, false, true},
+		{30 * time.Second, true, true},
+		{90 * time.Second, false, true},
+		{150 * time.Second, false, true},
+		{151 * time.Second, false, false},
+	} {
+		fleet := []swSession{{Name: "b"}}
+		if c.listed {
+			fleet = append(fleet, *s)
+		}
+		r.fleet.publish(swSnapshot{Sessions: fleet}, RateLimits{}, false, nil, rt0)
+		r.deliverWaiting(rt0.Add(c.after))
+		if kept := r.side.view(*s) != nil; kept != c.kept {
+			t.Fatalf("after %v: kept %v, want %v", c.after, kept, c.kept)
+		}
+	}
+}
+
+// A late answer waiting for an approval outlives the lobby: it still goes in
+// as the answer it is, and its question is held again if it is taken back.
+func TestWaitingMessageOutlivesTheLobby(t *testing.T) {
+	for _, takeBack := range []bool{false, true} {
+		r, ft, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+		r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which route?"}}})
+		if out := sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"North"}}, 200); out["waiting"] != true {
+			t.Fatalf("over an approval: %v", out)
+		}
+		id := r.side.view(*s).Waiting[0].ID
+		r.side = remoteSide{path: r.side.path}
+		if takeBack {
+			sidePost(t, h, "waiting", map[string]any{"name": "a", "id": id}, 200)
+			if v := r.side.view(*s); v == nil || len(v.Waiting) != 0 || len(v.Asks) != 1 || v.Asks[0].Questions[0].Question != "Which route?" {
+				t.Errorf("taken back: %+v", v)
+			}
+			continue
+		}
+		r.sideMove(s, "Idle")
+		ft.screens["%1"] = idleScreen("")
+		r.deliverWaiting(rt0)
+		if got := ft.log(); !reflect.DeepEqual(got, []string{`type %1 Answering your earlier question "Which route?": North`, "keys %1 Enter"}) {
+			t.Errorf("calls %q", got)
+		}
+		if v := r.side.view(*s); v != nil {
+			t.Errorf("left %+v", v)
+		}
+	}
+}
+
+// With no question open, the same message posted twice goes in once.
+func TestSideMessageNotSentTwice(t *testing.T) {
+	for _, state := range []string{"Idle", "Thinking"} {
+		_, ft, h, s := sideRemote(t, state, idleScreen(""))
+		body := map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}
+		sidePost(t, h, "send", body, 200)
+		if out := sidePost(t, h, "send", body, 409); out["code"] != "moved" {
+			t.Errorf("%s: second reply %v", state, out)
+		}
+		if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm", "keys %1 Enter"}) {
+			t.Errorf("%s: calls %q", state, got)
+		}
+	}
+}
+
+// A message being typed is past taking back.
+func TestWaitingMessageTakenBackTooLate(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	id := r.side.wait(*s, "hm", nil)
+	typing, release := make(chan string, 1), make(chan struct{})
+	ft.set(func(f *fakeRemoteTmux) { f.typing, f.release = typing, release })
+	delivered, answered := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(delivered)
+		r.deliverWaiting(rt0)
+	}()
+	<-typing
+	status, out := 0, map[string]any{}
+	go func() {
+		defer close(answered)
+		rec := remoteDo(t, h, "POST", "/api/remote/waiting", testRemoteToken, map[string]any{"name": "a", "id": id})
+		status = rec.Code
+		json.Unmarshal(rec.Body.Bytes(), &out)
+	}()
+	waitWriteMuWaiters(t, "handleWaiting", 1)
+	close(release)
+	<-delivered
+	<-answered
+	if status != http.StatusConflict || out["code"] != "moved" || out["message"] != waitingGone {
+		t.Errorf("taken back: %d %v", status, out)
+	}
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm", "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// A blocked session is waited out: that is no failure of the message.
+func TestWaitingMessageWhileBlocked(t *testing.T) {
+	r, ft, _, s := sideRemote(t, blockedPublishPrefix+blockedAccount, readFixture(t, "dialog_account.txt"))
+	r.side.wait(*s, "hm", nil)
+	r.deliverWaiting(rt0)
+	if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error != "" || len(ft.log()) != 0 {
+		t.Fatalf("while blocked: %+v, calls %q", v, ft.log())
+	}
+	r.sideMove(s, "Idle")
+	ft.screens["%1"] = idleScreen("")
+	r.deliverWaiting(rt0)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm", "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// "Replace and send", after closing the dialog uncovered a draft: the message
+// still says what is open, and the question stays held.
+func TestSideMessageReplacesTheDraft(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_two_questions.txt"), sideTwo...)
+	ft.escapeScreen = idleScreen("someone's draft")
+	body := map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}
+	if out := sidePost(t, h, "send", body, 409); out["code"] != "dismissed_draft" {
+		t.Fatalf("reply %v", out)
+	}
+	r.sideMove(s, "Idle")
+	ft.calls = nil
+	body["episode"], body["replace"] = webRemoteEpisode(*s), true
+	sidePost(t, h, "send", body, 200)
+	want := `type %1 hm (Your questions "Which size do you want?" and "Which shape do you want?" are still open. I'll answer them separately, so don't assume answers.)`
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"keys %1 C-u", want, "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
+	}
+	if a := r.side.open(*s); len(a) != 1 || len(a[0].Questions) != 2 {
+		t.Errorf("held %+v", a)
+	}
+}
+
+// A state file that can't be read is put aside as it was, and a save that
+// fails is made good once it can be.
+func TestSideStateFile(t *testing.T) {
+	r, _, _, s := sideRemote(t, "Idle", idleScreen(""))
+	path := r.side.path
+	const broken = `{"a": {"asks": [`
+	if err := os.WriteFile(path, []byte(broken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := func() int { return len((&remoteSide{path: path}).open(*s)) }
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}}})
+	if blob, err := os.ReadFile(path + ".bad"); err != nil || string(blob) != broken {
+		t.Errorf("kept %q, %v", blob, err)
+	}
+	if n := saved(); n != 1 {
+		t.Errorf("%d questions in the new file, want 1", n)
+	}
+
+	// A directory in its place: nothing can be saved there.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which route?"}}})
+	r.deliverWaiting(rt0)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	r.deliverWaiting(rt0)
+	if n := saved(); n != 2 {
+		t.Errorf("%d questions saved after the retry, want 2", n)
+	}
+}
+
+// /clear ends a question whose answer still waits, or is only being sent.
+func TestLateAnswerAfterClear(t *testing.T) {
+	r, _, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	hold := func() map[string]any {
+		r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+		return map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"Large"}}
+	}
+	sidePost(t, h, "late", hold(), 200)
+	writeSidePane(t, "sid-2")
+	v := sideOf(t, h)
+	if v == nil || len(v.Waiting) != 1 {
+		t.Fatalf("after /clear: %+v", v)
+	}
+	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": v.Waiting[0].ID}, 200)
+	if v := sideOf(t, h); v != nil {
+		t.Errorf("held again: %+v", v)
+	}
+
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	late := hold()
+	writeSidePane(t, "sid-2")
+	if out := sidePost(t, h, "late", late, 409); out["code"] != "moved" || len(ft.log()) != 0 {
+		t.Errorf("late: %v, calls %q", out, ft.log())
+	}
+}
+
+// An answer is kept for the dialog it was given in, not for a later one that
+// asks the same.
+func TestAnswerStaysInItsDialog(t *testing.T) {
+	screen := readFixture(t, "dialog_ask_single.txt")
+	for _, later := range []bool{false, true} {
+		r, _, h, s := sideRemote(t, "Asking", screen)
+		sidePost(t, h, "key", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "key": "2", "label": "Green", "question": dialogQuestion(screen)}, 200)
+		want := "Green"
+		if later {
+			r.sideMove(s, "Asking")
+			want = ""
+		}
+		sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}, 200)
+		if a := r.side.open(*s); len(a) != 1 || a[0].Questions[0].Answer != want {
+			t.Errorf("later=%v: held %+v, want answer %q", later, a, want)
+		}
+	}
+}
+
+// The hook's record is used when it is of the question on the pane, however
+// the pane shows it.
+func TestDialogAskOf(t *testing.T) {
+	const colour = "Which colour do you choose?"
+	screen := readFixture(t, "dialog_ask_single.txt")
+	for name, c := range map[string]struct {
+		screen, recorded string
+		options          []string
+	}{
+		"wrapped by the pane": {strings.Replace(screen, "colour do you", "colour do\nyou", 1), colour, []string{"Recorded"}},
+		"control character":   {screen, "Which \x1bcolour do you choose?", []string{"Recorded"}},
+		"another question":    {screen, "Which size?", []string{"Red", "Green", "Blue"}},
+	} {
+		_, _, _, s := sideRemote(t, "Asking", c.screen, askQuestion{Question: c.recorded, Options: []askOption{{Label: "Recorded"}}})
+		ask, ok := dialogAskOf(*s, parsePaneDialog(c.screen))
+		if !ok || len(ask.Questions) != 1 || ask.Questions[0].Question != colour {
+			t.Errorf("%s: %+v, %v", name, ask, ok)
+			continue
+		}
+		var got []string
+		for _, o := range ask.Questions[0].Options {
+			got = append(got, o.Label)
+		}
+		if !reflect.DeepEqual(got, c.options) {
+			t.Errorf("%s: options %q, want %q", name, got, c.options)
+		}
+	}
+}
+
+// Messages go in in the order written: one that failed holds up the next until
+// it is tried again.
+func TestWaitingMessagesKeepTheirOrder(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen("someone's draft"))
+	first := r.side.wait(*s, "first", nil)
+	r.side.wait(*s, "second", nil)
+	r.deliverWaiting(rt0)
+	ft.screens["%1"] = idleScreen("")
+	r.deliverWaiting(rt0)
+	r.deliverWaiting(rt0)
+	if got := ft.log(); len(got) != 0 {
+		t.Fatalf("overtaken: %q", got)
+	}
+	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": first, "retry": true}, 200)
+	r.deliverWaiting(rt0)
+	r.deliverWaiting(rt0)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 first", "keys %1 Enter", "type %1 second", "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// Answering the question a reply repeats leaves the rest of its set open.
+func TestAnswerLeavesTheRestOfTheSet(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Want me to publish it?"}}})
+	sideReply(t, r, "Built it. Want me to publish it?")
+	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "yes", "answer": true}, 200)
+	if got := ft.log()[0]; got != `type %1 Answering your question "Want me to publish it?": yes` {
+		t.Errorf("answer: %q", got)
+	}
+	if a := r.side.open(*s); len(a) != 1 || len(a[0].Questions) != 1 || a[0].Questions[0].Question != "Which size?" {
+		t.Errorf("left %+v", a)
+	}
+}
+
+// Each dialog gives a waiting message its tries afresh.
+func TestWaitingMessageTriesStartOver(t *testing.T) {
+	r, ft, _, s := sideRemote(t, "Idle", "")
+	r.side.wait(*s, "hm", nil)
+	redrawing := func() {
+		ft.screens["%1"] = "  redrawing\n"
+		for range 20 {
+			r.deliverWaiting(rt0)
+		}
+	}
+	redrawing()
+	r.sideMove(s, "Awaiting")
+	ft.screens["%1"] = readFixture(t, "dialog_permit_bash.txt")
+	r.deliverWaiting(rt0)
+	r.sideMove(s, "Idle")
+	redrawing()
+	if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error != "" || len(ft.log()) != 0 {
+		t.Errorf("after the dialog: %+v, calls %q", v, ft.log())
+	}
+}
+
 // sideAnswersHarness is the page's answers area, with its real answerNodes.
 func sideAnswersHarness(t *testing.T) string {
 	t.Helper()

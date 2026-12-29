@@ -73,13 +73,16 @@ type waitingSend struct {
 // sideState is what is kept for one session.
 type sideState struct {
 	// Created is the tmux session it belongs to. What at returns may not be
-	// its caller's yet: compare Created before using it.
+	// its caller's yet: compare Created before showing or sending what is
+	// kept. close and waitingDone go by a unique id, told follows an open that
+	// compared, and answered and typed touch only the open dialog's answers.
 	Created int64         `json:"created,omitempty"`
 	Claude  string        `json:"claude,omitempty"` // the claude session id: /clear ends the question
 	Asks    []heldAsk     `json:"asks,omitempty"`   // oldest first
 	Waiting []waitingSend `json:"waiting,omitempty"`
 	// done is the replies (heldAsk.Reply) whose questions were answered or let
-	// go, until there is a newer one: they are not held again.
+	// go, until there is a newer one: they are not held again. It does not
+	// survive a restart of the lobby.
 	done map[uint32]bool
 	// answers are those given from the page in the dialog of episode, by
 	// question; typed is the last one typed, which Esc leaves in the prompt.
@@ -107,6 +110,7 @@ const remoteTakenMax = 32
 func remoteSidePath() string {
 	dir, err := claudemuxStateDir()
 	if err != nil {
+		warnLogf("remote: no state directory: %v; open questions and waiting messages won't outlive the lobby", err)
 		return ""
 	}
 	return filepath.Join(dir, "remote-side.json")
@@ -292,14 +296,18 @@ func (d *remoteSide) dropLocked(st *sideState, gone func(a heldAsk, question str
 	return dropped
 }
 
-// open is the questions held for s, oldest first.
+// open is the questions held for s, oldest first, without those /clear ended.
 func (d *remoteSide) open(s swSession) []heldAsk {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if st := d.at(s); st.Created == s.Created {
-		return slices.Clone(st.Asks)
+	st := d.at(s)
+	if st.Created != s.Created {
+		return nil
 	}
-	return nil
+	if n := d.claudeLocked(st, s, remoteClaudeID(s.ClaudePane)); n > 0 {
+		teardownLogf("remote: %d questions held for %s are let go (cleared)", n, s.Name)
+	}
+	return slices.Clone(st.Asks)
 }
 
 // find is the question id held for s, nil when it is not (or no longer).
@@ -318,6 +326,20 @@ func (d *remoteSide) close(s swSession, id string) {
 	defer d.mu.Unlock()
 	d.at(s).closeLocked(id)
 	d.saveLocked()
+}
+
+// closeQuestion drops only question from what is held for s: the rest of its
+// set stays open.
+func (d *remoteSide) closeQuestion(s swSession, question string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st := d.at(s)
+	if st.Created != s.Created {
+		return // the same words may be another session's question
+	}
+	if d.dropLocked(st, func(_ heldAsk, q string) bool { return sideKey(q) == sideKey(question) }) > 0 {
+		d.saveLocked()
+	}
 }
 
 func (st *sideState) closeLocked(id string) {
@@ -817,9 +839,15 @@ func (r *webRemote) handleOther(w http.ResponseWriter, req *http.Request) {
 		}
 		press = slices.Repeat([]string{"Down"}, n-at)
 	}
-	fail := func(what string, err error) {
+	stopped := func(what string, err error, msg string) {
+		if err == nil { // the screen was read
+			err = errors.New("the screen is not as expected")
+		}
 		teardownLogf("remote: answer to %s stopped, %s: %v", s.Name, what, err)
-		remoteError(w, http.StatusBadGateway, "partial", "your answer may not have gone in ("+what+"); check "+s.Name+"'s screen")
+		remoteError(w, http.StatusBadGateway, "partial", msg)
+	}
+	fail := func(what string, err error) {
+		stopped(what, err, "your answer may not have gone in ("+what+"); check "+s.Name+"'s screen")
 	}
 	for _, k := range press {
 		if err := r.tmux.keys(s.ClaudePane, k); err != nil {
@@ -829,7 +857,8 @@ func (r *webRemote) handleOther(w http.ResponseWriter, req *http.Request) {
 		r.sleep(teardownKeyDelay)
 	}
 	if plain, err = screen(); err != nil || selectedRow(plain) != n {
-		fail("its row to type in did not open", err)
+		what := "its row to type in did not open"
+		stopped(what, err, "your answer did not go in: "+what+". Check "+s.Name+"'s screen; nothing was typed")
 		return
 	}
 	if err := r.tmux.typeText(s.ClaudePane, text); err != nil {
@@ -989,10 +1018,16 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 		var e remoteErrorBody
 		_ = json.Unmarshal(res.body.Bytes(), &e)
 		d.mu.Lock()
-		st := d.at(j.s)
+		// Not at: j.s may be old by now, and would discard a new session's.
+		st := d.m[j.s.Name]
+		if st == nil || st.Created != j.s.Created {
+			d.mu.Unlock()
+			continue
+		}
 		if i := slices.IndexFunc(st.Waiting, func(x waitingSend) bool { return x.ID == j.m.ID }); i >= 0 {
 			m := &st.Waiting[i]
 			if e.Code == "dialog" {
+				m.tries = 0
 				d.mu.Unlock()
 				continue // what it waits for
 			}
@@ -1000,7 +1035,8 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 			// The screen may still be on its way from the dialog to the prompt.
 			if e.Code != "unrecognized" && e.Code != "tmux" || m.tries >= remoteWaitingTries {
 				m.Error = e.Message
-				warnLogf("remote: the message waiting for %s is not sent (%s, %d chars)", j.s.Name, e.Code, len(m.Text))
+				// No error of send quotes the message, so neither does the log.
+				warnLogf("remote: the message waiting for %s is not sent (%s, %d chars): %s", j.s.Name, e.Code, len(m.Text), e.Message)
 				d.saveLocked()
 			}
 		}

@@ -1524,8 +1524,9 @@ type remoteSendReq struct {
 	// clears the current input line, so a multi-line draft may not be fully
 	// cleared. When Escape or Side closed a dialog first, Replace is not
 	// honoured in the same request: the server answers dismissed_draft, and the page
-	// re-reads the session's new episode, asks the user, and only then
-	// re-sends with replace and without escape.
+	// re-reads the session's episode, asks the user, and only then re-sends
+	// with replace and without escape. Closing a dialog may end the episode,
+	// but a question closed with Esc can read as Asking until the next prompt.
 	Replace bool `json:"replace"`
 	// Escape dismisses an open dialog first, so the text goes in as a
 	// normal prompt instead. If the prompt behind the dialog holds a draft,
@@ -1537,7 +1538,8 @@ type remoteSendReq struct {
 	Images []string `json:"images,omitempty"`
 	// Side is a message from the message box, which never answers what the
 	// session asks: the question stays open (webremoteside.go). Answer is one
-	// from the answers at a prompt: it names the question it is for.
+	// from the answers at a prompt: it names the question the last reply
+	// asks, if any.
 	Side   bool `json:"side,omitempty"`
 	Answer bool `json:"answer,omitempty"`
 
@@ -1609,7 +1611,8 @@ type remoteEndResult struct {
 type remoteOK struct {
 	OK bool `json:"ok"`
 	// Text is the message as typed into the session, with any note added: it
-	// is what the conversation will show. Always set when text was typed.
+	// is what the conversation will show. Always set by send when text was
+	// typed, never by handleOther, whose text goes into a dialog.
 	// Waiting says the message waits for a dialog instead. Side is what is
 	// open or waiting after it (remoteSessionView.Side).
 	Text    string          `json:"text,omitempty"`
@@ -1963,8 +1966,8 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		_, prompt := remotePromptState(raw, r.vimMode)
 		switch {
 		case dlg.Kind == dialogNone && prompt != "unrecognized":
-			// Closed already: an Esc'd question reads as open until the next
-			// prompt.
+			// Closed already: an Esc'd question can read as open until the
+			// next prompt.
 			dialog = false
 		case body.waiting != "":
 			remoteError(w, http.StatusConflict, "dialog", s.Name+" is still asking")
@@ -2100,8 +2103,10 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 	}
 	if !empty {
 		if done != "" {
-			// The dialog is gone, and with it the episode the page saw: let it
-			// refetch and decide about the draft against the new screen.
+			// The dialog is gone, and maybe with it the episode the page saw (a
+			// question closed with Esc can read as Asking until the next
+			// prompt): let it refetch and decide about the draft against the
+			// new screen.
 			gone := "dialog dismissed"
 			if ask != nil {
 				gone = "the question is kept under Still open"
@@ -2223,13 +2228,9 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		// Held or not: the reply may stay the last one (an interrupted turn
 		// writes none), and its question must not be offered again.
 		r.side.answeredReply(s, reply)
+		r.side.closeQuestion(s, answering)
 	}
 	open := r.side.open(s)
-	for _, a := range open {
-		if answering != "" && a.asks(answering) {
-			r.side.close(s, a.ID)
-		}
-	}
 	if body.Side && len(open) > 0 && text != "" && !sideCommand(text) {
 		r.side.told(s)
 	}
@@ -2409,10 +2410,11 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	}
 	// A digit or Enter in an open dialog may have moved it on to its next
 	// question in the same episode, so the cached chips can belong to a
-	// question that is gone. An Escape in a dialog closes it, which ends the
-	// episode anyway (and an Escape that interrupts a busy turn has no
-	// chips). Arrows, Tab and Space leave the question in place, so the
-	// chips stay and no billed call starts.
+	// question that is gone. An Escape in a dialog closes it, which may end
+	// the episode (a question closed with Esc can read as Asking until the
+	// next prompt), and no next question takes its place; an Escape that
+	// interrupts a busy turn has no chips. Arrows, Tab and Space leave the
+	// question in place, so the chips stay and no billed call starts.
 	if remoteDialog(s.State) && (body.Key == "Enter" || (len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9')) {
 		r.suggest.keyPressed(s.Name)
 	}

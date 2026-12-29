@@ -189,14 +189,18 @@ func sendingSource(t *testing.T) string {
 const ids = {}, $ = id => ids[id] = ids[id] || el('div');
 const input = $('input'); input.value = '';
 const toasts = [], sent = [], flags = [], answered = [], toast = m => toasts.push(m), setComposerHeight = () => {}, autosize = () => {}, renderDetail = () => {}, afterAnswer = n => answered.push(n), pollQueue = () => {}, pollDetail = () => {}, handleWriteFailure = () => false;
-let sheet = null; const confirmSheet = (a, b, c, go) => { sheet = go; };
+let sheet = null, says = []; const confirmSheet = (a, b, c, go) => { says = [a, b, c]; sheet = go; };
 const sessions = { a: { name: 'a', episode: 'e', pane: true, waiting: true }, b: { name: 'b', episode: 'f', pane: true }, cx: { name: 'cx', codex: true, pane: true }, q: { name: 'q', dialog: true, pane: true } };
 const byName = n => sessions[n];
 const S = { current: 'a', images: new Map(), drafts: new Map(), sending: false, outgoing: '' };
 const DEC = { node: null, on: ['a'], for: 'q1' };
 const CV = { cv: { name: 'a', id: '' }, view: { view: 'chat' }, pending: [], keys: 0 };
 let ups = [], posts = [];
+const calls = []; // every call as [path, body]
 const api = (path, b, t, ctl) => new Promise((ok, no) => {
+  calls.push([path, b]);
+  if (path === '/api/remote/late') { posts.push({ ok, no }); return; }
+  if (path.startsWith('/api/remote/session?')) { ok({ session: { episode: 'e2' } }); return; }
   if (path === '/api/remote/send') { sent.push([b.name, b.text, b.images || []]); flags.push([b.side, b.answer].map(Boolean)); posts.push({ ok, no }); return; }
   ups.push({ ok, no }); ctl.signal.addEventListener('abort', () => no({ code: 'unconfirmed' }));
 });
@@ -356,6 +360,46 @@ func TestWebRemoteTypedGoesBeside(t *testing.T) {
 	wantHarness(t, got, map[string]any{
 		"refused": 0.0, "beside": 0.0, "plain": []any{"a"},
 		"sent": []any{"one", "one", "two"}, "flags": []any{side, side, side},
+	})
+}
+
+// An answer to a question left open goes by its id, and "Replace and send" over
+// a draft sends the same answers to the same question.
+func TestWebRemoteLateAnswerSend(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
+(async () => {
+  const out = {};
+  let p = doSend('a', 'e', 'Large', { late: 'h1', answers: ['Large'] });
+  out.first = calls.splice(0); posts[0].no(err('draft', '')); out.refused = [await p, says[2], calls.length];
+  p = sheet(); out.second = calls.splice(0); posts[1].ok({ ok: true }); out.landed = [await p, shown()];
+  console.log(JSON.stringify(out));
+})();
+`)
+	late := func(replace bool) any {
+		return []any{[]any{"/api/remote/late", map[string]any{"name": "a", "id": "h1", "answers": []any{"Large"}, "replace": replace}}}
+	}
+	wantHarness(t, got, map[string]any{
+		"first": late(false), "refused": []any{false, "Replace and send", 0.0},
+		"second": late(true), "landed": []any{true, []any{[]any{"Large", "sent"}}},
+	})
+}
+
+// A message whose Esc found a draft behind the dialog says the question is
+// kept, and goes again to the session's new episode, still a message and with
+// no second Esc.
+func TestWebRemoteReplaceAfterDismissKeepsQuestion(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+jsFunction(t, string(webRemoteHTML), "offerReplaceAfterDismiss")+`
+(async () => {
+  const out = {};
+  let p = doSend('a', 'e', 'hm', { side: true, escape: true }); posts[0].no(err('dismissed_draft', '')); await p;
+  out.kept = [says[1].includes('question is kept'), says[1].includes('gone')]; out.read = calls[1][0];
+  calls.length = 0; p = sheet(); out.again = calls.splice(0); posts[1].ok({ ok: true }); out.landed = await p;
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"kept": []any{true, false}, "read": "/api/remote/session?name=a", "landed": true,
+		"again": []any{[]any{"/api/remote/send", map[string]any{"name": "a", "episode": "e2", "text": "hm", "side": true, "replace": true, "escape": false}}},
 	})
 }
 
