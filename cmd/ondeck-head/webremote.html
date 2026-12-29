@@ -6279,8 +6279,12 @@ function paletteActions(s, where) {
     } else {
       on('defer', 'd', (s.deferred ? 'Undefer ' : 'Defer ') + name + '…', s.deferred ? ['unblock'] : ['block', 'later'], () => deferSession(name, { ask: true }));
       if (s.deferred) on('blocker', 'D', 'Edit ' + name + '’s blocker…', ['edit blocker', 'reason'], () => editBlocker(name));
+      // The same sheets, opened on Pick….
+      const dated = ['until', 'date', 'time', 'schedule', 'snooze'];
+      on('defer-until', '', 'Defer ' + name + ' until a date and time…', dated, () => editBlocker(name, { pick: true }));
       on('sleep', 's', 'Sleep ' + name + '…', ['park'], () => sleepSession(name, false));
       if (s.deferred) on('sleep-blocker', 'S', 'Sleep ' + name + ', edit blocker…', [], () => sleepSession(name, true));
+      on('sleep-until', '', 'Sleep ' + name + ' until a date and time…', dated, () => sleepSession(name, true, { pick: true }));
     }
     if (board) {
       if (!s.sleeping) on('priority', 'p', name + (s.priority ? ': back in line' : ': first in the queue'), ['first in the queue', 'back in line', 'priority'], () => togglePriority(name));
