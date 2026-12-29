@@ -89,7 +89,7 @@ private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
     }
 
     @Test(arguments: ["Dropbox", "Dropbox (Personal)", "Google Drive", "GoogleDrive", "OneDrive", "OneDrive - Work",
-                      "Box", "box sync"])
+                      "Box", "box sync", "Box - Work", "My Drive", "My Drive (work)"])
     func foldersOfOtherSyncProgramsAreRefused(name: String) throws {
         try withTemporaryFolder { home in
             let root = home.appending(path: name)
@@ -133,9 +133,10 @@ private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
 
     @Test func whatIsSyncedAndLocal() throws {
         try withTemporaryFolder { home in
-            for name in ["plain", "Boxes", "Dropbox", "marked/.stfolder"] { try makeFolder(home.appending(path: name)) }
+            for name in ["plain", "Boxes", "Box of photos", "Dropbox", "marked/.stfolder"] { try makeFolder(home.appending(path: name)) }
             #expect(!BenchFolder.isSynced(home.appending(path: "plain")))
             #expect(!BenchFolder.isSynced(home.appending(path: "Boxes")))
+            #expect(!BenchFolder.isSynced(home.appending(path: "Box of photos")))
             #expect(!BenchFolder.isSynced(home.appending(path: "missing")))
             #expect(BenchFolder.isSynced(home.appending(path: "Dropbox")))
             #expect(BenchFolder.isSynced(home.appending(path: "marked")))
@@ -143,6 +144,13 @@ private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
             // Cannot be told, so it is taken not to be.
             #expect(!BenchFolder.isLocal(home.appending(path: "missing")))
         }
+    }
+
+    /// The folder the instructions name, with the real home folder. Nothing is made there.
+    @Test func theFolderInTheInstructionsIsAccepted() throws {
+        let folder = URL(filePath: "/Users/Shared/earshot-\(UUID().uuidString)")
+        #expect(try check(folder, home: FileManager.default.homeDirectoryForCurrentUser).path == folder.path)
+        #expect(!exists(folder))
     }
 
     @Test func aSyncedDesktopIsRefusedAndAnotherIsNot() throws {
@@ -216,6 +224,31 @@ private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
             let text = message(for: try #require(error))
             #expect(text.contains("could not be deleted") && text.contains("still") && text.contains("/test"))
             #expect(discard(folder).contains("could NOT be deleted"))
+        }
+    }
+
+    @Test func aSecondAttemptToDeleteSaysTheSameAsTheFirst() throws {
+        try withTemporaryFolder { home in
+            let url = home.appending(path: "kept")
+            let folder = try BenchFolder(creating: url, hey: false)
+            try Data("mine".utf8).write(to: url.appending(path: "notes.txt"))
+            for _ in 0..<2 { #expect(throws: BenchError.otherFiles) { try folder.cancel() } }
+        }
+        try withTemporaryFolder { home in
+            let folder = try BenchFolder(creating: home.appending(path: "test"), hey: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: home.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: home.path) }
+            for _ in 0..<2 { #expect(throws: BenchError.folderStays) { try folder.cancel() } }
+        }
+        // While it is still there, trying again can help.
+        try withTemporaryFolder { home in
+            let url = home.appending(path: "test")
+            let folder = try BenchFolder(creating: url, hey: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: url.path)
+            #expect(throws: BenchError.self) { try folder.cancel() }
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+            for _ in 0..<2 { try folder.cancel() }
+            #expect(!exists(url))
         }
     }
 

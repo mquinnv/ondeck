@@ -126,7 +126,7 @@ func notice(for people: [Voice], folder: URL) -> String {
 
 private func score(_ folder: URL, directory: URL) async throws {
     let info = try BenchFolder.info(in: folder)
-    let (people, talk) = try info.finished()
+    let (people, talkInfo) = try info.finished()
     let config = try Config.load(from: directory)
     let voices = try voices(labelled: people.compactMap(\.label), among: VoiceStore(directory: directory).all(),
                             model: WeSpeakerEmbedder.modelName)
@@ -152,7 +152,9 @@ private func score(_ folder: URL, directory: URL) async throws {
         takes.append(BenchTake(speaker: voices[index].name, lines: take.lines,
                                pieces: try await pieces(take, number: index + 1)))
     }
-    let result = scoreBench(takes, talk: BenchTalk(lines: talk.lines, pieces: try await pieces(talk, number: 3)), voices: voices, name: name,
+    let talk = BenchTalk(lines: talkInfo.lines, sentences: BenchLines.mentions,
+                         pieces: try await pieces(talkInfo, number: 3))
+    let result = scoreBench(takes, talk: talk, voices: voices, name: name,
                             match: config.match)
     print("\n" + report(result, chunk: Double(SileroDetector.chunkSize) / Double(sampleRate), load: load,
                         processors: ProcessInfo.processInfo.activeProcessorCount))

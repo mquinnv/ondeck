@@ -18,18 +18,19 @@ enum BenchLines {
         return questions[person].map { BenchLine(kind: .call, text: "\(name), \($0)") } + commands.joined()
     }
 
-    /// Said in ordinary talk. None of them calls the agent.
+    /// Said in ordinary talk. None of them calls the agent. Each has words of
+    /// its own, by which the score can tell that it was read.
     static let mentions = [
-        "I asked Claude about that yesterday.",
+        "I asked Claude about the weather forecast yesterday.",
         "Claude said the bridge was the quickest way.",
-        "Do you think Claude knows where the key is?",
+        "Do you think Claude knows where the silver key is?",
         "Claude's answer was a bit long, to be honest.",
         "We could ask Claude, but let's try it ourselves first.",
-        "I had Claude Code running all afternoon.",
-        "That's what Claude thinks, anyway.",
-        "Claude was right about the second door.",
-        "Did you see what Claude wrote in the notes?",
-        "I'll tell Claude about it later.",
+        "I had Claude Code running tests all afternoon.",
+        "That's what Claude thinks about the mirror puzzle, anyway.",
+        "Claude was right about the second wooden door.",
+        "Did you see what Claude wrote in the notes this morning?",
+        "I'll tell Claude about the broken lamp later.",
     ]
 
     private static let questions = [[

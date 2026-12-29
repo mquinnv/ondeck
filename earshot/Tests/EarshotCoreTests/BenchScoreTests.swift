@@ -41,13 +41,22 @@ private func take(_ speaker: String, _ kinds: [LineKind], _ pieces: [HeardPiece]
 /// Ten sentences that mention the agent, as they come up in five minutes of talk.
 private let mentions = (0..<10).map { ShownLine(number: $0 + 1, kind: .mention, shown: Double(15 + $0 * 28)) }
 
+private let sentences = [
+    "I asked Claude about the red kettle.", "We told Claude to paint seven boats.", "Did Claude find your lost gloves?",
+    "Maybe Claude likes cold soup.", "He sent Claude a photo of the garden.", "Why would Claude count sheep all night?",
+    "They showed Claude an empty box.", "She thinks Claude's hat looks silly.", "Nobody gave Claude the train ticket.",
+    "I left Claude on the kitchen table.",
+]
+
 /// The first `count` of them read out.
 private func readOut(_ count: Int) -> [HeardPiece] {
-    mentions.prefix(count).map { piece("I asked Claude.", by: alex, from: $0.shown + 1, to: $0.shown + 3) }
+    zip(mentions, sentences).prefix(count).map { line, sentence in
+        piece(sentence, by: alex, from: line.shown + 1, to: line.shown + 3)
+    }
 }
 
 private func result(_ takes: [BenchTake], talk: [HeardPiece] = readOut(10)) -> BenchResult {
-    scoreBench(takes, talk: BenchTalk(lines: mentions, pieces: talk), voices: voices, name: claude,
+    scoreBench(takes, talk: BenchTalk(lines: mentions, sentences: sentences, pieces: talk), voices: voices, name: claude,
                match: MatchConfig())
 }
 
@@ -135,18 +144,46 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = readOut(10)) -> B
         #expect(passes(found.score) == isMeasured)
     }
 
-    @Test func aMentionIsHeardOnlyInWordsWhileItIsOnScreen() {
-        let lines = readOut(6) + [
-            // Noise, of which the transcriber made nothing.
-            piece("", by: alex, from: 184, to: 186),
-            // Talk that had begun before and stopped as the sentence came up.
-            piece("Look at that.", by: alex, from: 208, to: 211.5),
-            // Talk after it had gone.
-            piece("Look at that.", by: alex, from: 250, to: 255),
-            // Talk that ran straight on into the sentence.
-            piece("Look at that. I asked Claude.", by: alex, from: 264, to: 271),
-        ]
-        #expect(both(talk: lines) { _ in }.mentions == Tally(heard: 7, of: 10))
+    @Test func otherTalkInEveryWindowIsNoMention() {
+        let chat = mentions.map {
+            piece("I think it was the one on the left, or is that a door?", by: alex, from: $0.shown + 1, to: $0.shown + 8)
+        }
+        let found = both(talk: chat) { _ in }
+        #expect(found.mentions == Tally(heard: 0, of: 10))
+        #expect(found.score.falseWakes == nil)
+        #expect(!passes(found.score))
+    }
+
+    /// Whether the first sentence counts as heard. It is on screen from 15 to 25.
+    private func isHeard(_ pieces: (text: String, from: Double, to: Double)...) -> Bool {
+        both(talk: pieces.map { piece($0.text, by: alex, from: $0.from, to: $0.to) }) { _ in }.mentions.heard == 1
+    }
+
+    @Test func aMentionCountsByHalfOfItsOwnWords() {
+        #expect(isHeard(("I asked cloud about the red kettle.", 16, 18)))
+        #expect(isHeard(("i ASKED clawed, about the... red cattle", 16, 18)))
+        // "asked", "red" and "kettle" count, so one is too few, and the common words add nothing.
+        #expect(!isHeard(("I asked Claude about the.", 16, 18)))
+        #expect(!isHeard(("Red, red, red.", 16, 18)))
+        #expect(!isHeard(("", 16, 18)))
+    }
+
+    @Test func aMentionCanBeInSeveralPiecesOrBeReadLate() {
+        #expect(isHeard(("I asked Claude", 16, 17), ("about the red one.", 18, 20)))
+        #expect(isHeard(("Look at that. I asked Claude about the red kettle.", 10, 18)))
+        #expect(isHeard(("I asked Claude about the red kettle.", 24, 28)))
+        #expect(!isHeard(("I asked Claude about the red kettle.", 26, 28)))
+        #expect(!isHeard(("I asked Claude about the red kettle.", 11, 14)))
+    }
+
+    @Test func aMentionInTheWindowOfAnotherCountsForNeither() {
+        #expect(!isHeard(("I asked Claude about the red kettle.", 44, 46)))
+    }
+
+    @Test func wordsThatCount() {
+        #expect(countedWords(in: "I'll ask Claude's sister, the tall sister.", name: claude) == ["ask", "sister", "tall"])
+        // Unless nothing else is left.
+        #expect(countedWords(in: "It is Claude\u{2019}s.", name: claude) == ["it", "is"])
     }
 
     @Test func theFirstTenLinesAreNotScored() {
@@ -313,7 +350,7 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = readOut(10)) -> B
         base.minSpeech = 0.7
         base.unsureExtra = 0.2
         let take = take("alex", [.call], calls(1, by: alex))
-        let match = scoreBench([take], talk: BenchTalk(lines: [], pieces: []), voices: voices, name: claude, match: base).match
+        let match = scoreBench([take], talk: BenchTalk(lines: [], sentences: [], pieces: []), voices: voices, name: claude, match: base).match
         #expect(match.minSpeech == 0.7)
         #expect(match.unsureExtra == 0.2)
     }

@@ -88,6 +88,8 @@ final class BenchFolder: Sendable {
     /// Nil once cancelled. It is locked while files are made or deleted, so that
     /// none can appear after the deletion.
     private let info: Mutex<BenchInfo?>
+    /// How the deletion ended, once the recording is gone. Used only while `info` is locked.
+    private let outcome = Mutex<Result<Void, BenchError>?>(nil)
 
     /// Makes the folder private and keeps it out of backups before there is
     /// anything in it, then marks it as ours, so that `delete` knows it even if
@@ -149,12 +151,14 @@ final class BenchFolder: Sendable {
             || identity(folder.appending(path: ".stfolder")) != nil
     }
 
-    /// "Dropbox", but also "Dropbox (Personal)" and "OneDrive - Work".
+    /// "Dropbox", but also "Dropbox (Personal)" and "OneDrive - Work". Not "Box
+    /// of photos", which is an ordinary name.
     private static func isSyncName(_ name: String) -> Bool {
         let name = name.lowercased()
-        return ["dropbox", "google drive", "googledrive", "onedrive", "box", "box sync"].contains {
-            name == $0 || name.hasPrefix($0 + " ")
-        }
+        return ["dropbox", "google drive", "googledrive", "my drive", "onedrive", "box", "box sync"].contains(name)
+            || ["dropbox ", "google drive ", "googledrive ", "my drive (", "onedrive ", "box - "].contains {
+                name.hasPrefix($0)
+            }
     }
 
     /// Whether it is on a disk of this Mac. If that cannot be told, it is not.
@@ -191,14 +195,22 @@ final class BenchFolder: Sendable {
         }
     }
 
-    /// Deletes the recording, and lets nothing more be added to it.
+    /// Deletes the recording, and lets nothing more be added to it. An error and
+    /// Control-C can both ask for this, and then get the same answer. Only while
+    /// some of the recording is still there is it tried again.
     func cancel() throws {
         try info.withLock {
-            let isRepeated = $0 == nil
             $0 = nil
+            if let outcome = outcome.withLock({ $0 }) { return try outcome.get() }
             do {
                 try Self.delete(url.path)
-            } catch BenchError.nothingThere where isRepeated {}
+            } catch BenchError.nothingThere {
+                // Somebody else deleted it.
+            } catch let error as BenchError where error == .otherFiles || error == .folderStays {
+                outcome.withLock { $0 = .failure(error) }
+                throw error
+            }
+            outcome.withLock { $0 = .success(()) }
         }
     }
 

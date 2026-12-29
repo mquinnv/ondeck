@@ -45,11 +45,13 @@ when you press Return:
    and read the next one.
 2. Player Two reads 70 others.
 3. You both just talk for 5 minutes. Now and then a sentence appears for one of you to read aloud
-   within 10 seconds. At least 8 of the 10 must be heard, or this part does not count and the test fails.
+   within 10 seconds, as it is written. At least 8 of the 10 must be recognised by their words, or this part
+   does not count and the test fails.
 
 The folder must be new or empty. It cannot be on a network disk, inside a git repository, or in a folder of
 iCloud, Dropbox, Google Drive, OneDrive, Box or Syncthing. **earshot cannot detect every sync or backup
-program, so choose a folder that none copies.** If your home folder is itself a git repository, nothing inside it will do, but the folder above will.
+program, so choose a folder that none copies.** If your home folder is itself a git repository, nothing
+inside it will do, but the folder above will.
 
 **To stop,** press Control-C. What was recorded until then is deleted. Control-Z does nothing while recording.
 
@@ -96,7 +98,7 @@ Numbers only: no names, and nothing anybody said.
 | Wrong enrolled person | at most 1 of 100 | |
 | Called and noticed | at least 95 of 100 | |
 | Woke during ordinary talk | 0 | |
-| Mentions heard in ordinary talk | at least 8 of 10 | |
+| Mentions read and recognised in ordinary talk | at least 8 of 10 | |
 | Median seconds from end of speech to answer, at the most | at most 1.5 | |
 | "Stop" obeyed, each person | no mark, of 5 | |
 | "Quiet" obeyed, each person | no mark, of 5 | |

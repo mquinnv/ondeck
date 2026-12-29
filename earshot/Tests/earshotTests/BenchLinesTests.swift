@@ -1,4 +1,4 @@
-import EarshotCore
+@testable import EarshotCore
 import Testing
 @testable import earshot
 
@@ -27,6 +27,18 @@ import Testing
         let calls = (BenchLines.calls(person: 0, hey: false) + BenchLines.calls(person: 1, hey: false))
             .filter { $0.kind == .call }.map(\.text)
         #expect(Set(calls).count == 120)
+    }
+
+    /// Reading one of them must never count as reading another.
+    @Test func eachMentionHasEnoughWordsOfItsOwn() {
+        let name = WakeName(name: "Claude", aliases: [])
+        for one in BenchLines.mentions {
+            let own = countedWords(in: one, name: name)
+            #expect(own.count >= 4, "\(one)")
+            for other in BenchLines.mentions where other != one {
+                #expect(own.intersection(countedWords(in: other, name: name)).count * 2 < own.count, "\(one) \(other)")
+            }
+        }
     }
 
     @Test func tenMentionsThatAreNotCalls() {

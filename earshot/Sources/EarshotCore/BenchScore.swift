@@ -89,13 +89,16 @@ public struct BenchTake: Sendable {
 /// How many seconds a sentence to read in ordinary talk stays on screen.
 public let mentionSeconds = 10
 
-/// Ordinary talk, with the lines in it that mention the agent.
+/// Ordinary talk, with the lines in it that mention the agent. Line 1 is the
+/// first of `sentences`.
 public struct BenchTalk: Sendable {
     public let lines: [ShownLine]
+    public let sentences: [String]
     public let pieces: [HeardPiece]
 
-    public init(lines: [ShownLine], pieces: [HeardPiece]) {
+    public init(lines: [ShownLine], sentences: [String], pieces: [HeardPiece]) {
         self.lines = lines
+        self.sentences = sentences
         self.pieces = pieces
     }
 }
@@ -120,7 +123,7 @@ public struct BenchResult: Sendable {
     /// The settings chosen, which the score is for.
     public let match: MatchConfig
     public let people: [PersonResult]
-    /// The sentences in ordinary talk that were heard while on screen.
+    /// The sentences in ordinary talk that were read out while on screen.
     public let mentions: Tally
     public let piecesInTalk, tonesInTalk: Int
 }
@@ -168,12 +171,40 @@ private func piecesByLine(_ take: BenchTake) -> [[HeardPiece]] {
     return found
 }
 
-/// The lines during which at least a second of speech with words in it was heard.
-private func mentionsHeard(in talk: BenchTalk) -> Tally {
-    let spoken = talk.pieces.filter { !words($0.text).isEmpty }
+/// Words that turn up in any talk, so that hearing them says nothing.
+private let commonWords: Set = [
+    "a", "about", "all", "am", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could", "did", "do",
+    "does", "don", "for", "from", "get", "go", "got", "had", "has", "have", "he", "her", "here", "him", "his", "how",
+    "i", "if", "in", "is", "it", "just", "know", "let", "like", "me", "my", "no", "not", "now", "of", "oh", "ok",
+    "okay", "on", "one", "or", "our", "out", "she", "should", "so", "some", "that", "the", "them", "then", "there",
+    "they", "this", "to", "up", "us", "was", "we", "well", "were", "what", "when", "where", "which", "who", "why",
+    "will", "with", "would", "yeah", "yes", "you", "your",
+]
+
+/// The words of `text` in lower case, each up to its apostrophe: "let" for "let's".
+private func plainWords(_ text: String) -> Set<String> {
+    Set(words(text).compactMap { $0.split { $0 == "'" || $0 == "\u{2019}" }.first.map(String.init) })
+}
+
+/// The words by which `sentence` is known. The name is not one, as it may be
+/// misheard. Common ones are used only if there are no others.
+func countedWords(in sentence: String, name: WakeName) -> Set<String> {
+    let all = plainWords(sentence).filter { !name.isName($0) }
+    let telling = all.subtracting(commonWords)
+    return telling.isEmpty ? all : telling
+}
+
+/// The lines that were read out: at least half of the counted words of the
+/// sentence are in what was heard while it was on screen.
+private func mentionsHeard(in talk: BenchTalk, name: WakeName) -> Tally {
     let heard = talk.lines.count { line in
+        guard talk.sentences.indices.contains(line.number - 1) else { return false }
+        let counted = countedWords(in: talk.sentences[line.number - 1], name: name)
         let begin = line.shown + reaction, end = line.shown + Double(mentionSeconds)
-        return spoken.contains { min($0.end, end) - max($0.start, begin) >= 1 }
+        // Also what began before or ended later, as people read slowly or run on.
+        let said = talk.pieces.filter { $0.start < end && $0.end > begin }.map { plainWords($0.text) }
+        let found = counted.intersection(said.reduce([]) { $0.union($1) })
+        return !counted.isEmpty && found.count * 2 >= counted.count
     }
     return Tally(heard: heard, of: talk.lines.count)
 }
@@ -234,7 +265,7 @@ public func scoreBench(_ takes: [BenchTake], talk: BenchTalk, voices: [Voice], n
 
     // Each piece by itself, or a "quiet" heard by mistake would hide what follows.
     let answers = talk.pieces.flatMap { judge([$0], voices: voices, name: name, match: match).actions }
-    let mentions = mentionsHeard(in: talk)
+    let mentions = mentionsHeard(in: talk, name: name)
     let score = BenchScore(
         lines: people.map(\.lines).reduce(0, +), right: people.map(\.right).reduce(0, +),
         wrongPerson: people.map(\.wrongPerson).reduce(0, +), noticed: people.map(\.noticed).reduce(0, +),
