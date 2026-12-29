@@ -10,6 +10,8 @@ public enum Address: Equatable, Sendable {
 /// sentence, or right after a greeting that starts one.
 public struct WakeName: Sendable {
     private let spellings: [String]
+    /// The name and its aliases.
+    private let listed: [String]
     /// "cloud", when it is heard for "Claude" without being a listed alias.
     private let soundalike: String?
     private let heyOnly: Bool
@@ -21,10 +23,30 @@ public struct WakeName: Sendable {
     public init(name: String, aliases: [String], heyOnly: Bool = false) {
         // An alias with nothing to say would match a sentence with no words.
         let spoken = aliases.filter { $0.contains { $0.isLetter || $0.isNumber } }
-        let listed = ([name] + spoken).map { $0.lowercased() }
+        listed = ([name] + spoken).map { $0.lowercased() }
         soundalike = listed[0] == "claude" && !listed.contains("cloud") ? "cloud" : nil
         spellings = listed + (soundalike.map { [$0] } ?? [])
         self.heyOnly = heyOnly
+    }
+
+    /// Whether `term` is nothing but the name or an alias, or says nothing at all.
+    public func isName(_ term: String) -> Bool {
+        let term = words(term)
+        return term.isEmpty || listed.contains { words($0) == term }
+    }
+
+    /// Whether correcting `plain` put in a name that was not heard, or made it a call.
+    public func isAdded(by corrected: String, to plain: String) -> Bool {
+        mentions(in: corrected) > mentions(in: plain)
+            || parse(corrected) != .none && parse(plain) == .none
+    }
+
+    /// How often the name or an alias is in `text`, "Claude's" included.
+    private func mentions(in text: String) -> Int {
+        let heard = words(text).map(withoutPossessive)
+        return listed.map(words).reduce(0) { count, name in
+            count + heard.indices.filter { heard[$0...].starts(with: name) }.count
+        }
     }
 
     public func parse(_ text: String) -> Address {
@@ -94,10 +116,6 @@ public struct WakeName: Sendable {
         return after
     }
 
-    private func withoutPossessive(_ word: String) -> String {
-        word.hasSuffix("'s") || word.hasSuffix("\u{2019}s") ? String(word.dropLast(2)) : word
-    }
-
     private func afterPunctuation(_ text: Substring) -> String {
         var rest = text.drop { $0.isWhitespace || ",;:.!?…-–—".contains($0) }
         while rest.last?.isWhitespace == true { rest.removeLast() }
@@ -129,6 +147,11 @@ enum Hush: Equatable {
         guard !words.isEmpty, words.allSatisfy({ $0 == "stop" || $0 == "quiet" }) else { return nil }
         self = words.contains("quiet") ? .quiet : .stop
     }
+}
+
+/// "alex" for "alex's".
+func withoutPossessive(_ word: String) -> String {
+    word.hasSuffix("'s") || word.hasSuffix("\u{2019}s") ? String(word.dropLast(2)) : word
 }
 
 /// The words of `text` in lower case, without punctuation.

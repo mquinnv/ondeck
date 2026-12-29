@@ -96,14 +96,21 @@ public struct VoiceStore: Sendable {
         if taken { throw VoiceStoreError.labelTaken }
     }
 
-    /// Whether `label` is, or holds as whole words, the person's name or a spelling of it.
+    /// Whether `label` is, or holds as whole words, the person's name or a
+    /// spelling of it. "Alex's" and "'Alex'" hold "Alex".
     private func gives(_ label: String, away voice: Voice) -> Bool {
-        let labelWords = words(label)
+        let labelWords = bareWords(label)
         return ([voice.name] + voice.spellings).contains { name in
-            let nameWords = words(name)
+            let nameWords = bareWords(name)
             return same(label, name)
                 || !nameWords.isEmpty && labelWords.indices.contains { labelWords[$0...].starts(with: nameWords) }
         }
+    }
+
+    private func bareWords(_ text: String) -> [String] {
+        words(text)
+            .map { withoutPossessive($0).trimmingCharacters(in: CharacterSet(charactersIn: "'\u{2019}")) }
+            .filter { !$0.isEmpty }
     }
 
     private func same(_ a: String, _ b: String) -> Bool {

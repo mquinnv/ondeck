@@ -102,3 +102,28 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
         #expect(strict.parse("Hey Claude, where next?") == .called("where next?"))
     }
 }
+
+@Suite struct AddedNameTests {
+    private let name = WakeName(name: "Claude", aliases: ["Big Claw"])
+
+    @Test(arguments: [("Claude", true), ("claude!", true), ("BIG claw", true), ("", true), ("Hyrule", false),
+                      ("Claude Monet", false), ("Claw", false)])
+    func termsThatAreTheName(term: String, isName: Bool) {
+        #expect(name.isName(term) == isName)
+    }
+
+    @Test(arguments: [
+        ("Clause four is unclear.", "Claude 4 is unclear.", true),
+        ("He met Clause.", "He met Claude.", true),
+        ("Clause four.", "Claude's four.", true),
+        ("Claude, ask Clause.", "Claude, ask Claude.", true),
+        ("The big clue.", "The big claw.", true),
+        ("Clown, look at that.", "Cloud, look at that.", true),    // counts as a call
+        ("He met a clown.", "He met a cloud.", false),
+        ("Claude, where is Hirul?", "Claude, where is Hyrule?", false),
+        ("Where is Hirul?", "Where is Hyrule?", false),
+    ])
+    func aNameThatWasNotHeard(plain: String, corrected: String, isAdded: Bool) {
+        #expect(name.isAdded(by: corrected, to: plain) == isAdded)
+    }
+}
