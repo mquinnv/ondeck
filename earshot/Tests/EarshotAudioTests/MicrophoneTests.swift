@@ -1,4 +1,5 @@
 import AVFoundation
+import Synchronization
 import Testing
 @testable import EarshotAudio
 
@@ -37,7 +38,7 @@ import Testing
     }
 
     @Test func aFormatWithNoSoundIsRefused() throws {
-        #expect(throws: MicrophoneError.failed) { try Resampler(from: AVAudioFormat()) }
+        #expect(throws: MicrophoneError.failed(nil)) { try Resampler(from: AVAudioFormat()) }
     }
 
     /// The audio system calls a tap on its own thread, where code that belongs
@@ -58,7 +59,7 @@ import Testing
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
         let (stream, continuation) = AsyncThrowingStream<[Float], any Error>.makeStream()
-        try Microphone.tap(player, into: continuation)
+        try tap(player, into: SoundFeed(continuation))
         try engine.start()
         player.scheduleBuffer(try tone(format, seconds: 1), completionHandler: nil)
         player.play()
@@ -66,5 +67,155 @@ import Testing
         for _ in 0..<12 { _ = try engine.renderOffline(4096, to: output) }
         engine.stop()
         return stream
+    }
+}
+
+private let desk = InputDevice(id: "1", name: "Desk"), headset = InputDevice(id: "2", name: "Headset")
+
+/// A microphone that is not there. `whileConnecting` runs during each
+/// connection, with its number.
+private final class FakeInput: AudioInput, Sendable {
+    struct State {
+        var device: InputDevice? = desk
+        var isRunning = false
+        var connections = 0
+        var feed: SoundFeed?
+        var changed: (@Sendable () -> Void)?
+    }
+
+    let state = Mutex(State())
+    private let whileConnecting: @Sendable (Int, inout State) throws -> Void
+    private let cannotObserve: Bool
+
+    init(cannotObserve: Bool = false, whileConnecting: @escaping @Sendable (Int, inout State) throws -> Void = { _, _ in }) {
+        self.cannotObserve = cannotObserve
+        self.whileConnecting = whileConnecting
+    }
+
+    var isAllowed: Bool { true }
+    var device: InputDevice? { state.withLock { $0.device } }
+    var isRunning: Bool { state.withLock { $0.isRunning } }
+    var isObserved: Bool { state.withLock { $0.changed != nil } }
+
+    func connect(to feed: SoundFeed) throws {
+        try state.withLock {
+            $0.connections += 1
+            $0.isRunning = true
+            $0.feed = feed
+            try whileConnecting($0.connections, &$0)
+        }
+    }
+
+    func disconnect() { state.withLock { $0.isRunning = false } }
+
+    func observe(_ changed: @escaping @Sendable () -> Void) throws -> () -> Void {
+        if cannotObserve { throw NSError(domain: "listener", code: 5) }
+        state.withLock { $0.changed = changed }
+        return { self.state.withLock { $0.changed = nil } }
+    }
+
+    func change(_ body: (inout State) -> Void) {
+        state.withLock { body(&$0); return $0.changed }?()
+    }
+}
+
+/// How the microphone starts, changes and ends, on a device that is not there.
+@Suite(.timeLimit(.minutes(1))) struct MicrophoneChangeTests {
+    /// Never looks whether sound still comes.
+    private func microphone(_ input: FakeInput) -> Microphone {
+        Microphone(input: input, wait: { try await Task.sleep(for: .seconds(3600)) })
+    }
+
+    private func ending(_ stream: AsyncThrowingStream<[Float], any Error>) async -> MicrophoneError? {
+        do {
+            for try await _ in stream {}
+            return nil
+        } catch {
+            return error as? MicrophoneError
+        }
+    }
+
+    @Test func aChangeIsAlreadyWatchedForWhileItStarts() async throws {
+        let watched = Mutex(false)
+        let input = FakeInput { _, state in watched.withLock { $0 = state.changed != nil } }
+        let microphone = microphone(input)
+        let stream = try await microphone.start()
+        #expect(watched.withLock { $0 })
+        await microphone.stop()
+        #expect(await ending(stream) == nil)
+        #expect(!input.isObserved)
+    }
+
+    @Test(arguments: [(headset, .changed), (nil, .notFound)] as [(InputDevice?, MicrophoneError)])
+    func anotherDeviceWhileItStartsIsAnError(device: InputDevice?, error: MicrophoneError) async {
+        let input = FakeInput { _, state in state.device = device }
+        await #expect(throws: error) { try await microphone(input).start() }
+        #expect(!input.isRunning)
+        #expect(!input.isObserved)
+    }
+
+    @Test func itStartsAgainIfAChangeStoppedItWhileStarting() async throws {
+        let input = FakeInput { connection, state in state.isRunning = connection > 1 }
+        let microphone = microphone(input)
+        let stream = try await microphone.start()
+        #expect(input.isRunning)
+        await microphone.stop()
+        #expect(await ending(stream) == nil)
+    }
+
+    @Test func itGivesUpIfItNeverRuns() async {
+        let input = FakeInput { _, state in state.isRunning = false }
+        await #expect(throws: MicrophoneError.failed(nil)) { try await microphone(input).start() }
+        #expect(input.state.withLock { $0.connections } == 2)
+        #expect(!input.isObserved)
+    }
+
+    @Test func aFailedStartKeepsItsCauseAndIsUndone() async {
+        let cause = NSError(domain: "engine", code: -7, userInfo: [NSLocalizedDescriptionKey: "Desk"])
+        let input = FakeInput { _, _ in throw cause }
+        let error = await #expect(throws: MicrophoneError.self) { try await microphone(input).start() }
+        #expect(error == .failed(.init(cause)))
+        #expect(error?.description == "the microphone could not be started (engine -7)")
+        #expect(!input.isRunning)
+        #expect(!input.isObserved)
+    }
+
+    @Test func itDoesNotStartIfChangesCannotBeWatchedFor() async {
+        let input = FakeInput(cannotObserve: true)
+        await #expect(throws: MicrophoneError.failed(.init(NSError(domain: "listener", code: 5)))) {
+            try await microphone(input).start()
+        }
+        #expect(!input.isRunning)
+    }
+
+    @Test(arguments: [(headset, .changed), (nil, .notFound)] as [(InputDevice?, MicrophoneError)])
+    func anotherDeviceLaterEndsTheSound(device: InputDevice?, error: MicrophoneError) async throws {
+        let input = FakeInput()
+        let microphone = microphone(input)
+        let stream = try await microphone.start()
+        input.change { $0.device = device }
+        #expect(await ending(stream) == error)
+        #expect(!input.isRunning)
+    }
+
+    /// The time moves only when the microphone waits, by a second each time.
+    @Test func threeSecondsWithoutSoundEndIt() async throws {
+        let input = FakeInput()
+        let start = SuspendingClock.now
+        let seconds = Mutex(0)
+        let microphone = Microphone(input: input, now: { start + .seconds(seconds.withLock { $0 }) }, wait: {
+            try Task.checkCancellation()
+            let second = seconds.withLock { $0 += 1; return $0 }
+            // Sound comes up to the tenth second.
+            if second <= 10 { input.state.withLock { $0.feed }?.add([0]) }
+            if second > 100 { throw CancellationError() }
+        })
+        let stream = try await microphone.start()
+        // In case it never ends by itself.
+        let stop = Task { try await Task.sleep(for: .seconds(2)); await microphone.stop() }
+        #expect(await ending(stream) == .silent)
+        stop.cancel()
+        #expect(seconds.withLock { $0 } == 13)
+        #expect(!input.isRunning)
     }
 }
