@@ -2,7 +2,7 @@
 
 What earshot uses that is not ours. All of it may be used privately and commercially. Checked
 2026-12-29. None of it is in this repository: Swift fetches the code when building, and FluidAudio
-fetches the models from Hugging Face the first time each is needed.
+fetches the models from Hugging Face the first time each is needed, or all at once with `earshot models`.
 
 ## Code
 

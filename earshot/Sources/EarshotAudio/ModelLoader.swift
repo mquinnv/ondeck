@@ -10,10 +10,10 @@ public enum ModelError: Error, Equatable, CustomStringConvertible, Sendable {
             the speech models could not be downloaded: check the network and the free space on the disk, \
             and try again
             """
-        case .notOnThisMac: "the speech models are not on this Mac yet: run `earshot enroll` once"
+        case .notOnThisMac: "the speech models are not on this Mac yet: run `earshot models` once"
         case .unusable: """
             a speech model could not be loaded: if this happens again, delete \
-            ~/Library/Application Support/ondeck/earshot/Models and it will be downloaded anew
+            ~/Library/Application Support/ondeck/earshot/Models and run `earshot models`
             """
         }
     }
@@ -65,22 +65,6 @@ actor ModelLoader {
             throw error
         } catch {
             throw ModelError.unusable
-        }
-    }
-}
-
-/// Throws unless each of `names` is whole in `folder`. FluidAudio looks too, but
-/// makes the folder first, and does not notice a weight file that is not there.
-func requireModels(_ names: some Sequence<String>, in folder: URL) throws {
-    let files = names.flatMap { name in
-        name.hasSuffix(".mlmodelc")
-            ? ["coremldata.bin", "model.mil", "weights/weight.bin"].map { "\(name)/\($0)" } : [name]
-    }
-    for file in files.map({ folder.appending(path: $0).path }) {
-        var info = stat()
-        // A download that broke off leaves its part beside the place of the file.
-        guard stat(file, &info) == 0, info.st_size > 0, stat(file + ".partial", &info) != 0 else {
-            throw ModelError.notOnThisMac
         }
     }
 }

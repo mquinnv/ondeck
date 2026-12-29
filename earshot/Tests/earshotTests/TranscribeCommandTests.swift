@@ -23,20 +23,30 @@ private func voice(_ name: String, _ label: String, spellings: [String] = []) ->
 
 private struct Leak: Error, CustomStringConvertible { let description = "secret" }
 
-/// Hears `says[value]`, and speech in anything but a press of zeros.
+/// How likely the fake detector finds speech in a sample. In any other it is sure.
+private let likelihoods: [Int16: Float] = [0: 0, 5: 0.05, 6: 0.2]
+
+/// Hears `says[value]` for the first sample that is not quiet.
 private final class Fakes: Sendable {
     let heard = Mutex<[[Float]]>([])
     let says: [Int16: String]
 
-    init(_ says: [Int16: String] = [:]) { self.says = says }
+    let onlyAfterQuiet: Bool
+
+    init(_ says: [Int16: String] = [:], onlyAfterQuiet: Bool = false) {
+        self.says = says
+        self.onlyAfterQuiet = onlyAfterQuiet
+    }
 
     var engines: PressEngines {
-        PressEngines { samples in
-            samples.contains { $0 != 0 }
+        PressEngines(chunkSize: 1000) { samples in
+            stride(from: 0, to: samples.count, by: 1000).map { start in
+                samples[start..<min(start + 1000, samples.count)].map { likelihoods[Int16($0 * 32768)] ?? 1 }.max()!
+            }
         } transcribe: { [self] samples in
             heard.withLock { $0.append(samples) }
-            guard let text = says[Int16(samples[0] * 32768)] else { throw Leak() }
-            return text
+            guard let text = says[Int16((samples.first { $0 != 0 } ?? 0) * 32768)] else { throw Leak() }
+            return onlyAfterQuiet && samples[0] != 0 ? "" : text
         }
     }
 }
@@ -140,17 +150,17 @@ private let ready = #"{"ready":true}"#
     /// The transcriber sometimes writes nothing for one short word with a pause
     /// on each side. A second of quiet in front, with nothing cut, mends that.
     @Test func aWordThatIsMissedIsListenedToAgain() async {
-        let fakes = Fakes([1: "", 0: "Yes."])
+        let fakes = Fakes([1: "Yes."], onlyAfterQuiet: true)
         let (lines, _) = await run([request(press(1))], fakes)
         #expect(lines == [ready, #"{"text":"Yes."}"#])
         #expect(fakes.heard.withLock { $0.map(\.count) } == [8000, 24000])
         #expect(fakes.heard.withLock { $0[1].suffix(8000) == $0[0][...] })
-        #expect(await run([request(press(1))], Fakes([1: "", 0: ""])).lines == [ready, #"{"text":""}"#])
+        #expect(await run([request(press(1))], Fakes([1: ""])).lines == [ready, #"{"text":""}"#])
     }
 
     /// A stop alone says nothing.
     @Test func textWithoutAWordIsEmpty() async {
-        let (lines, _) = await run([request(press(1)) + request(press(2))], Fakes([0: ".", 1: " .", 2: " 7. "]))
+        let (lines, _) = await run([request(press(1)) + request(press(2))], Fakes([1: " .", 2: " 7. "]))
         #expect(lines == [ready, #"{"text":""}"#, #"{"text":"7."}"#])
     }
 
@@ -204,8 +214,54 @@ private let ready = #"{"ready":true}"#
                                 to: output.fileHandleForWriting.fileDescriptor, engines: Fakes().engines) { [] }
     }
 
-    @Test func itTakesNoArguments() {
-        #expect(CommandError.usage.description.contains("earshot transcribe\n"))
+}
+
+/// Sound in seconds of one value each, in chunks of a quarter of a second.
+@Suite struct LongPauseTests {
+    private func sound(_ parts: [(value: Float, seconds: Double)]) -> [Float] {
+        parts.flatMap { [Float](repeating: $0.value, count: Int($0.seconds * 16000)) }
+    }
+
+    /// The value of a sample is how likely it is speech.
+    private func shortened(_ parts: [(value: Float, seconds: Double)]) -> [Float] {
+        let samples = sound(parts)
+        return withoutLongPauses(samples, likelihoods: stride(from: 0, to: samples.count, by: 4000).map { samples[$0] },
+                                 chunkSize: 4000)
+    }
+
+    @Test func aLongPauseKeepsASecondOnEachSide() {
+        #expect(shortened([(1, 9), (0, 10), (0.9, 1), (0.05, 7), (1, 2)])
+            == sound([(1, 9), (0, 2), (0.9, 1), (0.05, 2), (1, 2)]))
+    }
+
+    @Test func quietAtTheEndsIsShortenedToo() {
+        #expect(shortened([(0, 12), (1, 1), (0, 5)]) == sound([(0, 1), (1, 1), (0, 1)]))
+    }
+
+    @Test func aPauseOfThreeSecondsIsLeft() {
+        let parts: [(value: Float, seconds: Double)] = [(0, 3), (1, 12), (0, 3), (1, 2), (0, 3)]
+        #expect(shortened(parts) == sound(parts))
+    }
+
+    /// The transcriber takes 15 s at once, and loses nothing in that.
+    @Test func aPressOfFifteenSecondsIsLeft() {
+        let parts: [(value: Float, seconds: Double)] = [(1, 2), (0, 11), (1, 2)]
+        #expect(shortened(parts) == sound(parts))
+    }
+
+    /// It may be a word said quietly.
+    @Test func whatMayBeSpeechIsKeptWithTheSecondsAroundIt() {
+        #expect(shortened([(1, 5), (0, 5), (0.15, 0.25), (0, 5), (1, 5)])
+            == sound([(1, 5), (0, 2), (0.15, 0.25), (0, 2), (1, 5)]))
+    }
+
+    @Test func aPressIsShortenedBeforeItIsTranscribed() async {
+        let fakes = Fakes([1: "a", 2: "b"])
+        let long = press(1, samples: 160_000) + press(5, samples: 160_000) + press(2, samples: 16000)
+        #expect(await run([request(long)], fakes).lines == [ready, #"{"text":"a"}"#])
+        let heard = fakes.heard.withLock { $0 }
+        #expect(heard.count == 1 && heard[0].count == 160_000 + 32000 + 16000)
+        #expect(heard[0].last == Float(2) / 32768)
     }
 }
 
@@ -265,13 +321,12 @@ private final class Program {
     private var unread = Data()
 
     /// Any use of the network or a microphone kills it.
-    init(state: URL, home: URL? = nil) throws {
+    init(_ arguments: [String] = ["transcribe"], state: URL, home: URL? = nil) throws {
         process.executableURL = URL(filePath: "/usr/bin/sandbox-exec")
         process.arguments = ["-p", """
             (version 1)(allow default)
             (deny network* (with send-signal SIGKILL))(deny device-microphone (with send-signal SIGKILL))
-            """, Bundle(for: Program.self).bundleURL.deletingLastPathComponent().appending(path: "earshot").path,
-            "transcribe"]
+            """, Bundle(for: Program.self).bundleURL.deletingLastPathComponent().appending(path: "earshot").path] + arguments
         process.environment = ["HOME": NSHomeDirectory(), "XDG_STATE_HOME": state.path]
         if let home { process.environment?["HOME"] = home.path; process.environment?["CFFIXED_USER_HOME"] = home.path }
         process.standardInput = input
@@ -322,11 +377,20 @@ private func withFolder(_ body: (URL) throws -> Void) throws {
 }
 
 @Suite struct TranscribeProcessTests {
+    @Test func itTakesNoArguments() throws {
+        try withFolder { home in
+            let program = try Program(["transcribe", "x"], state: home, home: home)
+            #expect(program.line() == nil)
+            #expect(program.ended().contains("earshot transcribe\n"))
+            #expect(program.process.terminationStatus == 2)
+        }
+    }
+
     @Test func withoutTheModelsItFailsAndLeavesNothingBehind() throws {
         try withFolder { home in
             let program = try Program(state: home, home: home)
             #expect(program.line() == nil)
-            #expect(program.ended() == "earshot: the speech models are not on this Mac yet: run `earshot enroll` once\n")
+            #expect(program.ended() == "earshot: the speech models are not on this Mac yet: run `earshot models` once\n")
             #expect(program.process.terminationStatus == 1)
             #expect(try FileManager.default.contentsOfDirectory(atPath: home.path).isEmpty)
         }
@@ -339,6 +403,18 @@ private func withFolder(_ body: (URL) throws -> Void) throws {
 ///     EARSHOT_SPEECH=/tmp/speech swift test --package-path earshot --filter TranscribeEngineTests
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["EARSHOT_SPEECH"] != nil))
 struct TranscribeEngineTests {
+    /// With every model here, `earshot models` needs no network, which would kill it.
+    @Test func modelsThatAreHereAreNotDownloaded() throws {
+        try withFolder { folder in
+            let program = try Program(["models"], state: folder)
+            let lines = Array(sequence(state: ()) { _ in program.line() })
+            #expect(lines.count == 5 && lines.dropLast().allSatisfy { $0.hasSuffix(": already on this Mac") })
+            #expect(lines.last == "All speech models are on this Mac.")
+            #expect(program.ended() == "")
+            #expect(program.process.terminationStatus == 0)
+        }
+    }
+
     /// What the Mac's own voice makes of `text`, without the quiet around it.
     private func speech(_ text: String, in folder: URL) throws -> Data {
         let file = folder.appending(path: "\(UUID().uuidString).raw")
@@ -375,8 +451,19 @@ struct TranscribeEngineTests {
             print("ready after", loaded - begun, "| first answer", clock.now - loaded, "|", program.megabytes, "MB")
             #expect(try program.ask(press(0, samples: 960_000)) == #"{"text":""}"#)
             #expect(try program.ask(quiet + yes + quiet)?.lowercased().contains("ye") == true)
-            // A long pause inside a press ends nothing.
-            #expect(try program.ask(line + press(0, samples: 160_000) + yes)?.hasPrefix(heard.dropLast(2)) == true)
+            // A short word far from the rest is where the transcriber fails by itself.
+            for word in ["No", "Stop"] {
+                let short = try speech(word + ".", in: folder)
+                for seconds in [12, 20] {
+                    let pause = press(0, samples: seconds * 16000)
+                    let after = try #require(try program.ask(line + pause + short))
+                    let before = try #require(try program.ask(short + pause + line))
+                    #expect(after.hasPrefix(heard.dropLast(3)) && after.hasSuffix(" \(word).\"}"), "\(after)")
+                    let start = "{\"text\":\"\(word)", rest = heard.dropFirst(#"{"text":"A"#.count)
+                    #expect(before.hasPrefix(start) && before.hasSuffix(rest) && before.count <= start.count + rest.count + 3,
+                            "\(before)")
+                }
+            }
 
             for _ in 0..<20 { #expect(try program.ask(line) == heard) }
             let before = program.megabytes, start = clock.now

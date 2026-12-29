@@ -18,7 +18,10 @@ enum TranscribeError: Error, Equatable, CustomStringConvertible {
 
 /// What a press goes through, one after the other.
 struct PressEngines: Sendable {
-    var hasSpeech: @Sendable ([Float]) async throws -> Bool
+    /// How many samples each likelihood is for.
+    var chunkSize: Int
+    /// How likely there is speech in each chunk, from 0 to 1.
+    var likelihoods: @Sendable ([Float]) async throws -> [Float]
     var transcribe: @Sendable ([Float]) async throws -> String
 }
 
@@ -32,8 +35,8 @@ func transcribe(directory: URL) async throws {
     let detector = try await SileroDetector(offline: true)
     // There are no terms to listen for, so the name plays no part.
     let transcriber = try await ParakeetTranscriber(name: WakeName(name: "Claude", aliases: []), offline: true)
-    let engines = PressEngines {
-        try await detector.hasSpeech(in: $0)
+    let engines = PressEngines(chunkSize: detector.chunkSize) {
+        try await detector.speechLikelihoods(in: $0)
     } transcribe: {
         try await transcriber.transcribe($0, words: [])
     }
@@ -92,13 +95,15 @@ private func reply(to sound: [UInt8], engines: PressEngines, voices: @Sendable (
         Float(Int16(bitPattern: UInt16(sound[$0]) | UInt16(sound[$0 + 1]) << 8)) / 32768
     }
     do {
-        // A transcriber can make up words for silence. When there is speech it
-        // gets the whole press, so that no word is cut.
-        guard samples.count >= shortestPress, try await engines.hasSpeech(samples) else { return Reply(text: "") }
+        // A transcriber can make up words for silence.
+        guard samples.count >= shortestPress else { return Reply(text: "") }
+        let likelihoods = try await engines.likelihoods(samples)
+        guard likelihoods.contains(where: { $0 >= surelySpeech }) else { return Reply(text: "") }
+        let press = withoutLongPauses(samples, likelihoods: likelihoods, chunkSize: engines.chunkSize)
         // Parakeet sometimes writes nothing at all for a "yes" or "no" with a
         // pause on each side. A second of quiet in front mends nearly all of them.
         for quiet in [0, sampleRate] {
-            let text = try await engines.transcribe([Float](repeating: 0, count: quiet) + samples)
+            let text = try await engines.transcribe([Float](repeating: 0, count: quiet) + press)
             guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
             return Reply(text: mask.outgoing(text.trimmingCharacters(in: .whitespacesAndNewlines)))
         }
@@ -107,6 +112,42 @@ private func reply(to sound: [UInt8], engines: PressEngines, voices: @Sendable (
         // Not what the error says, which could quote what was heard.
         return Reply(error: "the sound could not be turned into words")
     }
+}
+
+/// What a press must reach somewhere to hold speech, as FluidAudio has it.
+private let surelySpeech: Float = 0.85
+/// Under this there is none. Room noise alone stays below it nearly always. What
+/// is between the two may be a word said quietly, and is kept.
+private let surelyQuiet: Float = 0.1
+/// The most the transcriber takes in at once.
+private let longestWindow = sampleRate * 15
+private let longestPause = sampleRate * 3
+/// What stays of a long pause beside the speech, so that no word is cut.
+private let pauseMargin = sampleRate
+
+/// `samples` with every long pause cut down to a second on each side of the
+/// speech. The transcriber hears more than 15 s in parts of that length, and in
+/// a part that is mostly quiet it often loses a short word or hears another.
+func withoutLongPauses(_ samples: [Float], likelihoods: [Float], chunkSize: Int) -> [Float] {
+    guard samples.count > longestWindow else { return samples }
+    var kept: [Float] = []
+    /// Where the pause began, if this is one, and what is not yet in `kept`.
+    var pause: Int? = 0, rest = 0
+    for (index, likelihood) in likelihoods.enumerated() {
+        let start = index * chunkSize
+        if likelihood < surelyQuiet {
+            pause = pause ?? start
+            continue
+        }
+        if let begun = pause, start - begun > longestPause {
+            // Before the first word there is nothing to stay beside.
+            if begun > 0 { kept += samples[rest..<(begun + pauseMargin)] }
+            rest = start - pauseMargin
+        }
+        pause = nil
+    }
+    let end = pause.map { samples.count - $0 > longestPause ? $0 + pauseMargin : samples.count } ?? samples.count
+    return kept + samples[rest..<end]
 }
 
 /// `count` bytes, or nil if the input ends before that.

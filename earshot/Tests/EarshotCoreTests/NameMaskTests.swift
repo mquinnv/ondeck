@@ -32,6 +32,32 @@ private func voice(_ name: String, _ label: String, spellings: [String] = []) ->
         #expect(mask.outgoing(said) == sent)
     }
 
+    /// Whatever the transcriber joins to a name with whatever it takes for an apostrophe.
+    @Test(arguments: [
+        ("Alex's'd", "Player One's'd"), ("Sam's've", "Player Two's've"), ("Alex'n'Sam", "Player One'n'Player Two"),
+        ("y'Alex", "y'Player One"), ("Alex\u{2bc}s", "Player One\u{2bc}s"), ("Alex\u{2bb}s", "Player One\u{2bb}s"),
+        ("''Alex''s", "''Player One''s"),
+    ])
+    func anyApostropheEndsAName(said: String, sent: String) {
+        #expect(mask.outgoing(said) == sent)
+    }
+
+    @Test func contractionsAreNotNames() {
+        let mask = NameMask(voices: [voice("Don", "Player One"), voice("D", "Player Two")])
+        #expect(mask.outgoing("Don't, DON\u{2019}T, don\u{2bc}t, the don'ts and I'd") ==
+            "Don't, DON\u{2019}T, don\u{2bc}t, the don'ts and I'd")
+        #expect(mask.outgoing("Don's here, Don. D's too") == "Player One's here, Player One. Player Two's too")
+    }
+
+    @Test func lettersWithoutAnAccentAreWrittenEitherWayToo() {
+        let mask = NameMask(voices: [voice("S\u{f8}ren", "Guide"), voice("lukasz", "Scout"), voice("\u{c6}sa", "Cook")])
+        #expect(mask.outgoing("Soren, S\u{d8}REN, \u{141}ukasz's and Aesa") == "Guide, Guide, Scout's and Cook")
+    }
+
+    @Test func aSpellingListedWithItsEndingIsTheNameAlone() {
+        #expect(NameMask(voices: [voice("alex", "Guide", spellings: ["alix's"])]).outgoing("Alix, alix's") == "Guide, Guide's")
+    }
+
     @Test func listedSpellingsAreNamesToo() {
         #expect(mask.outgoing("Alix and Al Ex's and al-ex, al  ex") ==
             "Player One and Player One's and Player One, Player One")

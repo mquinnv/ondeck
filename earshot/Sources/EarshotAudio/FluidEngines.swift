@@ -2,19 +2,19 @@ import struct EarshotCore.WakeName
 import FluidAudio
 import Foundation
 
-// Each model is downloaded from Hugging Face the first time it is needed, and
-// again only if files of it are missing. Otherwise nothing here uses the network.
+// Each model is downloaded from Hugging Face by "earshot models", or the first
+// time it is needed, and again only if files of it are missing. Otherwise nothing here uses the network.
 
 /// Our own folder, not the one FluidAudio shares between programs: a release
 /// pinned to other model files deletes the ones it finds there.
-private let modelDirectory = URL.applicationSupportDirectory.appending(path: "ondeck/earshot/Models")
+let modelDirectory = URL.applicationSupportDirectory.appending(path: "ondeck/earshot/Models")
 
 private func folder(_ repository: Repo) -> URL {
     modelDirectory.appending(path: repository.folderName)
 }
 
 /// FluidAudio logs the words it hears, so its log must be off before any engine exists.
-private func silenceLog() {
+func silenceLog() {
     AppLogger.minimumLevel = .fault
     AppLogger.mirrorsToConsole = false
 }
@@ -30,7 +30,7 @@ public actor SileroDetector: SpeechDetector {
     public init(offline: Bool = false) async throws {
         silenceLog()
         detector = try await ModelLoader.shared.load(offline: offline) {
-            if offline { try requireModels(ModelNames.VAD.requiredModels, in: folder(.vad)) }
+            if offline { try requireModels(ModelFiles.detector.names, in: folder(.vad)) }
             // It adds "Models" itself.
             return try await VadManager(modelDirectory: modelDirectory.deletingLastPathComponent())
         }
@@ -43,18 +43,19 @@ public actor SileroDetector: SpeechDetector {
         return state.triggered
     }
 
-    /// Whether there is speech anywhere in `samples`, whatever was heard before.
-    public func hasSpeech(in samples: [Float]) async throws -> Bool {
-        var state = VadState.initial()
+    /// How likely there is speech in each chunk of `samples`, from 0 to 1,
+    /// whatever was heard before. The last chunk may be a part of one.
+    public func speechLikelihoods(in samples: [Float]) async throws -> [Float] {
+        var state = VadStreamState.initial()
+        var likelihoods: [Float] = []
         for start in stride(from: 0, to: samples.count, by: chunkSize) {
-            let chunk = Array(samples[start..<min(start + chunkSize, samples.count)])
+            let chunk = samples[start..<min(start + chunkSize, samples.count)]
             let result = try await detector.processStreamingChunk(
-                chunk + [Float](repeating: 0, count: chunkSize - chunk.count),
-                state: VadStreamState(modelState: state))
-            if result.state.triggered { return true }
-            state = result.state.modelState
+                chunk + [Float](repeating: 0, count: chunkSize - chunk.count), state: state)
+            likelihoods.append(result.probability)
+            state = result.state
         }
-        return false
+        return likelihoods
     }
 }
 
@@ -123,10 +124,7 @@ public actor ParakeetTranscriber: Transcriber {
         self.name = name
         self.loadSpotter = loadSpotter
         recognizer = AsrManager(models: try await ModelLoader.shared.load(offline: offline) {
-            if offline {
-                try requireModels(ModelNames.ASR.requiredModels.union([ModelNames.ASR.vocabularyFile]),
-                                  in: folder(.parakeetV2))
-            }
+            if offline { try requireModels(ModelFiles.transcriber.names, in: folder(.parakeetV2)) }
             return try await AsrModels.downloadAndLoad(to: folder(.parakeetV2), version: .v2)
         })
     }

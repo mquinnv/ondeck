@@ -11,6 +11,8 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
         case .usage: """
             usage:
               earshot enroll NAME [--label LABEL] [--owner] [--spelling TEXT ...]
+                List other ways the name may be written, run together too: Alix, Alexs, AJ.
+              earshot models
               earshot voices
               earshot forget NAME
               earshot transcribe
@@ -42,6 +44,10 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
         switch arguments.first {
         case "enroll":
             try await enroll(rest, directory: directory)
+        case "models" where rest.isEmpty:
+            try await models(ModelFiles.all.map { model in
+                ModelStep(name: "\(model.purpose), \(model.size)", isPresent: model.isPresent, download: model.download)
+            }) { print($0); fflush(stdout) }
         case "voices" where rest.isEmpty:
             for voice in try VoiceStore(directory: directory).all() {
                 print("\(voice.name)\t\(voice.label)\(voice.owner ? "\towner" : "")")
@@ -57,6 +63,26 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
             throw CommandError.usage
         }
     }
+}
+
+struct ModelStep {
+    let name: String
+    let isPresent: Bool
+    let download: () async throws -> Void
+}
+
+/// `earshot models`: downloads the models that are not on this Mac. It needs
+/// nobody at the terminal and opens no microphone.
+func models(_ steps: [ModelStep], show: (String) -> Void) async throws {
+    for step in steps {
+        if step.isPresent {
+            show("\(step.name): already on this Mac")
+        } else {
+            show("\(step.name): downloading from Hugging Face")
+            try await step.download()
+        }
+    }
+    show("All speech models are on this Mac.")
 }
 
 /// Only messages known to hold no name, word or number of anybody's voice.

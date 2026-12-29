@@ -71,7 +71,7 @@ import Testing
         #expect(error as? ModelError == .notOnThisMac)
         #expect(ModelHub.offlineMode)
         #expect(ModelError.notOnThisMac.description
-            == "the speech models are not on this Mac yet: run `earshot enroll` once")
+            == "the speech models are not on this Mac yet: run `earshot models` once")
     }
 
     @Test func offlineADamagedModelIsNotDownloadedEither() async {
@@ -120,5 +120,74 @@ import Testing
             try await group.waitForAll()
         }
         #expect(most.withLock { $0 } == 1)
+    }
+}
+
+/// Folders of invented files. Nothing is downloaded.
+@Suite(.serialized) struct ModelFilesTests {
+    private let model = ModelFiles(purpose: "Test", size: "1 MB", repository: .vad, names: ["a.mlmodelc", "words.json"])
+
+    private func withFolder(_ body: (_ directory: URL, _ write: @escaping @Sendable (String) throws -> Void) async throws -> Void)
+        async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "earshot-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let folder = directory.appending(path: Repo.vad.folderName)
+        try await body(directory) { file in
+            let place = folder.appending(path: file)
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: place)
+        }
+    }
+
+    private let allButTheWeight = ["a.mlmodelc/coremldata.bin", "a.mlmodelc/model.mil", "words.json"]
+
+    @Test func whatIsThereIsNotDownloaded() async throws {
+        try await withFolder { directory, write in
+            try (allButTheWeight + ["a.mlmodelc/weights/weight.bin"]).forEach(write)
+            #expect(model.isPresent(in: directory))
+            try await model.download(to: directory, by: ModelLoader()) { Issue.record("downloaded") }
+        }
+    }
+
+    /// FluidAudio would take this model for whole.
+    @Test func aMissingWeightFileIsDownloaded() async throws {
+        try await withFolder { directory, write in
+            try allButTheWeight.forEach(write)
+            #expect(!model.isPresent(in: directory))
+            let network = Mutex<[Bool]>([])
+            try await model.download(to: directory, by: ModelLoader()) {
+                network.withLock { $0.append(!ModelHub.offlineMode) }
+                try write("a.mlmodelc/weights/weight.bin")
+            }
+            #expect(network.withLock { $0 } == [true])
+            #expect(ModelHub.offlineMode)
+            #expect(model.isPresent(in: directory))
+        }
+    }
+
+    @Test func aDownloadThatBringsNotEveryFileIsAnError() async throws {
+        try await withFolder { directory, write in
+            let fetches = Mutex(0)
+            await #expect(throws: ModelError.notDownloaded) {
+                try await model.download(to: directory, by: ModelLoader()) {
+                    fetches.withLock { $0 += 1 }
+                    try allButTheWeight.forEach(write)
+                }
+            }
+            #expect(fetches.withLock { $0 } == 1)
+        }
+    }
+
+    @Test func anotherVersionIsNotTheModel() async throws {
+        try await withFolder { directory, write in
+            try (allButTheWeight + ["a.mlmodelc/weights/weight.bin", ".fluidaudio-revision"]).forEach(write)
+            #expect(!model.isPresent(in: directory))
+        }
+    }
+
+    @Test func everyModelOfEveryCommandIsListed() {
+        #expect(Set(ModelFiles.all.map(\.repository)) == [.vad, .diarizer, .parakeetV2, .parakeetCtc110m])
+        #expect(ModelFiles.all.allSatisfy { !$0.names.isEmpty })
     }
 }

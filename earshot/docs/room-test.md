@@ -12,7 +12,11 @@ swift build -c release --disable-keychain
 alias earshot="$PWD/.build/release/earshot"
 ```
 
-Use the same terminal window for everything below.
+Use the same terminal window for everything below. Then download the speech models, about 560 MB, once:
+
+```sh
+earshot models
+```
 
 ## 2. Enroll both people
 
@@ -25,7 +29,8 @@ earshot enroll sam
 ```
 
 Put your own names in place of `alex` and `sam`. `--owner` is for the one who runs the sessions. The first
-time, this downloads the speech models, and macOS asks whether the terminal may use the microphone.
+time, macOS asks whether the terminal may use the microphone. If the name may be written in other ways, list
+them with `--spelling`, run together too: `--spelling Alix Alexs`.
 
 From here on, earshot calls you by label: Player One for the first, Player Two for the second, unless you chose
 others with `--label`. `earshot voices` shows who is who.
