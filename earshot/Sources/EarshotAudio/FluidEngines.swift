@@ -85,30 +85,56 @@ private func withFaintNoise(_ samples: ArraySlice<Float>) -> [Float] {
 public actor ParakeetTranscriber: Transcriber {
     private let name: WakeName
     private let recognizer: AsrManager
+    private let loadSpotter: @Sendable () async throws -> CtcModels
     private var spotter: CtcModels?
-    private var boost: (terms: [String], session: VocabularyBoostingSession)?
+    /// Without a session if one could not be made of these terms.
+    private var boost: (terms: [String], session: VocabularyBoostingSession?)?
 
     /// The agent's name is never listened for in particular: that would turn
     /// words like it, such as "clause", into calls.
     public init(name: WakeName) async throws {
+        try await self.init(name: name) {
+            try await CtcModels.downloadAndLoad(to: folder(.parakeetCtc110m), variant: .ctc110m)
+        }
+    }
+
+    init(name: WakeName, loadSpotter: @escaping @Sendable () async throws -> CtcModels) async throws {
         silenceLog()
         self.name = name
+        self.loadSpotter = loadSpotter
         recognizer = AsrManager(models: try await ModelLoader.shared.load {
             try await AsrModels.downloadAndLoad(to: folder(.parakeetV2), version: .v2)
         })
     }
 
-    /// The smaller model is loaded, and the first time downloaded, by the first
-    /// call that has terms to listen for.
+    /// Loads the smaller model, which the first time is a download of 100 MB,
+    /// if there are terms to listen for. Until this has succeeded, `transcribe`
+    /// writes what it hears and does not look at its words.
+    public func prepare(words: [String]) async throws {
+        let terms = terms(in: words)
+        guard !terms.isEmpty else { return }
+        let (spotter, session) = try await ModelLoader.shared.load { [loadSpotter] in
+            let spotter = try await loadSpotter()
+            return (spotter, try await Self.session(for: terms, spotter))
+        }
+        self.spotter = spotter
+        boost = (terms, session)
+    }
+
     public func transcribe(_ samples: [Float], words: [String]) async throws -> String {
         guard samples.count >= ASRConstants.minimumRequiredSamples(forSampleRate: sampleRate) else { return "" }
         let heard = try await recognize(samples)
-        let terms = words.filter { !name.isName($0) }
-        guard !terms.isEmpty else { return heard.text }
-        let boosted = try await session(for: terms)
-            .rescore(text: heard.text, tokenTimings: heard.tokenTimings ?? [], audioSamples: samples)
-        guard let boosted, !name.isAdded(by: boosted.text, to: heard.text) else { return heard.text }
-        return boosted.text
+        let terms = terms(in: words)
+        guard let spotter, !terms.isEmpty else { return heard.text }
+        return try await corrected(heard.text, for: name) {
+            if boost?.terms != terms {
+                // Noted first, so that a failure is not repeated for each piece.
+                boost = (terms, nil)
+                boost = (terms, try await Self.session(for: terms, spotter))
+            }
+            return await boost?.session?
+                .rescore(text: heard.text, tokenTimings: heard.tokenTimings ?? [], audioSamples: samples)?.text
+        }
     }
 
     /// What it hears before the terms are looked at.
@@ -118,18 +144,27 @@ public actor ParakeetTranscriber: Transcriber {
         return (result.text, result.tokenTimings)
     }
 
-    private func session(for terms: [String]) async throws -> VocabularyBoostingSession {
-        if let boost, boost.terms == terms { return boost.session }
-        let spotter = if let spotter { spotter } else {
-            try await ModelLoader.shared.load {
-                try await CtcModels.downloadAndLoad(to: folder(.parakeetCtc110m), variant: .ctc110m)
-            }
-        }
-        self.spotter = spotter
-        let session = try await VocabularyBoostingSession(
+    private func terms(in words: [String]) -> [String] { words.filter { !name.isName($0) } }
+
+    private static func session(for terms: [String], _ spotter: CtcModels) async throws -> VocabularyBoostingSession {
+        try await VocabularyBoostingSession(
             vocabulary: CustomVocabularyContext(terms: terms.map { CustomVocabularyTerm(text: $0) }),
             ctcModels: spotter)
-        boost = (terms, session)
-        return session
+    }
+}
+
+/// `plain` as `correct` would have it, or as it is if that fails or would
+/// change what the text asks of the agent.
+nonisolated(nonsending) func corrected(
+    _ plain: String, for name: WakeName, by correct: () async throws -> String?
+) async throws -> String {
+    do {
+        guard let text = try await correct(), name.isAddressed(alike: text, plain) else { return plain }
+        return text
+    } catch {
+        // Being cancelled is not a failure to correct.
+        try Task.checkCancellation()
+        if error is CancellationError { throw error }
+        return plain
     }
 }

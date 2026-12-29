@@ -52,6 +52,17 @@ import Testing
         #expect(ModelHub.offlineMode)
     }
 
+    /// The files that are there are not to blame, so nobody must delete them.
+    @Test(arguments: [CocoaError(.fileWriteOutOfSpace), POSIXError(.ENOSPC), Damaged()] as [any Error])
+    func anythingElseWhileDownloadingIsNotADamagedModel(failure: any Error) async {
+        let (network, error) = await tries { count in
+            throw count == 1 ? DownloadError.modelMissing(repo: "x", missing: []) : failure
+        }
+        #expect(network == [false, true])
+        #expect(error as? ModelError == .notDownloaded)
+        #expect(ModelError.notDownloaded.description.contains("disk"))
+    }
+
     /// The setting is one for the whole program, so loads must not overlap.
     @Test func loadsWaitForEachOther() async throws {
         let loader = ModelLoader(), running = Mutex(0), most = Mutex(0)

@@ -6,7 +6,10 @@ public enum ModelError: Error, Equatable, CustomStringConvertible, Sendable {
 
     public var description: String {
         switch self {
-        case .notDownloaded: "the speech models could not be downloaded: check the network and try again"
+        case .notDownloaded: """
+            the speech models could not be downloaded: check the network and the free space on the disk, \
+            and try again
+            """
         case .unusable: """
             a speech model could not be loaded: if this happens again, delete \
             ~/Library/Application Support/ondeck/earshot/Models and it will be downloaded anew
@@ -41,8 +44,15 @@ actor ModelLoader {
             } catch DownloadError.modelMissing, DownloadError.networkDisabled {
                 ModelHub.offlineMode = false
                 defer { ModelHub.offlineMode = true }
-                return try await body()
+                do {
+                    return try await body()
+                } catch let error where !(error is URLError || error is CancellationError) {
+                    // A full disk, for one. The files already there are not to blame.
+                    throw ModelError.notDownloaded
+                }
             }
+        } catch let error as ModelError {
+            throw error
         } catch is DownloadError {
             // Its text can quote what the server sent.
             throw ModelError.notDownloaded

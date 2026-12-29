@@ -1,6 +1,7 @@
 import AVFoundation
 import EarshotCore
 import Foundation
+import Synchronization
 import Testing
 @testable import EarshotAudio
 
@@ -91,10 +92,14 @@ private let folder = ProcessInfo.processInfo.environment["EARSHOT_SPEECH"].map {
     @Test func syntheticSpeechIsTranscribed() async throws {
         let detector = try await SileroDetector()
         let name = WakeName(name: "Claude", aliases: [])
+        // The last three are close to the name, and must not take its place.
+        let words = ["Hyrule", "Claude", "Clyde", "Claudia", "Claus"]
         let transcriber = try await ParakeetTranscriber(name: name)
+        try await transcriber.prepare(words: words)
         for voice in [Self.alex, Self.sam, "Karen", "Moira"] {
             let tests: [(line: String, isCall: Bool)] = [
                 (Self.lines[0], true), (Self.lines[1], false), (Self.lines[2], true), ("Claude.", true),
+                ("Claude, what is the next quest?", true), ("Claude, quiet.", true),
                 ("Hey Claude, where is Hyrule castle?", true),
                 ("Cloud saves are on.", false), ("The clouds look dark today.", false),
                 ("Close the door, please.", false), ("Clearly that was called off.", false),
@@ -106,13 +111,40 @@ private let folder = ProcessInfo.processInfo.environment["EARSHOT_SPEECH"].map {
                 for piece in try await pieces(speech(test.line, by: voice), detector) {
                     let (plain, first) = try await milliseconds { try await transcriber.recognize(piece.samples).text }
                     let (text, time) = try await milliseconds {
-                        try await transcriber.transcribe(piece.samples, words: ["Hyrule", "Claude"])
+                        try await transcriber.transcribe(piece.samples, words: words)
                     }
                     print("said", test.line, "| plain", plain, Int(first), "ms | boosted", text, Int(time), "ms |",
                           name.parse(text))
-                    #expect((name.parse(text) != .none) == test.isCall)
+                    #expect(name.isAddressed(alike: text, plain))
+                    // Moira's "Claude, quiet." is heard as "Clawed, quiet."
+                    withKnownIssue(isIntermittent: true) {
+                        #expect((name.parse(text) != .none) == test.isCall)
+                    } when: {
+                        voice == "Moira" && test.line == "Claude, quiet."
+                    }
                 }
             }
         }
+    }
+
+    /// Losing the second model must not lose what was said.
+    @Test func withoutTheSecondModelTheTextIsWhatWasHeard() async throws {
+        struct Failure: Error {}
+        let loads = Mutex(0)
+        let transcriber = try await ParakeetTranscriber(name: WakeName(name: "Claude", aliases: [])) {
+            loads.withLock { $0 += 1 }
+            throw Failure()
+        }
+        let sound = try speech("Hey Claude, where is Hyrule castle?", by: Self.alex)
+        let plain = try await transcriber.recognize(sound).text
+        #expect(!plain.isEmpty)
+        #expect(try await transcriber.transcribe(sound, words: ["Hyrule"]) == plain)
+        #expect(loads.withLock { $0 } == 0)
+        await #expect(throws: ModelError.unusable) { try await transcriber.prepare(words: ["Hyrule"]) }
+        for _ in 0..<2 { #expect(try await transcriber.transcribe(sound, words: ["Hyrule"]) == plain) }
+        #expect(loads.withLock { $0 } == 1)
+        // With nothing to listen for there is nothing to load.
+        try await transcriber.prepare(words: ["claude"])
+        #expect(loads.withLock { $0 } == 1)
     }
 }

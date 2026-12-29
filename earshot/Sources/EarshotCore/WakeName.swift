@@ -35,10 +35,22 @@ public struct WakeName: Sendable {
         return term.isEmpty || listed.contains { words($0) == term }
     }
 
-    /// Whether correcting `plain` put in a name that was not heard, or made it a call.
-    public func isAdded(by corrected: String, to plain: String) -> Bool {
-        mentions(in: corrected) > mentions(in: plain)
-            || parse(corrected) != .none && parse(plain) == .none
+    /// Whether two versions of a text name the agent equally often and ask the
+    /// same kind of thing of it: nothing, attention, a call, "stop" or "quiet".
+    public func isAddressed(alike a: String, _ b: String) -> Bool {
+        mentions(in: a) == mentions(in: b) && Kind(parse(a)) == Kind(parse(b))
+    }
+
+    private enum Kind: Equatable {
+        case none, nameOnly, call, command(Hush)
+
+        init(_ address: Address) {
+            self = switch address {
+            case .none: .none
+            case .nameOnly: .nameOnly
+            case .called(let rest): Hush(words(rest)).map(Kind.command) ?? .call
+            }
+        }
     }
 
     /// How often the name or an alias is in `text`, "Claude's" included.

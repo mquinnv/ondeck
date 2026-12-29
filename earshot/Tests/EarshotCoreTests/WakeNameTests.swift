@@ -103,7 +103,7 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
     }
 }
 
-@Suite struct AddedNameTests {
+@Suite struct CorrectionTests {
     private let name = WakeName(name: "Claude", aliases: ["Big Claw"])
 
     @Test(arguments: [("Claude", true), ("claude!", true), ("BIG claw", true), ("", true), ("Hyrule", false),
@@ -113,17 +113,40 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
     }
 
     @Test(arguments: [
-        ("Clause four is unclear.", "Claude 4 is unclear.", true),
-        ("He met Clause.", "He met Claude.", true),
-        ("Clause four.", "Claude's four.", true),
-        ("Claude, ask Clause.", "Claude, ask Claude.", true),
-        ("The big clue.", "The big claw.", true),
-        ("Clown, look at that.", "Cloud, look at that.", true),    // counts as a call
-        ("He met a clown.", "He met a cloud.", false),
-        ("Claude, where is Hirul?", "Claude, where is Hyrule?", false),
-        ("Where is Hirul?", "Where is Hyrule?", false),
+        // A name that was not heard is put in.
+        ("Clause four is unclear.", "Claude 4 is unclear."),
+        ("He met Clause.", "He met Claude."),
+        ("Clause four.", "Claude's four."),
+        ("Claude, ask Clause.", "Claude, ask Claude."),
+        ("The big clue.", "The big claw."),
+        ("Clown, look at that.", "Cloud, look at that."),
+        // One that was heard is taken out.
+        ("Claude, what is the next quest?", "Claus, what is the next quest?"),
+        ("He met Claude.", "He met Claudia."),
+        ("Claude, ask Claude.", "Claude, ask Clyde."),
+        ("Cloud, where is it?", "Clyde, where is it?"),
+        // Taken out in one place and put in at another.
+        ("Claude, ask Clause.", "Clause, ask Claude."),
+        // Still a call, but not the same kind.
+        ("Claude, stark.", "Claude, stop."),
+        ("Claude, stop.", "Claude, stark."),
+        ("Claude, stop.", "Claude, quiet."),
+        ("Claude. Stark.", "Claude. Stop."),
+        ("Claude, uh.", "Claude."),
     ])
-    func aNameThatWasNotHeard(plain: String, corrected: String, isAdded: Bool) {
-        #expect(name.isAdded(by: corrected, to: plain) == isAdded)
+    func correctionsThatChangeTheCall(plain: String, corrected: String) {
+        #expect(!name.isAddressed(alike: corrected, plain))
+    }
+
+    @Test(arguments: [
+        ("Claude, where is Hirul?", "Claude, where is Hyrule?"),
+        ("Where is Hirul?", "Where is Hyrule?"),
+        ("He met a clown.", "He met a cloud."),
+        ("Claude's Hirul.", "Claude's Hyrule."),
+        ("Claude, stop.", "Claude, stop!"),
+        ("Claude.", "Claude!"),
+    ])
+    func correctionsThatDoNot(plain: String, corrected: String) {
+        #expect(name.isAddressed(alike: corrected, plain))
     }
 }
