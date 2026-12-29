@@ -634,6 +634,90 @@ console.log(JSON.stringify(out));
 	})
 }
 
+// Enter in an Other… box answers, once however long it takes; a line break, a
+// word being composed and a held key do not. A redraw takes the box out of the
+// page, and puts it back with the focus and the caret where they were.
+func TestWebRemoteOtherBoxTyping(t *testing.T) {
+	src := string(webConvoJS) + fakeDOM + placingSource(t) + pageSlice(t, string(webRemoteHTML), "// OTHERS is the", "\n// liveChips builds") + placingHarness + unconfirmedHarness
+	got := runPageHarness(t, src+`
+// As in a browser, what has the focus loses it when it leaves the page; here
+// the caret goes too.
+document.body = document.activeElement = el('body');
+const takeOut = N.prototype.remove;
+Object.assign(N.prototype, {
+  addEventListener(ev, f) { (this.on = this.on || {})[ev] = f; },
+  focus() { document.activeElement = this; if (this.on && this.on.focus) this.on.focus(); },
+  blur() { if (document.activeElement !== this) return; document.activeElement = document.body; if (this.on && this.on.blur) this.on.blur(); },
+  setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+  remove() {
+    takeOut.call(this);
+    const at = document.activeElement;
+    if (at !== document.body && !at.isConnected) { document.activeElement = document.body; at.setSelectionRange(0, 0); lost++; }
+  },
+});
+let lost = 0, land;
+const sent = [], doSend = (name, episode, text, opts) => { sent.push([name, episode, text, !!opts.answer]); return new Promise(r => { land = r; }); };
+(async () => {
+  start(); load(); extra = { question: 'Ship it?' }; poll();
+  classed(main, 'other')[0].onclick();
+  const box = classed(main, 'other-input')[0];
+  box.value = 'not yet'; box.setSelectionRange(2, 5);
+  const now = () => [document.activeElement === box, box.isConnected, box.value, box.selectionStart, box.selectionEnd, document.body.classList.contains('othering')];
+  out.typing = now();
+  extra = { ...extra, side: { asks: [{ id: 'h1', questions: [{ question: 'Which size?', options: [{ label: 'Small' }] }] }] } };
+  poll(); out.redrawn = now(); out.lost = lost > 0; out.card = classed(main, 'held').length;
+  const enter = o => { let stopped = false; box.on.keydown({ key: 'Enter', shiftKey: false, isComposing: false, repeat: false, preventDefault() { stopped = true; }, ...o }); return [stopped, sent.length]; };
+  out.not = [enter({ shiftKey: true }), enter({ isComposing: true }), enter({ repeat: true })];
+  out.enter = enter(); out.again = enter(); out.sent = sent;
+  land(true); await new Promise(r => setTimeout(r, 0));
+  out.landed = [box.value, classed(main, 'other-box').length, sent.length];
+  console.log(JSON.stringify(out));
+})();
+`)
+	typing, not := []any{true, true, "not yet", 2.0, 5.0, true}, []any{false, 0.0}
+	wantHarness(t, got, map[string]any{
+		"typing": typing, "redrawn": typing, "lost": true, "card": 1.0,
+		"not": []any{not, not, not}, "enter": []any{true, 1.0}, "again": []any{true, 1.0},
+		"sent":   []any{[]any{"a", "e", "not yet", true}},
+		"landed": []any{"", 0.0, 1.0},
+	})
+}
+
+// A session with a message that was not sent says so in its row, on the
+// switchboard and in the sidebar, from the poll that says it.
+func TestWebRemoteUnsentRows(t *testing.T) {
+	page := string(webRemoteHTML)
+	got := runPageHarness(t, boardSource(t)+`
+const marks = () => { renderSwitchboard(); return SW.list.querySelectorAll('.sw-row').flatMap(r => classed(r, 'unsent').map(b => [r.dataset.name, b.textContent])); };
+S.sessions = [row('api'), row('remix-3')]; out.none = marks();
+S.sessions = [row('api'), row('remix-3', { unsent: true })]; out.unsent = marks();
+console.log(JSON.stringify(out));
+`)
+	want := func(mark string) map[string]any {
+		return map[string]any{"none": []any{}, "unsent": []any{[]any{"remix-3", mark}}}
+	}
+	wantHarness(t, got, want("NOT SENT"))
+
+	src := fakeDOM + `
+N.prototype.querySelectorAll = function (sel) { return this.all(n => n.className.split(' ').includes(sel.slice(1))); };
+const S = { current: '', queue: [], sessions: [] }, byName = n => S.sessions.find(s => s.name === n) || null;
+const openSession = () => {}, prChip = () => null, swatch = () => el('div'), stateText = s => s.state, stateClass = () => '', blockerGlyph = (r, other) => other;
+const side = el('div'), list = el('div'), $ = id => id === 'sidebar' ? side : list;
+let groupBy = 'status';
+` + jsLine(t, page, "SW_GROUP_CLOSING") + "\n" + jsLine(t, page, "sidebarSig") + "\n" + string(webCountdownJS)
+	for _, f := range []string{"backText", "sessionRow", "statusGroups", "projectGroups", "sessionGroups", "familyOrder", "fillSessionList", "renderSidebar"} {
+		src += jsWhole(t, page, f) + "\n"
+	}
+	got = runPageHarness(t, src+`
+const out = {}, row = (name, o) => ({ name, state: 'Idle', family_group: 0, ...o });
+const marks = () => { renderSidebar(); return classed(list, 'row-name').flatMap(r => classed(r, 'row-unsent').map(b => [classed(r, 'nm')[0].textContent, b.textContent])); };
+S.sessions = [row('api'), row('remix-3')]; out.none = marks();
+S.sessions = [row('api'), row('remix-3', { unsent: true })]; out.unsent = marks();
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, want("not sent"))
+}
+
 // A message that stops trying on a session not on screen is said once: not at
 // every poll after, nor for one already so when the page loaded, nor for the
 // session on screen, which shows it itself.

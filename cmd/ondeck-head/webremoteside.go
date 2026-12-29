@@ -40,8 +40,8 @@ type heldQuestion struct {
 	Header   string       `json:"header,omitempty"`
 	Options  []heldOption `json:"options,omitempty"`
 	Multi    bool         `json:"multi,omitempty"`
-	// Answer is one already given from the page, which closing the dialog
-	// threw away.
+	// Answer is one already given from the page: closing the dialog threw it
+	// away, or the late answer it was in was taken back.
 	Answer string `json:"answer,omitempty"`
 }
 
@@ -73,9 +73,10 @@ type waitingSend struct {
 // sideState is what is kept for one session.
 type sideState struct {
 	// Created is the tmux session it belongs to. What at returns may not be
-	// its caller's yet: compare Created before showing or sending what is
-	// kept. close and waitingDone go by a unique id, told follows an open that
-	// compared, and answered and typed touch only the open dialog's answers.
+	// known yet to be its caller's: compare Created before showing or sending
+	// what is kept. close and waitingDone go by a unique id, told follows an
+	// open that compared, and answered and typed touch only the open dialog's
+	// answers.
 	Created int64         `json:"created,omitempty"`
 	Claude  string        `json:"claude,omitempty"` // the claude session id: /clear ends the question
 	Asks    []heldAsk     `json:"asks,omitempty"`   // oldest first
@@ -119,14 +120,17 @@ func remoteSidePath() string {
 // at is s's state, made when missing. A session that slept comes back under
 // its name as a new tmux session with the same claude, and keeps its state;
 // until its hooks have said which claude it is, so does whatever is there.
+// What is another session's stays, as s may be out of date: s then gets an
+// empty state that is not stored, so keep nothing new in it (own).
 // The caller holds mu.
 func (d *remoteSide) at(s swSession) *sideState {
 	d.loadLocked()
 	st := d.m[s.Name]
-	if st == nil || !st.of(s) {
-		d.discardLocked(s.Name, "a new session has its name")
+	if st == nil {
 		st = &sideState{Created: s.Created}
 		d.m[s.Name] = st
+	} else if !st.of(s) {
+		return &sideState{Created: s.Created}
 	}
 	if st.Claude != "" && st.Created != s.Created && remoteClaudeID(s.ClaudePane) == st.Claude {
 		st.Created = s.Created
@@ -134,10 +138,11 @@ func (d *remoteSide) at(s swSession) *sideState {
 	return st
 }
 
-// own is at for keeping something new: what only may be s's is replaced.
+// own is at for keeping something new: its state is stored, in place of one
+// that is another session's or only may be s's.
 func (d *remoteSide) own(s swSession) *sideState {
 	st := d.at(s)
-	if st.Created != s.Created {
+	if st != d.m[s.Name] || st.Created != s.Created {
 		d.discardLocked(s.Name, "a new session has its name")
 		st = &sideState{Created: s.Created}
 		d.m[s.Name] = st
@@ -365,8 +370,8 @@ func (d *remoteSide) answeredReply(s swSession, reply string) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if st := d.at(s); st.Created == s.Created {
-		st.markDone(replyHash(reply))
+	if d.at(s).Created == s.Created {
+		d.own(s).markDone(replyHash(reply))
 	}
 }
 
@@ -419,8 +424,8 @@ func (d *remoteSide) question(s swSession, reply string) string {
 	return lastQuestion(reply)
 }
 
-// wait keeps text until s's dialog is answered. ask, when set, is the held
-// question it answers, which is closed.
+// wait keeps text until s's dialog is answered, or what waits before it has
+// gone in. ask, when set, is the held question it answers, which is closed.
 func (d *remoteSide) wait(s swSession, text string, ask *heldAsk) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -440,6 +445,9 @@ func (d *remoteSide) answered(s swSession, question, answer string, typed bool) 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	st := d.at(s)
+	if st.Created == s.Created {
+		st = d.own(s)
+	}
 	st.inDialog(s)
 	if st.answers == nil {
 		st.answers = map[string]string{}
@@ -593,6 +601,7 @@ func dialogAskOf(s swSession, dlg paneDialog) (_ heldAsk, ok bool) {
 		h.Options = append(h.Options, heldOption{Label: sideText(label), Desc: sideText(row.Desc)})
 	}
 	ask.Questions = []heldQuestion{h}
+	teardownLogf("remote: the question open in %s is read from its screen alone: no hook record matches it", s.Name)
 	return ask, true
 }
 
@@ -764,6 +773,12 @@ func (r *webRemote) handleLate(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		remoteError(w, http.StatusBadRequest, "empty", err.Error())
 		return
+	}
+	// Kept with the question should this wait and be taken back. On a clone:
+	// find's copy shares its questions with what is held.
+	ask.Questions = slices.Clone(ask.Questions)
+	for i, a := range body.Answers {
+		ask.Questions[i].Answer = a
 	}
 	r.send(w, req.Context(), remoteSendReq{Name: body.Name, Text: text, Replace: body.Replace, late: ask})
 }
@@ -1018,7 +1033,8 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 		var e remoteErrorBody
 		_ = json.Unmarshal(res.body.Bytes(), &e)
 		d.mu.Lock()
-		// Not at: j.s may be old by now, and would discard a new session's.
+		// Not at: j.s may be old by now, and at could take a new session's
+		// state for its own.
 		st := d.m[j.s.Name]
 		if st == nil || st.Created != j.s.Created {
 			d.mu.Unlock()
@@ -1059,6 +1075,15 @@ func (d *remoteSide) isWaiting(s swSession, id string) (ok, answers bool) {
 		}
 	}
 	return false, false
+}
+
+// queued is whether a message waits for s that is still to go in, so that a
+// new one must not overtake it. One that has stopped trying holds up nothing.
+func (d *remoteSide) queued(s swSession) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st := d.at(s)
+	return st.Created == s.Created && len(st.Waiting) > 0 && st.Waiting[0].Error == ""
 }
 
 // unsent is whether a message waiting for s has stopped trying.

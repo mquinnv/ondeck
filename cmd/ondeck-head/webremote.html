@@ -616,10 +616,14 @@ body.chat.kb-open main { padding-top: 6px; padding-bottom: 6px; }
 body.chat.kb-open :is(.actions, .suggestions, .fixed-row, .section-label:has(+ :is(.suggestions, .fixed-row))) { display: none; }
 body.chat.kb-open .esc-near { display: block; }
 /* A message is being typed: the question is one line, to tap to go back to. An
-   answer is: only its own box is there. */
+   answer is: its box takes the message box's place, under the question and its
+   choices. */
 body.chat.kb-open:not(.othering) .decision:has(> .q-line) > :not(.q-line) { display: none; }
 body.chat.kb-open:not(.othering) .decision > .q-line { display: block; width: 100%; text-align: left; padding: 8px 12px; border-radius: 10px; background: var(--chip); color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.chat.kb-open.othering .composer { display: none; }
+/* What went wrong is a toast then (note), at the top: at the bottom it would cover
+   the answer. */
+body.chat.kb-open.othering .toast { top: calc(var(--vvt, 0px) + 10px); bottom: auto; }
 body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: flex; }
 
 /* ---------- setup ---------- */
@@ -1958,7 +1962,8 @@ function sendWithUndo(name, label, fn, text, pick) {
 
 // PICK is the answer just chosen: { name, at, id, gone }. It is marked at once
 // and, once it has landed (gone), the answers fade, since they are used up. at
-// is what they answered (DEC.for): answers to anything else are not marked.
+// is what they answered (DEC.for): answers to anything else are not marked,
+// except a Still open card's, which go by its id (markPick).
 // Undone or refused, they are all back. So they are if the same question is
 // still there PICK_GONE_MS on, as when the dialog didn't take the key.
 const PICK_GONE_MS = 10000;
@@ -2007,10 +2012,13 @@ function giveBack(name, text, images) {
 
 // note says something about a send on the line above the message box, where it
 // stays until the next send there or its button: ×, or Undo when undo is given.
-// About a session that is not on screen, it is a toast.
+// About a session that is not on screen, it is a toast; also while an answer is
+// typed over a phone's keyboard, which hides the message box and the line.
 let NOTE = null;
 function note(name, msg, err, undo) {
-  if (name !== S.current || $('composer').classList.contains('hidden')) { toast(msg, { err, duration: 8000 }); return; }
+  const on = document.body.classList, away = name !== S.current || $('composer').classList.contains('hidden');
+  if (away || on.contains('kb-open') && on.contains('othering')) toast(msg, { err, duration: 8000 });
+  if (away) return;
   NOTE = { name, msg, err: !!err, undo };
   renderNote();
 }
@@ -2049,7 +2057,9 @@ async function doSend(name, episode, text, opts = {}) {
   const images = opts.images || [];
   clearNote(name);
   if (opts.clearInput) { takeInput(name, text, images); S.outgoing = name; }
-  const pend = held ? pendGo(held) : pendSend(name, text, images);
+  // What the lobby may add words to, for settlePending.
+  const as = { side: !!opts.side, answers: opts.late ? opts.answers : opts.answer ? [text] : undefined };
+  const pend = held ? pendGo(held, as) : pendSend(name, text, images, 'sending', undefined, as);
   try {
     const done = opts.late
       ? await api('/api/remote/late', { name, id: opts.late, answers: opts.answers, replace: !!opts.replace })
@@ -2909,7 +2919,7 @@ function renderScreen(name, d) {
 const CV = {
   cv: WebConvo.create(''),
   view: null,          // WebConvo.pickView's last answer; .view is 'chat' or 'term'
-  pending: [],         // sends, all sessions: { key, name, text, shown, images, pics, label, undo, id, rev, state, at, seen, queued } (WebConvo.settlePending)
+  pending: [],         // sends, all sessions: { key, name, text, shown, images, pics, label, undo, id, rev, state, at, seen, queued, side, answers } (WebConvo.settlePending)
   keys: 0,             // the last send's key
   card: null, scroll: null, col: null, more: null, state: null, tail: null, fresh: null,
   ro: null,            // the card's ResizeObserver
@@ -3057,7 +3067,8 @@ async function earlierConvo() {
 
 // pendSend puts a message in the conversation the moment it is sent, or, with
 // state 'held', while it can still be undone (undo, set by the caller) or waits
-// for its images; label is what the row says meanwhile. pendGo sends a held one
+// for its images; label is what the row says meanwhile, and as, once it goes,
+// says if it is a message or an answer (settlePending). pendGo sends a held one
 // on its way, pendDrop takes one out, and pendSettle says how it went: true,
 // false, or 'unconfirmed' (it may have landed). A send that fails is removed;
 // one sent, or unconfirmed, stays until it turns up there
@@ -3066,9 +3077,9 @@ function pendAt(name) {
   const held = CV.cv.name === name && CV.cv.id;
   return { id: held ? CV.cv.id : '', rev: held ? CV.cv.rev : -1, at: Date.now() };
 }
-function pendSend(name, text, images, state, label) {
+function pendSend(name, text, images, state, label, as) {
   const pics = (images || []).map(i => i.url).filter(Boolean), n = (images || []).length;
-  const p = { key: ++CV.keys, name, text: '[image] '.repeat(n) + text, shown: text, images: n, pics, label, ...pendAt(name), state: state || 'sending' };
+  const p = { key: ++CV.keys, name, text: '[image] '.repeat(n) + text, shown: text, images: n, pics, label, ...pendAt(name), state: state || 'sending', ...as };
   CV.pending.push(p);
   // You just sent it: it is what to look at, wherever you had scrolled to.
   if (S.current === name) CV.stick = true;
@@ -3076,9 +3087,9 @@ function pendSend(name, text, images, state, label) {
   return p;
 }
 function pendNow(p) { return CV.pending.find(x => x.key === p.key); }
-function pendGo(p) {
+function pendGo(p, as) {
   const cur = pendNow(p);
-  if (cur) { Object.assign(cur, pendAt(p.name), { state: 'sending', label: undefined, undo: null }); drawSends(p.name); }
+  if (cur) { Object.assign(cur, pendAt(p.name), { state: 'sending', label: undefined, undo: null }, as); drawSends(p.name); }
   return p;
 }
 function pendDrop(p) { CV.pending = CV.pending.filter(x => x.key !== p.key); drawSends(p.name); }
@@ -3406,7 +3417,7 @@ function convoTail(ds) {
     cls: p.state === 'sent' ? '' : p.state === 'unconfirmed' ? ' out' : ' out going',
     acts: p.state === 'unconfirmed' ? [['Dismiss', () => pendDrop(p)]] : p.state === 'held' ? [['Undo', () => p.undo && p.undo()]] : [],
   })), waitingRows(ds.name, S.detail && S.detail.session.name === ds.name ? S.detail.side : null).map(o => ({ ...o, cls: ' out' })));
-  const sig = JSON.stringify([ds.name, list.map(o => [o.lab, o.text, (o.acts || []).map(a => a[0]), o.id || o.p && o.p.key, (o.pics || []).length])]);
+  const sig = JSON.stringify([ds.name, list.map(o => [o.lab, o.text, (o.acts || []).map(a => a[0]), o.id || o.p && o.p.key, !!o.cleared, (o.pics || []).length])]);
   if (outs.dataset.sig === sig) return;
   outs.dataset.sig = sig;
   outs.replaceChildren(...list.map(o => {
@@ -3477,9 +3488,9 @@ function askNodes(fc, plan, text) {
 }
 
 // renderDecision draws what is asked (in the conversation; the terminal shows
-// it itself), then the answer buttons, suggestions and quick replies. Nothing
-// is approved blind: the buttons are drawn only under the question or the
-// screen. It returns { node, ask, holds, asks }: node has the question and the
+// it itself), then the answers (answerNodes) and, for a phone's keyboard, the
+// one line that stands for it all. Nothing is approved blind: the buttons are
+// drawn only under the question or the screen. It returns { node, ask, holds, asks }: node has the question and the
 // answers on a phone; on a wide screen, where the two are apart, only the
 // answers, and ask has the question, or is null when there is none to show.
 // holds says the open question or plan itself is shown here, so the
@@ -3547,7 +3558,9 @@ function renderDecision(ds, d) {
   return res;
 }
 
-// answerNodes is the answer buttons, then the suggestions and quick replies.
+// answerNodes is the answer buttons, then the questions left open (with any
+// waiting messages, in the terminal), the suggestions, the Other… box for the
+// last reply's question, and the quick replies.
 // can is whether what they answer is in view.
 function answerNodes(ds, d, fc, term, can) {
   const wide = WIDE.matches;
@@ -3710,7 +3723,9 @@ function answerNodes(ds, d, fc, term, can) {
 }
 
 // ---------- answers in your own words, and questions left open ----------
-// OTHERS is the "Other…" boxes by session and what each answers: { node, open }.
+// OTHERS is the "Other…" boxes by session and what each answers: { name, node,
+// open, busy, go, typed }, where busy is while its answer is on its way, and go
+// (sends it) and typed (told of each change) are otherNode's, new at each draw.
 // The box itself is kept, so a redraw leaves what was typed and the caret.
 const OTHERS = new Map();
 const otherKey = (name, what) => JSON.stringify([name, what]);
@@ -3829,9 +3844,9 @@ const LATE = new Map();
 function lateOf(ask) {
   if (!LATE.has(ask.id)) {
     LATE.set(ask.id, ask.questions.map(q => {
-      const has = (q.options || []).some(o => o.label === q.answer);
+      const has = (q.options || []).find(o => o.label === q.answer || o.text && o.text === q.answer);
       if (q.answer && !has) { const o = otherOf(S.current, 'h:' + ask.id + q.question); o.open = true; o.node.value = q.answer; }
-      return has ? [q.answer] : [];
+      return has ? [has.label] : [];
     }));
   }
   return LATE.get(ask.id);
@@ -3969,8 +3984,8 @@ async function takeBack(name, m) {
   // Signed out after a lost answer says nothing about the first try.
   const unsure = !!err && lost && (err.code === 'unconfirmed' || err.code === 'signedout');
   // An answer taken back is a question left open again; a message goes back in
-  // the box.
-  const back = !m.ask && (!err || unsure || err.code === 'gone');
+  // the box, and so does an answer whose question /clear has ended.
+  const back = (!m.ask || m.cleared) && (!err || unsure || err.code === 'gone');
   if (back && was !== 'back') giveBack(name, m.text, []);
   if (back || was) TAKEN.set(m.id, 'back'); else TAKEN.delete(m.id);
   if (unsure) sendErr(name, 'Couldn’t confirm that ' + (m.ask ? 'answer' : 'message') + ' was taken back; check the conversation before sending it again.');
@@ -3979,9 +3994,9 @@ async function takeBack(name, m) {
 }
 // waitingRows is the messages held back until a prompt is answered.
 function waitingRows(name, side) {
-  return (side && side.waiting || []).map((m, i, all) => {
+  return (side && side.waiting || []).map((m, i) => {
     const again = () => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry: true }), back = () => takeBack(name, m);
-    return { id: m.id, text: m.text, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : all[0].error && i ? 'Sends after the one above' : 'Sends after you answer this',
+    return { id: m.id, text: m.text, cleared: m.cleared, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : i ? 'Sends after the one above' : 'Sends after you answer this',
       acts: m.error ? [['Try again', again], ['Take back', back]] : [['Undo', back]] };
   });
 }

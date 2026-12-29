@@ -1600,13 +1600,15 @@ that is left: the header folds to its two lines, the action buttons, suggestions
 and quick replies hide, and the conversation shrinks to sit above the message box.
 An open question shrinks to one line, "Still open: …", to tap to go back to its
 answers, and Esc (or Interrupt) moves beside Send. While you type an answer of your
-own (**Other…**), its box is the only one there.
+own (**Other…**), its box replaces the message box.
 Closing the keyboard puts it all back.
 
 **On a wide screen** the same page is the switchboard instead: the lobby's rows,
 meters and preview, and a view of the open session. The browser runs its own
 conductor by the lobby's rules, and the arrival card (`conductor.banner`) announces
-each move. The conductor waits while a search has text or the palette is open.
+each move. The conductor waits while a search has text or the palette is open, while
+the session on screen has a question under **Still open**, and while you type an
+**Other…** answer.
 
 **A session on a wide screen** has one pinned line across the window, with its
 name, state, topic and links, and two columns under it. The left one has the
@@ -1717,7 +1719,8 @@ the only place that answers it.
   typed, and a command you send (`/`, `!`, `#`) goes in as it is.
 
 An open question goes when you answer it, press its ✕, clear or end the session, or
-when Claude asks it again; sleep and wake keep it. If Claude asks something else, that
+when Claude asks it again (noticed while its session is on screen); sleep and wake keep
+it. Ending a session also drops the messages waiting for it. If Claude asks something else, that
 takes the number keys and the open one stays under it. Several can be open at once. The lobby keeps open questions and waiting messages in
 `~/.claude/claudemux/remote-side.json`, so they show on every device and outlive a
 restart. Conducting stays on a session while you have its question open. Images still

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -186,6 +187,7 @@ func TestRemoteImageUploadOutlastsServerTimeouts(t *testing.T) {
 func sendingSource(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := fakeDOM + `
+document.body = el('body');
 const ids = {}, $ = id => ids[id] = ids[id] || el('div');
 const input = $('input'); input.value = '';
 const toasts = [], sent = [], flags = [], answered = [], toast = m => toasts.push(m), setComposerHeight = () => {}, autosize = () => {}, renderDetail = () => {}, afterAnswer = n => answered.push(n), pollQueue = () => {}, pollDetail = () => {}, handleWriteFailure = () => false;
@@ -199,7 +201,7 @@ let ups = [], posts = [];
 const calls = []; // every call as [path, body]
 const api = (path, b, t, ctl) => new Promise((ok, no) => {
   calls.push([path, b]);
-  if (path === '/api/remote/late') { posts.push({ ok, no }); return; }
+  if (path === '/api/remote/late' || path === '/api/remote/other') { posts.push({ ok, no }); return; }
   if (path.startsWith('/api/remote/session?')) { ok({ session: { episode: 'e2' } }); return; }
   if (path === '/api/remote/send') { sent.push([b.name, b.text, b.images || []]); flags.push([b.side, b.answer].map(Boolean)); posts.push({ ok, no }); return; }
   ups.push({ ok, no }); ctl.signal.addEventListener('abort', () => no({ code: 'unconfirmed' }));
@@ -212,11 +214,11 @@ const line = () => $('note').classList.contains('hidden') ? '' : $('note').child
 const press = () => $('note').childNodes[1].onclick();
 const shown = () => CV.pending.map(p => [p.shown, p.state]);
 `
-	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX", "pendingSend", "NOTE", "PICK", "PICK_GONE_MS"} {
+	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX", "pendingSend", "queueTimer", "NOTE", "PICK", "PICK_GONE_MS"} {
 		src += jsLine(t, page, l) + "\n"
 	}
 	for _, f := range []string{"imagesOf", "outgoing", "composerDraft", "noImages", "addImages", "startImage", "dropImages", "renderThumbs", "takeInput", "giveBack",
-		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo", "setPick", "pickDone", "markPick"} {
+		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo", "setPick", "pickDone", "markPick", "sideCame"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsFunction(t, page, "sendTyped") + "\n" + pageSlice(t, page, "async function doSend(", "// After \"Dismiss and send\"") + "\nconst pageError = e => { throw e; };\n"
@@ -361,6 +363,106 @@ func TestWebRemoteTypedGoesBeside(t *testing.T) {
 		"refused": 0.0, "beside": 0.0, "plain": []any{"a"},
 		"sent": []any{"one", "one", "two"}, "flags": []any{side, side, side},
 	})
+}
+
+// What the lobby answers a send with is taken in at once: the message as it was
+// typed, which is what its prompt will say, and what is left open, which a poll
+// already on its way is too old to undo. One that waits is drawn from there, and
+// not as a send too.
+func TestWebRemoteSendTakesInReply(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
+(async () => {
+  const out = {};
+  S.detail = { session: { name: 'a' }, screen: 'x' };
+  const asks = [{ id: 'h1' }], typed = 'hm (Your question "Which size?" is still open.)';
+  input.value = 'hm'; let p = sendTyped(); out.going = shown(); posts[0].ok({ ok: true, text: typed, side: { asks } }); await p;
+  out.sent = CV.pending.map(x => [x.text, x.shown, x.state]); out.side = S.detail.side; out.kept = S.detail.screen; out.seq = detailSeq;
+  CV.pending = [];
+  const waiting = [{ id: 'w', text: 'later' }];
+  input.value = 'later'; p = sendTyped(); out.waitGoing = shown(); posts[1].ok({ ok: true, waiting: true, side: { waiting } }); await p;
+  out.waits = [shown(), S.detail.side, detailSeq, input.value];
+  // Another session's detail is not touched.
+  S.detail = { session: { name: 'b' } }; input.value = 'far'; p = sendTyped(); posts[2].ok({ ok: true, side: { asks } }); await p;
+  out.other = [S.detail.side === undefined, detailSeq];
+  console.log(JSON.stringify(out));
+})();
+`)
+	const typed = `hm (Your question "Which size?" is still open.)`
+	wantHarness(t, got, map[string]any{
+		"going": []any{[]any{"hm", "sending"}}, "sent": []any{[]any{typed, typed, "sent"}},
+		"side": map[string]any{"asks": []any{map[string]any{"id": "h1"}}}, "kept": "x", "seq": 1.0,
+		"waitGoing": []any{[]any{"later", "sending"}},
+		"waits":     []any{[]any{}, map[string]any{"waiting": []any{map[string]any{"id": "w", "text": "later"}}}, 2.0, ""},
+		"other":     []any{true, 2.0},
+	})
+}
+
+// A send whose reply was lost settles on its prompt as the lobby typed it: with
+// the note about the open question after it, or as an answer after the question
+// it names. A plain send is typed as it is, so only its own text will do.
+func TestWebRemoteLostReplySettles(t *testing.T) {
+	ask := []heldAsk{{Questions: []heldQuestion{{Question: "Which size?"}}}}
+	two := []heldAsk{{Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Which crust?"}}}}
+	late, err := lateAnswer(&ask[0], []string{"hm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompts, err := json.Marshal(map[string]string{
+		"exact": "hm", "beside": sideNote("hm", ask), "besideTwo": sideNote("hm", two),
+		"answer": answerText("Which size?", "hm"), "late": late, "longer": "hm and more", "ends": "well hm",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runPageHarness(t, string(webConvoJS)+sendingSource(t)+`
+const prompts = `+string(prompts)+`;
+(async () => {
+  const out = {};
+  const not = ['longer', 'ends'];
+  const ways = [
+    ['side', { side: true }, ['exact', 'beside', 'besideTwo', ...not]], ['answer', { answer: true }, ['exact', 'answer', ...not]],
+    ['tap', { answer: true, held: true }, ['exact', 'answer', ...not]], // a quick reply, held for its Undo first
+    ['late', { late: 'h1', answers: ['hm'] }, ['exact', 'late', ...not]], ['plain', {}, Object.keys(prompts)],
+  ];
+  for (const [way, opts, tries] of ways) {
+    CV.pending = [];
+    const p = doSend('a', 'e', 'hm', { ...opts, pend: opts.held && pendSend('a', 'hm', [], 'held') }); posts[posts.length - 1].no(err('unconfirmed', 'timed out')); await p;
+    const lost = CV.pending, at = text => WebConvo.settlePending(lost, { ...WebConvo.create('a'), id: 'c', rev: 50, items: [{ id: '20-0', kind: 'prompt', text }], queued: [] }, Date.now())[0].state;
+    out[way] = [lost.map(x => x.state), tries.filter(k => at(prompts[k]) === 'seen')];
+  }
+  console.log(JSON.stringify(out));
+})();
+`)
+	lost := []any{"unconfirmed"}
+	wantHarness(t, got, map[string]any{
+		"side":   []any{lost, []any{"exact", "beside", "besideTwo"}},
+		"answer": []any{lost, []any{"exact", "answer"}},
+		"tap":    []any{lost, []any{"exact", "answer"}},
+		"late":   []any{lost, []any{"exact", "late"}},
+		"plain":  []any{lost, []any{"exact"}},
+	})
+}
+
+// While an Other… box has a phone's keyboard, the composer and the note in it
+// are hidden, so why an answer failed is a toast too. With the keyboard up for
+// the message box, the note is enough.
+func TestWebRemoteOtherFailureIsSeen(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+jsFunction(t, string(webRemoteHTML), "sendOther")+`
+(async () => {
+  const out = {};
+  const fail = async (...classes) => {
+    document.body.className = classes.join(' '); clearNote('a'); toasts.length = 0;
+    const p = sendOther('a', 'e', 'Which size?', 'huge'); posts[posts.length - 1].no(err('moved', 'too late')); await p;
+    return [toasts.slice(), line()];
+  };
+  out.box = await fail('kb-open', 'othering');
+  out.message = await fail('kb-open');
+  out.noKeyboard = await fail('othering');
+  console.log(JSON.stringify(out));
+})();
+`)
+	inNote := []any{[]any{}, "too late"}
+	wantHarness(t, got, map[string]any{"box": []any{[]any{"too late"}, "too late"}, "message": inNote, "noKeyboard": inNote})
 }
 
 // An answer to a question left open goes by its id, and "Replace and send" over

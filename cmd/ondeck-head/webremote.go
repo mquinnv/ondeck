@@ -236,7 +236,8 @@ type webRemote struct {
 	fleet *webFleet
 	// imageSem bounds the uploads held in memory at once.
 	imageSem chan struct{}
-	// stopSweep, when closed, ends the clean-up of old images (sweepImages).
+	// stopSweep, when closed, ends the background loops: the clean-up of old
+	// images (sweepImages) and the waiting messages' delivery (runWaiting).
 	stopSweep chan struct{}
 	// secret is the bearer token, shared with the glasses (remotesecret.go).
 	// It may still be loading: until it arrives the API answers the setup
@@ -1960,7 +1961,7 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		}
 		dlg := parsePaneDialog(plain)
 		held, isAsk := heldAsk{}, dlg.Kind == dialogAsk || dlg.Kind == dialogAskComplex
-		if isAsk {
+		if isAsk && body.Side && body.waiting == "" { // the only one that closes it
 			held, isAsk = dialogAskOf(s, dlg)
 		}
 		_, prompt := remotePromptState(raw, r.vimMode)
@@ -2155,6 +2156,13 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			remoteError(w, http.StatusConflict, "not_cleared", "sent Ctrl-U to clear the draft, but the prompt still isn't empty (part of the draft may be gone); your message was not typed")
 			return
 		}
+	}
+	if body.Side && body.waiting == "" && len(images) == 0 && r.side.queued(s) {
+		// Not ahead of one sent earlier: deliverWaiting sends both, in order.
+		r.side.wait(s, text, nil)
+		teardownLogf("remote: %d chars for %s wait for the message before them", len(text), s.Name)
+		remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})
+		return
 	}
 	if len(images) > 0 {
 		// Five slow attachments can outlast the server's write timeout, and the

@@ -98,6 +98,18 @@ func sideGet(t *testing.T, h http.Handler, path string) map[string]any {
 	return out
 }
 
+// sideRaw is the first of the asks or waiting in v's side, by its JSON names.
+func sideRaw(t *testing.T, v map[string]any, list string) map[string]any {
+	t.Helper()
+	side, _ := v["side"].(map[string]any)
+	all, _ := side[list].([]any)
+	if len(all) == 0 {
+		t.Fatalf("no side.%s in %v", list, v)
+	}
+	first, _ := all[0].(map[string]any)
+	return first
+}
+
 // sideReply makes reply the session's last one.
 func sideReply(t *testing.T, r *webRemote, reply string) {
 	t.Helper()
@@ -121,7 +133,9 @@ var sideTwo = []askQuestion{
 // once, keeps them with the answer already given, and the late answer names
 // each.
 func TestSideMessageKeepsTheAsk(t *testing.T) {
-	r, ft, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_two_questions.txt"), sideTwo...)
+	two := slices.Clone(sideTwo)
+	two[1].MultiSelect = true
+	r, ft, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_two_questions.txt"), two...)
 	ep := webRemoteEpisode(*s)
 	sidePost(t, h, "key", map[string]any{"name": "a", "episode": ep, "key": "2", "label": "Large", "question": "Which size do you want?"}, 200)
 	ft.calls = nil
@@ -134,6 +148,18 @@ func TestSideMessageKeepsTheAsk(t *testing.T) {
 	v := sideOf(t, h)
 	if v == nil || len(v.Asks) != 1 || len(v.Asks[0].Questions) != 2 || v.Asks[0].Questions[0].Answer != "Large" || !v.Asks[0].Dialog {
 		t.Fatalf("held %+v", v)
+	}
+	// By the names the page reads.
+	label := func(l string) any { return map[string]any{"label": l} }
+	questions := []any{
+		map[string]any{"question": "Which size do you want?", "options": []any{label("Small"), label("Large")}, "answer": "Large"},
+		map[string]any{"question": "Which shape do you want?", "options": []any{label("Round"), label("Square")}, "multi": true},
+	}
+	for what, got := range map[string]map[string]any{"send reply": out, "session": sideGet(t, h, "session?name=a")} {
+		ask := sideRaw(t, got, "asks")
+		if ask["id"] != v.Asks[0].ID || ask["dialog"] != true || !reflect.DeepEqual(ask["questions"], questions) {
+			t.Errorf("%s: %v", what, ask)
+		}
 	}
 	// A second message, even in the same episode, goes in as it is.
 	ft.calls = nil
@@ -503,6 +529,12 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
   out.behind = waitingRows('a', { waiting: [{ id: 'x', error: 'no' }, { id: 'y' }] })[1].lab;
   out.rows = rows.map(r => [r.lab, r.acts.map(a => a[0])]);
   await rows[0].acts[0][1](); await rows[1].acts[1][1](); out.undo = calls.splice(0).map(c => c[1].id || c[1]);
+  // The terminal view draws them itself, with their buttons.
+  const kept = { waiting: [{ id: 'y', text: 'hi' }, { id: 'z', text: 'late', error: 'no' }] };
+  const term = el('div'); term.append(sideNodes(ds, kept, true));
+  out.term = classed(term, 'note').map(n => [n.className, n.own, tags(n, 'button').map(b => b.textContent)]);
+  await btn(term, 'Undo').onclick(); await btn(term, 'Try again').onclick(); out.termCalls = calls.splice(0);
+  out.convo = draw(kept).childNodes.length;
   const p = { images: 1 }, q = { images: 0 };
   sideCame('a', { text: 'x (note)', side: { asks: [one] } }, p); sideCame('a', { waiting: true }, q);
   out.pend = [p.text, p.shown, q.dropped]; out.free = sideHolds();
@@ -521,8 +553,17 @@ const keys = d => d.all(n => n.dataset.key).map(n => n.dataset.key).join('');
 		"changed": []any{[]any{"2", other("Small", "Round, Square")}},
 		"rows":    []any{[]any{"Sends after you answer this", []any{"Undo"}}, []any{"Not sent: no", []any{"Try again", "Take back"}}},
 		"undo":    []any{"w", "hi", "x"},
-		"pend":    []any{"[image] x (note)", "x (note)", true},
-		"free":    false, "emptied": 0.0, "waits": []any{true, "mine"}, "changed0": false, "cards": "12345",
+		"term": []any{
+			[]any{"note", "Sends after you answer this: hi ", []any{"Undo"}},
+			[]any{"note bad", "Not sent: no: late ", []any{"Try again", "Take back"}},
+		},
+		"termCalls": []any{
+			[]any{"waiting", map[string]any{"name": "a", "id": "y", "retry": false}}, []any{"back", "hi"},
+			[]any{"waiting", map[string]any{"name": "a", "id": "z", "retry": true}},
+		},
+		"convo": 0.0,
+		"pend":  []any{"[image] x (note)", "x (note)", true},
+		"free":  false, "emptied": 0.0, "waits": []any{true, "mine"}, "changed0": false, "cards": "12345",
 		"picked": []any{"held", "held picking"}, "undone": []any{"held", "held"},
 		"gone": false, "there": true, "othering": false, "behind": "Sends after the one above",
 	})
@@ -627,7 +668,7 @@ func TestHeldQuestionSleeps(t *testing.T) {
 	other := *s
 	other.Created = 9
 	count("another", other, 0)
-	count("another, still", woken, 0)
+	count("the first, still", woken, 1)
 }
 
 // A new session under a dead one's name gets nothing of the old one's, even
@@ -708,8 +749,15 @@ func TestLateAnswerWaitsForApproval(t *testing.T) {
 	for _, q := range []string{"Which route?", "Which size?"} {
 		r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: q}}})
 	}
-	if out := sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"North"}}, 200); out["waiting"] != true || len(ft.log()) != 0 {
+	id := r.side.open(*s)[0].ID
+	out := sidePost(t, h, "late", map[string]any{"name": "a", "id": id, "answers": []string{"North"}}, 200)
+	if out["waiting"] != true || len(ft.log()) != 0 {
 		t.Fatalf("over an approval: %v, calls %q", out, ft.log())
+	}
+	// By the names the page reads.
+	m := sideRaw(t, out, "waiting")
+	if ask, _ := m["ask"].(map[string]any); m["id"] != r.side.view(*s).Waiting[0].ID || m["text"] != `Answering your earlier question "Which route?": North` || ask["id"] != id {
+		t.Errorf("waiting %v", m)
 	}
 	r.sideMove(s, "Idle")
 	ft.screens["%1"] = idleScreen("")
@@ -820,6 +868,8 @@ func TestLateAnswerRefusedStaysOpen(t *testing.T) {
 		}
 		if a := r.side.open(*s); len(a) != open {
 			t.Errorf("after %v: %d open, want %d", out, len(a), open)
+		} else if open > 0 && a[0].Questions[0].Answer != "" {
+			t.Errorf("after %v: held as answered: %+v", out, a)
 		}
 	}
 	late(409, "draft", 1)
@@ -999,7 +1049,8 @@ func TestHeldQuestionMissingSession(t *testing.T) {
 }
 
 // A late answer waiting for an approval outlives the lobby: it still goes in
-// as the answer it is, and its question is held again if it is taken back.
+// as the answer it is, and its question is held again, with the answer given, if
+// it is taken back.
 func TestWaitingMessageOutlivesTheLobby(t *testing.T) {
 	for _, takeBack := range []bool{false, true} {
 		r, ft, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
@@ -1011,7 +1062,7 @@ func TestWaitingMessageOutlivesTheLobby(t *testing.T) {
 		r.side = remoteSide{path: r.side.path}
 		if takeBack {
 			sidePost(t, h, "waiting", map[string]any{"name": "a", "id": id}, 200)
-			if v := r.side.view(*s); v == nil || len(v.Waiting) != 0 || len(v.Asks) != 1 || v.Asks[0].Questions[0].Question != "Which route?" {
+			if v := r.side.view(*s); v == nil || len(v.Waiting) != 0 || len(v.Asks) != 1 || v.Asks[0].Questions[0].Question != "Which route?" || v.Asks[0].Questions[0].Answer != "North" {
 				t.Errorf("taken back: %+v", v)
 			}
 			continue
@@ -1278,6 +1329,150 @@ func TestWaitingMessageTriesStartOver(t *testing.T) {
 	}
 }
 
+// A waiting message is no reason to close a question: it waits that out too,
+// and goes in at the prompt.
+func TestWaitingMessageBehindAQuestion(t *testing.T) {
+	r, ft, _, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_single.txt"))
+	r.side.wait(*s, "hm", nil)
+	r.deliverWaiting(rt0)
+	r.deliverWaiting(rt0)
+	if got := ft.log(); len(got) != 0 {
+		t.Fatalf("pressed %q", got)
+	}
+	if v := r.side.view(*s); v == nil || len(v.Asks) != 0 || len(v.Waiting) != 1 || v.Waiting[0].Error != "" {
+		t.Fatalf("kept %+v", v)
+	}
+	r.sideMove(s, "Idle")
+	ft.screens["%1"] = idleScreen("")
+	r.deliverWaiting(rt0)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm", "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// A message taken back after the ticker picked it, but before its send, is not
+// typed.
+func TestWaitingMessageTakenBackInTime(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	id := r.side.wait(*s, "hm", nil)
+	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": id}, 200)
+	r.send(&sideResult{}, t.Context(), remoteSendReq{Name: "a", Text: "hm", waiting: id})
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// An answer that may not be typed, or is for another moment, presses nothing.
+func TestOtherRefused(t *testing.T) {
+	screen := readFixture(t, "dialog_v2_ask_single.txt")
+	_, ft, h, s := sideRemote(t, "Asking", screen)
+	ep := webRemoteEpisode(*s)
+	for name, c := range map[string]struct {
+		text, episode string
+		status        int
+		code          string
+	}{
+		"control character": {"a\x1b[201~b", ep, 400, "control"},
+		"blank":             {" \n\t", ep, 400, "empty"},
+		"over-long":         {strings.Repeat("x", remoteTextMaxRunes+1), ep, 400, "long"},
+		"no episode":        {"x", "", 400, "episode"},
+		"stale episode":     {"x", "old", 409, "moved"},
+	} {
+		out := sidePost(t, h, "other", map[string]any{"name": "a", "episode": c.episode, "question": dialogQuestion(screen), "text": c.text}, c.status)
+		if out["code"] != c.code {
+			t.Errorf("%s: code %v, want %q", name, out["code"], c.code)
+		}
+		if got := ft.log(); len(got) != 0 {
+			t.Fatalf("%s: calls %q", name, got)
+		}
+	}
+}
+
+// A new message does not overtake one that waits: the question is closed for
+// it, and the ticker sends both in order. One that failed holds up no new one.
+func TestSideMessageWaitsItsTurn(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_single.txt"))
+	r.side.wait(*s, "first", nil)
+	out := sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "second", "side": true}, 200)
+	if got := ft.log(); out["ok"] != true || out["waiting"] != true || !reflect.DeepEqual(got, []string{"keys %1 Escape"}) {
+		t.Fatalf("reply %v, calls %q", out, got)
+	}
+	if first := sideRaw(t, out, "waiting"); first["text"] != "first" {
+		t.Errorf("first in the reply: %v", first)
+	}
+	if v := r.side.view(*s); v == nil || len(v.Waiting) != 2 || v.Waiting[1].Text != "second" || len(v.Asks) != 1 || v.Asks[0].Questions[0].Question != "Which colour do you choose?" {
+		t.Fatalf("kept %+v", v)
+	}
+	ft.calls = nil
+	r.deliverWaiting(rt0)
+	r.deliverWaiting(rt0)
+	want := []string{`type %1 first (Your question "Which colour do you choose?" is still open. I'll answer it separately, so don't assume an answer.)`, "keys %1 Enter", "type %1 second", "keys %1 Enter"}
+	if got := ft.log(); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+
+	r, ft, h, s = sideRemote(t, "Idle", idleScreen("someone's draft"))
+	r.side.wait(*s, "first", nil)
+	r.deliverWaiting(rt0)
+	ft.screens["%1"] = idleScreen("")
+	out = sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "second", "side": true}, 200)
+	if got := ft.log(); out["waiting"] != nil || !reflect.DeepEqual(got, []string{"type %1 second", "keys %1 Enter"}) {
+		t.Errorf("after a failed one: reply %v, calls %q", out, got)
+	}
+	if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error == "" {
+		t.Errorf("the failed one: %+v", v)
+	}
+}
+
+// Another claude under the name sees nothing of what is kept, and looking
+// throws none of it away; only something new kept for it does.
+func TestKeptForAnotherClaude(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}}})
+	r.side.wait(*s, "old", nil)
+	s.Created = 8
+	r.sideMove(s, "Idle")
+	writeSidePane(t, "sid-2")
+	for range 2 {
+		if v := sideOf(t, h); v != nil {
+			t.Fatalf("shown to another: %+v", v)
+		}
+	}
+	r.deliverWaiting(rt0)
+	if got := ft.log(); len(got) != 0 {
+		t.Fatalf("typed into another: %q", got)
+	}
+	writeSidePane(t, "sid-1")
+	if v := sideOf(t, h); v == nil || len(v.Asks) != 1 || len(v.Waiting) != 1 || v.Waiting[0].Text != "old" {
+		t.Fatalf("back with its claude: %+v", v)
+	}
+	first := *s
+	s.Created = 9
+	r.sideMove(s, "Idle")
+	writeSidePane(t, "sid-2")
+	r.side.wait(*s, "new", nil)
+	if v := sideOf(t, h); v == nil || len(v.Asks) != 0 || len(v.Waiting) != 1 || v.Waiting[0].Text != "new" {
+		t.Errorf("its own: %+v", v)
+	}
+	writeSidePane(t, "sid-1")
+	if v := r.side.view(first); v != nil {
+		t.Errorf("not replaced: %+v", v)
+	}
+}
+
+// A command can't say that a question is open, so the next message still does.
+func TestCommandLeavesTheQuestionUntold(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+	for _, text := range []string{"/compact", "hm"} {
+		sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": text, "side": true}, 200)
+	}
+	want := []string{"type %1 /compact", "keys %1 Enter", `type %1 hm (Your question "Which size?" is still open. I'll answer it separately, so don't assume an answer.)`, "keys %1 Enter"}
+	if got := ft.log(); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
 // sideAnswersHarness is the page's answers area, with its real answerNodes.
 func sideAnswersHarness(t *testing.T) string {
 	t.Helper()
@@ -1333,6 +1528,12 @@ func TestWebRemoteAnswersOffersOther(t *testing.T) {
   classed(r, 'other')[0].onclick();
   r = draw(asking, {}, size('Type something.'));
   classed(r, 'other-input')[0].value = ' both ';
+  // Refused, it stays in its box, and says why.
+  answer = () => 'moved';
+  await classed(r, 'other-go')[0].onclick();
+  r = draw(asking, {}, size('Type something.'));
+  out.refused = [classed(r, 'other-input').map(n => n.value), classed(r, 'other-go')[0].disabled === true, errs.splice(0), calls.splice(0).length];
+  answer = () => '';
   await classed(r, 'other-go')[0].onclick();
   out.posted = calls.splice(0);
   r = draw(asking, {}, size('Type something.'));
@@ -1366,6 +1567,7 @@ func TestWebRemoteAnswersOffersOther(t *testing.T) {
 		"ask": 1.0, "key": "3", "multi": 1.0, "permit": 0.0, "plain": 0.0, "reply": 1.0,
 		"posted":   []any{[]any{"/api/remote/other", map[string]any{"name": "a", "episode": "e", "question": "Which size?", "text": "both"}}},
 		"after":    []any{1.0, 0.0},
+		"refused":  []any{[]any{" both "}, false, []any{"it says moved"}, 1.0},
 		"card":     []any{[]any{"Ship it?"}},
 		"held":     []any{1.0, 1.0},
 		"sent":     []any{"not yet", true, "not yet"},
@@ -1408,16 +1610,17 @@ console.log(JSON.stringify(out));
 	})
 }
 
-// Undo gives the text back only when the message was not sent, asks again when
-// it can't tell, and says so when it never could.
+// Undo gives the text back only when the message was not sent, once, asks again
+// when it can't tell, and says so when it never could. An answer's goes back to
+// its question, unless /clear has ended that.
 func TestWebRemoteUndoWaiting(t *testing.T) {
 	got := runPageHarness(t, sideAnswersHarness(t)+`
 // undo answers the page's tries with codes in turn, the last for good.
 let id = 0;
-const undo = async (codes, ask) => {
+const undo = async (codes, ask, cleared) => {
   const mine = 'w' + ++id;
   answer = () => codes.length > 1 ? codes.shift() : codes[0];
-  await waitingRows('a', { waiting: [{ id: mine, text: 'hi', ask }] })[0].acts[0][1]();
+  await waitingRows('a', { waiting: [{ id: mine, text: 'hi', ask, cleared }] })[0].acts[0][1]();
   const tries = calls.splice(0);
   return { tries: tries.length, same: tries.every(([p, b]) => p === '/api/remote/waiting' && b.id === mine && !b.retry), back: back.splice(0), errs: errs.splice(0) };
 };
@@ -1430,6 +1633,16 @@ const undo = async (codes, ask) => {
   const never = await undo(['unconfirmed']);
   out.never = brief(never); out.says = /confirm/i.test(never.errs.at(-1));
   out.answer = brief(await undo(['unconfirmed'], held));
+  out.reopened = brief(await undo([''], held));
+  out.cleared = brief(await undo([''], held, true));
+  out.gone = brief(await undo(['gone']));
+  out.signedout = brief(await undo(['signedout']));
+  out.lostThenOut = brief(await undo(['unconfirmed', 'signedout']));
+  answer = () => '';
+  const tap = waitingRows('a', { waiting: [{ id: 'twice', text: 'hi' }] })[0].acts[0][1];
+  await Promise.all([tap(), tap()]);
+  out.twice = [calls.splice(0).length, back.splice(0)];
+  await tap(); out.later = back.splice(0);
   console.log(JSON.stringify(out));
 })();
 `)
@@ -1439,6 +1652,12 @@ const undo = async (codes, ask) => {
 		"second": []any{2.0, true, []any{"hi"}, false},
 		"sent":   []any{2.0, true, []any{}, true},
 		"never":  []any{3.0, true, []any{"hi"}, true}, "says": true,
-		"answer": []any{3.0, true, []any{}, true},
+		"answer":      []any{3.0, true, []any{}, true},
+		"reopened":    []any{1.0, true, []any{}, false},
+		"cleared":     []any{1.0, true, []any{"hi"}, false},
+		"gone":        []any{1.0, true, []any{"hi"}, true},
+		"signedout":   []any{1.0, true, []any{}, true},
+		"lostThenOut": []any{2.0, true, []any{"hi"}, true},
+		"twice":       []any{1.0, []any{"hi"}}, "later": []any{},
 	})
 }
