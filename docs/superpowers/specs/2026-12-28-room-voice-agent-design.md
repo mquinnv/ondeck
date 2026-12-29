@@ -317,6 +317,7 @@ iPhone voice <------------- the conductor's reply, as text ---------------------
    works through the iPhone keyboard's own dictation. If no conductor is running, a button starts one.
 2. **Hold to talk:** hold the button, speak, let go. The Mac turns the sound into words. They show on
    the page for about two seconds with Undo, then go to the conductor. Sliding off the button before letting go discards it.
+   Words that could be a yes wait in the box for a tap on Send instead.
 
 Hands-free is left out. So are notifications, and anything while the page is closed or the phone is locked.
 
@@ -339,6 +340,10 @@ Hands-free is left out. So are notifications, and anything while the page is clo
 - **A yes cannot come too early.** While the conductor is working, the page sends nothing. The lobby
   refuses a message if the conductor has moved on, or has a newer reply than the page was showing, and the
   words go back in the box. There is no yes button: he says or types it.
+- **A spoken yes waits for a tap.** The transcriber wrote "Yeah." for "No." in 2 of 216 test presses, and more
+  often in long ones. So spoken words that contain an agreement ("yes", "okay", "go ahead", "right") go in the
+  box with "Check the words, then tap Send", and are never sent by the Undo timer. When the page can't tell, it
+  waits too. That costs one tap for each spoken yes.
 - **The conductor knows it came from the phone.** The lobby puts `[phone]` before the text. The skill
   then treats it like speech, which may be misheard. It also means that nothing sent from this
   screen can start a slash, `!` or `#` command.
@@ -452,4 +457,4 @@ local passes the room test, work stops and he decides again.
 
 **Still open:** approval of the room part's "Who may do what" and of what counts as urgent. In the
 phone part, the details he did not name are proposals: the `[phone]` mark, reading aloud only what he asked
-for, two seconds to undo, and no hold to talk through Cloudflare.
+for, two seconds to undo, a tap on Send for each spoken yes, and no hold to talk through Cloudflare.

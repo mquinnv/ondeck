@@ -553,7 +553,7 @@ func TestRemotePageHeaders(t *testing.T) {
 	for k, want := range map[string]string{
 		"Cache-Control":           "no-store",
 		"X-Content-Type-Options":  "nosniff",
-		"Content-Security-Policy": webContentSecurityPolicy,
+		"Content-Security-Policy": webRemotePolicy("localhost:7474"),
 		"Referrer-Policy":         "no-referrer",
 	} {
 		if got := rec.Header().Get(k); got != want {

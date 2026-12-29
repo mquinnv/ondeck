@@ -1827,7 +1827,7 @@ them too, so their screens go to the summary model.
 
 The speech bubble in the phone's header opens the [voice conductor](#voice-conductor):
 its conversation, a message box, and a line that says whether it can take a message. Type,
-or dictate with the keyboard's microphone. If the conductor isn't running, **Start the
+hold **Hold to talk** and speak, or dictate with the keyboard's microphone. If the conductor isn't running, **Start the
 conductor** starts it on your computer. Bookmark `/remote#conductor` to open this screen
 directly. An app you add to the home screen keeps its own storage, so it asks for the token
 once more.
@@ -1836,7 +1836,20 @@ once more.
   screen when you began writing. If a newer reply comes in, nothing is sent: the text stays
   in the box, a tap on Send takes you to the reply, and another, once you have had a moment to
   read it, sends. So a "yes" can't land on a read-back you haven't seen. Text left there when
-  the conductor ends waits for the next one. Images can't be sent from this screen.
+  the conductor ends waits for the next one, and is in the box when you open this screen
+  again. Reloading the page loses any text that was not sent. Images can't be sent from this screen.
+- **Hold to talk:** hold the button, wait for *Listening*, speak, and let go. Your computer turns
+  the sound into words, which show for two seconds with Undo and then go to the conductor. Slide off
+  the button to drop it. A press lasts 60 seconds at most; then what you said is sent. On a
+  keyboard, hold Space or Enter, and press Escape to drop it. The words stay in the box for you
+  to send when you had already written something there, when the conductor can't take them, or when a newer reply came
+  in while you spoke.
+- **A spoken yes waits for a tap on Send.** Now and then "no" is heard as "yeah", so words that could be
+  an agreement ("yes", "okay", "go ahead", "that's right") go in the box and are never sent by
+  themselves.
+- **When the button is off**, the reason is next to it. It needs the page over HTTPS (or on
+  `localhost`), `earshot` on your computer, and the browser's leave to use the microphone, and it
+  doesn't work through Cloudflare. The microphone is on only while you hold the button.
 - **When it can't be sent**, because the conductor is working, has a question open or has text
   in its prompt, the words go back in the box with the reason. **Open its session** takes you
   to the ordinary view of the conductor when that is where you can clear it.
@@ -3118,6 +3131,9 @@ each only when that feature is in use:
   conductor's session, and so to Anthropic like anything typed there. Replies are read aloud
   by a voice the browser says is on the phone, or not at all. The iPhone keyboard's dictation
   is Apple's: depending on its settings and language, Apple may process it on its servers.
+- **What you say while holding the talk button** goes from the phone to your own lobby, which turns
+  it into words on your computer. It goes to no speech service, and is not written to disk or a log on
+  either side. The words then go to the conductor like typed ones.
 
 ## Billing
 

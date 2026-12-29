@@ -604,6 +604,34 @@ body.talk :is(#actions, #target, #attachBtn, #thumbs, #escNear) { display: none;
 }
 .talk-why { flex: 1 0 100%; font-size: 13px; line-height: 1.35; color: var(--dim); padding-bottom: 6px; }
 .talk-play { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -10px 0 -16px -14px; color: var(--dim); font-size: 14px; }
+/* Hold to talk: the width of the screen under the message box, away from Send.
+   It is the lowest thing there, so a line that comes or goes above it does not
+   move it from under a thumb. With little room it is a round button on the
+   other side of the box. */
+.hold, .hold-why { display: none; }
+body.talk .inputrow { flex-wrap: wrap; }
+body.talk #input { min-width: 0; }
+body.talk .hold {
+  position: relative; order: 2; flex: 1 0 100%; display: flex; align-items: center; justify-content: center; gap: 8px; height: 54px; margin-top: 4px; padding: 0 14px;
+  border-radius: 27px; background: var(--chip); border: 1px solid var(--chip-line); font-size: 16px; font-weight: 700;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.hold > * { pointer-events: none; }
+.hold svg { flex: none; }
+body.talk .hold:is([data-state="asking"], [data-state="sending"]) { color: var(--dim); }
+body.talk .hold[data-state="listening"] { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+body.talk .hold-why { order: 1; display: block; flex: 1 0 100%; margin: 0 4px; font-size: 13px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; }
+body.talk.kb-open .hold { order: -1; flex: none; width: 44px; height: 44px; margin: 0; padding: 0; }
+body.talk.kb-open .hold-why { order: -2; }
+body.talk.kb-open #holdText { display: none; }
+/* The thumb covers a small button, so what it is doing is said over it. */
+body.talk.kb-open .hold:not([data-state="idle"]) #holdText { display: block; position: absolute; left: 0; bottom: 56px; padding: 8px 14px; border-radius: 18px; background: var(--text); color: var(--bg); font-size: 14px; white-space: nowrap; }
+@media (max-height: 430px) {
+  body.talk .hold { order: -1; flex: none; width: 44px; height: 44px; margin: 0; padding: 0; }
+  body.talk .hold-why { order: -2; }
+  body.talk #holdText { display: none; }
+  body.talk .hold:not([data-state="idle"]) #holdText { display: block; position: absolute; left: 0; bottom: 56px; padding: 8px 14px; border-radius: 18px; background: var(--text); color: var(--bg); font-size: 14px; white-space: nowrap; }
+}
 .talk-start { display: block; width: 100%; max-width: 360px; margin: 16px auto 0; }
 .head-line #talkBtn { min-width: 44px; }
 .head-line #talkBtn[aria-pressed="true"] { color: var(--accent); }
@@ -1171,6 +1199,9 @@ body.chat.kb-open .esc-near { display: block; }
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="esc-near" id="escNear">Esc</button>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
+      <span class="hold-why hidden" id="holdWhy" role="status"></span>
+      <button type="button" class="hold" id="holdBtn" aria-label="Hold to talk" aria-describedby="holdWhy holdHow" data-state="idle"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="holdText">Hold to talk</span></button>
+      <span id="holdHow" hidden>Keep it pressed while you speak, then let go. Slide off to drop it.</span>
     </div>
     <div class="sv-footer" id="svFooter"></div>
   </div>
@@ -1285,6 +1316,7 @@ const S = {
   conduct: true,      // true = CONDUCTING, false = standby
   cond: WebConductor.create(), // the browser's own conductor (the lobby's rules); never moves a tmux client
   talk: wantTalk,              // the conductor screen is open (renderTalk)
+  hear: null,                  // whether the lobby can turn speech into words: { ok, why }
   view: WebConductor.LOBBY,    // what is shown: a session name, or LOBBY (the switchboard / phone's empty state)
   viewByConductor: false,      // the view was set by conductTick, not by the user
   lastView: '',       // the last session shown before the view went to LOBBY
@@ -1343,7 +1375,9 @@ class ApiError extends Error {
 const API_TIMEOUT_MS = 10000;
 const SIGNED_OUT_MSG = 'Signed out. Reload to sign in again.';
 async function api(path, body, timeoutMs, ctl = new AbortController()) {
-  const blob = body instanceof Blob;
+  // A picture, or the sound of a press as bare samples: a browser may put a
+  // Blob on disk.
+  const sound = body instanceof Int16Array, raw = sound || body instanceof Blob;
   const isPost = body !== undefined;
   const timer = setTimeout(() => ctl.abort(), timeoutMs || API_TIMEOUT_MS);
   // redirect: 'manual' keeps a Cloudflare Access login redirect from being
@@ -1354,8 +1388,8 @@ async function api(path, body, timeoutMs, ctl = new AbortController()) {
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   if (isPost) {
     opts.method = 'POST';
-    opts.headers['Content-Type'] = blob ? body.type : 'application/json';
-    opts.body = blob ? body : JSON.stringify(body);
+    opts.headers['Content-Type'] = sound ? 'audio/l16' : raw ? body.type : 'application/json';
+    opts.body = raw ? body : JSON.stringify(body);
   }
   // A POST that timed out or lost the network may still have landed: it
   // is "unconfirmed", not "offline", so nobody retries it blind.
@@ -1473,7 +1507,6 @@ function pruneDrafts() {
     if (name === TK.name) { talkKeep(text); continue; }
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
-  talkKept();
   for (const [name, list] of [...S.images]) {
     if (byName(name) || S.headless.includes(name)) continue;
     dropImages(name, list);
@@ -1723,7 +1756,7 @@ async function pollQueue() {
   // Applying and rendering sit outside the fetch's try: a bug here is a
   // page error, not a failed refresh.
   try {
-    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.suggestOff = q.suggest_off || ''; S.banner = WebConductor.bannerStyle(q.banner);
+    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.suggestOff = q.suggest_off || ''; S.banner = WebConductor.bannerStyle(q.banner); S.hear = q.talk || null;
     applyPriorityHolds();
     S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';
@@ -5404,6 +5437,7 @@ const TK = {
   out: null,          // his message until the lobby answers: { name, text, mine, at, undo, hushed }
   start: '',          // starting a conductor: '', 'asking' or 'listing'
   startBy: 0, startErr: '',
+  ours: false,        // with no conductor on screen: the text in the box is for one, not another session's
   kept: '',           // text left for a conductor that has ended, until there is another
   box: null, boxSig: '',
 };
@@ -5425,7 +5459,7 @@ function openTalk() {
   }
   goView(to, { talk: true });
   if (S.current) TK.name = S.current;
-  talkHasText();
+  talkHasText(); talkKept();
   closeSheet(); render(); pollQueue();
 }
 // closeTalk goes back to where it was opened from, as it was, so that the
@@ -5441,10 +5475,12 @@ function talkLeave(v) {
     TK.out.undo();
     toast('Not sent: you left the conductor. Your message is kept there.', { err: true, duration: 6000 });
   }
+  holdDrop();
   sayStop();
-  const name = S.current || TK.name;
+  const name = S.current || (TK.ours ? TK.name : '');
   if ((v !== S.view || !S.current) && name && input.value.trim()) parkDraft(name);
-  Object.assign(TK, { st: WebTalk.create(), seen: NOWHERE, mine: null, was: null, asked: 0, start: '', startErr: '' });
+  Object.assign(TK, { st: WebTalk.create(), seen: NOWHERE, mine: null, was: null, asked: 0, start: '', startErr: '', ours: false });
+  HD.warmed = false; HD.why = '';
   $('sendBtn').disabled = false;
 }
 // talkAddress keeps #conductor in the address while the screen is open, for
@@ -5463,22 +5499,30 @@ function talkTick() {
     if (all.length !== 1) toast(all.length ? TALK_MANY : 'The conductor is not running.', { err: true });
     return;
   }
-  if (to !== S.view) { goView(to, { talk: true }); talkHasText(); }
-  if (S.current) TK.name = S.current;
+  if (to !== S.view) {
+    holdDrop();
+    if (S.current) TK.ours = !!input.value.trim();
+    goView(to, { talk: true }); talkHasText();
+  }
+  if (S.current) { TK.name = S.current; TK.ours = false; }
+  talkKept();
 }
-// talkKept gives text left for a conductor that ended to the one there is now.
+// talkKept gives text left for a conductor that ended to the one there is now,
+// and only this screen calls it: in the ordinary view it would join what he writes there.
+// He has seen no reply it could answer.
 function talkKept() {
-  const all = conductors();
-  if (!TK.kept || all.length !== 1) return;
-  giveBack(all[0].name, TK.kept, []);
-  TK.kept = '';
+  if (!TK.kept || !S.current) return;
+  giveBack(S.current, TK.kept, []);
+  TK.kept = ''; TK.mine = NOWHERE;
 }
 function talkKeep(text) { TK.kept = TK.kept ? TK.kept + '\n' + text : text; }
 // talkGone is the conductor's session ending under the screen.
 function talkGone(dropped) {
   if (TK.out && TK.out.undo) TK.out.undo();
+  holdDrop();
   sayStop();
   TK.st = WebTalk.create();
+  TK.ours = !!input.value.trim();
   goView(WebConductor.LOBBY, { talk: true });
   toast('The conductor ended' + (dropped ? '; nothing was sent' : '') + (input.value.trim() ? '; your text is kept' : ''), { err: true, duration: 6000 });
 }
@@ -5596,9 +5640,10 @@ function talkBack(o, why, look) {
   if (S.talk) {
     input.value = input.value.trim() ? o.text + '\n' + input.value : o.text;
     TK.mine = o.mine; TK.asked = 0;
+    if (!S.current) TK.ours = true;
     autosize();
   } else if (byName(o.name)) giveBack(o.name, o.text, []);
-  else { talkKeep(o.text); talkKept(); }
+  else talkKeep(o.text);
   if (why) note(o.name, why, true, undefined, look);
   if (S.talk) renderTalkBar();
 }
@@ -5617,7 +5662,7 @@ function sayVoice() {
 // that comes before one started in a tap. A touchstart is not a tap to it.
 function sayUnlock() {
   const y = window.speechSynthesis;
-  if (!y) return;
+  if (!y || holdMic()) return;
   const u = SAY.quiet = new SpeechSynthesisUtterance(' '), v = sayVoice();
   u.volume = 0;
   if (v) u.voice = v;
@@ -5643,7 +5688,7 @@ function say(list) {
   const pieces = list.flatMap(it => WebTalk.chunks(WebTalk.speech(it))).filter(x => x.trim());
   if (!pieces.length) return;
   if (SAY.again) SAY.again.push(...pieces);
-  else if (SAY.cur || SAY.timer) SAY.queue.push(...pieces);
+  else if (SAY.cur || SAY.timer || SAY.queue.length) SAY.queue.push(...pieces);
   else sayFrom(pieces);
 }
 // sayFrom starts afresh: speech can be stuck since the page was last hidden.
@@ -5651,6 +5696,7 @@ function sayFrom(pieces) { sayClear(); SAY.queue = pieces; sayNext(); }
 function sayNext() {
   clearTimeout(SAY.timer);
   SAY.timer = SAY.cur = null;
+  if (holdMic()) return; // holdDone goes on with it
   const y = window.speechSynthesis, voice = SAY.queue.length ? sayVoice() : null;
   if (voice) {
     const u = new SpeechSynthesisUtterance(SAY.queue[0]);
@@ -5699,6 +5745,263 @@ function talkListen() {
   const got = WebTalk.take(TK.st, CV.cv.items, WebTalk.busy(S.detail, CV.cv), CV.cv.id);
   TK.st = got.st;
   if (SAY.on) say(got.say);
+}
+
+// ---- the talk button ----
+// The microphone is on only while a press lasts. Its sound goes to the lobby,
+// which sends back the words and keeps nothing; here it is in memory until then.
+const HOLD_WORKLET = '/remote/talk-worklet.js';
+const HOLD_TAP_MS = 300;         // a shorter press was a tap
+const HOLD_MAX_MS = 60000;
+const HOLD_WATCH_MS = 250;
+const HOLD_TAIL_MS = 60;         // for sound caught before he let go, still on its way from the worklet
+const HOLD_LEAST = 4800, HOLD_MOST = 960000; // samples the lobby takes: 0.3 s to 60 s
+const HOLD_ANSWER_MS = 170000;   // the lobby can take 160 s, the first time
+const HOLD_SLACK = 16;           // px round the button that still count as on it
+const HOLD_CUT = 'The microphone was cut off, so nothing was sent. Hold to say it again.';
+const HOLD_CHECK = 'Check the words, then tap Send.';
+const HOLD_TEXT = { idle: 'Hold to talk', asking: 'Starting the microphone…', listening: 'Listening. Let go to send', sending: 'Turning it into words…' };
+const HD = {
+  state: 'idle',      // WebTalk.hold
+  h: null,            // the press, until its words are back
+  touch: null,        // the finger on the button
+  lifted: 0,          // when a press last ended: a mouse's click comes right after
+  why: '',            // what became of the last press, if it failed
+  denied: '',         // why the browser gives no microphone, until he has been away
+  warmed: false, warms: 0,
+  warn: '',           // why the lobby could not get ready
+};
+
+// holdMic: the microphone is on, or being asked for. Nothing is spoken then.
+function holdMic() { return !!HD.h && !HD.h.off; }
+function holdOff() {
+  const md = navigator.mediaDevices;
+  if (!window.isSecureContext) return 'Hold to talk needs HTTPS: the README says how to set it up. You can still type or dictate.';
+  if (!md || !md.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) return 'This browser gives the page no microphone.';
+  if (!S.online) return 'Offline';
+  if (!S.hear || !S.hear.ok) return S.hear && S.hear.why || 'This lobby can’t turn speech into words yet.';
+  return HD.denied;
+}
+// holdWarm has the lobby start its transcriber, which can take a while the
+// first time. Nothing waits for it, but only it says early that the models are missing.
+async function holdWarm() {
+  const n = ++HD.warms;
+  let warn = '';
+  try { await api('/api/remote/talk/warm', {}, HOLD_ANSWER_MS); }
+  catch (e) { if (e.code === 'earshot' || e.code === 'timeout' || e.code === 'cloudflare') warn = e.message; }
+  if (n !== HD.warms) return;
+  HD.warn = warn;
+  holdDraw();
+}
+
+function holdPress() {
+  if (HD.state !== 'idle' || holdOff()) return;
+  HD.state = WebTalk.hold(HD.state, 'press');
+  // The words answer the reply he sees now, not one that comes while he speaks.
+  talkSee();
+  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false };
+  HD.why = '';
+  sayStop();
+  holdWarm();
+  holdWatch(h);
+  holdListen(h);
+  holdDraw();
+}
+async function holdListen(h) {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
+    if (h.off) {
+      stream.getTracks().forEach(t => t.stop());
+      // He let go to answer the browser's question.
+      if (HD.state === 'idle' && !HD.why) { HD.why = 'The microphone is allowed now. Hold to talk.'; holdDraw(); }
+      return;
+    }
+    h.stream = stream;
+    const cut = () => { if (HD.h === h) holdDrop('failed', HOLD_CUT); };
+    stream.getTracks().forEach(t => { t.onended = cut; t.onmute = () => { if (h.heard) cut(); }; });
+    // Made only now: while the microphone is on, iOS lets an audio context run
+    // without a tap, and it takes the rate of the device in use.
+    const ctx = h.ctx = new AudioContext();
+    ctx.onstatechange = () => { if (h.heard && ctx.state === 'interrupted') cut(); };
+    ctx.resume().catch(() => {});
+    await ctx.audioWorklet.addModule(HOLD_WORKLET);
+    if (h.off) return;
+    h.node = new AudioWorkletNode(ctx, 'talk', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
+    h.node.port.onmessage = e => holdSound(h, e.data);
+    h.source = ctx.createMediaStreamSource(stream);
+    h.source.connect(h.node);
+    // It plays nothing, but a node that leads nowhere may never be run.
+    h.node.connect(ctx.destination);
+  } catch (e) {
+    const denied = e.name === 'NotAllowedError' || e.name === 'SecurityError';
+    if (denied && !h.stream) HD.denied = 'The microphone is not allowed for this page. Allow it in the browser’s settings, then reload.';
+    if (h.off) { holdDraw(); return; }
+    holdDrop(denied ? 'denied' : 'failed', denied && !h.stream ? '' : e.name === 'NotFoundError' ? 'This device has no microphone.' : 'The microphone could not be started. Hold the button to try again.');
+  }
+}
+function holdSound(h, piece) {
+  if (!h.heard) {
+    if (h.off) return;
+    h.heard = Date.now();
+    HD.state = WebTalk.hold(HD.state, 'granted');
+    holdDraw();
+  }
+  h.chunks.push(piece);
+}
+// holdWatch looks, while the microphone is on, whether it still may be, so that
+// no way off this screen can leave it on.
+function holdWatch(h) {
+  h.timer = setTimeout(() => {
+    if (h.off) return;
+    if (!inside || !S.talk || S.current !== h.name || document.hidden || $('composer').classList.contains('hidden')) holdDrop();
+    else if (h.heard && Date.now() - h.heard >= HOLD_MAX_MS) holdEnd('limit');
+    else holdWatch(h);
+  }, HOLD_WATCH_MS);
+}
+
+// holdMute turns the microphone off, and holdClose lets go of all the rest.
+function holdMute(h) {
+  h.off = true;
+  clearTimeout(h.timer);
+  if (h.stream) h.stream.getTracks().forEach(t => { t.onended = t.onmute = null; t.stop(); });
+}
+function holdClose(h) {
+  holdMute(h);
+  h.chunks = [];
+  if (h.node) { h.node.port.onmessage = null; h.node.disconnect(); }
+  if (h.source) h.source.disconnect();
+  if (h.ctx) { h.ctx.onstatechange = null; h.ctx.close().catch(() => {}); }
+  h.stream = h.node = h.source = null;
+}
+// holdDrop ends a press and its sound. Words the lobby is working on still come.
+function holdDrop(event, why) {
+  const h = HD.h;
+  if (!h || h.off) return;
+  holdClose(h);
+  holdDone(event || 'hidden', why === undefined && h.heard ? HOLD_CUT : why);
+}
+function holdDone(event, why) {
+  HD.h = null; HD.lifted = Date.now();
+  HD.state = WebTalk.hold(HD.state, event);
+  HD.why = why || '';
+  holdDraw();
+  if (SAY.queue.length && !SAY.cur && !SAY.timer) sayNext();
+}
+// holdEnd is letting go on the button, or the longest hold.
+function holdEnd(event) {
+  const h = HD.h;
+  if (!h || h.off) return;
+  if (Date.now() - h.at < HOLD_TAP_MS) { holdDrop('slideOff', 'Hold to talk: keep your finger on the button while you speak.'); return; }
+  if (!h.heard) { holdDrop(event, 'The microphone was not on yet. Speak once it says Listening.'); return; }
+  holdMute(h);
+  HD.state = WebTalk.hold(HD.state, event);
+  holdDraw();
+  holdSend(h);
+}
+async function holdSend(h) {
+  let words = '', why = '', pcm = null;
+  try {
+    await new Promise(r => setTimeout(r, HOLD_TAIL_MS));
+    const chunks = h.chunks, rate = h.ctx.sampleRate;
+    holdClose(h);
+    pcm = WebTalk.resample(chunks, rate);
+    if (pcm.length > HOLD_MOST) pcm = pcm.subarray(0, HOLD_MOST);
+    if (pcm.length < HOLD_LEAST) why = 'That was too short. Speak once it says Listening.';
+    else {
+      words = (await api('/api/remote/talk', pcm, HOLD_ANSWER_MS)).text;
+      HD.warms++; HD.warn = '';
+    }
+  } catch (e) {
+    why = e.code === 'unconfirmed' ? 'The sound did not reach your computer. Hold the button and say it again.' : e.message || 'That did not work. Hold the button and say it again.';
+    if (e.code !== 'cloudflare' && isGlobalFailure(e)) handleApiFailure(e);
+  } finally {
+    holdClose(h);
+    if (pcm) pcm.fill(0);
+  }
+  holdDone(words ? 'done' : 'failed', why);
+  if (words) holdWords(h, words);
+}
+// holdWords sends the words of a press, with the usual time to undo it. They
+// wait in the box instead when they can't go now, when he has a draft there, and
+// when they could be a yes: that has to be his, not a mistake of the transcriber's.
+function holdWords(h, words) {
+  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, 'What you said is kept in the conductor’s box.'); return; }
+  const draft = input.value.trim(), why = document.hidden ? 'The page was hidden.' : TK.out ? 'Your last message is still on its way.' : talkWhyNot(h.mine);
+  if (!why && !draft && !WebTalk.agrees(words)) { talkGo(words, h.mine); return; }
+  input.value = draft ? input.value.trimEnd() + ' ' + words : words;
+  if (!draft || TK.mine === h.mine) TK.mine = h.mine; else TK.mine = NOWHERE;
+  TK.asked = 0;
+  autosize();
+  note(h.name, why ? 'Not sent. ' + why : (draft ? 'Added to your text. ' : '') + HOLD_CHECK, !!why);
+  renderTalkBar();
+}
+
+// holdDraw writes only what changed. While the microphone is on nothing here is
+// announced, since a screen reader's voice would be recorded.
+function holdDraw() {
+  const b = $('holdBtn'), off = holdOff(), quiet = HD.state === 'asking' || HD.state === 'listening';
+  const why = quiet ? '' : off || HD.why || HD.warn, text = HOLD_TEXT[HD.state];
+  if ($('holdText').textContent !== text) $('holdText').textContent = text;
+  b.setAttribute('data-state', HD.state);
+  // Never while he presses: a button that is off may not hear him let go.
+  b.disabled = !!off && HD.state === 'idle';
+  if ($('holdWhy').textContent === why) return;
+  $('holdWhy').textContent = why;
+  $('holdWhy').classList.toggle('hidden', !why);
+  setComposerHeight();
+}
+
+// holdOn is whether a point is on the button, or near enough for a thumb.
+function holdOn(p) {
+  const r = $('holdBtn').getBoundingClientRect();
+  return p.clientX >= r.left - HOLD_SLACK && p.clientX <= r.right + HOLD_SLACK && p.clientY >= r.top - HOLD_SLACK && p.clientY <= r.bottom + HOLD_SLACK;
+}
+// holdLift ends a press in the finger's, the mouse's or the key's own event,
+// which is where iOS lets a page start to speak: the words come back too late.
+function holdLift(on) {
+  if (on) holdEnd('release'); else holdSlide();
+  if (SAY.on) sayUnlock();
+}
+function holdSlide() { holdDrop('slideOff', 'Dropped. Nothing was sent.'); }
+{
+  const b = $('holdBtn'), mine = e => Array.from(e.changedTouches).find(t => t.identifier === HD.touch);
+  b.addEventListener('touchstart', e => {
+    // No long-press menu, no selection, no mouse events after it, and the keyboard stays.
+    e.preventDefault();
+    if (HD.touch !== null && HD.h) return;
+    HD.touch = e.changedTouches[0].identifier;
+    holdPress();
+  }, { passive: false });
+  b.addEventListener('touchmove', e => { const t = mine(e); if (t && !holdOn(t)) holdSlide(); }, { passive: true });
+  b.addEventListener('touchend', e => {
+    e.preventDefault();
+    const t = mine(e);
+    if (!t) return;
+    HD.touch = null;
+    holdLift(holdOn(t));
+  }, { passive: false });
+  b.addEventListener('touchcancel', e => { if (mine(e)) { HD.touch = null; holdDrop(); } });
+  let mouse = false;
+  b.addEventListener('mousedown', e => { if (e.button) return; e.preventDefault(); mouse = true; holdPress(); });
+  window.addEventListener('mousemove', e => { if (mouse && !holdOn(e)) { mouse = false; holdSlide(); } });
+  window.addEventListener('mouseup', e => { if (mouse) { mouse = false; holdLift(holdOn(e)); } });
+  const keys = e => e.key === ' ' || e.key === 'Enter';
+  b.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { holdSlide(); return; }
+    if (!keys(e)) return;
+    e.preventDefault();
+    if (!e.repeat) holdPress();
+  });
+  b.addEventListener('keyup', e => { if (keys(e)) { e.preventDefault(); holdLift(true); } });
+  b.addEventListener('blur', () => holdDrop());
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  // A click that no press came before is a screen reader's, or voice control's.
+  b.onclick = () => {
+    if (HD.h || Date.now() - HD.lifted < 1000) return;
+    HD.why = 'Hold to talk: keep the button pressed while you speak. With VoiceOver, double-tap and keep your finger down.';
+    holdDraw();
+  };
+  window.addEventListener('blur', () => holdDrop());
 }
 
 // ---- drawing ----
@@ -5777,6 +6080,8 @@ function renderTalkBar() {
   show('talkHear', !!SAY.again);
   $('talkRead').setAttribute('aria-checked', String(SAY.on));
   set('talkWhy', SAY.why); show('talkWhy', !!SAY.why);
+  if (!HD.warmed && !holdOff()) { HD.warmed = true; holdWarm(); }
+  holdDraw();
   setComposerHeight();
 }
 // playButton speaks one reply.
@@ -5793,8 +6098,12 @@ $('talkStop').onclick = sayHush;
 $('talkHear').onclick = () => { if (SAY.again) sayFrom(SAY.again); };
 $('talkRead').onclick = () => sayTurn(!SAY.on);
 input.addEventListener('input', () => { if (S.talk) talkTyped(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) sayStop(); });
-window.addEventListener('pagehide', sayStop);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { holdDrop(); sayStop(); }
+  // He may have been to the settings.
+  else if (HD.denied) { HD.denied = ''; if (S.talk) renderTalkBar(); }
+});
+window.addEventListener('pagehide', () => { holdDrop(); sayStop(); });
 window.addEventListener('hashchange', () => { if (!S.talk && /(^#|&)conductor(&|$)/.test(location.hash)) openTalk(); });
 if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = () => {
   SAY.waited = false;

@@ -31,6 +31,7 @@ const WIDE = { matches: false };
 const ids = {}, $ = id => ids[id] = ids[id] || Object.assign(el(id === 'main' ? 'main' : 'div'), { id, value: '' });
 LIVE = $('main');
 const docOn = {}, winOn = {};
+let inside = true;
 Object.assign(document, { hidden: false, body: new N('body'), addEventListener: (ev, f) => { docOn[ev] = f; } });
 const said = [];
 let voices = [{ name: 'Local', lang: 'en-US', localService: true, default: true }], mute = false;
@@ -466,4 +467,321 @@ finish(async () => {
 });
 `)
 	wantHarness(t, got, map[string]any{"talk": []any{0.0, true}, "own": 1.0})
+}
+
+// micHarness is a phone's microphone: getUserMedia waits for an answer, every
+// track and audio context is counted, and sound comes when mic.sound says so.
+// The button is 300 by 50 at 10, 700.
+const micHarness = `
+const mic = { asks: [], tracks: [], ctxs: [], rate: 48000, broken: null, nodes: [] };
+const live = () => mic.tracks.filter(t => t.readyState === 'live').length, open = () => mic.ctxs.filter(c => c.state !== 'closed').length;
+window.isSecureContext = true;
+navigator.mediaDevices = { getUserMedia: want => new Promise((ok, no) => mic.asks.push({ want, no: name => no(Object.assign(new Error('x'), { name })),
+  ok: () => { const t = { readyState: 'live', stop() { this.readyState = 'ended'; } }; mic.tracks.push(t); ok({ getTracks: () => [t] }); } })) };
+class AudioContext {
+  constructor() { this.sampleRate = mic.rate; this.state = 'suspended'; this.destination = {}; mic.ctxs.push(this); this.audioWorklet = { addModule: async url => { this.url = url; if (mic.broken) throw mic.broken; } }; }
+  async resume() { if (this.state === 'closed') throw new Error('closed'); this.state = 'running'; }
+  async close() { this.state = 'closed'; }
+  createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+}
+class AudioWorkletNode { constructor(ctx, name, o) { this.port = {}; mic.nodes.push(this); } connect() {} disconnect() {} }
+window.AudioContext = AudioContext; window.AudioWorkletNode = AudioWorkletNode;
+mic.sound = (ms, v) => { const n = mic.nodes[mic.nodes.length - 1]; if (n.port.onmessage) n.port.onmessage({ data: new Float32Array(mic.rate * ms / 1000).fill(v === undefined ? 0.1 : v) }); };
+const hb = $('holdBtn');
+hb.getBoundingClientRect = () => ({ left: 10, top: 700, right: 310, bottom: 750 });
+S.hear = { ok: true };
+const at = (x, y, id) => ({ preventDefault() {}, touches: [1], changedTouches: [{ identifier: id || 1, clientX: x, clientY: y }] });
+const down = id => hb.on.touchstart(at(100, 720, id)), up = (x, y, id) => hb.on.touchend(at(x || 100, y || 720, id)), move = (x, y) => hb.on.touchmove(at(x, y));
+const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
+const talks = () => calls.filter(c => c.path === '/api/remote/talk'), warms = () => calls.filter(c => c.path === '/api/remote/talk/warm');
+const why = () => $('holdWhy').textContent, label = () => $('holdText').textContent;
+// speak holds for a second, with sound, and lets go.
+const listen = async () => { down(); await settle(); mic.asks[mic.asks.length - 1].ok(); await settle(); mic.sound(500); await advance(1000); };
+const speak = async () => { await listen(); up(); await advance(100); await settle(); };
+const words = async t => { talks()[talks().length - 1].ok({ text: t }); await settle(); };
+const begin = async () => { reply('Shall I?'); S.sessions = [other, session()]; openTalk(); show(); await settle(); };
+const clear = async () => { await advance(3000); clearNote('desk'); type(''); await advance(2000); HD.why = ''; };
+`
+
+// Hold, speak, let go: the sound goes to the lobby and nowhere else, its words
+// are shown for two seconds and go to the conductor. The microphone is on only
+// in between.
+func TestHoldToTalk(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+finish(async () => {
+  await begin();
+  out.warmed = [warms().length, hb.disabled, label(), why()];
+  show(); show(); out.warmOnce = warms().length;
+  down(); await settle(); out.asking = [HD.state, label(), warms().length, JSON.stringify(mic.asks[0].want.video)];
+  const a = mic.asks[0].want.audio; out.want = [a.channelCount, a.echoCancellation];
+  mic.asks[0].ok(); await settle(); out.granted = [HD.state, label(), live(), mic.ctxs[0].url];
+  mic.sound(500); out.listening = [HD.state, label(), live()];
+  await advance(1000); up(); out.released = [HD.state, live()];
+  await advance(100); await settle(); out.posted = [talks().length, talks()[0].body instanceof Int16Array, talks()[0].body.length, open(), label()];
+  const sound = talks()[0].body; out.heard = sound[4000] > 3000;
+  await words('what is waiting'); out.emptied = sound.every(x => x === 0);
+  out.shown = [HD.state, posts().length, input.value, CV.pending.filter(p => p.state === 'held').map(p => p.text)];
+  await advance(1800); out.post = posts()[0]; last().ok({ ok: true }); await tick();
+  // Undo puts the words in the box.
+  await clear(); reply('Next?'); show(); await speak(); await words('tell alpha to stop'); CV.pending.find(p => p.state === 'held').undo(); await advance(3000);
+  out.undone = [posts().length, input.value]; type('');
+  // What was captured before he let go is still on its way for a moment.
+  await clear(); await listen(); up(); mic.sound(250); await advance(100); await settle(); out.tail = [talks()[2].body.length, live()]; mic.sound(250); await words('who is next');
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"warmed": []any{1.0, false, "Hold to talk", ""}, "warmOnce": 1.0,
+		"asking": []any{"asking", "Starting the microphone…", 2.0, "false"}, "want": []any{1.0, true},
+		"granted":   []any{"asking", "Starting the microphone…", 1.0, "/remote/talk-worklet.js"},
+		"listening": []any{"listening", "Listening. Let go to send", 1.0}, "released": []any{"sending", 0.0},
+		"posted": []any{1.0, true, 8000.0, 0.0, "Turning it into words…"}, "heard": true, "emptied": true,
+		"shown":  []any{"idle", 0.0, "", []any{"what is waiting"}},
+		"post":   map[string]any{"name": "desk", "episode": "ep10", "turn": "@at-10", "text": "what is waiting", "phone": true},
+		"undone": []any{1.0, "tell alpha to stop"}, "tail": []any{12000.0, 0.0},
+	})
+}
+
+// Every way out turns the microphone off at once, and no sound is sent but
+// after a release or the longest hold.
+func TestHoldTurnsTheMicrophoneOff(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const ends = {
+  slide: () => move(100, 600), cancel: () => hb.on.touchcancel(at(100, 720)), hide: () => { document.hidden = true; docOn.visibilitychange(); document.hidden = false; },
+  pagehide: () => winOn.pagehide(), blur: () => winOn.blur(), leave: () => closeTalk(), gone: () => talkGone(false), two: () => { S.sessions = [other, session(), { ...session(), name: 'desk-2' }]; talkTick(); },
+  renamed: () => { S.sessions = [other, { ...session(), name: 'desk-2' }]; talkTick(); },
+  ended: () => { const t = mic.tracks[mic.tracks.length - 1]; t.readyState = 'ended'; t.onended(); }, muted: () => mic.tracks[mic.tracks.length - 1].onmute(),
+  interrupted: () => { const c = mic.ctxs[mic.ctxs.length - 1]; c.state = 'interrupted'; c.onstatechange(); },
+  noToken: () => { inside = false; return advance(300); }, noBox: () => { $('composer').classList.add('hidden'); return advance(300); },
+};
+finish(async () => {
+  await begin();
+  for (const [name, end] of Object.entries(ends)) {
+    await listen(); const on = [HD.state, live()];
+    await end(); out[name] = [...on, HD.state, live(), open()];
+    up(); inside = true; await advance(3000); if (!S.talk) openTalk(); show(); await settle();
+  }
+  out.nothing = [talks().length, posts().length];
+  // The same while it is asked for: a late yes turns nothing on.
+  for (const [name, end] of Object.entries({ ...ends, lift: () => up() })) {
+    if (['ended', 'muted', 'interrupted'].includes(name)) continue;
+    down(); await settle(); await advance(500); await end(); const was = HD.state; mic.asks[mic.asks.length - 1].ok(); await settle(); out['late ' + name] = [was, HD.state, live(), open()];
+    up(); inside = true; await advance(3000); if (!S.talk) openTalk(); show(); await settle();
+  }
+  out.stillNothing = [talks().length, posts().length];
+  // A hand that shakes is not a slide, and another finger is not his.
+  await listen(); move(315, 760); out.shake = HD.state; hb.on.touchend(at(100, 720, 9)); out.other = HD.state;
+  up(500, 100); out.liftedOff = [HD.state, live(), talks().length];
+  // A quick tap, with and without the microphone there.
+  await clear(); down(); await settle(); await advance(200); up(); mic.asks[mic.asks.length - 1].ok(); await settle(); out.tap = [HD.state, live(), why()];
+  await clear(); down(); await settle(); mic.asks[mic.asks.length - 1].ok(); await settle(); mic.sound(100); await advance(100); up(); await settle(); out.quick = [HD.state, live(), why(), talks().length];
+  // Sixty seconds of sound, then it goes as it is.
+  await clear(); await listen(); await advance(58500); out.near = HD.state; for (let i = 0; i < 130; i++) mic.sound(500); await advance(700); await settle();
+  out.limit = [HD.state, live(), talks().length, talks()[0].body.length]; up(); await words('all of it'); out.afterLimit = [HD.state, CV.pending.filter(p => p.state === 'held').length];
+});
+`)
+	off := []any{"listening", 1.0, "idle", 0.0, 0.0}
+	want := map[string]any{
+		"nothing": []any{0.0, 0.0}, "stillNothing": []any{0.0, 0.0}, "shake": "listening", "other": "listening", "liftedOff": []any{"idle", 0.0, 0.0},
+		"tap": []any{"idle", 0.0, "Hold to talk: keep your finger on the button while you speak."}, "quick": []any{"idle", 0.0, "Hold to talk: keep your finger on the button while you speak.", 0.0},
+		"near": "listening", "limit": []any{"sending", 0.0, 1.0, 960000.0}, "afterLimit": []any{"idle", 1.0},
+	}
+	for _, name := range []string{"slide", "cancel", "hide", "pagehide", "blur", "leave", "gone", "two", "renamed", "ended", "muted", "interrupted", "noToken", "noBox"} {
+		want[name] = off
+	}
+	for _, name := range []string{"slide", "cancel", "hide", "pagehide", "blur", "leave", "gone", "two", "renamed", "noToken", "noBox", "lift"} {
+		want["late "+name] = []any{"idle", "idle", 0.0, 0.0}
+	}
+	wantHarness(t, got, want)
+}
+
+// Words that can't go now, that could be a yes, or that join a draft wait in
+// the box for a tap on Send.
+func TestHoldWordsThatWait(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const box = () => [posts().length, input.value, noteText()];
+finish(async () => {
+  await begin();
+  await speak(); await words('Yeah.'); await advance(4000); out.yes = [...box(), NOTE.err];
+  tap(); await advance(1800); out.yesTap = posts().map(p => [p.text, p.turn]); last().ok({}); await tick();
+  // A read-back came while he spoke: his words answer the one before it.
+  await clear(); await listen(); reply('Rather delete y?'); show(); up(); await advance(100); await settle(); await words('no, the other'); await advance(4000); out.news = [...box(), state()];
+  tap(); await advance(3000); out.newsTap = posts().length; tap(); await advance(1800); out.newsTwo = posts().slice(1).map(p => p.text); last().ok({}); await tick();
+  // It came between the release and the words.
+  await clear(); await speak(); reply('Or z?'); show(); await words('neither'); await advance(4000); out.after = box();
+  // The conductor began working.
+  await clear(); show(); await speak(); show({ waiting: false }); await words('stop alpha'); await advance(4000); out.working = box(); show();
+  // Said while it was working, before the read-back he has not heard.
+  await clear(); show({ waiting: false }); await speak(); reply('Shall I run it?'); show(); await words('yes'); await advance(4000); out.early = box(); tap(); await advance(3000); out.earlyTap = posts().length;
+  // A draft: added to it.
+  await clear(); show(); type('tell alpha'); await speak(); await words('to stop'); await advance(4000); out.draft = box();
+  // His last message is not out yet.
+  await clear(); show(); type('first'); tap(); await speak(); await words('second'); out.second = [input.value, noteText()];
+  await clear(); last().ok({}); await tick(); await clear();
+  // The page was hidden when they came.
+  show(); await speak(); document.hidden = true; await words('hidden words'); document.hidden = false; await advance(4000); out.hidden = [input.value, noteText()];
+  // He had left, or the conductor had ended: they are kept.
+  await clear(); show(); await speak(); closeTalk(); await words('left words'); out.left = [S.talk, S.drafts.get('desk'), input.value]; openTalk(); show(); out.back = input.value;
+  await clear(); await speak(); poll([other]); await words('for the next'); closeTalk(); poll([other, { ...session(), name: 'desk-2' }]); openTalk(); out.next = [S.current, input.value];
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"yes": []any{0.0, "Yeah.", "Check the words, then tap Send.", false}, "yesTap": []any{[]any{"Yeah.", "@at-10"}},
+		"news":    []any{1.0, "no, the other", "Not sent. There is a new reply.", "There is a new reply. Tap Send to go to it."},
+		"newsTap": 1.0, "newsTwo": []any{"no, the other"}, "after": []any{2.0, "neither", "Not sent. There is a new reply."},
+		"working": []any{2.0, "stop alpha", "Not sent. The conductor is working."},
+		"early":   []any{2.0, "yes", "Not sent. There is a new reply."}, "earlyTap": 2.0,
+		"draft":  []any{2.0, "tell alpha to stop", "Added to your text. Check the words, then tap Send."},
+		"second": []any{"second", "Not sent. Your last message is still on its way."},
+		"hidden": []any{"hidden words", "Not sent. The page was hidden."},
+		"left":   []any{false, "left words", ""}, "back": "left words", "next": []any{"desk-2", "for the next"},
+	})
+}
+
+// Where it can't work the button stays, off, with why beside it. What fails
+// says so, keeps no sound, and can be tried again.
+func TestHoldCannot(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const look = () => { show(); return [hb.disabled, why()]; };
+finish(async () => {
+  window.isSecureContext = false; await begin(); out.http = [hb.disabled, why().includes('HTTPS'), warms().length]; window.isSecureContext = true;
+  const md = navigator.mediaDevices; navigator.mediaDevices = undefined; out.none = look(); navigator.mediaDevices = md;
+  S.hear = { ok: false, why: 'earshot was not found' }; out.lobby = look(); down(); await settle(); out.offPress = mic.asks.length;
+  S.hear = null; out.old = look()[0]; S.hear = { ok: true }; out.fine = look();
+  // Only the lobby's start says that the models are missing. He can still try.
+  await settle(); warms()[0].no('earshot', 'run earshot models once'); await settle(); out.models = look();
+  await speak(); out.tried = talks().length; await words('stop'); out.cleared = why();
+  await clear(); warms()[1].no('earshot', 'an old answer'); await settle(); out.stale = why();
+  for (const [code, msg] of [['silence', 'no words were heard'], ['earshot', 'stopped'], ['cloudflare', 'not through Cloudflare']]) {
+    await clear(); await speak(); const sound = talks()[talks().length - 1].body; talks()[talks().length - 1].no(code, msg); await settle(); out[code] = [HD.state, why(), input.value, hb.disabled, sound.every(x => x === 0)];
+  }
+  await clear(); await speak(); talks()[talks().length - 1].no('unconfirmed', 'Couldn’t confirm that reached the session'); await settle(); out.lost = why();
+  await clear(); down(); await settle(); mic.asks[mic.asks.length - 1].ok(); await settle(); await advance(900); mic.sound(100); await advance(100); up(); await advance(100); await settle(); out.short = [HD.state, why()];
+  await clear(); down(); await settle(); await advance(900); up(); out.noSound = [HD.state, why()];
+  await clear(); mic.broken = Object.assign(new Error('x'), { name: 'AbortError' }); down(); await settle(); mic.asks[mic.asks.length - 1].ok(); await settle(); out.worklet = [HD.state, live(), open(), why(), hb.disabled]; mic.broken = null; up();
+  await clear(); down(); await settle(); mic.asks[mic.asks.length - 1].no('NotFoundError'); await settle(); out.noMic = [HD.state, why(), hb.disabled]; up();
+  await clear(); down(); await settle(); mic.asks[mic.asks.length - 1].no('NotAllowedError'); await settle(); up(); out.denied = [HD.state, why(), hb.disabled];
+  // He may have allowed it in Settings.
+  docOn.visibilitychange(); out.returned = look();
+  // Let go to answer the phone's question.
+  await clear(); down(); await settle(); hb.on.touchcancel(at(100, 720)); mic.asks[mic.asks.length - 1].ok(); await settle(); out.allowed = [HD.state, live(), why()];
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"http": []any{true, true, 0.0}, "none": []any{true, "This browser gives the page no microphone."}, "lobby": []any{true, "earshot was not found"}, "offPress": 0.0,
+		"old": true, "fine": []any{false, ""}, "models": []any{false, "run earshot models once"}, "tried": 1.0, "cleared": "", "stale": "",
+		"silence": []any{"idle", "no words were heard", "", false, true}, "earshot": []any{"idle", "stopped", "", false, true}, "cloudflare": []any{"idle", "not through Cloudflare", "", false, true},
+		"lost":    "The sound did not reach your computer. Hold the button and say it again.",
+		"short":   []any{"idle", "That was too short. Speak once it says Listening."},
+		"noSound": []any{"idle", "The microphone was not on yet. Speak once it says Listening."},
+		"worklet": []any{"idle", 0.0, 0.0, "The microphone could not be started. Hold the button to try again.", false},
+		"noMic":   []any{"idle", "This device has no microphone.", false},
+		"denied":  []any{"idle", "The microphone is not allowed for this page. Allow it in the browser’s settings, then reload.", true}, "returned": []any{false, ""},
+		"allowed": []any{"idle", 0.0, "The microphone is allowed now. Hold to talk."},
+	})
+}
+
+// Speech stops at the press, stays off while the microphone is on, and is
+// unlocked as he lets go, before the words are back.
+func TestHoldAndSpeech(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const spoken = () => said.splice(0).join('|');
+finish(async () => {
+  await begin(); $('talkRead').onclick(); spoken();
+  type('go'); await sent(); his('go'); spoken(); reply('Part one.', { end: false }); show({ waiting: false }); out.speaking = spoken();
+  down(); out.press = [spoken(), shown('talkStop')]; await settle(); mic.asks[0].ok(); await settle(); mic.sound(500);
+  reply('Part two.', { end: false }); show({ waiting: false }); reply('Part three.'); show(); $('talkRead').onclick(); $('talkRead').onclick();
+  reply('Part four.'); classed($('main'), 'talk-play')[0].onclick(); await advance(4000); out.whileOn = [spoken(), live(), shown('talkHear')];
+  up(); out.lift = [spoken(), live()];
+  await advance(100); await settle(); talks()[0].no('silence', 'x'); await settle(); out.readsOn = spoken();
+  // Not unlocked for nothing, with reading aloud off.
+  $('talkRead').onclick(); spoken(); await speak(); out.off = spoken();
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"speaking": "Part one.", "press": []any{"(cut)", false}, "whileOn": []any{"", 1.0, false}, "lift": []any{"(quiet)", 0.0},
+		"readsOn": "Shall I?", "off": "",
+	})
+}
+
+// A mouse and a keyboard hold it too, and a click that is no press, as a
+// screen reader's is, says how.
+func TestHoldByMouseAndKeyboard(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+let stopped = 0; const key = (k, o) => ({ key: k, preventDefault() { stopped++; }, ...o });
+const go = async () => { await settle(); mic.asks[mic.asks.length - 1].ok(); await settle(); mic.sound(500); await advance(1000); };
+finish(async () => {
+  await begin();
+  for (const k of [' ', 'Enter']) {
+    hb.on.keydown(key(k)); hb.on.keydown(key(k, { repeat: true })); await go(); const on = HD.state; hb.on.keyup(key(k)); out['key' + k] = [on, HD.state, live(), mic.asks.length]; await advance(100); await settle(); await words('x'); await clear();
+  }
+  out.stopped = stopped;
+  hb.on.keydown(key('Tab')); hb.on.keydown(key('Enter', { repeat: true })); out.notPressed = HD.state;
+  hb.on.keydown(key(' ')); await go(); hb.on.keydown(key('Escape')); out.escape = [HD.state, live()];
+  hb.on.keydown(key(' ')); await go(); hb.on.blur(); out.blur = [HD.state, live()];
+  await clear(); const n = talks().length;
+  hb.on.mousedown({ button: 0, preventDefault() {} }); await go(); winOn.mousemove({ clientX: 100, clientY: 720 }); winOn.mouseup({ clientX: 100, clientY: 720 }); out.mouse = HD.state; await advance(100); await settle(); out.mousePost = talks().length - n; hb.onclick({ detail: 1 }); out.noHint = why(); await words('x'); await clear();
+  hb.on.mousedown({ button: 0, preventDefault() {} }); await go(); winOn.mousemove({ clientX: 100, clientY: 400 }); out.mouseOff = [HD.state, live()]; winOn.mouseup({ clientX: 100, clientY: 400 });
+  hb.on.mousedown({ button: 2, preventDefault() {} }); out.rightButton = HD.state;
+  await clear(); hb.onclick({ detail: 0 }); out.hint = [HD.state, why()];
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"key ": []any{"listening", "sending", 0.0, 1.0}, "keyEnter": []any{"listening", "sending", 0.0, 2.0}, "stopped": 6.0,
+		"notPressed": "idle", "escape": []any{"idle", 0.0}, "blur": []any{"idle", 0.0}, "mouse": "sending", "mousePost": 1.0, "noHint": "", "mouseOff": []any{"idle", 0.0},
+		"rightButton": "idle", "hint": []any{"idle", "Hold to talk: keep the button pressed while you speak. With VoiceOver, double-tap and keep your finger down."},
+	})
+}
+
+// Sound goes to the lobby as raw bytes in the body: not as a Blob, which a
+// browser may put on disk, and with no trace in the address or the console.
+func TestHoldSendsOnlyBytes(t *testing.T) {
+	page := string(webRemoteHTML)
+	got := runPageHarness(t, `
+let token = 'tok', seen = null; const logs = [], API_TIMEOUT_MS = 10, SIGNED_OUT_MSG = '';
+class ApiError extends Error { constructor(s, code, m) { super(m); this.code = code; } }
+console.error = (...a) => logs.push(a.join(' '));
+const fetch = async (path, o) => { seen = { path, o }; if (path.includes('fail')) throw new Error('net'); return { ok: true, json: async () => ({ text: 'hi' }) }; };
+`+jsFunction(t, page, "api")+`
+(async () => {
+  const pcm = Int16Array.of(1, 2, 12345), got = await api('/api/remote/talk', pcm);
+  const out = { got: got.text, path: seen.path, same: seen.o.body === pcm, type: seen.o.headers['Content-Type'], auth: seen.o.headers.Authorization, method: seen.o.method };
+  await api('/api/remote/fail', pcm).catch(e => { out.code = e.code; }); out.quiet = !logs.join().includes('12345');
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{"got": "hi", "path": "/api/remote/talk", "same": true, "type": "audio/l16", "auth": "Bearer tok", "method": "POST", "code": "unconfirmed", "quiet": true})
+	for _, want := range []string{`id="holdBtn" aria-label="Hold to talk" aria-describedby="holdWhy holdHow"`, `id="holdWhy" role="status"`, "S.hear = q.talk"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	hold := pageSlice(t, page, "// ---- the talk button ----", "// ---- drawing ----")
+	for _, banned := range []string{"store.", "localStorage", "indexedDB", "Blob", "console.", "MediaRecorder"} {
+		if strings.Contains(hold, banned) {
+			t.Errorf("hold to talk uses %s", banned)
+		}
+	}
+}
+
+// Text of another session, left in the box when that one ended, is not the
+// conductor's: opening and closing the screen leaves it where it was.
+func TestTalkLeavesOtherText(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+`
+const next = { ...session(), name: 'desk-2' };
+finish(async () => {
+  reply('a'); poll([other, session()]); openTalk(); show(); closeTalk(); goView(LOBBY);
+  poll([other]); input.value = 'for voice only'; openTalk(); render(); closeTalk(); out.closed = [input.value, S.drafts.size, TK.kept];
+  poll([other]); out.polled = [input.value, S.drafts.size, TK.kept];
+  // His own, when a second conductor hides the box.
+  input.value = ''; poll([other, session()]); openTalk(); show(); type('mine'); poll([other, session(), next]); closeTalk(); out.mine = [input.value, S.drafts.get('desk')];
+  // What was kept waits for the screen, not for the conductor's ordinary view.
+  S.drafts.clear(); poll([other, session()]); openTalk(); show(); type('kept'); poll([other]); closeTalk(); poll([other, next]);
+  goView('desk-2'); type('typing here'); poll([other, next]); poll([other, next]); out.ordinary = [input.value, TK.kept];
+  openTalk(); out.opened = [input.value, TK.kept, TK.mine === ''];
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"closed": []any{"for voice only", 0.0, ""}, "polled": []any{"for voice only", 0.0, ""}, "mine": []any{"", "mine"},
+		"ordinary": []any{"typing here", "kept"}, "opened": []any{"kept\ntyping here", "", true},
+	})
 }

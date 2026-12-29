@@ -1,4 +1,5 @@
-// The phone's conductor screen: what it reads aloud, and when it may send.
+// The phone's conductor screen: what it reads aloud, when it may send, and what
+// it does with the sound of a press of the talk button.
 // Spliced into webremote.html at its marker, after webconvo.js, which it uses
 // (see webremote.go), and loaded directly by node for tests (webtalk_test.mjs).
 //
@@ -6,13 +7,14 @@
 // never change an argument.
 //
 // Only the answer to a message sent from the screen is read. st is one such
-// wait, { open, last, convo, fresh, prompt, words, worked, was }:
+// wait, { open, last, convo, fresh, prompt, words, worked, hushed, was }:
 //
 //   last    the item he had seen when he sent, then the last one given
 //   convo   the conversation it was sent in
 //   fresh   it was sent to a conductor with no conversation yet
 //   prompt  his message, once the conversation has it, and its words
 //   worked  the conductor was seen working after that
+//   hushed  he pressed Stop: the rest of the answer is passed over
 //   was     the wait this one replaced, for a send that is refused
 //
 // The state the lobby publishes lags the conversation, and the page can sleep
@@ -260,6 +262,78 @@ const WebTalk = (() => {
     return { ok: true, why: '' };
   }
 
-  return { speechText, chunks, pickVoice, speech, create, sent, refused, hush, take, busy, place, halted, canSend, WORKING };
+  // ---- hold to talk ----
+
+  // hold is the state after event. asking lasts from the press to the first
+  // sound (granted), so listening is never shown too early. The microphone is on in
+  // asking and listening only; sending is the lobby turning sound into words.
+  // An event that means nothing in a state leaves it as it is.
+  const HOLD = {
+    idle: { press: 'asking' },
+    asking: { granted: 'listening', denied: 'idle', release: 'idle', slideOff: 'idle', hidden: 'idle', limit: 'idle', failed: 'idle' },
+    listening: { release: 'sending', limit: 'sending', denied: 'idle', slideOff: 'idle', hidden: 'idle', failed: 'idle' },
+    sending: { done: 'idle', failed: 'idle' },
+  };
+  const hold = (state, event) => (Object.hasOwn(HOLD[state], event) ? HOLD[state][event] : state);
+
+  // agrees: whether spoken words hold any that the conductor could take as a
+  // yes. The transcriber now and then writes "Yeah." for "No.", so those wait
+  // for a tap on Send. Letters are compared without their doubles ("yesss"),
+  // and text with nothing to go by, or in another script, counts as a yes.
+  const undouble = (s) => s.replace(/(.)\1+/gu, '$1');
+  const plain = (s) => ' ' + undouble(s.normalize('NFKC').toLowerCase()).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+  const YES = ['yes', 'yeah', 'yea', 'yeh', 'yah', 'ya', 'yep', 'yup', 'yessir', 'aye', 'ok', 'o k', 'okay', 'okey', 'kay', 'k', 'sure', 'surely', 'alright', 'right',
+    'correct', 'good', 'great', 'fine', 'perfect', 'exactly', 'absolutely', 'definitely', 'certainly', 'affirmative', 'indeed', 'of course', 'by all means',
+    'agree', 'agreed', 'accept', 'accepted', 'approve', 'approved', 'approval', 'confirm', 'confirmed', 'proceed', 'permission', 'allow', 'allowed',
+    'go ahead', 'go for it', 'go on', 'carry on', 'continue', 'do it', 'do that', 'do so', 'do both', 'do them', 'do all', 'do this', 'please do', 'run it', 'run that', 'send it', 'ship it',
+    'make it so', 'you can', 'you may', 'that works', 'works for me', 'why not', 'no problem', 'no objection', 'no objections', 'uh huh', 'mm hm', 'mm hmm', 'mhm', 'mmhmm',
+    'si', 'sí', 'oui', 'ja', 'da', 'sim', 'claro'].map(plain);
+  function agrees(text) {
+    if (typeof text !== 'string') return true;
+    const said = plain(text);
+    if (!/\p{L}/u.test(said) || /(?!\p{Script=Latin})\p{L}/u.test(said)) return true;
+    return YES.some((y) => said.includes(y));
+  }
+
+  // resample turns the microphone's sound, chunks of Float32 at rate, into
+  // 16 kHz Int16. Each sample out is a weighted mean of those around its
+  // moment (a windowed sinc). The weights pass up to about 6 kHz and are down to nothing at 8,
+  // or what is above would be heard as speech below it. They repeat after a
+  // whole number of samples, so each set is worked out once.
+  const TO = 16000;
+  function resample(chunks, rate) {
+    let size = 0;
+    for (const c of chunks) size += c.length;
+    const all = new Float32Array(size);
+    let at = 0;
+    for (const c of chunks) { all.set(c, at); at += c.length; }
+    rate = Math.round(rate);
+    const gcd = (a, b) => (b ? gcd(b, a % b) : a), g = gcd(rate, TO), step = rate / g, sets = TO / g;
+    const cut = 0.4375 * Math.min(rate, TO) / rate, half = Math.ceil(22 * Math.max(1, rate / TO)), weights = [];
+    // weigh is for a moment part of the way from one sample to the next; the
+    // first weight is of the sample half - 1 before it.
+    const weigh = (part) => {
+      const w = new Float32Array(2 * half);
+      let sum = 0;
+      for (let i = 0; i < w.length; i++) {
+        const x = i - half + 1 - part, t = x / half;
+        const sinc = x === 0 ? 2 * cut : Math.sin(2 * Math.PI * cut * x) / (Math.PI * x);
+        w[i] = Math.abs(t) > 1 ? 0 : sinc * (0.42 + 0.5 * Math.cos(Math.PI * t) + 0.08 * Math.cos(2 * Math.PI * t));
+        sum += w[i];
+      }
+      return w.map((v) => v / sum);
+    };
+    const out = new Int16Array(Math.floor(size * TO / rate));
+    for (let n = 0; n < out.length; n++) {
+      const pos = n * step, set = pos % sets, first = (pos - set) / sets - half + 1;
+      const w = weights[set] || (weights[set] = weigh(set / sets));
+      let v = 0;
+      for (let i = Math.max(0, -first), end = Math.min(w.length, size - first); i < end; i++) v += w[i] * all[first + i];
+      out[n] = Math.max(-32768, Math.min(32767, Math.round(v * 32768))) || 0;
+    }
+    return out;
+  }
+
+  return { hold, agrees, resample, speechText, chunks, pickVoice, speech, create, sent, refused, hush, take, busy, place, halted, canSend, WORKING };
 })();
 if (typeof module !== 'undefined') module.exports = WebTalk;

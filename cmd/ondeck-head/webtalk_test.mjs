@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { speechText, chunks, pickVoice, create, sent, take, refused, speech, busy, place, halted, canSend } = require('./webtalk.js');
+const { speechText, chunks, pickVoice, create, sent, take, refused, speech, busy, place, halted, canSend, agrees, resample, hold } = require('./webtalk.js');
 
 // ---- speechText ----
 
@@ -406,4 +406,77 @@ test('halted: only what has to be cleared in its own view', () => {
   assert.match(at({}, { focus: { kind: 'permit' } }), /question/);
   assert.match(at({ state: 'Error' }), /error/);
   assert.match(at({ state: 'Limited:0' }), /limit/);
+});
+
+// ---- hold to talk ----
+
+test('hold: every state and event', () => {
+  const events = ['press', 'granted', 'denied', 'release', 'slideOff', 'hidden', 'limit', 'done', 'failed'];
+  const want = {
+    idle: ['asking', 'idle', 'idle', 'idle', 'idle', 'idle', 'idle', 'idle', 'idle'],
+    // Let go before there was any sound: nothing was recorded, so nothing is sent.
+    asking: ['asking', 'listening', 'idle', 'idle', 'idle', 'idle', 'idle', 'asking', 'idle'],
+    listening: ['listening', 'listening', 'idle', 'sending', 'idle', 'idle', 'sending', 'listening', 'idle'],
+    // The microphone is off by now, so nothing about the finger or the page matters.
+    sending: ['sending', 'sending', 'sending', 'sending', 'sending', 'sending', 'sending', 'idle', 'idle'],
+  };
+  for (const [state, row] of Object.entries(want)) events.forEach((e, i) => assert.equal(hold(state, e), row[i], state + ' + ' + e));
+  assert.equal(hold('listening', 'constructor'), 'listening');
+});
+
+test('agrees: words the conductor could take as a yes', () => {
+  for (const yes of ['Yes', 'yes.', 'YEAH!', 'Yep', 'yup', 'Ok', 'okay,', 'O.K.', 'Sure.', 'go ahead', 'Go  ahead!', 'Do it.', 'go for it', 'approve', 'Approved.',
+    'I confirm', 'confirmed', 'Sounds good', 'Correct.', "That's right", 'Please do.', 'Uh-huh.', 'mm-hmm', 'Yeah, no.', 'No. Yes.', "don't do it", 'Wait, yes, that one',
+    'yesss', 'Okaaay', '“Yes”', 'yes—now', 'Alright', 'all right', 'Absolutely', 'of course', 'proceed', 'run it', 'Sí', 'ja', 'Do that.']) {
+    assert.equal(agrees(yes), true, yes);
+  }
+  for (const no of ['No.', 'Nope', 'What is waiting?', 'Yesterday it failed', 'Tell the second session to run the tests again.', 'The bright one', 'Stop', 'not now', 'Read me the surefire log', 'Who is next?']) {
+    assert.equal(agrees(no), false, no);
+  }
+  // Nothing it can read: it can't tell, so it is a yes.
+  for (const odd of ['', '   ', '...', '👍', '1', 'Да', 'はい', undefined, null, 7]) assert.equal(agrees(odd), true, String(odd));
+});
+
+const RATE = 16000;
+// sine is seconds of a tone in chunks of size, as the microphone gives it.
+function sine(hz, rate, seconds, size, amp = 0.5) {
+  const all = Float32Array.from({ length: Math.round(rate * seconds) }, (_, i) => amp * Math.sin(2 * Math.PI * hz * i / rate));
+  const out = [];
+  for (let i = 0; i < all.length; i += size) out.push(all.slice(i, i + size));
+  return out;
+}
+// level is the loudness of the middle of pcm, 1 for a full square wave.
+function level(pcm) {
+  const mid = pcm.slice(800, -800);
+  return Math.sqrt(mid.reduce((a, x) => a + (x / 32768) ** 2, 0) / mid.length);
+}
+
+test('resample: a tone keeps its pitch, loudness and length', () => {
+  for (const rate of [44100, 48000, 16000, 8000, 24000, 96000]) {
+    const pcm = resample(sine(1000, rate, 1, 512), rate);
+    assert.ok(pcm instanceof Int16Array);
+    assert.equal(pcm.length, RATE, rate + ' length');
+    let worst = 0;
+    for (let i = 800; i < pcm.length - 800; i++) worst = Math.max(worst, Math.abs(pcm[i] / 32768 - 0.5 * Math.sin(2 * Math.PI * 1000 * i / RATE)));
+    assert.ok(worst < 0.005, rate + ' is off by ' + worst);
+  }
+});
+
+test('resample: what speech has is kept, and what would fold into it is not', () => {
+  for (const rate of [44100, 48000]) {
+    const at = hz => level(resample(sine(hz, rate, 0.5, 512), rate)) / (0.5 / Math.SQRT2);
+    for (const hz of [100, 300, 3000, 6000]) assert.ok(Math.abs(at(hz) - 1) < 0.02, rate + ': ' + hz + ' Hz at ' + at(hz));
+    for (const hz of [9000, 10000, 12000, 15000, 20000]) assert.ok(at(hz) < 0.001, rate + ': ' + hz + ' Hz at ' + at(hz));
+  }
+});
+
+test('resample: chunks of any size are one sound, loud sound is clipped, and none is none', () => {
+  const a = resample(sine(700, 48000, 0.2, 128), 48000), b = resample(sine(700, 48000, 0.2, 9600), 48000);
+  assert.deepEqual(a, b);
+  const loud = resample([new Float32Array(4800).fill(3)], 48000), low = resample([new Float32Array(4800).fill(-3)], 48000);
+  assert.equal(loud[800], 32767);
+  assert.equal(low[800], -32768);
+  assert.equal(resample([], 48000).length, 0);
+  assert.equal(resample([new Float32Array(0)], 48000).length, 0);
+  assert.deepEqual([...resample([new Float32Array(480).fill(NaN)], 48000)], new Array(160).fill(0));
 });

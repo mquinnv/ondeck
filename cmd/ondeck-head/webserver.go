@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -51,7 +52,25 @@ const (
 	// its token (localStorage) and could be clickjacked into typing.
 	webContentSecurityPolicy = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
 	webFrameOptions          = "DENY"
+
+	// webTalkWorkletPath is the one script the remote page loads from an
+	// address: the audio worklet of hold to talk (webtalkworklet.js).
+	webTalkWorkletPath = "/remote/talk-worklet.js"
 )
+
+// webPolicyHost is a host a content policy can name. It cannot name an IPv6
+// address.
+var webPolicyHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?$`)
+
+// webRemotePolicy is the remote page's content policy: the shared one, and
+// leave to run the worklet, by its full address rather than 'self'. A policy
+// names a path only after a host, so it is the one the page was asked for at.
+func webRemotePolicy(host string) string {
+	if !webPolicyHost.MatchString(host) {
+		return webContentSecurityPolicy
+	}
+	return strings.Replace(webContentSecurityPolicy, "script-src 'unsafe-inline'", "script-src 'unsafe-inline' "+host+webTalkWorkletPath, 1)
+}
 
 // webHandler is webHandlerWith with no extra routes.
 func webHandler(f *webFleet, allow webAllow, remote *remoteHub) http.Handler {
