@@ -27,6 +27,7 @@ type convoItem struct {
 	From   string    `json:"from,omitempty"`    // prompt: the session a brief came from
 	QA     []convoQA `json:"qa,omitempty"`      // kind question
 	Cut    bool      `json:"cut,omitempty"`     // Text was capped
+	Phone  bool      `json:"phone,omitempty"`   // prompt: sent from the phone's conductor screen (phoneMark, not in Text)
 }
 
 type convoQA struct {
@@ -118,7 +119,15 @@ func convoUserItem(content json.RawMessage, isMeta, isCompact bool, o convoOrigi
 	if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "[Request interrupted by user") {
 		return convoItem{}, false
 	}
-	return convoPrompt(text, ""), true
+	// Only a message he sent: what another session wrote may start with the
+	// mark too.
+	phone := false
+	if o.Kind == "" || o.Kind == "human" {
+		text, phone = strings.CutPrefix(text, phoneMark)
+	}
+	it := convoPrompt(text, "")
+	it.Phone = phone
+	return it, true
 }
 
 // parseConvoLine reads one transcript line. The second result is false when
@@ -353,7 +362,7 @@ func convoItems(recs []convoRec) []convoItem {
 				}
 			}
 			if n := len(out); it.Kind == "prompt" && n > 0 && lastRec != ri && rec.queued != lastQueued &&
-				out[n-1].Kind == "prompt" && out[n-1].Text == it.Text && out[n-1].From == it.From {
+				out[n-1].Kind == "prompt" && out[n-1].Text == it.Text && out[n-1].From == it.From && out[n-1].Phone == it.Phone {
 				continue
 			}
 			if it.Kind == "question" && it.ToolID != "" {

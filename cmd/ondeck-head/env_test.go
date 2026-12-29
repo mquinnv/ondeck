@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +66,9 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	// And one that starts the conductor without fakeVoiceStart gets this: the
+	// real one asks the developer's own tmux server.
+	swVoiceStart = func() error { return errors.New("test reached the voice start without a fake one") }
 	os.Setenv("PATH", guard+string(os.PathListSeparator)+os.Getenv("PATH"))
 	// The restart's check that no other live session holds the conversation
 	// asks tmux for every pane; the restart tests' fake tmux answers only
