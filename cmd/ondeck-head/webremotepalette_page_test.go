@@ -62,6 +62,7 @@ const restartGo = fresh => { note('restart', KEYS.restart.name, KEYS.restart.epi
 const openNewSheet = o => note('new', o && o.accounts ? 'accounts' : ''), cycleTheme = () => note('theme');
 const wakeSleeper = async n => { note('waking', n); return true; };
 let wakingNow = false, api = async (path, body) => note(path, JSON.stringify(body));
+const startVoice = () => note('voice');
 const handleWriteFailure = () => false, closeNewSheet = () => {};
 // A MutationObserver hears of a change once the event that made it is over: settle
 // is that moment. What had the focus and left the page has lost it by then.
@@ -219,7 +220,7 @@ took(); S.view = 'remix-3'; const late = act('wrap', cases.awake, 'session'); S.
   console.log(JSON.stringify(out));
 })();
 `)
-	const boardAny, sessionAny = " new new-account conduct theme help preview reload", " new new-account conduct theme help"
+	const boardAny, sessionAny = " new new-account voice conduct theme help preview reload", " new new-account voice conduct theme help"
 	wantHarness(t, got, map[string]any{
 		"board": map[string]any{
 			"awake":    "defer sleep priority" + boardAny,
@@ -605,7 +606,7 @@ console.log(JSON.stringify(out));
 	back := []any{false, "remix-3", "a draft", true}
 	wantHarness(t, got, map[string]any{
 		"chords": []any{chord, chord, chord}, "esc": append([]any{true}, back...), "escHeld": back, "fromPage": []any{true, none, "remix-3"},
-		"items": []any{"a:defer", "a:sleep", "a:view", "a:leave", "a:wrap", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:conduct", "a:theme", "a:help",
+		"items": []any{"a:defer", "a:sleep", "a:view", "a:leave", "a:wrap", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:voice", "a:conduct", "a:theme", "a:help",
 			"s:api", "s:docs-pass", "s:old", "s:zed"},
 		"lit": []any{"a:defer"}, "kbd": []any{"d"}, "aria": []any{true, "true", "false", "option"},
 		"found": []any{[]any{"s:docs-pass"}, []any{"s:docs-pass"}}, "none": []any{none, "no matches", ""}, "noneRun": []any{true, none}, "self": none,
@@ -819,6 +820,65 @@ const wrapKey = () => note('wrap key'), svEsc = () => note('esc key');
 		"lost": []any{}, "focused": "elsewhere", "moved": "page", "forgotten": "page", "narrowed": "page",
 		"second": "page", "thenBack": "draft", "plain": "page",
 		"held": []any{"draft", false}, "heldEsc": false, "heldInBox": true,
+	})
+}
+
+// Start voice conductor is found by its words while no conductor is listed. It
+// asks the lobby once, and opens the session when it is listed, unless the
+// reader went elsewhere; a refusal is the lobby's own words.
+func TestWebPaletteStartsVoice(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := boardSource(t)
+	stub := "const startVoice = () => note('voice');\n"
+	if !strings.Contains(src, stub) {
+		t.Fatal("boardHarness no longer stubs startVoice")
+	}
+	src = strings.Replace(src, stub, "let voiceStarting = false;\n", 1) + jsLine(t, page, "NEW_TIMEOUT_MS") + "\n" +
+		jsFunction(t, page, "startVoice") + "\n" + jsWhole(t, page, "sleepFailure") + "\n" + jsWhole(t, page, "awaitNewTick") + "\n" + jsWhole(t, page, "parkDraft") + "\nconst autosize = () => {};\n"
+	got := runPageHarness(t, src+sessionHarness+`
+(async () => {
+  const best = q => { board(); type(q); return PAL.key; };
+  out.found = ['voice', 'conductor', 'call', 'conduct'].map(best);
+  open(); type('voice'); out.over = SPAL.key; closePalette();
+  const conductor = () => row('voice', { voice: true });
+  board(); S.sessions.push(conductor()); type('voice'); out.listed = [PAL.key, actsOf().includes('a:voice')];
+  open(); S.sessions.push(conductor()); type('voice'); out.listedOver = items(); closePalette();
+
+  // answer ends the request; list is a poll that has the session.
+  let answer;
+  api = (path, body) => { note(path, JSON.stringify(body)); return new Promise((ok, no) => { answer = e => { e ? no(e) : ok({ name: 'voice' }); }; }); };
+  const done = async e => { answer(e); for (let i = 0; i < 5; i++) await null; };
+  const list = () => { S.sessions.push(conductor()); awaitNewTick(); };
+  board(); type('voice'); press('Enter'); out.asked = took();
+  type('voice'); press('Enter'); out.second = took();
+  await done(); out.up = [took(), S.view]; list(); out.opened = [took(), S.view];
+  // Over a session, its draft stays with it.
+  open('a draft'); type('voice'); press('Enter'); took(); await done(); took(); list();
+  out.draft = [took(), S.view, S.drafts.get('remix-3')]; S.drafts.clear();
+  // A session opened by hand meanwhile stays; one the conductor opened does not.
+  const meanwhile = async byConductor => { board(); type('voice'); press('Enter'); goView('api', { byConductor }); took(); await done(); const said = took(); list(); return [said, S.view]; };
+  out.elsewhere = await meanwhile(false); out.conducted = (await meanwhile(true))[1];
+  // Refused, and then asked again.
+  out.failed = [];
+  for (const [code, message] of [['launch', 'voice conductor: why'], ['busy', 'a launch is in flight'], ['unconfirmed', 'Couldn’t confirm that reached the session']]) {
+    board(); type('voice'); press('Enter'); took(); await done({ code, message }); out.failed.push(took()); out.wait = S.awaitNew;
+  }
+  console.log(JSON.stringify(out));
+})();
+`)
+	const hint = "Type /voice call in the voice session to start the call"
+	wantHarness(t, got, map[string]any{
+		"found": []any{"a:voice", "a:voice", "a:voice", "a:conduct"}, "over": "a:voice",
+		"listed": []any{"s:voice", false}, "listedOver": []any{"s:voice"},
+		"asked":     []any{"toast Starting the voice conductor…", "/api/remote/voice {}"},
+		"second":    []any{"toast Already starting the voice conductor…"},
+		"up":        []any{[]any{"toast Voice conductor started; opening it…"}, boardView},
+		"opened":    []any{[]any{"toast " + hint}, "voice"},
+		"draft":     []any{[]any{"toast Your draft is kept with remix-3. " + hint}, "voice", "a draft"},
+		"elsewhere": []any{[]any{"toast Voice conductor started. " + hint}, "api"}, "conducted": "voice",
+		"failed": []any{[]any{"toast voice conductor: why"}, []any{"toast a launch is in flight"},
+			[]any{"toast Couldn’t confirm the voice conductor started; check the session list before trying again"}},
+		"wait": nil,
 	})
 }
 

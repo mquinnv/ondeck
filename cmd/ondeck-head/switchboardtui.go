@@ -1447,6 +1447,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case remoteWakeMsg:
 		cmd := m.remoteWake(msg)
 		return m, cmd
+	case remoteVoiceMsg:
+		cmd := m.remoteVoice(msg)
+		return m, cmd
 	case swTickMsg:
 		// Re-resolved every tick while the lobby is still on abtop's file, for
 		// the reason the head does it — see refreshedRateLimitsPath.
@@ -2988,6 +2991,7 @@ func runSwitchboard(stderr io.Writer) int {
 		web.remote.setDeferFn(remoteDeferVia(p.Send, remoteDeferTimeout))
 		web.remote.setScreenFn(voiceScreenVia(p.Send, remoteDeferTimeout))
 		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout))
+		web.phone.setVoiceFn(remoteVoiceVia(p.Send, remoteVoiceTimeout))
 	}
 	final, runErr := p.Run()
 	if runErr != nil {

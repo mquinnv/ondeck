@@ -1554,31 +1554,35 @@ function setConduct(on) {
 // Start, or any text for a woken sleeper), or for a palette (palHolds); Back to
 // queue or opening another session (openSession) cancels it, and it gives up
 // 30s after the launch returns (S.awaitNew.until). Opening it is a manual
-// open, as if picked from the list.
+// open, as if picked from the list. S.awaitNew.hint, if any, is what to do in
+// it, said as it opens.
 function awaitNewTick() {
   if (!S.awaitNew) return;
   const draft = $('input').value;
   const drafting = draft.trim() !== '';
   // Images stay with their session, so they don't hold the switch.
   const held = palHolds() || outgoing() || (drafting && draft !== S.awaitNew.draft);
-  const listed = byName(S.awaitNew.name);
+  const listed = byName(S.awaitNew.name), hint = S.awaitNew.hint || '';
+  const also = hint && '. ' + hint;
   // A woken sleeper (enter on its row) is listed asleep until it is up.
   if (listed && !listed.sleeping && !held) {
     const name = S.awaitNew.name;
     S.awaitNew = null;
     if (drafting && S.current && S.current !== name) {
-      toast('Your draft is kept with ' + S.current, { duration: 4000 });
+      toast('Your draft is kept with ' + S.current + also, { duration: hint ? 8000 : 4000 });
       parkDraft(S.current);
     } else if (drafting && !S.current) {
       // Its session is gone, so it follows you, as in conductTick.
-      toast('Your draft is kept; it will now go to ' + name, { err: true, duration: 5000 });
+      toast('Your draft is kept; it will now go to ' + name + also, { err: true, duration: hint ? 8000 : 5000 });
+    } else if (hint) {
+      toast(hint, { duration: 8000 });
     }
     goView(name);
     closeSheet(); // started from the Sessions sheet's +: don't leave it on top
   } else if (Date.now() > S.awaitNew.until) {
-    toast(listed
+    toast((listed
       ? S.awaitNew.name + ' is ready under ☰'
-      : S.awaitNew.name + ' started but isn’t listed yet; it will show up under ☰', { duration: 6000 });
+      : S.awaitNew.name + ' started but isn’t listed yet; it will show up under ☰') + also, { duration: 6000 });
     S.awaitNew = null;
   }
 }
@@ -5873,7 +5877,7 @@ function editBlocker(name) {
 // Sleep, Wake, Undefer and Edit blocker all go through the lobby, which
 // runs its own keys' code for them (sleepremote.go).
 
-// sleepFailure reports a sleep or wake that did not land.
+// sleepFailure reports a sleep, wake or voice start that did not land.
 function sleepFailure(e, name) {
   if (e.code === 'unconfirmed' || e.code === 'timeout') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
   else if (!handleWriteFailure(e, name)) { toast(e.message, { err: true, duration: 6000 }); pollQueue(); }
@@ -5923,6 +5927,29 @@ async function wakeSleeper(name) {
     sleepFailure(e, name);
     return false;
   } finally { wakingNow = false; }
+}
+
+// startVoice is the lobby's Start voice conductor (voiceremote.go). The session
+// opens once it is listed, unless the reader opened another meanwhile.
+let voiceStarting = false;
+async function startVoice() {
+  if (voiceStarting) { toast('Already starting the voice conductor…', { duration: 2000 }); return; }
+  voiceStarting = true;
+  const view = S.view, draft = $('input').value;
+  const hint = 'Type /voice call in the voice session to start the call';
+  toast('Starting the voice conductor…', { duration: NEW_TIMEOUT_MS });
+  try {
+    const { name } = await api('/api/remote/voice', {}, NEW_TIMEOUT_MS);
+    if (S.view === view || S.viewByConductor) {
+      toast('Voice conductor started; opening it…');
+      S.awaitNew = { name, draft, hint, until: Date.now() + 30000 };
+    } else toast('Voice conductor started. ' + hint, { duration: 8000 });
+    pollQueue();
+  } catch (e) {
+    $('toastHost').textContent = '';
+    if (e.code === 'unconfirmed') e.message = 'Couldn’t confirm the voice conductor started; check the session list before trying again';
+    sleepFailure(e, '');
+  } finally { voiceStarting = false; }
 }
 
 // Undefer: the lobby's s on a sleeper. The note is typed once the session
@@ -6204,6 +6231,8 @@ function paletteActions(s, where) {
   }
   add('new', 'n', 'New session', ['create', 'project'], () => openNewSheet());
   add('new-account', 'N', 'New session, choose account', ['account'], () => openNewSheet({ accounts: true }));
+  // Not while it is listed: its own row is what "voice" should find then.
+  if (!S.sessions.some(x => x.voice)) add('voice', '', 'Start voice conductor', ['voice', 'conductor', 'call'], () => startVoice());
   add('conduct', '', S.conduct ? 'Pause conducting' : 'Resume conducting', ['conduct', 'standby', 'pause', 'resume'], () => toggleConduct());
   add('theme', 'T', 'Colour scheme: auto, light, dark', ['theme', 'color'], () => cycleTheme());
   add('help', '?', 'Help', ['keys', 'shortcuts'], () => showHelp());

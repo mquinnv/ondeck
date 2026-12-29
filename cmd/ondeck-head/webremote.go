@@ -299,10 +299,12 @@ type webRemote struct {
 	// sleepFn and wakeFn are the lobby's sleep and wake paths
 	// (sleepremote.go), installed by setLobbyFns once the tea.Program
 	// exists; nil until then, when the endpoints answer 503 nolobby.
-	// lobbyMu guards both.
+	// voiceFn, the lobby's voice conductor start (voiceremote.go), is the
+	// same. lobbyMu guards all three.
 	lobbyMu sync.Mutex
 	sleepFn func(name, reason string, edit bool) error
 	wakeFn  func(name, note string, undefer bool) error
+	voiceFn func() error
 }
 
 // remoteTokenError is why the remote's API is off. Error is the detail for
@@ -528,6 +530,7 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	api("POST /api/remote/wake", r.handleWake)
 	api("GET /api/remote/projects", r.handleProjects)
 	api("POST /api/remote/new", r.handleNew)
+	api("POST /api/remote/voice", r.handleVoice)
 }
 
 // setupReason is why the API is off right now, or "" when it may run: the

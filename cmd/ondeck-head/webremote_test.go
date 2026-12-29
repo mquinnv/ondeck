@@ -427,6 +427,7 @@ func remoteRoutes(s swSession) []remoteRoute {
 		{"POST", "/api/remote/key", remoteKeyReq{Name: "a", Episode: ep, Key: "1"}},
 		{"POST", "/api/remote/defer", remoteDeferReq{Name: "a", On: true, Reason: "x"}},
 		{"POST", "/api/remote/end", remoteEndReq{Name: "a", Force: true}},
+		{"POST", "/api/remote/voice", struct{}{}},
 	}
 }
 
@@ -2896,7 +2897,8 @@ func TestRemoteAPIHeaders(t *testing.T) {
 	s := idleSession()
 	for _, rt := range remoteRoutes(s) {
 		what := rt.method + " " + rt.path
-		_, ft, h := newTestRemote(t, testFleet(s), nil)
+		r, ft, h := newTestRemote(t, testFleet(s), nil)
+		r.setVoiceFn(func() error { return nil })
 		ft.screens["%1"] = idleScreen("")
 		rec := remoteDoRaw(t, h, rt.method, rt.path, "Bearer "+testRemoteToken, routeBody(t, rt))
 		if rec.Code != http.StatusOK {

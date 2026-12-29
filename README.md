@@ -1254,7 +1254,8 @@ Open the conductor with:
 ondeck-head voice start
 ```
 
-or, in the lobby, type `voice` and pick **Start voice conductor**. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
+or, in the lobby or the browser remote's palette (on a wide screen), type `voice` and
+pick **Start voice conductor**. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
 `$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers
 it to itself; the lobby, phone and glasses still show it, so a prompt in the
 conductor itself is visible at the desk. They never conduct to it, and never
@@ -1651,8 +1652,8 @@ switchboard `⌘K` goes to the search line instead.
 
 Both list only what the web can already do, and leave out what doesn't apply:
 
-- **Both:** new session (`n`), new session with a chosen account (`N`), pause or
-  resume conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and
+- **Both:** new session (`n`), new session with a chosen account (`N`), start voice
+  conductor (`voice`, `conductor` or `call`; below), pause or resume conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and
   help (`?`). A deferred session also has edit blocker (`D`) and sleep, edit
   blocker (`S`). A sleeping one has wake and undefer (`s`), edit blocker (`S`)
   and forget (`X`).
@@ -1664,6 +1665,13 @@ Both list only what the web can already do, and leave out what doesn't apply:
 
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
+
+**Start voice conductor** is the lobby's action, run by the lobby without moving the
+desk. The page opens the session once it is listed and tells you to type `/voice call`
+there; if it can't start, the page shows the lobby's reason. It isn't offered while
+the conductor is running. It uses `POST /api/remote/voice {}`, which answers
+`{name}`, 409 `busy` (another launch is in flight), 502 `launch`, 504 `timeout` (it
+may still be starting) and 503 `nolobby`.
 
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,

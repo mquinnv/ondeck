@@ -15,8 +15,11 @@ import (
 // The palette's "Start voice conductor": `ondeck-head voice start` from the
 // lobby, then on to the session, where the user types /voice call.
 
-// swVoiceMsg is the start's outcome.
-type swVoiceMsg struct{ err error }
+// swVoiceMsg is the start's outcome. done is set when the web remote asked.
+type swVoiceMsg struct {
+	err  error
+	done chan error
+}
 
 // swVoiceStart is what the row runs, swapped out by tests.
 var swVoiceStart = lobbyVoiceStart
@@ -38,21 +41,35 @@ func (m *swModel) startVoice() tea.Cmd {
 		return nil
 	}
 	m.claimClient()
+	return m.launchVoiceCmd(nil)
+}
+
+// launchVoiceCmd is the launch itself, for the row and the web remote; the
+// caller has checked createBusy.
+func (m *swModel) launchVoiceCmd(done chan error) tea.Cmd {
 	m.createBusy, m.voiceBusy = true, true
 	m.createErr, m.createErrReopen = "", false
 	start := swVoiceStart
-	return func() tea.Msg { return swVoiceMsg{err: start()} }
+	return func() tea.Msg { return swVoiceMsg{err: start(), done: done} }
 }
 
 // voiceStarted lands the start: on to the session, or the reason on the
-// status line.
+// status line. A start from the web remote is answered there too, and moves
+// no terminal.
 func (m swModel) voiceStarted(msg swVoiceMsg) (tea.Model, tea.Cmd) {
 	m.createBusy, m.voiceBusy = false, false
 	if msg.err != nil {
 		m.createErr, m.createErrReopen = "voice conductor: "+msg.err.Error(), true
+		if msg.done != nil {
+			msg.done <- &remoteLobbyError{code: "launch", msg: m.createErr}
+		}
 		return m, nil
 	}
 	m.createErr, m.createErrReopen = "", false
+	if msg.done != nil {
+		msg.done <- nil
+		return m, nil
+	}
 	return m, m.arriveCmd(voiceSessionName)
 }
 
