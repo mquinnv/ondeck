@@ -1,11 +1,13 @@
 /// What the room test measured, over the lines that did not choose the settings.
 public struct BenchScore: Equatable, Sendable {
-    public let lines, right, wrongPerson, noticed, falseWakes: Int
-    /// Seconds from the end of the speech to the gate's answer. Infinity if
-    /// nothing was noticed.
+    public let lines, right, wrongPerson, noticed: Int
+    /// Nil if too little of the ordinary talk was heard to say.
+    public let falseWakes: Int?
+    /// Seconds from the end of the speech to the gate's answer, at the most.
+    /// Infinity if nothing was noticed.
     public let medianToGate: Double
 
-    public init(lines: Int, right: Int, wrongPerson: Int, noticed: Int, falseWakes: Int, medianToGate: Double) {
+    public init(lines: Int, right: Int, wrongPerson: Int, noticed: Int, falseWakes: Int?, medianToGate: Double) {
         self.lines = lines
         self.right = right
         self.wrongPerson = wrongPerson
@@ -20,11 +22,13 @@ public struct BenchScore: Equatable, Sendable {
 public enum PassMark {
     public static let lines = 100, right = 95, wrongPerson = 1, noticed = 95, falseWakes = 0
     public static let medianToGate = 1.5
+    /// Of the ten sentences in ordinary talk. With fewer, false wakes were not measured.
+    public static let mentions = 8
 }
 
 public func passes(_ score: BenchScore) -> Bool {
     score.lines >= PassMark.lines && score.right >= PassMark.right && score.wrongPerson <= PassMark.wrongPerson
-        && score.noticed >= PassMark.noticed && score.falseWakes <= PassMark.falseWakes
+        && score.noticed >= PassMark.noticed && score.falseWakes.map { $0 <= PassMark.falseWakes } ?? false
         && score.medianToGate <= PassMark.medianToGate
 }
 
@@ -54,7 +58,7 @@ public struct HeardPiece: Sendable {
     public let whole: [Float]
     public let windows: [[Float]]
     public let start, end, speechSeconds: Double
-    /// Seconds from the end of the speech until the gate could answer.
+    /// Seconds from the end of the speech until the gate could answer, at the most.
     public let toGate: Double
 
     public init(text: String, whole: [Float], windows: [[Float]], start: Double, end: Double,
@@ -82,6 +86,20 @@ public struct BenchTake: Sendable {
     }
 }
 
+/// How many seconds a sentence to read in ordinary talk stays on screen.
+public let mentionSeconds = 10
+
+/// Ordinary talk, with the lines in it that mention the agent.
+public struct BenchTalk: Sendable {
+    public let lines: [ShownLine]
+    public let pieces: [HeardPiece]
+
+    public init(lines: [ShownLine], pieces: [HeardPiece]) {
+        self.lines = lines
+        self.pieces = pieces
+    }
+}
+
 public struct Tally: Equatable, Sendable {
     public var heard, of: Int
 }
@@ -102,6 +120,8 @@ public struct BenchResult: Sendable {
     /// The settings chosen, which the score is for.
     public let match: MatchConfig
     public let people: [PersonResult]
+    /// The sentences in ordinary talk that were heard while on screen.
+    public let mentions: Tally
     public let piecesInTalk, tonesInTalk: Int
 }
 
@@ -148,11 +168,21 @@ private func piecesByLine(_ take: BenchTake) -> [[HeardPiece]] {
     return found
 }
 
+/// The lines during which at least a second of speech with words in it was heard.
+private func mentionsHeard(in talk: BenchTalk) -> Tally {
+    let spoken = talk.pieces.filter { !words($0.text).isEmpty }
+    let heard = talk.lines.count { line in
+        let begin = line.shown + reaction, end = line.shown + Double(mentionSeconds)
+        return spoken.contains { min($0.end, end) - max($0.start, begin) >= 1 }
+    }
+    return Tally(heard: heard, of: talk.lines.count)
+}
+
 /// How many of each person's calls choose the settings. The others are scored.
 public let callsForSettings = 10
 
-/// Chooses the settings and scores the rest with them. `talk` is ordinary talk.
-public func scoreBench(_ takes: [BenchTake], talk: [HeardPiece], voices: [Voice], name: WakeName,
+/// Chooses the settings and scores the rest with them.
+public func scoreBench(_ takes: [BenchTake], talk: BenchTalk, voices: [Voice], name: WakeName,
                        match base: MatchConfig) -> BenchResult {
     typealias Line = (speaker: String, kind: LineKind, pieces: [HeardPiece])
     let lines = takes.map { take in
@@ -203,12 +233,16 @@ public func scoreBench(_ takes: [BenchTake], talk: [HeardPiece], voices: [Voice]
     }
 
     // Each piece by itself, or a "quiet" heard by mistake would hide what follows.
-    let answers = talk.flatMap { judge([$0], voices: voices, name: name, match: match).actions }
+    let answers = talk.pieces.flatMap { judge([$0], voices: voices, name: name, match: match).actions }
+    let mentions = mentionsHeard(in: talk)
     let score = BenchScore(
         lines: people.map(\.lines).reduce(0, +), right: people.map(\.right).reduce(0, +),
         wrongPerson: people.map(\.wrongPerson).reduce(0, +), noticed: people.map(\.noticed).reduce(0, +),
-        falseWakes: answers.count { $0 != .ignore && $0 != .didNotCatch }, medianToGate: median(toGate))
-    return BenchResult(score: score, match: match, people: people, piecesInTalk: talk.count,
+        falseWakes: mentions.heard < PassMark.mentions
+            ? nil : answers.count { $0 != .ignore && $0 != .didNotCatch },
+        medianToGate: median(toGate))
+    return BenchResult(score: score, match: match, people: people, mentions: mentions,
+                       piecesInTalk: talk.pieces.count,
                        tonesInTalk: answers.count { $0 == .didNotCatch })
 }
 

@@ -6,9 +6,15 @@ import Synchronization
 import Testing
 @testable import earshot
 
-private func voice(_ name: String, _ label: String, model: String = "m", microphone: String = "mic") -> Voice {
+private func voice(_ name: String, _ label: String, model: String = "m", microphone: String = "mic",
+                   owner: Bool = false) -> Voice {
     Voice(name: name, label: label, spellings: [], embeddings: [[1]], model: model, microphone: microphone,
-          owner: false)
+          owner: owner)
+}
+
+/// Whether a stored name is in `text`, as a word: "same" does not hold "sam".
+private func holdsAName(_ text: String) -> Bool {
+    !Set(text.lowercased().split { !$0.isLetter }).isDisjoint(with: ["alex", "sam"])
 }
 
 /// Quiet sound in parts of half a second, as a microphone would give it.
@@ -47,20 +53,20 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
 @Suite struct TakePlanTests {
     @Test func aLineComesEveryFiveSeconds() {
         let lines = BenchLines.calls(person: 0, hey: false)
-        let plan = TakePlan.reading(lines, by: "alex")
+        let plan = TakePlan.reading(lines, by: "Player One")
         let shown = plan.cues.filter { $0.kind != nil }
         #expect(shown.map(\.at) == (1...70).map { Double($0) * 5 })
         #expect(shown.map(\.kind) == lines.map(\.kind))
-        #expect(zip(shown, lines).allSatisfy { $0.text.hasPrefix("alex, ") && $0.text.hasSuffix($1.text) })
+        #expect(zip(shown, lines).allSatisfy { $0.text.hasPrefix("Player One, ") && $0.text.hasSuffix($1.text) })
         #expect(plan.end == 357)
     }
 
     @Test func tenSentencesAreSpreadOverFiveMinutesOfTalk() {
-        let plan = TakePlan.talk(BenchLines.mentions, names: ["alex", "sam"])
+        let plan = TakePlan.talk(BenchLines.mentions, labels: ["Player One", "Player Two"])
         let shown = plan.cues.filter { $0.kind == .mention }
         #expect(shown.map(\.at) == (0..<10).map { Double(15 + $0 * 28) })
         #expect(zip(shown, BenchLines.mentions).allSatisfy { $0.text.hasSuffix($1) })
-        #expect(shown[0].text.contains("alex, read") && shown[1].text.contains("sam, read"))
+        #expect(shown[0].text.contains("Player One, read") && shown[1].text.contains("Player Two, read"))
         #expect(plan.cues[0].text.hasSuffix("5:00 left"))
         #expect(plan.cues[299].text.hasSuffix("0:01 left"))
         #expect(plan.end == 300)
@@ -93,7 +99,8 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
 
             #expect(log.filter { ["on", "off", "return"].contains($0) }
                 == ["return", "on", "off", "return", "on", "off", "return", "on", "off"])
-            #expect(log.contains { $0.hasPrefix("alex, ") && $0.contains("Hey Claude, ") })
+            #expect(log.contains { $0.hasPrefix("Player One, ") && $0.contains("Hey Claude, ") })
+            #expect(!log.contains(where: holdsAName))
             let info = try BenchFolder.info(in: place)
             let (readings, talk) = try info.finished()
             #expect(info.hey)
@@ -149,15 +156,22 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         }
     }
 
+    @Test func withoutAnOwnerTheOrderOfEnrollingSaysWhoIsWho() {
+        let text = notice(for: people, folder: URL(filePath: "/x/test"))
+        #expect(text.contains("Player One was enrolled first, and Player Two second"))
+        #expect(!holdsAName(text))
+    }
+
+    /// Control-Z would leave the microphone's sound waiting, and is ignored.
     @Test func aSignalDeletesWhatWasWritten() async throws {
         try await withPlace { place in
             let folder = try BenchFolder(creating: place, hey: false)
             try folder.makeSoundFile("person-1.wav").add([1, 2, 3])
             let (said, continuation) = AsyncStream<String>.makeStream()
-            // Not SIGINT, which belongs to whoever runs the tests.
-            let sources = onSignals([SIGUSR2]) { continuation.yield(discard(folder)) }
-            defer { sources.forEach { $0.cancel() } }
-            kill(getpid(), SIGUSR2)
+            let restore = onInterruption { continuation.yield(discard(folder)) }
+            defer { restore() }
+            kill(getpid(), SIGTSTP)
+            kill(getpid(), SIGQUIT)
             #expect(await said.first { _ in true } == "Stopped. What was recorded is deleted.")
             #expect(!exists(place))
         }
@@ -169,8 +183,11 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     }
 
     @Test func theNoticeSaysWhatWhereAndHowToDelete() {
-        let text = notice(names: ["alex", "sam"], folder: URL(filePath: "/x/test"))
-        for part in ["alex", "sam", "17 minutes", "Kept in: /x/test", "earshot bench delete \"/x/test\"", "Control-C"] {
+        let text = notice(for: [voice("sam", "Guide"), voice("alex", "Player One", owner: true)],
+                          folder: URL(filePath: "/x/test"))
+        #expect(!holdsAName(text))
+        for part in ["Player One is the one enrolled with --owner", "Guide is the other person",
+                     "Guide reads 70", "Player One reads 70", "cannot detect", "17 minutes", "Kept in: /x/test", "earshot bench delete \"/x/test\"", "Control-C"] {
             #expect(text.contains(part))
         }
     }
@@ -213,8 +230,8 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         #expect(pieces[0].text == "heard [\"x\"]")
         #expect(engine.transcribed.withLock { $0 } == 2)
         #expect(engine.embedded.withLock { $0 } == 5)
-        // Three chunks of a quarter of a second, and then the work.
-        #expect(pieces.allSatisfy { $0.toGate >= 0.8 })
+        // Three chunks of a quarter of a second, one more that the end may have come sooner, and the work.
+        #expect(pieces.allSatisfy { $0.toGate >= 1.05 })
     }
 
     @Test func voicesAreFoundByLabelAndLoseTheirNames() throws {
@@ -227,15 +244,16 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         }
     }
 
-    private func result(right: Int = 97) -> BenchResult {
+    private func result(right: Int = 97, falseWakes: Int? = 0) -> BenchResult {
         let person = PersonResult(speaker: "Player One", lines: 50, right: 48, wrongPerson: 0, noticed: 49,
                                   stops: Tally(heard: 4, of: 5), quiets: Tally(heard: 3, of: 5),
                                   linesByPieces: [2: 1, 1: 69], overTwoLines: 2)
         var match = MatchConfig()
         match.maxDistance = 0.42
-        return BenchResult(score: BenchScore(lines: 100, right: right, wrongPerson: 0, noticed: 98, falseWakes: 0,
+        return BenchResult(score: BenchScore(lines: 100, right: right, wrongPerson: 0, noticed: 98, falseWakes: falseWakes,
                                              medianToGate: 1.234),
-                           match: match, people: [person], piecesInTalk: 80, tonesInTalk: 6)
+                           match: match, people: [person], mentions: Tally(heard: falseWakes == nil ? 7 : 9, of: 10),
+                           piecesInTalk: 80, tonesInTalk: 6)
     }
 
     @Test func theReportHoldsEachMeasureWithItsMark() {
@@ -248,12 +266,22 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
             "\"Stop\" obeyed 4 of 5, \"quiet\" 3 of 5",
             "Lines by number of pieces: 69 with 1, 1 with 2",
             "Pieces that ran over two lines: 2",
+            "Mentions heard: 9 of 10",
+            "0.26 s is added",
             "Pieces: 80. \"Didn't catch that\" tones: 6",
             "takes 0.77 s",
         ] {
             #expect(text.contains(line), "\(line)")
         }
         #expect(!text.contains("WARNING"))
+    }
+
+    @Test func talkThatWasNotHeardIsNotAPass() {
+        let text = report(result(falseWakes: nil), chunk: 0.256, load: 3, processors: 8)
+        #expect(text.contains("Woke during ordinary talk   not measured  0               FAIL"))
+        #expect(text.contains("Mentions heard: 7 of 10"))
+        #expect(text.contains("at least 8"))
+        #expect(text.contains("The room test FAILED."))
     }
 
     @Test func aFailureAndABusyMacAreSaid() {

@@ -14,13 +14,13 @@ struct TakePlan {
     let cues: [Cue]
     let end: Double
 
-    /// `name` reads a line every five seconds, after a countdown. Nobody presses
+    /// The person with `label` reads a line every five seconds, after a countdown. Nobody presses
     /// a key, since the microphone would hear it.
-    static func reading(_ lines: [BenchLine], by name: String) -> TakePlan {
-        let countdown = (0..<5).map { Cue(at: Double($0), text: "\(name) reads. The first line comes in \(5 - $0).") }
+    static func reading(_ lines: [BenchLine], by label: String) -> TakePlan {
+        let countdown = (0..<5).map { Cue(at: Double($0), text: "\(label) reads. The first line comes in \(5 - $0).") }
         let cues = lines.enumerated().map { index, line in
             Cue(at: Double(5 + index * 5),
-                text: "\(name), read each line aloud as it appears.   \(index + 1) of \(lines.count)\n\n    \(line.text)",
+                text: "\(label), read each line aloud as it appears.   \(index + 1) of \(lines.count)\n\n    \(line.text)",
                 kind: line.kind)
         }
         let done = Double(5 + lines.count * 5)
@@ -30,16 +30,16 @@ struct TakePlan {
     }
 
     /// Five minutes of talk. The sentences in it are read by each in turn.
-    static func talk(_ sentences: [String], names: [String]) -> TakePlan {
-        let length = 300, every = 28, first = 15, stay = 10
+    static func talk(_ sentences: [String], labels: [String]) -> TakePlan {
+        let length = 300, every = 28, first = 15
         let cues = (0..<length).map { second in
             let left = length - second
             var cue = Cue(at: Double(second), text: "Just talk, the two of you.   "
                 + "\(left / 60):\(left % 60 < 10 ? "0" : "")\(left % 60) left")
             let (index, since) = (second - first).quotientAndRemainder(dividingBy: every)
-            if second >= first, index < sentences.count, since < stay {
+            if second >= first, index < sentences.count, since < mentionSeconds {
                 cue = Cue(at: cue.at, text: cue.text
-                    + "\n\n    \(names[index % names.count]), read this aloud: \(sentences[index])",
+                    + "\n\n    \(labels[index % labels.count]), read this aloud: \(sentences[index])",
                           kind: since == 0 ? .mention : nil)
             }
             return cue
@@ -82,14 +82,13 @@ struct BenchRecorder {
     /// If anything goes wrong, the recording is deleted.
     func record(_ people: [Voice], hey: Bool) async throws {
         do {
-            let names = people.map(\.name)
             for (index, person) in people.enumerated() {
-                show("Part \(index + 1) of 3: \(person.name) reads. Press Return when you are ready.")
-                try await take(.reading(BenchLines.calls(person: index, hey: hey), by: person.name),
+                show("Part \(index + 1) of 3: \(person.label) reads. Press Return when you are ready.")
+                try await take(.reading(BenchLines.calls(person: index, hey: hey), by: person.label),
                                file: BenchFolder.soundNames[index], label: person.label)
             }
             show("Part 3 of 3: five minutes of talk. Press Return when you are both ready.")
-            try await take(.talk(BenchLines.mentions, names: names), file: BenchFolder.soundNames[2], label: nil)
+            try await take(.talk(BenchLines.mentions, labels: people.map(\.label)), file: BenchFolder.soundNames[2], label: nil)
         } catch {
             await stopListening()
             show(discard(folder))
@@ -112,20 +111,29 @@ func discard(_ folder: BenchFolder) -> String {
     do {
         try folder.cancel()
         return "Stopped. What was recorded is deleted."
-    } catch BenchError.otherFiles {
-        return "Stopped. \(BenchError.otherFiles)."
+    } catch let error as BenchError where error == .otherFiles || error == .folderStays {
+        return "Stopped. \(error)."
     } catch {
         return "Stopped, but what was recorded could NOT be deleted. Delete this folder yourself: \(folder.url.path)"
     }
 }
 
-/// Calls `action` when one of `signals` comes, in place of what it would do.
-func onSignals(_ signals: [Int32], do action: @escaping @Sendable () -> Void) -> [any DispatchSourceSignal] {
-    signals.map { number in
+/// Calls `action` on Control-C, Control-\, when the terminal closes and when the
+/// program is told to end, until the function it returns is called. Control-Z
+/// does nothing meanwhile: it would leave the program asleep in mid-recording,
+/// with a recording on the disk that nobody may think of any more.
+func onInterruption(_ action: @escaping @Sendable () -> Void) -> () -> Void {
+    let ending = [SIGINT, SIGQUIT, SIGHUP, SIGTERM]
+    signal(SIGTSTP, SIG_IGN)
+    let sources = ending.map { number in
         signal(number, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
         source.setEventHandler(handler: action)
         source.resume()
         return source
+    }
+    return {
+        sources.forEach { $0.cancel() }
+        (ending + [SIGTSTP]).forEach { signal($0, SIG_DFL) }
     }
 }

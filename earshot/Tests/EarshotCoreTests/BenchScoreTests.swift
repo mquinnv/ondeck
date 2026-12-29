@@ -38,13 +38,22 @@ private func take(_ speaker: String, _ kinds: [LineKind], _ pieces: [HeardPiece]
     BenchTake(speaker: speaker, lines: lines(kinds), pieces: pieces)
 }
 
-private func result(_ takes: [BenchTake], talk: [HeardPiece] = []) -> BenchResult {
-    scoreBench(takes, talk: talk, voices: voices, name: claude, match: MatchConfig())
+/// Ten sentences that mention the agent, as they come up in five minutes of talk.
+private let mentions = (0..<10).map { ShownLine(number: $0 + 1, kind: .mention, shown: Double(15 + $0 * 28)) }
+
+/// The first `count` of them read out.
+private func readOut(_ count: Int) -> [HeardPiece] {
+    mentions.prefix(count).map { piece("I asked Claude.", by: alex, from: $0.shown + 1, to: $0.shown + 3) }
+}
+
+private func result(_ takes: [BenchTake], talk: [HeardPiece] = readOut(10)) -> BenchResult {
+    scoreBench(takes, talk: BenchTalk(lines: mentions, pieces: talk), voices: voices, name: claude,
+               match: MatchConfig())
 }
 
 @Suite struct PassMarkTests {
     private func score(lines: Int = 100, right: Int = 95, wrongPerson: Int = 1, noticed: Int = 95,
-                       falseWakes: Int = 0, medianToGate: Double = 1.5) -> BenchScore {
+                       falseWakes: Int? = 0, medianToGate: Double = 1.5) -> BenchScore {
         BenchScore(lines: lines, right: right, wrongPerson: wrongPerson, noticed: noticed, falseWakes: falseWakes,
                    medianToGate: medianToGate)
     }
@@ -59,6 +68,7 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = []) -> BenchResul
         #expect(!passes(score(wrongPerson: 2)))
         #expect(!passes(score(noticed: 94)))
         #expect(!passes(score(falseWakes: 1)))
+        #expect(!passes(score(falseWakes: nil)))
         #expect(!passes(score(medianToGate: 1.51)))
         #expect(!passes(score(medianToGate: .infinity)))
     }
@@ -102,11 +112,11 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = []) -> BenchResul
 
 @Suite struct BenchResultTests {
     /// Sixty calls each. The first ten of each only choose the settings.
-    private func both(_ change: (inout [HeardPiece]) -> Void) -> BenchResult {
+    private func both(talk: [HeardPiece] = readOut(10), _ change: (inout [HeardPiece]) -> Void) -> BenchResult {
         var pieces = calls(60, by: alex)
         change(&pieces)
         return result([take("alex", Array(repeating: .call, count: 60), pieces),
-                       take("sam", Array(repeating: .call, count: 60), calls(60, by: sam))])
+                       take("sam", Array(repeating: .call, count: 60), calls(60, by: sam))], talk: talk)
     }
 
     @Test func aPerfectRecordingScoresFull() {
@@ -114,6 +124,29 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = []) -> BenchResul
         #expect(found.score == BenchScore(lines: 100, right: 100, wrongPerson: 0, noticed: 100, falseWakes: 0,
                                           medianToGate: 1))
         #expect(passes(found.score))
+    }
+
+    /// Without speech there was nothing to wake it by mistake.
+    @Test(arguments: [(0, false), (7, false), (8, true), (10, true)])
+    func falseWakesNeedEightMentionsHeard(count: Int, isMeasured: Bool) {
+        let found = both(talk: readOut(count)) { _ in }
+        #expect(found.mentions == Tally(heard: count, of: 10))
+        #expect(found.score.falseWakes == (isMeasured ? 0 : nil))
+        #expect(passes(found.score) == isMeasured)
+    }
+
+    @Test func aMentionIsHeardOnlyInWordsWhileItIsOnScreen() {
+        let lines = readOut(6) + [
+            // Noise, of which the transcriber made nothing.
+            piece("", by: alex, from: 184, to: 186),
+            // Talk that had begun before and stopped as the sentence came up.
+            piece("Look at that.", by: alex, from: 208, to: 211.5),
+            // Talk after it had gone.
+            piece("Look at that.", by: alex, from: 250, to: 255),
+            // Talk that ran straight on into the sentence.
+            piece("Look at that. I asked Claude.", by: alex, from: 264, to: 271),
+        ]
+        #expect(both(talk: lines) { _ in }.mentions == Tally(heard: 7, of: 10))
     }
 
     @Test func theFirstTenLinesAreNotScored() {
@@ -224,7 +257,7 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = []) -> BenchResul
 
     @Test func anythingButTheToneInOrdinaryTalkIsAFalseWake() {
         let kinds = Array(repeating: LineKind.call, count: 11)
-        let found = result([take("alex", kinds, calls(11, by: alex))], talk: [
+        let found = result([take("alex", kinds, calls(11, by: alex))], talk: readOut(10) + [
             piece("I told Claude about it.", by: alex, from: 1, to: 3),
             piece("Claude, quiet.", by: stranger, from: 5, to: 6),
             // Not hidden by the "quiet" before it.
@@ -235,7 +268,7 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = []) -> BenchResul
         ])
         #expect(found.score.falseWakes == 3)
         #expect(found.tonesInTalk == 1)
-        #expect(found.piecesInTalk == 6)
+        #expect(found.piecesInTalk == 16)
         #expect(!passes(found.score))
     }
 }
@@ -280,7 +313,7 @@ private func result(_ takes: [BenchTake], talk: [HeardPiece] = []) -> BenchResul
         base.minSpeech = 0.7
         base.unsureExtra = 0.2
         let take = take("alex", [.call], calls(1, by: alex))
-        let match = scoreBench([take], talk: [], voices: voices, name: claude, match: base).match
+        let match = scoreBench([take], talk: BenchTalk(lines: [], pieces: []), voices: voices, name: claude, match: base).match
         #expect(match.minSpeech == 0.7)
         #expect(match.unsureExtra == 0.2)
     }

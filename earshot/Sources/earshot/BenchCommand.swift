@@ -47,7 +47,7 @@ private func record(in path: String, hey: Bool, directory: URL) async throws {
     guard people.count == 2 else { throw BenchError.twoNeeded }
 
     try discardInput(from: STDIN_FILENO)
-    print(notice(names: people.map(\.name), folder: place))
+    print(notice(for: people, folder: place))
     guard isYes(readLine()) else {
         print("Nothing was recorded.")
         return
@@ -55,9 +55,7 @@ private func record(in path: String, hey: Bool, directory: URL) async throws {
     guard await Microphone.requestPermission() else { throw MicrophoneError.notAllowed }
 
     let folder = try BenchFolder(creating: place, hey: hey)
-    // Control-C, the terminal closing, or being told to end.
-    let signals = [SIGINT, SIGHUP, SIGTERM]
-    let sources = onSignals(signals) {
+    let restoreSignals = onInterruption {
         print("\n" + discard(folder))
         fflush(stdout)
         _exit(130)
@@ -77,8 +75,7 @@ private func record(in path: String, hey: Bool, directory: URL) async throws {
         fflush(stdout)
     }
     try await recorder.record(people, hey: hey)
-    sources.forEach { $0.cancel() }
-    signals.forEach { signal($0, SIG_DFL) }
+    restoreSignals()
     print("""
 
         Done. The microphone is off, and the recording is in \(place.path).
@@ -91,21 +88,31 @@ func isYes(_ answer: String?) -> Bool {
     answer?.trimmingCharacters(in: .whitespaces).lowercased() == "yes"
 }
 
-func notice(names: [String], folder: URL) -> String {
-    """
+/// What is agreed to. People appear by label only, on screen too.
+func notice(for people: [Voice], folder: URL) -> String {
+    let labels = people.map(\.label)
+    let whoIsWho = if let owner = people.firstIndex(where: \.owner) {
+        "\(labels[owner]) is the one enrolled with --owner, and \(labels[1 - owner]) is the other person."
+    } else {
+        "\(labels[0]) was enrolled first, and \(labels[1]) second."
+    }
+    return """
 
-    This records a test of about 17 minutes with \(names[0]) and \(names[1]). Both of you must agree to it.
+    This records a test of about 17 minutes with \(labels[0]) and \(labels[1]). Both of you must agree to it.
+    \(whoIsWho)
 
     Recorded: everything the microphone hears, from anyone in the room, in three parts:
-      1. \(names[0]) reads 70 short lines aloud, one every 5 seconds. About 6 minutes.
-      2. \(names[1]) reads 70 others. About 6 minutes.
+      1. \(labels[0]) reads 70 short lines aloud, one every 5 seconds. About 6 minutes.
+      2. \(labels[1]) reads 70 others. About 6 minutes.
       3. The two of you just talk, and read ten sentences aloud when they appear. 5 minutes.
     The microphone is on only during a part, and each part starts when you press Return.
 
     Kept in: \(folder.path)
-    That is on this Mac only. Only your account can read it, it is left out of backups, and earshot never
-    sends it anywhere. Beside the sound there is a file with your labels, and the numbers and times of the
-    lines. Your names are in neither, unless someone says them aloud.
+    Only your account can read it, it is left out of Time Machine backups, and earshot never sends it
+    anywhere. But earshot cannot detect every sync or backup program. If one may copy this folder, stop here
+    and name a folder that none copies.
+    Beside the sound there is a file with your labels, and the numbers and times of the lines. Your names
+    are in neither, unless someone says them aloud.
 
     To delete it:  earshot bench delete "\(folder.path)"
     To stop:       Control-C, at any time. What was recorded until then is deleted.
@@ -145,7 +152,7 @@ private func score(_ folder: URL, directory: URL) async throws {
         takes.append(BenchTake(speaker: voices[index].name, lines: take.lines,
                                pieces: try await pieces(take, number: index + 1)))
     }
-    let result = scoreBench(takes, talk: try await pieces(talk, number: 3), voices: voices, name: name,
+    let result = scoreBench(takes, talk: BenchTalk(lines: talk.lines, pieces: try await pieces(talk, number: 3)), voices: voices, name: name,
                             match: config.match)
     print("\n" + report(result, chunk: Double(SileroDetector.chunkSize) / Double(sampleRate), load: load,
                         processors: ProcessInfo.processInfo.activeProcessorCount))
@@ -175,10 +182,12 @@ func hear(_ sound: [Float], detector: any SpeechDetector, embedder: any Embedder
         for piece in try await cutter.add(Array(sound[start..<min(start + detector.chunkSize, sound.count)])) {
             let (whole, windows) = try await embeddings(of: piece, embedder: embedder)
             let text = try await transcriber.transcribe(piece.samples, words: words)
-            // Matching and the gate's rules, which come after this, take no time worth counting.
+            // The speech may have ended as soon as its last chunk began. Matching and the gate's rules,
+            // which come after this, take no time worth counting.
+            let sinceEnd = cutter.time - piece.end + Double(detector.chunkSize) / Double(sampleRate)
             let processing = (ContinuousClock.now - arrived) / .seconds(1)
             heard.append(HeardPiece(text: text, whole: whole, windows: windows, start: piece.start, end: piece.end,
-                                    speechSeconds: piece.speechSeconds, toGate: cutter.time - piece.end + processing))
+                                    speechSeconds: piece.speechSeconds, toGate: sinceEnd + processing))
         }
     }
     return heard
@@ -209,8 +218,8 @@ func report(_ result: BenchResult, chunk: Double, load: Double, processors: Int)
             score.wrongPerson <= PassMark.wrongPerson),
         row("Called and noticed", "\(score.noticed)\(of)", "at least \(PassMark.noticed)",
             score.noticed >= PassMark.noticed),
-        row("Woke during ordinary talk", "\(score.falseWakes)", "\(PassMark.falseWakes)",
-            score.falseWakes <= PassMark.falseWakes),
+        row("Woke during ordinary talk", score.falseWakes.map(String.init) ?? "not measured", "\(PassMark.falseWakes)",
+            score.falseWakes.map { $0 <= PassMark.falseWakes } ?? false),
         row("Median seconds to answer", decimals(score.medianToGate), "at most \(decimals(PassMark.medianToGate))",
             score.medianToGate <= PassMark.medianToGate),
         "",
@@ -233,13 +242,17 @@ func report(_ result: BenchResult, chunk: Double, load: Double, processors: Int)
     let pause = (0.6 / chunk).rounded(.up) * chunk
     lines += [
         "  Ordinary talk",
+        "    Mentions heard: \(result.mentions.heard) of \(result.mentions.of)",
         "    Pieces: \(result.piecesInTalk). \"Didn't catch that\" tones: \(result.tonesInTalk)",
         "",
-        "The time to answer runs from the end of the speech to the gate's answer. It is coarse: sound is judged",
-        "\(decimals(chunk)) s at a time, so the pause of 0.6 s takes \(decimals(pause)) s, and the speech may have ended up to",
-        "\(decimals(chunk)) s sooner than noted.",
+        "The time to answer runs from the end of the speech to the gate's answer, and is the most it can have been.",
+        "Sound is judged \(decimals(chunk)) s at a time, so the pause of 0.6 s takes \(decimals(pause)) s, and the speech may have ended",
+        "up to \(decimals(chunk)) s sooner than noted: \(decimals(chunk)) s is added for that. The microphone's own delay is not in it.",
         "Load average: \(decimals(load)) on \(processors) processors.",
     ]
+    if score.falseWakes == nil {
+        lines.append("Whether it woke was not measured, since at least \(PassMark.mentions) mentions must be heard for that.")
+    }
     if load > Double(processors) {
         lines.append("WARNING: this Mac was busy with other work, so the time to answer is not reliable.")
     }

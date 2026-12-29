@@ -24,8 +24,9 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
 private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
 
 @Suite struct BenchFolderCheckTests {
-    private func check(_ folder: URL, home: URL, isSynced: (URL) -> Bool = { _ in false }) throws -> URL {
-        try BenchFolder.check(folder.path, home: home, isSynced: isSynced)
+    private func check(_ folder: URL, home: URL, isSynced: (URL) -> Bool = BenchFolder.isSynced,
+                       isLocal: (URL) -> Bool = BenchFolder.isLocal) throws -> URL {
+        try BenchFolder.check(folder.path, home: home, isSynced: isSynced, isLocal: isLocal)
     }
 
     @Test func aNewOrEmptyFolderWillDo() throws {
@@ -87,6 +88,63 @@ private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
         }
     }
 
+    @Test(arguments: ["Dropbox", "Dropbox (Personal)", "Google Drive", "GoogleDrive", "OneDrive", "OneDrive - Work",
+                      "Box", "box sync"])
+    func foldersOfOtherSyncProgramsAreRefused(name: String) throws {
+        try withTemporaryFolder { home in
+            let root = home.appending(path: name)
+            try makeFolder(root.appending(path: "inner"))
+            #expect(throws: BenchError.inCloud) { try check(root.appending(path: "inner/test"), home: home) }
+        }
+    }
+
+    /// The program can keep its folder elsewhere, with a link to it at home.
+    @Test func aSyncFolderKeptElsewhereIsRefused() throws {
+        try withTemporaryFolder { home in
+            let real = home.appending(path: "disk/files")
+            try makeFolder(real)
+            try FileManager.default.createSymbolicLink(at: home.appending(path: "Dropbox"), withDestinationURL: real)
+            #expect(throws: BenchError.inCloud) { try check(real.appending(path: "test"), home: home) }
+        }
+    }
+
+    @Test func aSyncthingFolderIsRefused() throws {
+        try withTemporaryFolder { home in
+            let inner = home.appending(path: "Sync/inner")
+            try makeFolder(inner)
+            try makeFolder(home.appending(path: "Sync/.stfolder"))
+            #expect(throws: BenchError.inCloud) { try check(inner.appending(path: "test"), home: home) }
+        }
+    }
+
+    @Test func aDiskThatIsNotLocalIsRefused() throws {
+        try withTemporaryFolder { home in
+            var asked: [String] = []
+            #expect(throws: BenchError.notLocal) {
+                try check(home.appending(path: "test"), home: home, isLocal: {
+                    asked.append($0.lastPathComponent)
+                    return false
+                })
+            }
+            // The new folder does not exist yet, so the one above it answers.
+            #expect(asked == [home.lastPathComponent])
+        }
+    }
+
+    @Test func whatIsSyncedAndLocal() throws {
+        try withTemporaryFolder { home in
+            for name in ["plain", "Boxes", "Dropbox", "marked/.stfolder"] { try makeFolder(home.appending(path: name)) }
+            #expect(!BenchFolder.isSynced(home.appending(path: "plain")))
+            #expect(!BenchFolder.isSynced(home.appending(path: "Boxes")))
+            #expect(!BenchFolder.isSynced(home.appending(path: "missing")))
+            #expect(BenchFolder.isSynced(home.appending(path: "Dropbox")))
+            #expect(BenchFolder.isSynced(home.appending(path: "marked")))
+            #expect(BenchFolder.isLocal(home))
+            // Cannot be told, so it is taken not to be.
+            #expect(!BenchFolder.isLocal(home.appending(path: "missing")))
+        }
+    }
+
     @Test func aSyncedDesktopIsRefusedAndAnotherIsNot() throws {
         try withTemporaryFolder { home in
             let desktop = home.appending(path: "Desktop")
@@ -119,6 +177,45 @@ private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
             let info = try BenchFolder.info(in: url)
             #expect(info.hey)
             #expect(info.takes == [BenchInfo.Take(file: "person-1.wav", label: "Player One", lines: [line])])
+        }
+    }
+
+    /// A crash while noting a take must not cost what was noted before.
+    @Test func theNotesAreReplacedInOneStep() throws {
+        try withTemporaryFolder { home in
+            let url = home.appending(path: "test")
+            let folder = try BenchFolder(creating: url, hey: true)
+            let notes = url.appending(path: BenchFolder.infoName), before = home.appending(path: "before")
+            try FileManager.default.linkItem(at: notes, to: before)
+            try folder.add(BenchInfo.Take(file: "talk.wav", label: nil, lines: [line]))
+            #expect(try BenchFolder.info(in: url).takes.count == 1)
+            #expect(try JSONDecoder().decode(BenchInfo.self, from: Data(contentsOf: before)).takes.isEmpty)
+            #expect(try mode(notes) == 0o600)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: url.path) == [BenchFolder.infoName])
+        }
+    }
+
+    @Test(arguments: [true, false]) func deletingRemovesNotesLeftHalfWritten(isFirst: Bool) throws {
+        try withTemporaryFolder { home in
+            let url = home.appending(path: "test")
+            if isFirst { try makeFolder(url) } else { _ = try BenchFolder(creating: url, hey: false) }
+            try Data("{".utf8).write(to: url.appending(path: "earshot-room-test.json.tmp"))
+            try BenchFolder.delete(url.path)
+            #expect(!exists(url))
+        }
+    }
+
+    @Test func aRecordingThatCannotBeDeletedIsSaidToBeThere() throws {
+        try withTemporaryFolder { home in
+            let url = home.appending(path: "test")
+            let folder = try BenchFolder(creating: url, hey: false)
+            try folder.makeSoundFile("talk.wav").close()
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: url.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path) }
+            let error = #expect(throws: BenchError.self) { try BenchFolder.delete(url.path) }
+            let text = message(for: try #require(error))
+            #expect(text.contains("could not be deleted") && text.contains("still") && text.contains("/test"))
+            #expect(discard(folder).contains("could NOT be deleted"))
         }
     }
 

@@ -4,10 +4,12 @@ import EarshotCore
 import Foundation
 import Synchronization
 
-/// No case carries a value, so that no path or label reaches a message.
+/// No case carries a label. A path is only ever the one the user gave.
 enum BenchError: Error, Equatable, CustomStringConvertible {
-    case notEmpty, noParent, inGit, inCloud, unwritable
-    case nothingThere, notOurs, unfinished, otherFiles, unreadable
+    case notEmpty, noParent, inGit, inCloud, notLocal, unwritable
+    case nothingThere, notOurs, unfinished, otherFiles, folderStays, unreadable
+    /// The folder in which some or all of a recording still is.
+    case undeleted(URL)
     case twoNeeded, voicesChanged, soundEnded, otherMicrophone, cancelled
 
     var description: String {
@@ -22,11 +24,20 @@ enum BenchError: Error, Equatable, CustomStringConvertible {
             that folder is copied to a cloud service, and a recording must stay on this Mac: \
             name another one, such as /Users/Shared/earshot-room-test
             """
+        case .notLocal: """
+            that folder is not on a disk of this Mac, and a recording must stay here: \
+            name another one, such as /Users/Shared/earshot-room-test
+            """
         case .unwritable: "the recording could not be written"
         case .nothingThere: "there is no recording there"
         case .notOurs: "that is not a folder made by \"earshot bench record\", so it was left alone"
         case .unfinished: "that recording was never finished: delete it with \"earshot bench delete\" and record again"
         case .otherFiles: "the recording is deleted, but its folder stays, since it holds files that are not part of it"
+        case .folderStays: "the recording is deleted, but its empty folder could not be"
+        case .undeleted(let folder): """
+            the recording could not be deleted. Some or all of it is still in \(folder.path): \
+            delete that folder yourself
+            """
         case .unreadable: "the recording could not be read"
         case .twoNeeded: """
             the room test needs exactly two people enrolled with the microphone in use: enroll whoever is \
@@ -70,6 +81,7 @@ struct BenchInfo: Codable {
 /// The folder of one recording.
 final class BenchFolder: Sendable {
     static let infoName = "earshot-room-test.json"
+    private static let temporaryInfoName = infoName + ".tmp"
     static let soundNames = ["person-1.wav", "person-2.wav", "talk.wav"]
 
     let url: URL
@@ -98,7 +110,8 @@ final class BenchFolder: Sendable {
     }
 
     /// The folder meant by `path`, if a recording may be made there.
-    static func check(_ path: String, home: URL, isSynced: (URL) -> Bool = isSynced) throws -> URL {
+    static func check(_ path: String, home: URL, isSynced: (URL) -> Bool = isSynced,
+                      isLocal: (URL) -> Bool = isLocal) throws -> URL {
         let given = URL(filePath: path)
         let folder: URL
         if let real = realPath(given) {
@@ -111,7 +124,13 @@ final class BenchFolder: Sendable {
             folder = parent.appending(path: given.lastPathComponent)
         }
 
-        let clouds = ["Library/Mobile Documents", "Library/CloudStorage"].compactMap { identity(home.appending(path: $0)) }
+        // A sync program may keep its folder elsewhere, and have a link to it in the home folder.
+        let links = ((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []).filter(isSyncName)
+        let clouds = (["Library/Mobile Documents", "Library/CloudStorage"] + links)
+            .compactMap { identity(home.appending(path: $0)) }
+        guard isLocal(identity(folder) == nil ? folder.deletingLastPathComponent() : folder) else {
+            throw BenchError.notLocal
+        }
         var place = folder
         while true {
             // Compared as files, since one folder can have several paths.
@@ -122,8 +141,26 @@ final class BenchFolder: Sendable {
         }
     }
 
-    /// Whether iCloud keeps a copy, as it can of the Desktop and Documents folders.
-    static func isSynced(_ folder: URL) -> Bool { FileManager.default.isUbiquitousItem(at: folder) }
+    /// Whether iCloud keeps a copy, as it can of the Desktop and Documents
+    /// folders, or this looks like the folder of another program that does.
+    static func isSynced(_ folder: URL) -> Bool {
+        FileManager.default.isUbiquitousItem(at: folder) || isSyncName(folder.lastPathComponent)
+            // Syncthing marks its folders, which can have any name.
+            || identity(folder.appending(path: ".stfolder")) != nil
+    }
+
+    /// "Dropbox", but also "Dropbox (Personal)" and "OneDrive - Work".
+    private static func isSyncName(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return ["dropbox", "google drive", "googledrive", "onedrive", "box", "box sync"].contains {
+            name == $0 || name.hasPrefix($0 + " ")
+        }
+    }
+
+    /// Whether it is on a disk of this Mac. If that cannot be told, it is not.
+    static func isLocal(_ folder: URL) -> Bool {
+        (try? folder.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == true
+    }
 
     static func info(in folder: URL) throws -> BenchInfo {
         guard let content = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
@@ -139,22 +176,29 @@ final class BenchFolder: Sendable {
     /// Deletes a recording and its folder, but no file that is not part of it.
     static func delete(_ path: String) throws {
         let folder = realPath(URL(filePath: path)) ?? URL(filePath: path)
-        _ = try info(in: folder)
+        // Nothing but half-written notes is from a recording that died before it began.
+        if (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != [temporaryInfoName] {
+            _ = try info(in: folder)
+        }
         // What marks the folder as ours goes last, so that a deletion that fails can be repeated.
-        for name in soundNames + [".DS_Store", infoName] {
-            guard unlink(folder.appending(path: name).path) == 0 || errno == ENOENT else { throw BenchError.unwritable }
+        for name in soundNames + [".DS_Store", temporaryInfoName, infoName] {
+            guard unlink(folder.appending(path: name).path) == 0 || errno == ENOENT else {
+                throw BenchError.undeleted(folder)
+            }
         }
         guard rmdir(folder.path) == 0 else {
-            throw errno == ENOTEMPTY ? BenchError.otherFiles : .unwritable
+            throw errno == ENOTEMPTY ? BenchError.otherFiles : .folderStays
         }
     }
 
     /// Deletes the recording, and lets nothing more be added to it.
     func cancel() throws {
         try info.withLock {
-            if $0 == nil { return }
+            let isRepeated = $0 == nil
             $0 = nil
-            try Self.delete(url.path)
+            do {
+                try Self.delete(url.path)
+            } catch BenchError.nothingThere where isRepeated {}
         }
     }
 
@@ -175,14 +219,22 @@ final class BenchFolder: Sendable {
         }
     }
 
+    /// Replaces the notes in one step, so that they are always whole.
     private func write(_ info: BenchInfo) throws {
-        let file = url.appending(path: Self.infoName)
+        let temporary = url.appending(path: Self.temporaryInfoName).path
+        let descriptor = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        guard descriptor >= 0 else { throw BenchError.unwritable }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            try JSONEncoder().encode(info).write(to: file)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            // The umask may have narrowed the mode given to open.
+            guard fchmod(descriptor, 0o600) == 0 else { throw BenchError.unwritable }
+            try handle.write(contentsOf: JSONEncoder().encode(info))
+            try handle.synchronize()
+            try handle.close()
         } catch {
             throw BenchError.unwritable
         }
+        guard rename(temporary, url.appending(path: Self.infoName).path) == 0 else { throw BenchError.unwritable }
     }
 
     private static func realPath(_ url: URL) -> URL? {
