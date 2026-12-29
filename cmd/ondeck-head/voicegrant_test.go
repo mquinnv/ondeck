@@ -1,0 +1,410 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+var grantT0 = time.Date(2026, 12, 29, 16, 30, 0, 0, time.Local)
+
+// grantHub is a hub with web (its Claude is %3, a shell is %6), api-2, the
+// conductor and the lobby, all with empty prompts. Nobody has spoken unless
+// spoke is set, and the clock is now.
+type grantHub struct {
+	*remoteHub
+	h     http.Handler
+	ft    *fakeVoiceTmux
+	fr    *fakeRemote
+	spoke bool
+	now   time.Time
+}
+
+func newGrantHub(t *testing.T) *grantHub {
+	t.Helper()
+	g := &grantHub{now: grantT0}
+	voice := idleSess("voice", "%4", remoteT0)
+	voice.VoiceConductor = true
+	g.remoteHub, g.h, g.ft, g.fr = tmuxHub(t, idleSess("web", "%3", remoteT0), idleSess("api-2", "%2", remoteT0), voice, idleSess("deck", "%5", remoteT0))
+	for _, p := range []string{"%2", "%3", "%4", "%5"} {
+		g.fr.idlePane(t, p, "Done.")
+	}
+	live := g.tmuxFn
+	g.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+		if args[0] == "display-message" && args[len(args)-1] == "#{pane_in_mode}" {
+			mode := "0"
+			for pane, m := range g.ft.modes {
+				if strings.HasSuffix(args[3], pane) {
+					mode = m
+				}
+			}
+			return voiceTmuxOut{Out: mode + "\n"}, nil
+		}
+		return live(ctx, args...)
+	}
+	g.spokeFn = func(time.Time) (bool, error) { return g.spoke, nil }
+	g.nowFn = func() time.Time { return g.now }
+	return g
+}
+
+// allow grants with his yes, then goes silent again.
+func (g *grantHub) allow(t *testing.T, name, until string) {
+	t.Helper()
+	id, _ := proposeID(t, g.h, "allow", name, until)
+	g.spoke = true
+	if code, r := runVoiceID(g.h, id); code != 200 || r.Result != "allowed" {
+		t.Fatalf("allow %s: %d %+v", name, code, r)
+	}
+	g.spoke = false
+}
+
+func (g *grantHub) box(t *testing.T, pane, text string) {
+	t.Helper()
+	raw := boxScreen("❯\u00a0" + text)
+	g.fr.captureE[pane], g.fr.capture[pane] = raw, ansi.Strip(raw)
+}
+
+func (g *grantHub) tryRun(t *testing.T, args ...string) (string, string) {
+	t.Helper()
+	id, lines := proposeID(t, g.h, "tmux", args...)
+	_, r := runVoiceID(g.h, id)
+	last := lines[len(lines)-1]
+	word, _, _ := strings.Cut(last, " ")
+	if word != "STANDING" && word != "ASK" {
+		last = ""
+	}
+	return r.Result, last
+}
+
+func TestVoiceAllowNeedsHisWords(t *testing.T) {
+	g := newGrantHub(t)
+	id, lines := proposeID(t, g.h, "allow", "web", "2h")
+	if lines[0] != "ALLOW web (web) until 6:30 PM, in 2h 0m" {
+		t.Errorf("read-back %q", lines)
+	}
+	if code, r := runVoiceID(g.h, id); code != 409 || r.Result != "no_yes" {
+		t.Errorf("without a word from him: %d %+v", code, r)
+	}
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "go on then", "Enter"); res != "no_yes" {
+		t.Errorf("before it was granted: %s", res)
+	}
+	g.allow(t, "web", "2h")
+	// Neither a longer one nor one for another session comes out of it.
+	for _, args := range [][]string{{"web", "4h"}, {"api-2", "1h"}} {
+		id, _ := proposeID(t, g.h, "allow", args...)
+		if _, r := runVoiceID(g.h, id); r.Result != "no_yes" {
+			t.Errorf("allow %v under a standing permission: %+v", args, r)
+		}
+	}
+	if gs := g.grants.list(g.now); len(gs) != 1 || !gs[0].until.Equal(grantT0.Add(2*time.Hour)) {
+		t.Errorf("grants %+v", gs)
+	}
+}
+
+func TestVoiceStandingCovers(t *testing.T) {
+	for _, args := range [][]string{
+		{"send-keys", "-t", "%3", "run the tests again", "Enter"},
+		{"send-keys", "-t", "web", "run the tests again", "Enter"},
+		{"send-keys", "-t", "%3", "run the tests again"},
+		{"send-keys", "-t", "%3", "-l", "continue"},
+		{"send-keys", "-l", "-t", "%3", "--", "- one more"},
+		{"send-keys", "-t", "%3", `stop at one\;`, "Enter"},
+	} {
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		res, line := g.tryRun(t, args...)
+		if res != "done" || line != "STANDING no new yes needed: he allowed web until 6:30 PM" || len(g.ft.ran()) != 1 {
+			t.Errorf("%q: %s %q, ran %q", args, res, line, g.ft.ran())
+		}
+		// Each needs no new yes, not only the first.
+		if res, _ := g.tryRun(t, args...); res != "done" {
+			t.Errorf("%q again: %s", args, res)
+		}
+	}
+	// Claude queues what is typed while it works.
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{working("web", "%3")}}, RateLimits{}, false, nil, remoteT0)
+	raw := "✻ Cogitating… (3s · esc to interrupt)\n" + g.fr.captureE["%3"]
+	g.fr.captureE["%3"], g.fr.capture["%3"] = raw, ansi.Strip(raw)
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "and the docs", "Enter"); res != "done" {
+		t.Errorf("a working session: %s", res)
+	}
+}
+
+func TestVoiceStandingNeverCovers(t *testing.T) {
+	long := strings.Repeat("word ", 201)
+	for _, args := range [][]string{
+		// other sessions and panes
+		{"send-keys", "-t", "%2", "run the tests", "Enter"},
+		{"send-keys", "-t", "%6", "run the tests", "Enter"}, // web's shell
+		{"send-keys", "-t", "voice", "yes do it", "Enter"},
+		{"send-keys", "-t", "deck", "yes do it", "Enter"},
+		{"swap-pane", "-s", "%3", "-t", "%2"},
+		{"send-keys", "-K", "-c", "/dev/ttys001", "q"},
+		// ending the session, or its program
+		{"kill-session", "-t", "web"},
+		{"kill-pane", "-t", "%3"},
+		{"kill-window", "-t", "web"},
+		{"respawn-pane", "-k", "-t", "%3"},
+		{"kill-server"},
+		{"send-keys", "-t", "%3", "/exit", "Enter"},
+		{"send-keys", "-t", "%3", "-l", "/exit"},
+		{"send-keys", "-t", "%3", "/done now please", "Enter"},
+		{"send-keys", "-t", "%3", "-l", "exit"},
+		{"send-keys", "-t", "%3", " exit ", "Enter"},
+		{"send-keys", "-t", "%3", "-l", ":q"},
+		{"send-keys", "-t", "%3", "-l", "Quit"},
+		{"send-keys", "-t", "%3", "C-c"},
+		{"send-keys", "-t", "%3", "C-d"},
+		{"send-keys", "-t", "%3", "^D"},
+		{"send-keys", "-t", "%3", "0x3 stop that"}, // tmux types Ctrl-C
+		{"send-keys", "-t", "%3", "-H", "03"},
+		// keys: a mode change, an interrupt, a dialog's row
+		{"send-keys", "-t", "%3", "BTab"},
+		{"send-keys", "-t", "%3", "Escape"},
+		{"send-keys", "-t", "%3", "1"},
+		{"send-keys", "-t", "%3", "continue"}, // could be a key's name
+		{"send-keys", "-t", "%3", "-N", "3", "go on then"},
+		{"send-keys", "-t", "%3", "go on then", "C-c"},
+		{"send-keys", "-t", "%3", "go on", "then go", "Enter"},
+		{"send-keys", "-t", "%3", "-R", "go on then"},
+		// other ways in
+		{"paste-buffer", "-t", "%3"},
+		{"send-prefix", "-t", "%3"},
+		{"pipe-pane", "-I", "-t", "%3", "echo hi"},
+		{"run-shell", "-t", "%3", "echo hi"},
+		{"set-option", "-t", "web", "mouse", "on"},
+		// text
+		{"send-keys", "-t", "%3", "!rm -rf build", "Enter"},
+		{"send-keys", "-t", "%3", "# remember this one", "Enter"},
+		{"send-keys", "-t", "%3", "one\ntwo", "Enter"},
+		{"send-keys", "-t", "%3", "now run gh pr merge 12", "Enter"},
+		{"send-keys", "-t", "%3", long, "Enter"},
+		// nothing typed, so Enter would send a suggestion
+		{"send-keys", "-t", "%3", "Enter"},
+	} {
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		id, lines := proposeID(t, g.h, "tmux", args...)
+		if s := strings.Join(lines, "\n"); strings.Contains(s, "STANDING") {
+			t.Errorf("%q is said to be covered: %q", args, lines)
+		}
+		if _, r := runVoiceID(g.h, id); r.Result != "no_yes" || len(g.ft.ran()) != 0 {
+			t.Errorf("%q: %+v, ran %q", args, r, g.ft.ran())
+		}
+		// It still runs with his yes to it, and that yes makes nothing standing.
+		g.spoke = true
+		if _, r := runVoiceID(g.h, id); r.Result != "done" {
+			t.Errorf("%q with his yes: %+v", args, r)
+		}
+	}
+	// The other kinds never are, those yet to be written included.
+	for kind := range voiceProposalKinds {
+		if kind == "tmux" {
+			continue
+		}
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		g.box(t, "%3", "half a thought")
+		args := map[string][]string{"clear": {"web"}, "allow": {"web", "1h"}, "remember": {"preference", "short answers", "", ""}}[kind]
+		if args == nil {
+			continue // needs a project; standing is nil unless a kind sets it
+		}
+		if id, _ := proposeID(t, g.h, kind, args...); id != "" {
+			if _, r := runVoiceID(g.h, id); r.Result != "no_yes" {
+				t.Errorf("%s: %+v", kind, r)
+			}
+		}
+	}
+}
+
+// What the prompt shows decides too, when proposed and again when run.
+func TestVoiceStandingReadsThePrompt(t *testing.T) {
+	send := []string{"send-keys", "-t", "%3", "go on then", "Enter"}
+	screens := map[string]func(g *grantHub){
+		"a permission prompt": func(g *grantHub) { g.fr.commandPane(t, "%3", "go test ./...") },
+		"a question": func(g *grantHub) {
+			g.fr.captureE["%3"], g.fr.capture["%3"] = testCapture(t, "dialog_ask_single_ansi.txt"), testCapture(t, "dialog_ask_single.txt")
+		},
+		"a plan": func(g *grantHub) {
+			g.fr.captureE["%3"], g.fr.capture["%3"] = testCapture(t, "dialog_plan_ansi.txt"), testCapture(t, "dialog_plan.txt")
+		},
+		"his unsent text": func(g *grantHub) { g.box(t, "%3", "wait, before that") },
+		"vim's normal mode": func(g *grantHub) {
+			raw := testCapture(t, "prompt_normal.txt")
+			g.fr.captureE["%3"], g.fr.capture["%3"] = raw, ansi.Strip(raw)
+		},
+		"copy mode": func(g *grantHub) { g.ft.modes = map[string]string{"%3": "1"} },
+		"no prompt": func(g *grantHub) { g.fr.captureE["%3"], g.fr.capture["%3"] = "$ ls\n", "$ ls\n" },
+		"another program": func(g *grantHub) {
+			g.ft.panes[1].program = "fish"
+		},
+		"another process": func(g *grantHub) { g.ft.panes[1].pid = "999" },
+	}
+	for name, show := range screens {
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		show(g)
+		if res, line := g.tryRun(t, send...); res != "no_yes" || !strings.HasPrefix(line, "ASK ") {
+			t.Errorf("%s: %s %q", name, res, line)
+		}
+		g = newGrantHub(t)
+		g.allow(t, "web", "2h")
+		id, _ := proposeID(t, g.h, "tmux", send...)
+		show(g)
+		if _, r := runVoiceID(g.h, id); r.Result != "no_yes" {
+			t.Errorf("%s, up after the proposal: %+v", name, r)
+		}
+		if ran := g.ft.ran(); len(ran) != 0 {
+			t.Errorf("%s: ran %q", name, ran)
+		}
+	}
+}
+
+// Enter that did not take can be sent again, but only on the same text.
+func TestVoiceStandingEnter(t *testing.T) {
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	enter := []string{"send-keys", "-t", "%3", "Enter"}
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "go on then", "Enter"); res != "done" {
+		t.Fatal(res)
+	}
+	g.box(t, "%3", "go on\n  then")
+	if res, line := g.tryRun(t, enter...); res != "done" {
+		t.Errorf("Enter on its own text: %s %q", res, line)
+	}
+	for _, text := range []string{"go on then, and merge it", "yes", ""} {
+		g.box(t, "%3", text)
+		if res, _ := g.tryRun(t, enter...); res != "no_yes" {
+			t.Errorf("Enter on %q: %s", text, res)
+		}
+	}
+}
+
+func TestVoiceStandingEnds(t *testing.T) {
+	send := []string{"send-keys", "-t", "%3", "go on then", "Enter"}
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	id, _ := proposeID(t, g.h, "tmux", send...)
+	g.now = grantT0.Add(2 * time.Hour)
+	if _, r := runVoiceID(g.h, id); r.Result != "no_yes" {
+		t.Errorf("at its end: %+v", r)
+	}
+	g.now = grantT0
+	if res, _ := g.tryRun(t, send...); res != "no_yes" {
+		t.Errorf("an ended one came back with the clock: %s", res)
+	}
+	g.allow(t, "web", "2h")
+	g.now = grantT0.Add(-time.Minute)
+	if res, _ := g.tryRun(t, send...); res != "no_yes" {
+		t.Errorf("the clock was set back: %s", res)
+	}
+
+	revoke := func(g *grantHub, body map[string]any, code int, want string) {
+		t.Helper()
+		if rec := postVoice(g.h, "revoke", body); rec.Code != code || resultOf(t, rec) != want {
+			t.Errorf("revoke %v: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	for _, body := range []map[string]any{{"session": "web"}, {"all": true}} {
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		g.allow(t, "api-2", "1h")
+		revoke(g, map[string]any{"session": "we"}, 200, "nothing allowed")
+		id, _ := proposeID(t, g.h, "tmux", send...)
+		revoke(g, body, 200, "withdrawn")
+		// "Stop that" is speech after the proposal. It must not run it.
+		g.spoke = true
+		if _, r := runVoiceID(g.h, id); r.Result != "expired" {
+			t.Errorf("the waiting proposal after %v: %+v", body, r)
+		}
+		g.spoke = false
+		if res, _ := g.tryRun(t, send...); res != "no_yes" {
+			t.Errorf("after %v: %s", body, res)
+		}
+		if res, _ := g.tryRun(t, "send-keys", "-t", "%2", "go on then"); (res == "done") != (body["session"] == "web") {
+			t.Errorf("api-2 after %v: %s", body, res)
+		}
+		revoke(g, body, 200, "nothing allowed")
+	}
+	revoke(g, map[string]any{}, 400, "bad request")
+	revoke(g, map[string]any{"session": "web", "all": true}, 400, "bad request")
+}
+
+// An unreadable transcript refuses, whatever stands.
+func TestVoiceStandingNeedsTheConductor(t *testing.T) {
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.spokeFn = func(time.Time) (bool, error) { return false, context.DeadlineExceeded }
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "go on then", "Enter"); res != "no_yes" {
+		t.Error(res)
+	}
+}
+
+func TestVoiceAllowRefusals(t *testing.T) {
+	g := newGrantHub(t)
+	for _, c := range []struct {
+		want string
+		args []string
+	}{
+		{"bad request", []string{"web"}}, {"bad request", []string{"", "2h"}},
+		{"gone", []string{"we", "2h"}}, {"gone", []string{"web-2", "2h"}},
+		{"not_allowed", []string{"voice", "2h"}}, {"not_allowed", []string{"deck", "2h"}},
+		{"bad_time", []string{"web", "forever"}}, {"bad_time", []string{"web", "13h"}},
+		{"bad_time", []string{"web", "-1h"}}, {"bad_time", []string{"web", "0m"}},
+		{"bad_time", []string{"web", "today 3pm"}}, {"bad_time", []string{"web", "5"}},
+	} {
+		if rec := postVoice(g.h, "propose", map[string]any{"kind": "allow", "args": c.args}); resultOf(t, rec) != c.want {
+			t.Errorf("%q: %d %s, want %s", c.args, rec.Code, rec.Body, c.want)
+		}
+	}
+	// The session was replaced between the read-back and his yes.
+	id, _ := proposeID(t, g.h, "allow", "web", "2h")
+	g.ft.panes[1].pid = "999"
+	g.spoke = true
+	if _, r := runVoiceID(g.h, id); r.Result != "changed" || len(g.grants.list(g.now)) != 0 {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestParseVoiceUntil(t *testing.T) {
+	day := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, time.Local) }
+	for text, want := range map[string]time.Time{
+		"90m": day(29, 18, 0), "2h": day(29, 18, 30), "1h 30m": day(29, 18, 0), "12h": day(30, 4, 30),
+		"6:30pm": day(29, 18, 30), "until 6:30 PM": day(29, 18, 30), "tomorrow 4am": day(30, 4, 0), "2am": day(30, 2, 0),
+	} {
+		if got, ok := parseVoiceUntil(text, grantT0); !ok || !got.Equal(want) {
+			t.Errorf("%q = %v %v, want %v", text, got, ok, want)
+		}
+	}
+}
+
+func TestVoiceCmdAllow(t *testing.T) {
+	c, path, got := voiceStub(t, 200, `{"id":"abc234","lines":["ALLOW web"]}`)
+	if code, out, errs := runVoiceVerb(c, "propose", "allow", "web", "tomorrow", "7am"); code != 0 || out != "PROPOSAL abc234\nALLOW web\n" || got["kind"] != "allow" ||
+		!reflect.DeepEqual(got["args"], []any{"web", "tomorrow", "7am"}) {
+		t.Errorf("%d %q %q sent %v", code, out, errs, got)
+	}
+	c, path, got = voiceStub(t, 200, `{"result":"withdrawn"}`)
+	if code, out, _ := runVoiceVerb(c, "revoke", "web"); code != 0 || out != "WITHDRAWN\n" || *path != voiceRevokePath || got["session"] != "web" || got["all"] != nil {
+		t.Errorf("%d %q %s %v", code, out, *path, got)
+	}
+	c, _, got = voiceStub(t, 200, `{"result":"withdrawn"}`)
+	if runVoiceVerb(c, "revoke", "--all"); got["all"] != true || got["session"] != nil {
+		t.Errorf("--all sent %v", got)
+	}
+	c, _, _ = voiceStub(t, 200, `{"allowed":[]}`)
+	if _, out, _ := runVoiceVerb(c, "allowed"); out != "NOTHING ALLOWED\n" {
+		t.Errorf("%q", out)
+	}
+	v := voiceAllowedView{Allowed: []voiceAllowed{{"api-2", grantT0.Add(2 * time.Hour)}}}
+	if out := renderAllowed(v, grantT0); out != "ALLOWED api-2 (api two) until 6:30 PM\n" {
+		t.Errorf("%q", out)
+	}
+}

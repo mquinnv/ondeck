@@ -825,8 +825,11 @@ func (h *remoteHub) proposeTmux(ctx context.Context, args []string) (voiceDraft,
 	for _, w := range append(h.voiceEndWarnings(ctx, c, targets), warns...) {
 		lines = append(lines, "WARN "+w)
 	}
-	return voiceDraft{lines: lines, run: func(ctx context.Context) voiceRunResult {
+	typed, _ := voiceTyped(c)
+	return voiceDraft{lines: lines, typed: typed, run: func(ctx context.Context) voiceRunResult {
 		return h.runVoiceTmux(ctx, c, targets)
+	}, standing: func(ctx context.Context) (voiceGrant, string, bool) {
+		return h.voiceStanding(ctx, c, targets)
 	}}, ""
 }
 
