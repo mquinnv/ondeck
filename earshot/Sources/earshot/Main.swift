@@ -13,6 +13,7 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
               earshot enroll NAME [--label LABEL] [--owner] [--spelling TEXT ...]
               earshot voices
               earshot forget NAME
+              earshot transcribe
               earshot bench record DIR [--hey]
               earshot bench score DIR
               earshot bench delete DIR
@@ -48,6 +49,8 @@ enum CommandError: Error, Equatable, CustomStringConvertible {
         case "forget" where rest.count == 1:
             guard try VoiceStore(directory: directory).forget(rest[0]) else { throw CommandError.notEnrolled }
             print("Forgotten.")
+        case "transcribe" where rest.isEmpty:
+            try await transcribe(directory: directory)
         case "bench":
             try await bench(rest, directory: directory)
         default:
@@ -65,6 +68,7 @@ func message(for error: any Error) -> String {
     case let error as MicrophoneError: error.description
     case let error as EnrollerError: error.description
     case let error as ModelError: error.description
+    case let error as TranscribeError: error.description
     case let error as VoiceStoreError:
         switch error {
         case .secondOwner: "someone else is the owner already"

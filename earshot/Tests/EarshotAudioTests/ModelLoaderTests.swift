@@ -9,10 +9,11 @@ import Testing
     private struct Damaged: Error {}
 
     /// Whether the network was allowed at each try.
-    private func tries(_ body: @escaping @Sendable (Int) throws -> Void) async -> (network: [Bool], error: (any Error)?) {
+    private func tries(offline: Bool = false, _ body: @escaping @Sendable (Int) throws -> Void) async
+        -> (network: [Bool], error: (any Error)?) {
         let network = Mutex<[Bool]>([])
         do {
-            try await ModelLoader().load {
+            try await ModelLoader().load(offline: offline) {
                 let count = network.withLock { $0.append(!ModelHub.offlineMode); return $0.count }
                 try body(count)
             }
@@ -61,6 +62,45 @@ import Testing
         #expect(network == [false, true])
         #expect(error as? ModelError == .notDownloaded)
         #expect(ModelError.notDownloaded.description.contains("disk"))
+    }
+
+    @Test(arguments: [DownloadError.modelMissing(repo: "x", missing: ["y"]), .networkDisabled(operation: "x")])
+    func offlineAMissingModelIsNotDownloaded(missing: DownloadError) async {
+        let (network, error) = await tries(offline: true) { _ in throw missing }
+        #expect(network == [false])
+        #expect(error as? ModelError == .notOnThisMac)
+        #expect(ModelHub.offlineMode)
+        #expect(ModelError.notOnThisMac.description
+            == "the speech models are not on this Mac yet: run `earshot enroll` once")
+    }
+
+    @Test func offlineADamagedModelIsNotDownloadedEither() async {
+        let (network, error) = await tries(offline: true) { _ in throw Damaged() }
+        #expect(network == [false])
+        #expect(error as? ModelError == .unusable)
+    }
+
+    /// Looked for before FluidAudio is asked, which would make the folder.
+    @Test func everyFileOfAModelMustBeThere() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "earshot-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func check() throws { try requireModels(["a.mlmodelc", "words.json"], in: folder) }
+        #expect(throws: ModelError.notOnThisMac) { try check() }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        let files = ["a.mlmodelc/coremldata.bin", "a.mlmodelc/model.mil", "a.mlmodelc/weights/weight.bin", "words.json"]
+        for file in files {
+            #expect(throws: ModelError.notOnThisMac) { try check() }
+            let place = folder.appending(path: file)
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try Data().write(to: place)
+            // An empty one is a download that broke off.
+            #expect(throws: ModelError.notOnThisMac) { try check() }
+            try Data("x".utf8).write(to: place)
+        }
+        try check()
+        try Data("x".utf8).write(to: folder.appending(path: "a.mlmodelc/weights/weight.bin.partial"))
+        #expect(throws: ModelError.notOnThisMac) { try check() }
     }
 
     /// The setting is one for the whole program, so loads must not overlap.

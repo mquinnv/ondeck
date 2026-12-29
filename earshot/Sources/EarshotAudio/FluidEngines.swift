@@ -26,11 +26,13 @@ public actor SileroDetector: SpeechDetector {
     private let detector: VadManager
     private var state = VadStreamState.initial()
 
-    public init() async throws {
+    /// `offline` never downloads the model, and fails if it is not there.
+    public init(offline: Bool = false) async throws {
         silenceLog()
-        detector = try await ModelLoader.shared.load {
+        detector = try await ModelLoader.shared.load(offline: offline) {
+            if offline { try requireModels(ModelNames.VAD.requiredModels, in: folder(.vad)) }
             // It adds "Models" itself.
-            try await VadManager(modelDirectory: modelDirectory.deletingLastPathComponent())
+            return try await VadManager(modelDirectory: modelDirectory.deletingLastPathComponent())
         }
     }
 
@@ -39,6 +41,20 @@ public actor SileroDetector: SpeechDetector {
         let config = VadSegmentationConfig(minSilenceDuration: 0)
         state = try await detector.processStreamingChunk(chunk, state: state, config: config).state
         return state.triggered
+    }
+
+    /// Whether there is speech anywhere in `samples`, whatever was heard before.
+    public func hasSpeech(in samples: [Float]) async throws -> Bool {
+        var state = VadState.initial()
+        for start in stride(from: 0, to: samples.count, by: chunkSize) {
+            let chunk = Array(samples[start..<min(start + chunkSize, samples.count)])
+            let result = try await detector.processStreamingChunk(
+                chunk + [Float](repeating: 0, count: chunkSize - chunk.count),
+                state: VadStreamState(modelState: state))
+            if result.state.triggered { return true }
+            state = result.state.modelState
+        }
+        return false
     }
 }
 
@@ -94,18 +110,24 @@ public actor ParakeetTranscriber: Transcriber {
 
     /// The agent's name is never listened for in particular: that would turn
     /// words like it, such as "clause", into calls.
-    public init(name: WakeName) async throws {
-        try await self.init(name: name) {
+    /// `offline` never downloads the main model, and fails if it is not there.
+    public init(name: WakeName, offline: Bool = false) async throws {
+        try await self.init(name: name, offline: offline) {
             try await CtcModels.downloadAndLoad(to: folder(.parakeetCtc110m), variant: .ctc110m)
         }
     }
 
-    init(name: WakeName, loadSpotter: @escaping @Sendable () async throws -> CtcModels) async throws {
+    init(name: WakeName, offline: Bool = false,
+         loadSpotter: @escaping @Sendable () async throws -> CtcModels) async throws {
         silenceLog()
         self.name = name
         self.loadSpotter = loadSpotter
-        recognizer = AsrManager(models: try await ModelLoader.shared.load {
-            try await AsrModels.downloadAndLoad(to: folder(.parakeetV2), version: .v2)
+        recognizer = AsrManager(models: try await ModelLoader.shared.load(offline: offline) {
+            if offline {
+                try requireModels(ModelNames.ASR.requiredModels.union([ModelNames.ASR.vocabularyFile]),
+                                  in: folder(.parakeetV2))
+            }
+            return try await AsrModels.downloadAndLoad(to: folder(.parakeetV2), version: .v2)
         })
     }
 
