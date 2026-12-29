@@ -357,8 +357,18 @@ const (
 	talkCaveat = `{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>x</local-command-caveat>"}}`
 	talkOutput = `{"type":"system","subtype":"local_command","content":"<local-command-stdout>x</local-command-stdout>"}`
 	talkColor  = `{"type":"system","subtype":"local_command","content":"<command-name>/color</command-name><command-args>red</command-args>"}`
-	talkResume = `{"type":"attachment","attachment":{"type":"hook_success","hookEvent":"SessionStart","hookName":"SessionStart:resume"}}`
+	talkResume = `{"type":"attachment","timestamp":"2026-12-29T10:00:05.000Z","attachment":{"type":"hook_success","hookEvent":"SessionStart","hookName":"SessionStart:resume","toolUseID":"run-2"}}`
 )
+
+// talkAt is line stamped sec seconds past 10:00; talkResume is at 5.
+func talkAt(sec int, line string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-29T10:00:%02d.000Z",%s`, sec, line[1:])
+}
+
+// talkRun is a SessionStart record of a run.
+func talkRun(sec int, run string) string {
+	return talkAt(sec, fmt.Sprintf(`{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:resume","toolUseID":%q}}`, run))
+}
 
 func talkCommand(name string) string {
 	return fmt.Sprintf(`{"type":"user","message":{"role":"user","content":"<command-name>%s</command-name><command-args>x</command-args>"}}`, name)
@@ -376,8 +386,8 @@ func TestPhoneReachesAConductorAtItsPrompt(t *testing.T) {
 		"a command that was queued":           {talkEnqueue, talkDequeue, talkColor, talkOutput},
 		"a queued command, talk behind it":    {talkEnqueue, talkDequeue, talkCaveat, talkCommand("/voice"), talkOutput, talkOnCall},
 		"a notice for an agent":               {talkEnqueue, `{"type":"queue-operation","operation":"remove","reason":"delivered_to_agent"}`, talkOnCall},
-		"a notice lost with an earlier run":   {talkEnqueue, talkResume, talkOnCall},
-		"a handover lost with an earlier run": {talkEnqueue, talkDequeue, talkResume, talkOnCall},
+		"a notice lost with an earlier run":   {talkAt(1, talkEnqueue), talkResume, talkOnCall},
+		"a handover lost with an earlier run": {talkAt(1, talkEnqueue), talkAt(1, talkDequeue), talkResume, talkOnCall},
 	} {
 		g := newTalkRig(t, conductorSession(), talkSaid("hi"), talkReply("Hello."))
 		turn := g.turn()
@@ -388,13 +398,51 @@ func TestPhoneReachesAConductorAtItsPrompt(t *testing.T) {
 		}
 	}
 	// A notice lost with an earlier run is no turn: the reply is still newest.
-	g := newTalkRig(t, conductorSession(), talkReply("Hello."), talkEnqueue)
+	g := newTalkRig(t, conductorSession(), talkReply("Hello."), talkAt(1, talkEnqueue))
 	turn := g.turn()
 	g.refused("the notice waiting", g.say(turn, "yes"), http.StatusConflict, "moved")
 	g.add(talkResume)
 	if rec := g.say(turn, "yes"); rec.Code != http.StatusOK {
 		t.Errorf("after the resume: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// A prompt handed over while Claude Code starts is queued and taken out before
+// the SessionStart records are written, with later stamps: only what is stamped
+// before the run's oldest one went with an earlier run.
+func TestPhoneQueueAcrossRuns(t *testing.T) {
+	const noStamp = `{"type":"attachment","attachment":{"type":"hook_success","hookName":"SessionStart:resume","toolUseID":"run-2"}}`
+	absorbed := `{"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn"}`
+	for _, tc := range []struct {
+		what  string
+		lines []string
+		rests bool
+	}{
+		{"an old notice", []string{talkAt(1, talkEnqueue), talkRun(5, "b"), talkRun(6, "b")}, true},
+		{"an old handover", []string{talkAt(1, talkEnqueue), talkAt(1, talkDequeue), talkRun(5, "b")}, true},
+		{"a turn that died unwritten", []string{talkAt(1, talkEnqueue), talkAt(2, absorbed), talkRun(5, "b")}, true},
+		{"lost between two runs", []string{talkRun(5, "b"), talkAt(20, talkEnqueue), talkRun(30, "c")}, true},
+		{"lost before two runs", []string{talkAt(1, talkEnqueue), talkRun(5, "b"), talkRun(30, "c")}, true},
+
+		{"a prompt handed over at the start", []string{talkAt(7, talkEnqueue), talkAt(7, talkDequeue), talkRun(5, "b"), talkRun(8, "b")}, false},
+		{"stamped with the oldest record", []string{talkAt(5, talkEnqueue), talkAt(5, talkDequeue), talkRun(5, "b")}, false},
+		{"between the run's records", []string{talkRun(5, "b"), talkAt(6, talkEnqueue), talkAt(6, talkDequeue), talkRun(8, "b")}, false},
+		{"an old notice, then a prompt at the start", []string{talkAt(1, talkEnqueue), talkAt(7, talkEnqueue), talkAt(7, talkDequeue), talkRun(5, "b")}, false},
+		{"a queue record with no stamp", []string{talkEnqueue, talkDequeue, talkRun(5, "b")}, false},
+		{"a queue record with a bad stamp", []string{`{"type":"queue-operation","operation":"dequeue","timestamp":"soon"}`, talkRun(5, "b")}, false},
+		{"a run with no stamp", []string{talkAt(1, talkEnqueue), noStamp}, false},
+		{"a run with one record unstamped", []string{talkAt(1, talkEnqueue), noStamp, talkRun(5, "run-2")}, false},
+	} {
+		at, _, rests, err := newestTurn([]byte(strings.Join(append([]string{talkReply("Hello.")}, tc.lines...), "\n")+"\n"), false)
+		if err != nil || rests != tc.rests || at != 0 {
+			t.Errorf("%s: at %d, resting %v, %v, want resting %v", tc.what, at, rests, err, tc.rests)
+		}
+	}
+	// And through a send.
+	g := newTalkRig(t, conductorSession(), talkReply("Hello."))
+	turn := g.turn()
+	g.add(talkAt(7, talkEnqueue), talkAt(7, talkDequeue), talkResume)
+	g.refused("a turn that is starting", g.say(turn, "yes"), http.StatusConflict, "moved")
 }
 
 // Call talk and local commands beside a turn that is running, or about to,

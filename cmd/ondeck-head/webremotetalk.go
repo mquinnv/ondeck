@@ -108,8 +108,8 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 	resting = end == len(data)-1
 	settled := 0              // records that took a dequeue further up
 	left, allLeft := 0, false // messages that left the queue
-	restarted := false        // the queue further up went with an earlier run
-	output := false           // a command's output, its command further up
+	runs := talkRuns{}
+	output := false // a command's output, its command further up
 	for end >= 0 {
 		start := bytes.LastIndexByte(data[:end], '\n') + 1
 		if start == 0 && cut {
@@ -139,11 +139,17 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 		default:
 			continue
 		}
+		stamp := parseTimestamp(ev.Timestamp)
+		if ev.Type == "queue-operation" && runs.lost(stamp) {
+			continue
+		}
 		switch {
 		case mark.Attachment.Type == "queued_command":
 			return max(at, int64(start)), true, false, nil
 		case mark.startsRun():
-			restarted = true
+			if !runs.add(mark.Attachment.ToolUseID, stamp) {
+				resting = false
+			}
 		case mark.Subtype == "voice_call_talk":
 			at = max(at, int64(start))
 			if len(mark.Fold) == 0 {
@@ -161,7 +167,7 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 			}
 		case ev.QueueOp == "remove":
 			left++
-			if mark.Reason == "absorbed_mid_turn" && !restarted {
+			if mark.Reason == "absorbed_mid_turn" {
 				resting = false // a turn took it whose records are not here yet
 			}
 		case ev.QueueOp == "popAll":
@@ -170,13 +176,13 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 			left++
 			if settled > 0 {
 				settled--
-			} else if !restarted {
+			} else {
 				resting = false
 			}
 		case ev.QueueOp == "enqueue":
 			if left > 0 {
 				left--
-			} else if !allLeft && !restarted {
+			} else if !allLeft {
 				resting = false
 			}
 		case ev.QueueOp != "":
@@ -195,12 +201,13 @@ type talkMark struct {
 	Attachment struct {
 		Type     string `json:"type"`
 		HookName string `json:"hookName"`
+		// ToolUseID is shared by the records of one SessionStart.
+		ToolUseID string `json:"toolUseID"`
 	} `json:"attachment"`
 }
 
 // startsRun reports the record a SessionStart hook leaves when Claude Code
-// comes up, before any prompt. The message queue is in memory, so what an
-// earlier run left in it is gone. Compaction runs the hook in a live session,
+// comes up, before any turn's records. Compaction runs the hook in a live session,
 // and an async hook can answer long after.
 func (m talkMark) startsRun() bool {
 	if m.Attachment.Type == "async_hook_response" {
@@ -211,6 +218,46 @@ func (m talkMark) startsRun() bool {
 		return true
 	}
 	return false
+}
+
+// talkRuns are the runs of Claude Code whose start newestTurn has passed on its
+// way up. The message queue is in memory, so what an earlier run left in it is
+// gone. A prompt handed over during the start is written above the start's
+// records too, but stamped after the oldest of them, so the stamps decide, and
+// a missing one keeps the queue record.
+type talkRuns struct {
+	id       string    // the run being passed
+	oldest   time.Time // its oldest record, zero when one has no stamp
+	any      bool
+	start    time.Time // the latest start of the runs before it
+	lastLost time.Time // the latest queue record taken for lost
+}
+
+// add notes a run's record. It reports false when the record shows that a queue
+// record taken for lost was not.
+func (r *talkRuns) add(id string, at time.Time) bool {
+	if !r.any || id != r.id {
+		if r.oldest.After(r.start) {
+			r.start = r.oldest
+		}
+		r.id, r.oldest, r.any, r.lastLost = id, at, true, time.Time{}
+		return true
+	}
+	if at.Before(r.oldest) {
+		r.oldest = at // also when at is zero
+	}
+	return r.lastLost.IsZero() || r.lastLost.Before(r.oldest)
+}
+
+// lost reports whether a queue record stamped at went with an earlier run.
+func (r *talkRuns) lost(at time.Time) bool {
+	if at.IsZero() || !(at.Before(r.oldest) || at.Before(r.start)) {
+		return false
+	}
+	if at.After(r.lastLost) {
+		r.lastLost = at
+	}
+	return true
 }
 
 // isCommandLine reports a user line that is a slash command as Claude Code
