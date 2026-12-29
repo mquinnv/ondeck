@@ -117,11 +117,7 @@ private let folder = ProcessInfo.processInfo.environment["EARSHOT_SPEECH"].map {
                           name.parse(text))
                     #expect(name.isAddressed(alike: text, plain))
                     // Moira's "Claude, quiet." is heard as "Clawed, quiet."
-                    withKnownIssue(isIntermittent: true) {
-                        #expect((name.parse(text) != .none) == test.isCall)
-                    } when: {
-                        voice == "Moira" && test.line == "Claude, quiet."
-                    }
+                    #expect((name.parse(text) != .none) == test.isCall)
                 }
             }
         }

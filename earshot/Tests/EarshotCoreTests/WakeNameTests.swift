@@ -16,6 +16,8 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
         ("CLAUDE, where next?", "where next?"),
         ("Cloud, where next?", "where next?"),
         ("hey cloud where next", "where next"),
+        ("Clawed, quiet.", "quiet."),
+        ("hey clawed where next", "where next"),
         ("I'm going north. Claude, where next?", "where next?"),
         ("Claude. Where next?", "Where next?"),
         ("Claude, go north. Then tell Claude about it.", "go north. Then tell Claude about it."),
@@ -25,7 +27,7 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
         #expect(claude.parse(heard) == .called(text))
     }
 
-    @Test(arguments: ["Claude.", "claude", "Hey Claude!", "Cloud.", "Claud?", "I'm going north. Claude."])
+    @Test(arguments: ["Claude.", "claude", "Hey Claude!", "Cloud.", "Clawed.", "Claud?", "I'm going north. Claude."])
     func nameOnly(heard: String) {
         #expect(claude.parse(heard) == .nameOnly)
     }
@@ -48,6 +50,8 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
         "Claudette, where next?",
         "Cloud saves are on",
         "Cloud",
+        "Clawed the door open",
+        "Clawed",
         "hey, the Claude thing",
         "",
     ])
@@ -87,13 +91,16 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
         #expect(sloppy.parse(heard) == .none)
     }
 
-    @Test func aListedCloudCountsLikeTheName() {
+    @Test func aListedSoundalikeCountsLikeTheName() {
         let listed = WakeName(name: "Claude", aliases: ["cloud"])
         #expect(listed.parse("Cloud saves are on") == .called("saves are on"))
+        #expect(listed.parse("Clawed the door open") == .none)
+        #expect(listed.parse("Clawed, where next?") == .called("where next?"))
     }
 
-    @Test func cloudMeansNothingForAnotherName() {
-        #expect(WakeName(name: "Jarvis", aliases: []).parse("Cloud, where next?") == .none)
+    @Test(arguments: ["Cloud, where next?", "Clawed, where next?"])
+    func soundalikesMeanNothingForAnotherName(heard: String) {
+        #expect(WakeName(name: "Jarvis", aliases: []).parse(heard) == .none)
     }
 
     @Test func heyOnlyNeedsTheGreeting() {

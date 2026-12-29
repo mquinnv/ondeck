@@ -12,8 +12,8 @@ public struct WakeName: Sendable {
     private let spellings: [String]
     /// The name and its aliases.
     private let listed: [String]
-    /// "cloud", when it is heard for "Claude" without being a listed alias.
-    private let soundalike: String?
+    /// Words that are heard for "Claude", unless they are listed aliases.
+    private let soundalikes: [String]
     private let heyOnly: Bool
 
     private static let greetings = ["hey", "okay", "ok"]
@@ -23,9 +23,10 @@ public struct WakeName: Sendable {
     public init(name: String, aliases: [String], heyOnly: Bool = false) {
         // An alias with nothing to say would match a sentence with no words.
         let spoken = aliases.filter { $0.contains { $0.isLetter || $0.isNumber } }
-        listed = ([name] + spoken).map { $0.lowercased() }
-        soundalike = listed[0] == "claude" && !listed.contains("cloud") ? "cloud" : nil
-        spellings = listed + (soundalike.map { [$0] } ?? [])
+        let listed = ([name] + spoken).map { $0.lowercased() }
+        self.listed = listed
+        soundalikes = listed[0] == "claude" ? ["cloud", "clawed"].filter { !listed.contains($0) } : []
+        spellings = listed + soundalikes
         self.heyOnly = heyOnly
     }
 
@@ -107,8 +108,8 @@ public struct WakeName: Sendable {
                after.drop(while: \.isWhitespace).first?.isLetter == true {
                 continue
             }
-            // "cloud" is an ordinary word: it needs a greeting before or a pause after.
-            if spelling == soundalike, !greeted,
+            // These are ordinary words: they need a greeting before or a pause after.
+            if soundalikes.contains(spelling), !greeted,
                after.first.map({ ",.!?…".contains($0) }) != true {
                 continue
             }
