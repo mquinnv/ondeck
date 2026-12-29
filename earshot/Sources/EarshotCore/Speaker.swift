@@ -20,6 +20,15 @@ public struct MatchConfig: Codable, Equatable, Sendable {
     public var unsureExtra: Float = 0.15
 
     public init() {}
+
+    /// Any value may be left out, and then keeps its default.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        maxDistance = try values.decodeIfPresent(Float.self, forKey: .maxDistance) ?? maxDistance
+        margin = try values.decodeIfPresent(Float.self, forKey: .margin) ?? margin
+        minSpeech = try values.decodeIfPresent(Double.self, forKey: .minSpeech) ?? minSpeech
+        unsureExtra = try values.decodeIfPresent(Float.self, forKey: .unsureExtra) ?? unsureExtra
+    }
 }
 
 /// Infinity, which matches nothing, for vectors that cannot be compared:

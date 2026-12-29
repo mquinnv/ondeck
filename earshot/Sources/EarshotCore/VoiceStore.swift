@@ -48,19 +48,18 @@ public struct VoiceStore: Sendable {
         try readAll().filter { $0.model == model && $0.microphone == microphone }
     }
 
+    /// Everybody, whatever model or microphone they were enrolled with.
+    public func all() throws -> [Voice] { try readAll() }
+
+    /// Throws what `save` would if `voice` cannot join the stored ones.
+    public func check(_ voice: Voice) throws { try check(voice, against: readAll()) }
+
     /// Adds `voice`, replacing any voice of the same name.
     public func save(_ voice: Voice) throws {
         try prepareDirectory()
         try locked {
             var voices = try readAll()
-            let others = voices.filter { !same($0.name, voice.name) }
-            if voice.owner, others.contains(where: \.owner) { throw VoiceStoreError.secondOwner }
-            // A label is what stands in for a name, so it must never be one.
-            let taken = same(voice.label, voice.name) || others.contains {
-                same(voice.label, $0.label) || same(voice.label, $0.name) || same(voice.name, $0.label)
-            }
-            if taken { throw VoiceStoreError.labelTaken }
-
+            try check(voice, against: voices)
             if let index = voices.firstIndex(where: { same($0.name, voice.name) }) {
                 voices[index] = voice
             } else {
@@ -73,13 +72,37 @@ public struct VoiceStore: Sendable {
     /// Removes a person, whatever model or microphone they were enrolled with.
     /// Returns false if there was nobody of that name.
     public func forget(_ name: String) throws -> Bool {
-        guard FileManager.default.fileExists(atPath: directory.path) else { return false }
+        var info = stat()
+        if stat(directory.path, &info) != 0 {
+            if errno == ENOENT { return false }
+            throw VoiceStoreError.unreadable
+        }
+        try protectDirectory()
         return try locked {
             let voices = try readAll()
             let kept = voices.filter { !same($0.name, name) }
             guard kept.count < voices.count else { return false }
             try write(kept)
             return true
+        }
+    }
+
+    private func check(_ voice: Voice, against voices: [Voice]) throws {
+        let others = voices.filter { !same($0.name, voice.name) }
+        if voice.owner, others.contains(where: \.owner) { throw VoiceStoreError.secondOwner }
+        // A label is what stands in for a name, so it must never give one away.
+        let taken = others.contains { same(voice.label, $0.label) }
+            || (others + [voice]).contains { gives(voice.label, away: $0) || gives($0.label, away: voice) }
+        if taken { throw VoiceStoreError.labelTaken }
+    }
+
+    /// Whether `label` is, or holds as whole words, the person's name or a spelling of it.
+    private func gives(_ label: String, away voice: Voice) -> Bool {
+        let labelWords = words(label)
+        return ([voice.name] + voice.spellings).contains { name in
+            let nameWords = words(name)
+            return same(label, name)
+                || !nameWords.isEmpty && labelWords.indices.contains { labelWords[$0...].starts(with: nameWords) }
         }
     }
 
@@ -107,6 +130,14 @@ public struct VoiceStore: Sendable {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw VoiceStoreError.unwritable
+        }
+        try protectDirectory()
+    }
+
+    private func protectDirectory() throws {
+        do {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
             var url = directory
             var values = URLResourceValues()

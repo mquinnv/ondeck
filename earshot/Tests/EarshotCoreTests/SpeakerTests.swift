@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import EarshotCore
 
@@ -38,6 +39,33 @@ private func match(_ whole: [Float], windows: [[Float]] = [], seconds: Double = 
     ])
     func unusableVectorsNeverMatch(a: [Float], b: [Float]) {
         #expect(cosineDistance(a, b) == .infinity)
+    }
+}
+
+@Suite struct MatchConfigTests {
+    private func decode(_ json: String) throws -> MatchConfig {
+        try JSONDecoder().decode(MatchConfig.self, from: Data(json.utf8))
+    }
+
+    @Test func missingKeysKeepTheirDefaults() throws {
+        #expect(try decode("{}") == MatchConfig())
+        var expected = MatchConfig()
+        expected.maxDistance = 0.5
+        #expect(try decode(#"{"maxDistance": 0.5}"#) == expected)
+    }
+
+    @Test func everyKeyIsRead() throws {
+        var expected = MatchConfig()
+        expected.maxDistance = 0.5
+        expected.margin = 0.25
+        expected.minSpeech = 2
+        expected.unsureExtra = 0.125
+        let json = #"{"maxDistance": 0.5, "margin": 0.25, "minSpeech": 2, "unsureExtra": 0.125}"#
+        #expect(try decode(json) == expected)
+    }
+
+    @Test func wrongTypeIsAnError() {
+        #expect(throws: DecodingError.self) { try decode(#"{"margin": "wide"}"#) }
     }
 }
 
@@ -83,6 +111,11 @@ private func match(_ whole: [Float], windows: [[Float]] = [], seconds: Double = 
 
     @Test func windowsMatchDifferentPeople() {
         #expect(match([1, 0, 0], windows: [[1, 0, 0], [0, 1, 0]], seconds: 4) == .mixed)
+    }
+
+    @Test func mixedWinsOverUnsure() {
+        #expect(match([1, 0, 0], seconds: 0.5) == .unsure("alex"))
+        #expect(match([1, 0, 0], windows: [[1, 0, 0], [0, 1, 0]], seconds: 0.5) == .mixed)
     }
 
     @Test func oneWindowUnknownOthersAlex() {
