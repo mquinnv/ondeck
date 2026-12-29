@@ -97,7 +97,7 @@ public struct VoiceStore: Sendable {
     }
 
     /// Whether `label` is, or holds as whole words, the person's name or a
-    /// spelling of it. "Alex's" and "'Alex'" hold "Alex".
+    /// spelling of it. "Alex's", "'Alex'" and "'Alex's'" hold "Alex".
     private func gives(_ label: String, away voice: Voice) -> Bool {
         let labelWords = bareWords(label)
         return ([voice.name] + voice.spellings).contains { name in
@@ -108,8 +108,9 @@ public struct VoiceStore: Sendable {
     }
 
     private func bareWords(_ text: String) -> [String] {
-        words(text)
-            .map { withoutPossessive($0).trimmingCharacters(in: CharacterSet(charactersIn: "'\u{2019}")) }
+        let quotes = CharacterSet(charactersIn: "'\u{2019}")
+        return words(text)
+            .map { withoutPossessive($0.trimmingCharacters(in: quotes)).trimmingCharacters(in: quotes) }
             .filter { !$0.isEmpty }
     }
 

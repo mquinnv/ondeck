@@ -128,6 +128,8 @@ private let sam = voice("sam", label: "Player Two", spellings: ["sammy"], embedd
         voice("sam", label: "Alex's dad"),  // whose
         voice("sam", label: "Alex\u{2019}s dad"),
         voice("sam", label: "The 'Alex'"),  // in quotes
+        voice("sam", label: "'Alex's' dad"),
+        voice("sam", label: "\u{2018}Alex\u{2019}s\u{2019} dad"),
         voice("player one", label: "Player Two"),  // a name that is someone else's label
         voice("one", label: "Player Two"),  // a name inside someone else's label
         voice("sam", label: "Player Two", spellings: ["Player One"]),  // a spelling that is someone else's label
