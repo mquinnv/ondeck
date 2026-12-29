@@ -54,6 +54,7 @@ program, so choose a folder that none copies.** If your home folder is itself a 
 inside it will do, but the folder above will.
 
 **To stop,** press Control-C. What was recorded until then is deleted. Control-Z does nothing while recording.
+Do not move or rename the folder meanwhile: earshot then cannot find the recording to delete it, and says so.
 
 ## 4. Score
 

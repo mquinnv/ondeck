@@ -109,8 +109,9 @@ struct BenchRecorder {
 /// Deletes an unfinished recording. Returns what to tell the user.
 func discard(_ folder: BenchFolder) -> String {
     do {
-        try folder.cancel()
-        return "Stopped. What was recorded is deleted."
+        return try folder.cancel() ? "Stopped. What was recorded is deleted." : "Stopped. Nothing was recorded."
+    } catch BenchError.missing(let place) {
+        return "Stopped, but \(BenchError.missing(place))."
     } catch let error as BenchError where error == .otherFiles || error == .folderStays {
         return "Stopped. \(error)."
     } catch {

@@ -336,3 +336,93 @@ private let line = ShownLine(number: 1, kind: .call, shown: 5.25)
         }
     }
 }
+
+/// What the user is told when a recording is stopped, and whether it is true.
+@Suite struct DiscardTests {
+    private let deleted = "Stopped. What was recorded is deleted."
+
+    /// A recording with some sound in it, and another place to move it to.
+    private func withRecording(_ body: (BenchFolder, _ place: URL, _ elsewhere: URL) throws -> Void) throws {
+        try withTemporaryFolder { home in
+            let place = home.appending(path: "test")
+            let folder = try BenchFolder(creating: place, hey: false)
+            try folder.makeSoundFile("person-1.wav").add([1, 2, 3])
+            try body(folder, place, home.appending(path: "elsewhere"))
+        }
+    }
+
+    private func saysItIsMissing(_ text: String, at place: URL) -> Bool {
+        text.contains("not found") && text.contains(place.path) && text.contains("moved") && text.contains("Trash")
+            && text.contains("by hand") && !text.contains("is deleted")
+    }
+
+    @Test func aRecordingThatWasDeletedIsSaidToBeEachTime() throws {
+        try withRecording { folder, place, _ in
+            for _ in 0..<2 { #expect(discard(folder) == deleted) }
+            #expect(!exists(place))
+        }
+    }
+
+    @Test func aFolderMovedDuringATakeIsNotSaidToBeDeleted() throws {
+        try withRecording { folder, place, elsewhere in
+            try FileManager.default.moveItem(at: place, to: elsewhere)
+            for _ in 0..<2 { #expect(saysItIsMissing(discard(folder), at: place)) }
+            #expect(exists(elsewhere.appending(path: "person-1.wav")))
+        }
+    }
+
+    @Test func aFolderThatIsBackIsDeletedAfterAll() throws {
+        try withRecording { folder, place, elsewhere in
+            try FileManager.default.moveItem(at: place, to: elsewhere)
+            #expect(saysItIsMissing(discard(folder), at: place))
+            try FileManager.default.moveItem(at: elsewhere, to: place)
+            for _ in 0..<2 { #expect(discard(folder) == deleted) }
+            #expect(!exists(place))
+        }
+    }
+
+    @Test func anEmptiedFolderOrAMissingSoundIsNotSaidToBeDeleted() throws {
+        for isEmptied in [true, false] {
+            try withRecording { folder, place, elsewhere in
+                try makeFolder(elsewhere)
+                for name in isEmptied ? ["person-1.wav", BenchFolder.infoName] : ["person-1.wav"] {
+                    try FileManager.default.moveItem(at: place.appending(path: name), to: elsewhere.appending(path: name))
+                }
+                for _ in 0..<2 { #expect(saysItIsMissing(discard(folder), at: place)) }
+            }
+        }
+    }
+
+    @Test func anotherFolderInItsPlaceIsLeftAlone() throws {
+        for isRecording in [true, false] {
+            try withRecording { folder, place, elsewhere in
+                try FileManager.default.moveItem(at: place, to: elsewhere)
+                if isRecording { _ = try BenchFolder(creating: place, hey: false) } else { try makeFolder(place) }
+                let sound = place.appending(path: "person-1.wav")
+                try Data("mine".utf8).write(to: sound)
+                for _ in 0..<2 { #expect(saysItIsMissing(discard(folder), at: place)) }
+                #expect(exists(sound))
+            }
+        }
+    }
+
+    @Test func aFolderThatCannotBeReadIsStillThere() throws {
+        try withRecording { folder, place, _ in
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: place.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place.path) }
+            #expect(discard(folder).contains("could NOT be deleted"))
+        }
+    }
+
+    @Test func beforeAnySoundThereIsNothingToWarnOf() throws {
+        try withTemporaryFolder { home in
+            for isMoved in [true, false] {
+                let place = home.appending(path: "test-\(isMoved)")
+                let folder = try BenchFolder(creating: place, hey: false)
+                if isMoved { try FileManager.default.moveItem(at: place, to: home.appending(path: "elsewhere")) }
+                for _ in 0..<2 { #expect(discard(folder) == "Stopped. Nothing was recorded.") }
+                #expect(!exists(place))
+            }
+        }
+    }
+}

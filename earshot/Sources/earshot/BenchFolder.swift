@@ -10,6 +10,8 @@ enum BenchError: Error, Equatable, CustomStringConvertible {
     case nothingThere, notOurs, unfinished, otherFiles, folderStays, unreadable
     /// The folder in which some or all of a recording still is.
     case undeleted(URL)
+    /// Where a recording should be, and is not.
+    case missing(URL)
     case twoNeeded, voicesChanged, soundEnded, otherMicrophone, cancelled
 
     var description: String {
@@ -37,6 +39,10 @@ enum BenchError: Error, Equatable, CustomStringConvertible {
         case .undeleted(let folder): """
             the recording could not be deleted. Some or all of it is still in \(folder.path): \
             delete that folder yourself
+            """
+        case .missing(let folder): """
+            the recording, or part of it, was not found at \(folder.path), so it was not deleted. If it was \
+            moved, it still exists: delete it by hand, also from the Trash
             """
         case .unreadable: "the recording could not be read"
         case .twoNeeded: """
@@ -67,6 +73,8 @@ struct BenchInfo: Codable {
     static let currentFormat = "earshot room test 1"
 
     var format = currentFormat
+    /// Tells this recording from any other.
+    var id = UUID()
     let hey: Bool
     var takes: [Take] = []
 
@@ -84,19 +92,30 @@ final class BenchFolder: Sendable {
     private static let temporaryInfoName = infoName + ".tmp"
     static let soundNames = ["person-1.wav", "person-2.wav", "talk.wav"]
 
+    private struct State {
+        /// Nil once cancelled.
+        var info: BenchInfo?
+        /// The sound files that were made and are not known to be deleted.
+        var sounds: Set<String> = []
+        var hadSound = false
+        /// How the deletion ended, once all the sound is deleted.
+        var outcome: Result<Bool, BenchError>?
+    }
+
     let url: URL
-    /// Nil once cancelled. It is locked while files are made or deleted, so that
-    /// none can appear after the deletion.
-    private let info: Mutex<BenchInfo?>
-    /// How the deletion ended, once the recording is gone. Used only while `info` is locked.
-    private let outcome = Mutex<Result<Void, BenchError>?>(nil)
+    private let id: UUID
+    /// Locked while files are made or deleted, so that none can appear after the
+    /// deletion.
+    private let state: Mutex<State>
 
     /// Makes the folder private and keeps it out of backups before there is
     /// anything in it, then marks it as ours, so that `delete` knows it even if
     /// this program dies.
     init(creating url: URL, hey: Bool) throws {
         self.url = url
-        info = Mutex(BenchInfo(hey: hey))
+        let info = BenchInfo(hey: hey)
+        id = info.id
+        state = Mutex(State(info: info))
         do {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -108,7 +127,7 @@ final class BenchFolder: Sendable {
         } catch {
             throw BenchError.unwritable
         }
-        try info.withLock { try write($0!) }
+        try write(info)
     }
 
     /// The folder meant by `path`, if a recording may be made there.
@@ -184,9 +203,16 @@ final class BenchFolder: Sendable {
         if (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != [temporaryInfoName] {
             _ = try info(in: folder)
         }
+        try deleteFiles(in: folder) { _ in }
+    }
+
+    /// Calls `deleted` with each file that was there and is not any more.
+    private static func deleteFiles(in folder: URL, deleted: (String) -> Void) throws {
         // What marks the folder as ours goes last, so that a deletion that fails can be repeated.
         for name in soundNames + [".DS_Store", temporaryInfoName, infoName] {
-            guard unlink(folder.appending(path: name).path) == 0 || errno == ENOENT else {
+            if unlink(folder.appending(path: name).path) == 0 {
+                deleted(name)
+            } else if errno != ENOENT {
                 throw BenchError.undeleted(folder)
             }
         }
@@ -195,39 +221,59 @@ final class BenchFolder: Sendable {
         }
     }
 
-    /// Deletes the recording, and lets nothing more be added to it. An error and
-    /// Control-C can both ask for this, and then get the same answer. Only while
-    /// some of the recording is still there is it tried again.
-    func cancel() throws {
-        try info.withLock {
-            $0 = nil
-            if let outcome = outcome.withLock({ $0 }) { return try outcome.get() }
+    /// Deletes the recording, and lets nothing more be added to it. Returns
+    /// whether there was any sound to delete. An error and Control-C can both ask
+    /// for this, and then get the same answer. Only while some of the sound is
+    /// not known to be deleted is it tried again.
+    @discardableResult func cancel() throws -> Bool {
+        try state.withLock { state in
+            state.info = nil
+            if let outcome = state.outcome { return try outcome.get() }
+
+            let folder = Self.realPath(url) ?? url
+            var failure: BenchError?
             do {
-                try Self.delete(url.path)
-            } catch BenchError.nothingThere {
-                // Somebody else deleted it.
-            } catch let error as BenchError where error == .otherFiles || error == .folderStays {
-                outcome.withLock { $0 = .failure(error) }
-                throw error
+                // Another folder may be there by now, even that of another recording.
+                if try Self.info(in: folder).id == id {
+                    try Self.deleteFiles(in: folder) { state.sounds.remove($0) }
+                }
+            } catch let error as BenchError {
+                failure = error
             }
-            outcome.withLock { $0 = .success(()) }
+            if case .undeleted = failure { throw BenchError.undeleted(folder) }
+            if !state.sounds.isEmpty {
+                let isUnreadable = Self.identity(folder) != nil
+                    && (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == nil
+                throw isUnreadable ? BenchError.undeleted(folder) : .missing(url)
+            }
+            // All the sound there was is deleted. What remains to tell is whether the folder stays.
+            let outcome: Result<Bool, BenchError> = switch failure {
+            case .otherFiles: .failure(.otherFiles)
+            case .folderStays: .failure(.folderStays)
+            default: .success(state.hadSound)
+            }
+            state.outcome = outcome
+            return try outcome.get()
         }
     }
 
     func makeSoundFile(_ name: String) throws -> SoundFile {
-        try info.withLock {
-            guard $0 != nil else { throw BenchError.cancelled }
-            return try SoundFile(creating: url.appending(path: name))
+        try state.withLock { state in
+            guard state.info != nil else { throw BenchError.cancelled }
+            let file = try SoundFile(creating: url.appending(path: name))
+            state.sounds.insert(name)
+            state.hadSound = true
+            return file
         }
     }
 
     /// Notes a take whose sound is complete.
     func add(_ take: BenchInfo.Take) throws {
-        try info.withLock {
-            guard var info = $0 else { throw BenchError.cancelled }
+        try state.withLock { state in
+            guard var info = state.info else { throw BenchError.cancelled }
             info.takes.append(take)
             try write(info)
-            $0 = info
+            state.info = info
         }
     }
 
