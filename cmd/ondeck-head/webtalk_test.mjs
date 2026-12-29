@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { speechText, chunks, pickVoice, create, sent, take, refused, speech, busy, canSend } = require('./webtalk.js');
+const { speechText, chunks, pickVoice, create, sent, take, refused, speech, busy, place, halted, canSend } = require('./webtalk.js');
 
 // ---- speechText ----
 
@@ -368,4 +368,22 @@ test('canSend: not before the page holds the newest reply', () => {
   }
   assert.equal(at({ id: 'c1', rev: 300 }).ok, true);
   assert.equal(at({ id: 'c1', rev: 301 }).ok, true);
+});
+
+test('place: the part of a turn that names the reply', () => {
+  assert.equal(place('ab12@log-1f-900'), 'log-1f-900');
+  assert.equal(place('@new'), 'new');
+  assert.equal(place('ab12@a@b'), 'a@b');
+  for (const none of ['ab12', '', undefined, 'ab12@']) assert.equal(place(none), '');
+});
+
+test('halted: only what has to be cleared in its own view', () => {
+  const at = (over, d) => halted(S(over), D(S(over), d));
+  assert.equal(at({}), '');
+  assert.equal(at({ waiting: false }), '');
+  assert.match(at({ blocked: 'on a dialog' }), /stopped/);
+  assert.match(at({ dialog: true }), /question/);
+  assert.match(at({}, { focus: { kind: 'permit' } }), /question/);
+  assert.match(at({ state: 'Error' }), /error/);
+  assert.match(at({ state: 'Limited:0' }), /limit/);
 });

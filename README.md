@@ -1506,6 +1506,8 @@ For each waiting session it shows:
   terminal is offered instead. A question whose
   choices couldn't be read shows the screen's own text, with its rows, above
   the bare `1`-`4` keys, and so does any other unrecognised prompt.
+- **The conductor**, behind the speech bubble in the header. See
+  [Talking to the conductor](#talking-to-the-conductor-from-your-phone).
 - **Suggested replies** (from the summary model, Haiku by default). These come
   from the bottom of the session's screen, with the same API key as the summaries. On a question or a
   permission prompt, the suggested pick is marked ✦ on its answer button (with
@@ -1599,7 +1601,7 @@ For each waiting session it shows:
 
 **The header.** On a phone, two pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
-waiting, the list button, `>_` and a ⌄ that opens the rest (topic, activity,
+waiting, the speech bubble (the conductor), the list button, `>_` and a ⌄ that opens the rest (topic, activity,
 related sessions, PR, facts, usage meters, and Conduct, New, Sign in with
 Cloudflare and the colour scheme). It starts folded, and remembers your choice in
 that browser. The second says what the session is about: its topic, or else what
@@ -1820,6 +1822,35 @@ default; set it in the lobby's environment before starting the lobby.
 Teammates who can see the status page can't drive anything without it. The remote shows *all* your sessions, including
 any that `hide_private_orgs` keeps off the status page, and drafts replies for
 them too, so their screens go to the summary model.
+
+#### Talking to the conductor from your phone
+
+The speech bubble in the phone's header opens the [voice conductor](#voice-conductor):
+its conversation, a message box, and a line that says whether it can take a message. Type,
+or dictate with the keyboard's microphone. If the conductor isn't running, **Start the
+conductor** starts it on your computer. Bookmark `/remote#conductor` to open this screen
+directly. An app you add to the home screen keeps its own storage, so it asks for the token
+once more.
+
+- **Sending** gives you two seconds to undo. Your message answers the reply that was on
+  screen when you began writing. If a newer reply comes in, nothing is sent: the text stays
+  in the box, the first tap on Send shows you the reply, and the next one sends. So a "yes"
+  can't land on a read-back you haven't seen.
+- **When it can't be sent**, because the conductor is working, has a question open or has text
+  in its prompt, the words go back in the box with the reason. **Open its session** takes you
+  to the ordinary view of the conductor when that is where you can clear it.
+- **Read aloud** speaks the answers to what you send, and is off until you turn it on. That
+  phone's browser remembers it. Notices you didn't ask for are shown, not spoken. The play
+  button under a reply speaks that one. **Stop**, sending, leaving the screen and locking the
+  phone all silence it. If iOS blocks the speech, **Tap to hear the reply** appears. Anyone
+  near the phone hears what it says.
+- **Approvals** work as they do at the desk: the conductor reads back what it would do, and
+  waits for your yes. This screen has no yes button.
+- While it is open, the page doesn't move you to the next waiting session. On a wide screen
+  the address opens the conductor's ordinary session view instead.
+
+If the conductor was killed in the middle of a turn and then resumed, it can show as working
+until something is typed to it at the desk.
 
 ## Install
 
@@ -3081,6 +3112,10 @@ each only when that feature is in use:
   in either view, its screen. The screen carries whatever is on it, tool output and an edit's
   diff included. See
   [Reaching it](#reaching-it-tailscale-and-what-else-works).
+- **What you type or dictate on the conductor screen** goes to your own lobby, typed into the
+  conductor's session, and so to Anthropic like anything typed there. Replies are read aloud
+  by a voice the browser says is on the phone, or not at all. The iPhone keyboard's dictation
+  is Apple's: depending on its settings and language, Apple may process it on its servers.
 
 ## Billing
 

@@ -222,6 +222,21 @@ const WebTalk = (() => {
     return !atPrompt(s) || !!s.blocked || dialogOpen(s, detail);
   }
 
+  // place names where in the conversation a turn is: the part after the @. The
+  // part before it is for one-tap replies (conductorTurn), and moves by itself.
+  const place = (turn) => String(turn || '').split('@').slice(1).join('@');
+
+  // halted is why the conductor needs its own view: something there has to be
+  // answered or cleared. '' when nothing does.
+  function halted(session, detail) {
+    if (session.blocked) return 'The conductor is stopped ' + session.blocked + '.';
+    if (dialogOpen(session, detail)) return 'The conductor has a question open.';
+    if (/^Limited:/.test(session.state)) return 'The conductor has reached its usage limit.';
+    return session.state === 'Error' ? 'The conductor stopped on an error.' : '';
+  }
+
+  const WORKING = 'The conductor is working.';
+
   // canSend: whether the conductor is at its prompt with nothing open, and
   // why not. While cv is behind, the turn he would answer is not the one he sees.
   // The lobby checks again, from the transcript.
@@ -230,20 +245,16 @@ const WebTalk = (() => {
     if (!session) return no('The conductor is not running.');
     if (session.sleeping) return no('The conductor is asleep.');
     if (!detail) return no('Loading the conductor…');
-    if (session.blocked) return no('The conductor is stopped ' + session.blocked + '.');
-    if (dialogOpen(session, detail)) return no('The conductor has a question open.');
-    if (/^Limited:/.test(session.state)) return no('The conductor has reached its usage limit.');
-    if (session.state === 'Error') return no('The conductor stopped on an error.');
+    const halt = halted(session, detail);
+    if (halt) return no(halt);
     // One just started has no conversation before its first message.
     const fresh = session.booting && !detail.conversation;
-    if (!atPrompt(session) && !fresh) return no(session.booting ? 'The conductor is starting.' : 'The conductor is working.');
-    // The part after the @ names the place; the part before is for one-tap
-    // replies (conductorTurn).
-    if (detail.conversation_error || !/@./.test(session.turn || '')) return no("Can't read the conductor's conversation.");
+    if (!atPrompt(session) && !fresh) return no(session.booting ? 'The conductor is starting.' : WORKING);
+    if (detail.conversation_error || !place(session.turn)) return no("Can't read the conductor's conversation.");
     if (detail.conversation && !holds(cv, detail.conversation)) return no('Loading the conversation…');
     return { ok: true, why: '' };
   }
 
-  return { speechText, chunks, pickVoice, speech, create, sent, refused, take, busy, canSend };
+  return { speechText, chunks, pickVoice, speech, create, sent, refused, take, busy, place, halted, canSend, WORKING };
 })();
 if (typeof module !== 'undefined') module.exports = WebTalk;
