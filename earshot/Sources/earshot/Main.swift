@@ -58,6 +58,7 @@ func message(for error: any Error) -> String {
     case let error as ConfigError: error.description
     case let error as MicrophoneError: error.description
     case let error as EnrollerError: error.description
+    case let error as ModelError: error.description
     case let error as VoiceStoreError:
         switch error {
         case .secondOwner: "someone else is the owner already"

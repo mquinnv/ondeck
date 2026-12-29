@@ -1,3 +1,5 @@
+import Darwin
+import EarshotAudio
 import EarshotCore
 import Testing
 @testable import earshot
@@ -50,5 +52,35 @@ private func stored(_ name: String, _ label: String, spellings: [String] = [], o
     @Test func anUnknownErrorIsNotRepeated() {
         struct Leak: Error, CustomStringConvertible { let description = "alex" }
         #expect(!message(for: Leak()).contains("alex"))
+    }
+
+    @Test func modelErrorsSayWhatToDo() {
+        #expect(message(for: ModelError.notDownloaded).contains("could not be downloaded"))
+        #expect(message(for: ModelError.unusable).contains("Models"))
+    }
+}
+
+@Suite struct AgreementTests {
+    /// A Return from before the notice must not count as an answer to it.
+    @Test func whatWasTypedBeforeIsDiscarded() throws {
+        var keyboard: Int32 = -1, terminal: Int32 = -1
+        try #require(openpty(&keyboard, &terminal, nil, nil, nil) == 0)
+        defer { close(keyboard); close(terminal) }
+        func isTyped(within milliseconds: Int32) -> Bool {
+            var request = pollfd(fd: terminal, events: Int16(POLLIN), revents: 0)
+            return poll(&request, 1, milliseconds) == 1
+        }
+        try #require(write(keyboard, "\n", 1) == 1)
+        try #require(isTyped(within: 1000))
+        try discardInput(from: terminal)
+        #expect(!isTyped(within: 50))
+        try #require(write(keyboard, "\n", 1) == 1)
+        #expect(isTyped(within: 1000))
+    }
+
+    @Test func somethingElseThanATerminalIsRefused() throws {
+        let file = open("/dev/null", O_RDONLY)
+        defer { close(file) }
+        #expect(throws: CommandError.nobodyThere) { try discardInput(from: file) }
     }
 }

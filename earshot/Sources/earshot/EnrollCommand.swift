@@ -64,6 +64,8 @@ func enroll(_ arguments: [String], directory: URL) async throws {
     let detector = try await SileroDetector()
     let embedder = try await WeSpeakerEmbedder()
 
+    // A Return typed while the models loaded agrees to nothing.
+    try discardInput(from: STDIN_FILENO)
     print("""
 
         You will read three short passages aloud, so that earshot can tell your voice from others.
@@ -91,6 +93,12 @@ func enroll(_ arguments: [String], directory: URL) async throws {
                                     microphone: microphoneName)
     try store.save(voice)
     print("Enrolled \(voice.name) as \(voice.label)\(voice.owner ? ", the owner" : "").")
+}
+
+/// Throws away what was typed so far. What is not a terminal is refused, since
+/// it cannot agree to anything.
+func discardInput(from descriptor: Int32) throws {
+    guard isatty(descriptor) == 1, tcflush(descriptor, TCIFLUSH) == 0 else { throw CommandError.nobodyThere }
 }
 
 private func instructions(for request: Enroller.Request) -> String {
