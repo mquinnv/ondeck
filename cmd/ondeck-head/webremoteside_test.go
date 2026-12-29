@@ -25,6 +25,8 @@ func TestLastQuestion(t *testing.T) {
 		"Run this:\n```\nls foo?\n```":                           "",
 		"Use v1.2 or v1.3?":                                      "Use v1.2 or v1.3?",
 		"Shall I go on?\n\nThe rest can wait until you're back.": "Shall I go on?",
+		// It is typed back in the answer, where this would end a paste.
+		"Ship \x1b[201~it?": "Ship [201~it?",
 	} {
 		if got := lastQuestion(reply); got != want {
 			t.Errorf("lastQuestion(%q) = %q, want %q", reply, got, want)
@@ -279,6 +281,10 @@ func TestWaitingMessageError(t *testing.T) {
 	v := sideOf(t, h)
 	if v == nil || !strings.Contains(v.Waiting[0].Error, "draft") {
 		t.Fatalf("side %+v", v)
+	}
+	// By the name the page reads.
+	if m := sideRaw(t, sideGet(t, h, "session?name=a"), "waiting"); m["error"] != v.Waiting[0].Error {
+		t.Errorf("waiting %v", m)
 	}
 	ft.screens["%1"] = idleScreen("")
 	r.deliverWaiting(rt0)
@@ -861,8 +867,11 @@ func TestReplyQuestionKeepsItsSuggestions(t *testing.T) {
 		if v == nil || len(v.Asks) != 1 || v.Asks[0].Questions[0].Question != "Want me to publish it?" {
 			t.Fatalf("%s: held %+v", state, v)
 		}
-		if got := v.Asks[0].Questions[0].Options; !reflect.DeepEqual(got, []heldOption{{Label: "Go", Desc: "Go on then", Text: "Go on then"}, {Label: "Wait"}}) {
-			t.Errorf("%s: options %+v", state, got)
+		// By the names the page reads.
+		q := sideRaw(t, sideGet(t, h, "session?name=a"), "asks")["questions"].([]any)[0].(map[string]any)
+		want := []any{map[string]any{"label": "Go", "desc": "Go on then", "text": "Go on then"}, map[string]any{"label": "Wait"}}
+		if !reflect.DeepEqual(q["options"], want) {
+			t.Errorf("%s: options %v, want %v", state, q["options"], want)
 		}
 	}
 }
@@ -1357,6 +1366,10 @@ func TestLateAnswerAfterClear(t *testing.T) {
 	v := sideOf(t, h)
 	if v == nil || len(v.Waiting) != 1 {
 		t.Fatalf("after /clear: %+v", v)
+	}
+	// By the name the page reads: Undo then gives nothing back to the question.
+	if m := sideRaw(t, sideGet(t, h, "session?name=a"), "waiting"); m["cleared"] != true {
+		t.Errorf("waiting %v", m)
 	}
 	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": v.Waiting[0].ID}, 200)
 	if v := sideOf(t, h); v != nil {
@@ -1875,4 +1888,142 @@ const undo = async (codes, ask, cleared) => {
 		"lostThenOut": []any{2.0, true, []any{"hi"}, true},
 		"twice":       []any{1.0, []any{"hi"}}, "later": []any{},
 	})
+}
+
+// What is sent, taken back, answered or dropped is gone from the file too: a
+// new lobby would send or show it again. Nothing else is kept here, as saving
+// that would save the removal with it.
+func TestRemovedIsNotKept(t *testing.T) {
+	hold := func(r *webRemote, s *swSession) string {
+		r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+		r.sideKept(t, "held", *s, 1, 0)
+		return r.side.open(*s)[0].ID
+	}
+	wait := func(r *webRemote, s *swSession) string {
+		id := r.side.wait(*s, "hm", nil)
+		r.sideKept(t, "waiting", *s, 0, 1)
+		return id
+	}
+	for name, c := range map[string]struct {
+		remove func(r *webRemote, h http.Handler, s *swSession)
+		calls  int
+	}{
+		"delivered": {func(r *webRemote, _ http.Handler, s *swSession) {
+			wait(r, s)
+			r.deliverWaiting(rt0)
+		}, 2},
+		"taken back": {func(r *webRemote, h http.Handler, s *swSession) {
+			sidePost(t, h, "waiting", map[string]any{"name": "a", "id": wait(r, s)}, 200)
+		}, 0},
+		"answered": {func(r *webRemote, h http.Handler, s *swSession) {
+			sidePost(t, h, "late", map[string]any{"name": "a", "id": hold(r, s), "answers": []string{"Large"}}, 200)
+		}, 2},
+		"dropped": {func(r *webRemote, h http.Handler, s *swSession) {
+			sidePost(t, h, "late", map[string]any{"name": "a", "id": hold(r, s), "drop": true}, 200)
+		}, 0},
+	} {
+		r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+		c.remove(r, h, s)
+		r.sideKept(t, name, *s, 0, 0)
+		r.side = remoteSide{path: r.side.path}
+		r.deliverWaiting(rt0)
+		if got := ft.log(); len(got) != c.calls {
+			t.Errorf("%s: %d calls %q, want %d", name, len(got), got, c.calls)
+		}
+	}
+}
+
+// A message with an image can't wait, as only text is kept, and an answer need
+// not, as it names its question: both go in ahead of a message that waits.
+func TestSentAheadOfAWaitingMessage(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	id, err := saveRemoteImage([]byte(testPNG), "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := remoteImageDir()
+	for name, c := range map[string]struct {
+		reply string
+		body  map[string]any
+		calls []string
+	}{
+		"image": {"Done.", map[string]any{"text": "what is this?", "images": []string{id}, "side": true},
+			[]string{"paste %1 " + filepath.Join(dir, id), "type %1 what is this?", "keys %1 Enter"}},
+		"answer": {"Built it. Want me to publish it?", map[string]any{"text": "yes", "answer": true},
+			[]string{`type %1 Answering your question "Want me to publish it?": yes`, "keys %1 Enter"}},
+	} {
+		r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+		ft.onPaste = func(string) string { return idleScreen("[Image #1] ") }
+		sideReply(t, r, c.reply)
+		r.side.wait(*s, "first", nil)
+		c.body["name"], c.body["episode"] = "a", webRemoteEpisode(*s)
+		out := sidePost(t, h, "send", c.body, 200)
+		if got := ft.log(); out["waiting"] != nil || !reflect.DeepEqual(got, c.calls) {
+			t.Errorf("%s: reply %v, calls %q, want %q", name, out, got, c.calls)
+		}
+		if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Text != "first" || v.Waiting[0].Error != "" {
+			t.Errorf("%s: kept %+v", name, v)
+		}
+	}
+}
+
+// Someone typing in the dialog's own row has replaced its label: another
+// answer must not land in the middle of theirs.
+func TestOtherWhileSomeoneTypes(t *testing.T) {
+	for fixture, free := range map[string]string{"dialog_v2_ask_single.txt": "3.", "dialog_v2_ask_multi.txt": "4."} {
+		screen := readFixture(t, fixture)
+		typing := moveMarker(strings.Replace(screen, "Type something else", "one of ea", 1), "1.", free)
+		if strings.Contains(typing, "Type something") || !strings.Contains(typing, "❯ "+free) {
+			t.Fatalf("%s: nobody is typing in\n%s", fixture, typing)
+		}
+		_, ft, h, s := sideRemote(t, "Asking", typing)
+		out := sidePost(t, h, "other", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "question": dialogQuestion(screen), "text": "2 of each"}, 409)
+		if got := ft.log(); out["code"] != "moved" || len(got) != 0 {
+			t.Errorf("%s: reply %v, calls %q", fixture, out, got)
+		}
+	}
+}
+
+// Sessions still at an approval don't hold up another's message. There are
+// many, as the order they are tried in is random.
+func TestWaitingMessageOfAnotherSession(t *testing.T) {
+	r, ft, _, idle := sideRemote(t, "Idle", idleScreen(""))
+	fleet := []swSession{*idle}
+	for _, n := range []string{"2", "3", "4", "5", "6", "7", "8", "9"} {
+		fleet = append(fleet, swSession{Name: "s" + n, State: "Awaiting", Since: rt0, ClaudePane: "%" + n, Created: 7})
+		ft.screens["%"+n] = readFixture(t, "dialog_permit_bash.txt")
+	}
+	r.fleet.publish(swSnapshot{Sessions: fleet}, RateLimits{}, false, nil, rt0)
+	for _, s := range fleet {
+		r.side.wait(s, "for "+s.Name, nil)
+	}
+	r.deliverWaiting(rt0)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 for a", "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
+	}
+	r.sideKept(t, "idle", *idle, 0, 0)
+	for _, s := range fleet[1:] {
+		r.sideKept(t, s.Name, s, 0, 1)
+	}
+}
+
+// A late answer taken back after one question of its set was asked and held
+// again: that one is not there twice, and the older ones come first.
+func TestLateAnswerTakenBackInPart(t *testing.T) {
+	r, _, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Which crust?"}, {Question: "Which sauce?"}}})
+	r.side.m["a"].Asks[0].At -= 1000 // not in the same millisecond as the next
+	out := sidePost(t, h, "late", map[string]any{"name": "a", "id": r.side.open(*s)[0].ID, "answers": []string{"Large", "Thin", "Red"}}, 200)
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which crust?"}}})
+	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": sideRaw(t, out, "waiting")["id"]}, 200)
+	var got []string
+	for _, a := range r.side.open(*s) {
+		for _, q := range a.Questions {
+			got = append(got, q.Question+" "+q.Answer)
+		}
+	}
+	if want := []string{"Which size? Large", "Which sauce? Red", "Which crust? "}; !reflect.DeepEqual(got, want) {
+		t.Errorf("held %q, want %q", got, want)
+	}
+	r.sideKept(t, "taken back", *s, 2, 0)
 }
