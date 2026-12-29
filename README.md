@@ -1270,10 +1270,9 @@ conductor itself is visible at the desk. They never conduct to it, and never
 move you off it because a turn of the call started. The lobby, the status page
 and the browser remote's switchboard view show it with a `VOICE` badge. The
 session runs in Claude Code's `default` permission mode, not the `auto` mode
-other sessions launch in, and its
+other sessions launch in (the launcher takes `ONDECK_PERMISSION_MODE`), and its
 settings allow only `ondeck-head voice` and the `ondeck-voice` skill. So
-anything else it tries stops on screen for you to approve
-(`voice.permission_mode` below changes the mode). The settings also
+anything else it tries stops on screen for you to approve. The settings also
 deny `curl`, `wget`, `env`, `printenv`, `tmux`, `python`, `node`, `nc`, `cat`
 and reading your `summary.api_key_file`, as a second line. The mode is part of
 the session's recorded claude command, so the head's restart keeps it; a reboot
@@ -1290,11 +1289,12 @@ voice:
   permission_mode: default   # or auto, acceptEdits, plan
 ```
 
-`permission_mode` works with or without `dir`, and applies the next time the
-conductor starts. In `default`, what its settings don't allow stops on screen. In
+`permission_mode` replaces the `default` mode described above. It works with or
+without `dir`, and applies the next time the conductor starts. In `default`, what its settings don't allow stops on screen. In
 `auto`, Claude Code's own check decides instead, so nothing waits at the desk
 while you are away, and the settings' allow list is no longer the limit; the deny
-list still holds. Any other value stops ondeck from starting.
+list still holds. `acceptEdits` also lets it edit files in its folder unasked, and
+`plan` is Claude Code's plan mode, not tried with the conductor. Any other value stops ondeck from starting.
 
 `voice start` then opens it there and writes nothing: the `CLAUDE.md` and
 `.claude/settings.json` are the project's. It refuses to start if the settings
@@ -1429,10 +1429,11 @@ without Enter, also while it works.
 The lobby enforces what it covers, by a list of what is allowed rather than of
 what isn't. It never covers another session or pane, a permission prompt, a
 question or a plan, slash, `!` and `#` commands, any key but Enter, a prompt that
-holds unsent text of yours, text that names a migration, deploy, merge or push to
-main, or ending a session. Those still need your yes each time. What it can't tell
+holds unsent text of yours, text that names a migration, deploy, merge, push to
+main or `tmux`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
+Enter is pressed only once the prompt shows just that message. What it can't tell
 is what a message in plain words would set off, so asking a session to merge,
-deploy, delete, write to people or wrap up still gets a read-back, as a rule in
+deploy, delete, write to people, act on another session or wrap up still gets a read-back, as a rule in
 the skill.
 
 Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`)

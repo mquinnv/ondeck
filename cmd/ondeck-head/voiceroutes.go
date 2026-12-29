@@ -267,15 +267,15 @@ func (h *remoteHub) serveVoiceAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	background := restsInBackground(sess.State)
-	if background && h.backgroundSent(sess.Name, req.Episode) {
-		writeRemoteJSON(w, http.StatusConflict, remoteResult{"changed"})
-		return
-	}
 	if refused := h.claimAnswer(sess); refused != "" {
 		writeRemoteJSON(w, http.StatusConflict, remoteResult{refused})
 		return
 	}
 	defer h.releaseAnswer(sess)
+	if background && h.backgroundSent(sess.Name, req.Episode) {
+		writeRemoteJSON(w, http.StatusConflict, remoteResult{"changed"})
+		return
+	}
 
 	// sess is fixed for the whole answer, as in serveAnswer.
 	pane := sess.ClaudePane

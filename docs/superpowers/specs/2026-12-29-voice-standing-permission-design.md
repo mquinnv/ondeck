@@ -42,8 +42,12 @@ his. A working session is covered: Claude Code queues the text.
 
 This is checked when proposed, so that the conductor knows whether to ask
 (`STANDING` or `ASK`), and again at `run`. The run then re-reads the pane as
-always and refuses with `changed` if anything moved. What stays is the moment
-between that read and the keys, as for every typed answer.
+always and refuses with `changed` if anything moved. It types the text literally
+(tmux reads "User 42 ..." as a key), and presses Enter only once the prompt holds
+exactly that text, so a dialog that comes up meanwhile gets no Enter. A window with
+`synchronize-panes` on is not covered, nor text that names `tmux` or `ondeck-head`,
+nor anything when no conductor runs. What stays is the moment between the last read
+and a key, as for every typed answer.
 
 Clearing a prompt is not covered: the text may be his.
 

@@ -47,7 +47,8 @@ type voiceProposal struct {
 	Lines    []string
 	run      func(ctx context.Context) voiceRunResult
 	standing voiceStandingFn
-	typed    string // what a tmux command types, "" if that isn't plain text
+	// runStanding is run under that permission.
+	runStanding func(ctx context.Context, g voiceGrant) voiceRunResult
 }
 
 // voiceDraft is what a kind makes of its arguments: the lines to read back
@@ -57,8 +58,8 @@ type voiceDraft struct {
 	run   func(ctx context.Context) voiceRunResult
 	// standing says whether his standing permission covers it (voicegrant.go).
 	// Nil, as for every kind that does not set it, means it never can.
-	standing voiceStandingFn
-	typed    string
+	standing    voiceStandingFn
+	runStanding func(ctx context.Context, g voiceGrant) voiceRunResult
 }
 
 // voiceProposalKinds maps `propose KIND` to what builds it. A kind changes
@@ -93,7 +94,7 @@ func (ps *voiceProposals) putDraft(kind string, d voiceDraft, now time.Time) voi
 	}
 	// Round drops the monotonic clock, which stops while the Mac sleeps: ten
 	// minutes are ten minutes on the wall.
-	p := voiceProposal{ID: id, Kind: kind, At: now.Round(0), Lines: d.lines, run: d.run, standing: d.standing, typed: d.typed}
+	p := voiceProposal{ID: id, Kind: kind, At: now.Round(0), Lines: d.lines, run: d.run, standing: d.standing, runStanding: d.runStanding}
 	ps.cur = &p
 	return p
 }
@@ -288,11 +289,11 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		teardownLogf("remote: voice run %s: whether he spoke can't be told: %v", p.ID, err)
 	}
-	// Without a transcript to read there is no telling whose call this is, so a
-	// standing permission does not stand in for one.
+	// Without a conductor, or a transcript of its to read, there is no telling
+	// whose call this is, so a standing permission does not stand in for one.
 	var g voiceGrant
 	covered := false
-	if err == nil && p.standing != nil {
+	if err == nil && !spoke && p.standing != nil && h.hasVoiceConductor() {
 		allowVoiceTime(w, voiceRunClientTimeout)
 		check, cancel := context.WithTimeout(r.Context(), voiceProposeBudget)
 		var why string
@@ -322,9 +323,11 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 		what += "; under his standing permission until " + g.until.Format(time.RFC3339)
 	}
 	teardownLogf("remote: voice run %s (%s) starting: %s", p.ID, p.Kind, what)
-	res := p.run(ctx)
-	if covered && p.typed != "" && (res.Result == "done" || res.Result == "started") {
-		h.grants.noteTyped(g, p.typed)
+	var res voiceRunResult
+	if spoke {
+		res = p.run(ctx)
+	} else {
+		res = p.runStanding(ctx, g)
 	}
 	teardownLogf("remote: voice run %s (%s): %s %s: %s", p.ID, p.Kind, res.Result, res.Note, what)
 	writeVoiceRun(w, res)

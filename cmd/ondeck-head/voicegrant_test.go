@@ -23,11 +23,15 @@ type grantHub struct {
 	fr    *fakeRemote
 	spoke bool
 	now   time.Time
+	// web's prompt shows what is typed into it, unless deaf.
+	typed, synced string
+	deaf          bool
+	onType        func()
 }
 
 func newGrantHub(t *testing.T) *grantHub {
 	t.Helper()
-	g := &grantHub{now: grantT0}
+	g := &grantHub{now: grantT0, synced: "0"}
 	voice := idleSess("voice", "%4", remoteT0)
 	voice.VoiceConductor = true
 	g.remoteHub, g.h, g.ft, g.fr = tmuxHub(t, idleSess("web", "%3", remoteT0), idleSess("api-2", "%2", remoteT0), voice, idleSess("deck", "%5", remoteT0))
@@ -36,6 +40,21 @@ func newGrantHub(t *testing.T) *grantHub {
 	}
 	live := g.tmuxFn
 	g.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+		if args[0] == "display-message" && args[len(args)-1] == "#{pane_synchronized}" {
+			return voiceTmuxOut{Out: g.synced + "\n"}, nil
+		}
+		if args[0] == "send-keys" && !g.deaf && g.fr.captureE["%3"] != "" && strings.HasSuffix(args[2], "%3") {
+			if args[len(args)-1] == "Enter" {
+				g.typed = ""
+				g.box(t, "%3", "")
+			} else if args[3] == "-l" {
+				g.typed += strings.ReplaceAll(args[len(args)-1], `\;`, ";")
+				g.box(t, "%3", g.typed)
+				if g.onType != nil {
+					g.onType()
+				}
+			}
+		}
 		if args[0] == "display-message" && args[len(args)-1] == "#{pane_in_mode}" {
 			mode := "0"
 			for pane, m := range g.ft.modes {
@@ -49,6 +68,7 @@ func newGrantHub(t *testing.T) *grantHub {
 	}
 	g.spokeFn = func(time.Time) (bool, error) { return g.spoke, nil }
 	g.nowFn = func() time.Time { return g.now }
+	g.sleepFn = func(time.Duration) {}
 	return g
 }
 
@@ -118,18 +138,22 @@ func TestVoiceStandingCovers(t *testing.T) {
 		g := newGrantHub(t)
 		g.allow(t, "web", "2h")
 		res, line := g.tryRun(t, args...)
-		if res != "done" || line != "STANDING no new yes needed: he allowed web until 6:30 PM" || len(g.ft.ran()) != 1 {
+		if res != "done" || line != "STANDING no new yes needed: he allowed web until 6:30 PM" || len(g.ft.ran()) == 0 {
 			t.Errorf("%q: %s %q, ran %q", args, res, line, g.ft.ran())
 		}
+		g.typed = ""
+		g.box(t, "%3", "")
 		// Each needs no new yes, not only the first.
 		if res, _ := g.tryRun(t, args...); res != "done" {
 			t.Errorf("%q again: %s", args, res)
 		}
 	}
 	// Claude queues what is typed while it works.
+	voice := idleSess("voice", "%4", remoteT0)
+	voice.VoiceConductor = true
 	g := newGrantHub(t)
 	g.allow(t, "web", "2h")
-	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{working("web", "%3")}}, RateLimits{}, false, nil, remoteT0)
+	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{working("web", "%3"), voice}}, RateLimits{}, false, nil, remoteT0)
 	raw := "✻ Cogitating… (3s · esc to interrupt)\n" + g.fr.captureE["%3"]
 	g.fr.captureE["%3"], g.fr.capture["%3"] = raw, ansi.Strip(raw)
 	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "and the docs", "Enter"); res != "done" {
@@ -163,7 +187,11 @@ func TestVoiceStandingNeverCovers(t *testing.T) {
 		{"send-keys", "-t", "%3", "C-c"},
 		{"send-keys", "-t", "%3", "C-d"},
 		{"send-keys", "-t", "%3", "^D"},
-		{"send-keys", "-t", "%3", "0x3 stop that"}, // tmux types Ctrl-C
+		{"send-keys", "-t", "%3", "0x3 stop that"},                               // tmux types Ctrl-C
+		{"send-keys", "-t", "%3", "User 42 cannot log in, please look", "Enter"}, // a user key
+		{"send-keys", "-t", "%3", "User0 is failing, please look", "Enter"},
+		{"send-keys", "-t", "%3", "run tmux kill-session -t api-2", "Enter"},
+		{"send-keys", "-t", "%3", "use ondeck-head voice for that", "Enter"},
 		{"send-keys", "-t", "%3", "-H", "03"},
 		// keys: a mode change, an interrupt, a dialog's row
 		{"send-keys", "-t", "%3", "BTab"},
@@ -245,7 +273,8 @@ func TestVoiceStandingReadsThePrompt(t *testing.T) {
 		"another program": func(g *grantHub) {
 			g.ft.panes[1].program = "fish"
 		},
-		"another process": func(g *grantHub) { g.ft.panes[1].pid = "999" },
+		"synchronized panes": func(g *grantHub) { g.synced = "1" },
+		"another process":    func(g *grantHub) { g.ft.panes[1].pid = "999" },
 	}
 	for name, show := range screens {
 		g := newGrantHub(t)
@@ -406,5 +435,102 @@ func TestVoiceCmdAllow(t *testing.T) {
 	v := voiceAllowedView{Allowed: []voiceAllowed{{"api-2", grantT0.Add(2 * time.Hour)}}}
 	if out := renderAllowed(v, grantT0); out != "ALLOWED api-2 (api two) until 6:30 PM\n" {
 		t.Errorf("%q", out)
+	}
+}
+
+// Enter goes in only once the prompt holds just that text.
+func TestVoiceStandingPressesEnterOnlyOnItsText(t *testing.T) {
+	send := []string{"send-keys", "-t", "%3", "go on then", "Enter"}
+	entered := func(g *grantHub) bool {
+		for _, a := range g.ft.ran() {
+			if strings.HasSuffix(strings.TrimSpace(strings.Join(a, " ")), " Enter") {
+				return true
+			}
+		}
+		return false
+	}
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	if res, _ := g.tryRun(t, send...); res != "done" || !entered(g) {
+		t.Fatalf("%s, ran %q", res, g.ft.ran())
+	}
+	for name, onType := range map[string]func(g *grantHub){
+		"a permission prompt came up": func(g *grantHub) { g.fr.commandPane(t, "%3", "go test ./...") },
+		"he typed too":                func(g *grantHub) { g.box(t, "%3", "go on then wait") },
+		"withdrawn meanwhile":         func(g *grantHub) { g.grants.revoke("web", g.now) },
+		"its time ran out":            func(g *grantHub) { g.now = g.now.Add(3 * time.Hour) },
+	} {
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		g.onType = func() { onType(g) }
+		if res, _ := g.tryRun(t, send...); res != "typed, not submitted" || entered(g) {
+			t.Errorf("%s: %s, ran %q", name, res, g.ft.ran())
+		}
+	}
+	g = newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.deaf = true
+	if res, _ := g.tryRun(t, send...); res != "typed, not submitted" || entered(g) {
+		t.Errorf("no echo: %s, ran %q", res, g.ft.ran())
+	}
+}
+
+// Long text goes in as say sends it, so Claude does not take it for a paste.
+func TestVoiceStandingTypesInPieces(t *testing.T) {
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	text := strings.TrimSpace(strings.Repeat("caf\u00e9 au lait ", 60))
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", text, "Enter"); res != "done" {
+		t.Fatal(res)
+	}
+	got := ""
+	for _, a := range g.ft.ran() {
+		if last := a[len(a)-1]; last != "Enter" {
+			if len(last) > 400 {
+				t.Errorf("a piece of %d bytes", len(last))
+			}
+			got += last
+		}
+	}
+	if got != text {
+		t.Errorf("typed %q", got)
+	}
+	// A dialog after the first piece gets none of the rest.
+	g = newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.onType = func() { g.fr.commandPane(t, "%3", "go test ./...") }
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", text, "Enter"); res != "typed, not submitted" || len(g.ft.ran()) != 1 {
+		t.Errorf("%s, ran %d commands", res, len(g.ft.ran()))
+	}
+}
+
+func TestVoiceStandingNeedsAConductor(t *testing.T) {
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{idleSess("web", "%3", remoteT0)}}, RateLimits{}, false, nil, remoteT0)
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "go on then", "Enter"); res != "no_yes" {
+		t.Error(res)
+	}
+}
+
+// Setting the clock back does not add time, and a revoke wins over an allow
+// that was already on its way.
+func TestVoiceGrantsClockAndRevoke(t *testing.T) {
+	var gs voiceGrants
+	now := time.Now()
+	g := voiceGrant{session: "web", at: now.Round(0), until: now.Round(0).Add(time.Hour), began: now}
+	if !gs.put(g, gs.mark()) || !gs.stands(g, now.Add(59*time.Minute)) {
+		t.Fatal("not in force")
+	}
+	// An hour on by the monotonic clock, whatever the wall clock says.
+	g.until, g.began = now.Round(0).Add(time.Hour), now.Add(-time.Hour)
+	gs.put(g, gs.mark())
+	if _, ok := gs.live("web", now.Add(time.Minute)); ok {
+		t.Error("the wall clock gave it more time")
+	}
+	mark := gs.mark()
+	gs.revoke("", now)
+	if gs.put(g, mark) || len(gs.list(now)) != 0 {
+		t.Error("granted after it was withdrawn")
 	}
 }

@@ -29,6 +29,9 @@ type voiceGrant struct {
 	session        string
 	sid, pane, pid string
 	at, until      time.Time
+	// began keeps the monotonic clock, so that setting the clock back does not
+	// add time.
+	began time.Time
 	// typed is the text last typed under it, without spaces: a lone Enter is
 	// covered only while the prompt holds that and nothing else.
 	typed string
@@ -37,17 +40,36 @@ type voiceGrant struct {
 // voiceGrants are the standing permissions by session name. The zero value is
 // ready to use.
 type voiceGrants struct {
-	mu sync.Mutex
-	by map[string]voiceGrant
+	mu      sync.Mutex
+	by      map[string]voiceGrant
+	revokes int // how often anything was asked to be withdrawn
 }
 
-func (gs *voiceGrants) put(g voiceGrant) {
+// mark is what put needs to notice a revoke that came in between.
+func (gs *voiceGrants) mark() int {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
+	return gs.revokes
+}
+
+// put grants g, unless something was withdrawn since mark.
+func (gs *voiceGrants) put(g voiceGrant, mark int) bool {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	if gs.revokes != mark {
+		return false
+	}
 	if gs.by == nil {
 		gs.by = map[string]voiceGrant{}
 	}
 	gs.by[g.session] = g
+	return true
+}
+
+// stands reports whether g itself is still in force.
+func (gs *voiceGrants) stands(g voiceGrant, now time.Time) bool {
+	cur, ok := gs.live(g.session, now)
+	return ok && cur.at.Equal(g.at)
 }
 
 // live returns the permission for exactly that session. One made after now
@@ -56,7 +78,8 @@ func (gs *voiceGrants) live(session string, now time.Time) (voiceGrant, bool) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
 	g, ok := gs.by[session]
-	if now = now.Round(0); !ok || now.Before(g.at) || !now.Before(g.until) {
+	over := now.Sub(g.began) >= g.until.Sub(g.at)
+	if now = now.Round(0); !ok || over || now.Before(g.at) || !now.Before(g.until) {
 		delete(gs.by, session)
 		return voiceGrant{}, false
 	}
@@ -84,6 +107,9 @@ func (gs *voiceGrants) list(now time.Time) []voiceGrant {
 // revoke withdraws the permission for session, or all of them for "", and
 // reports whether there was one.
 func (gs *voiceGrants) revoke(session string, now time.Time) bool {
+	gs.mu.Lock()
+	gs.revokes++
+	gs.mu.Unlock()
 	had := false
 	for _, g := range gs.list(now) {
 		if session == "" || g.session == session {
@@ -181,15 +207,19 @@ func (h *remoteHub) proposeAllow(ctx context.Context, args []string) (voiceDraft
 		lines = append(lines, "REPLACES the one until "+untilClock(g.until, now))
 	}
 	return voiceDraft{lines: lines, run: func(ctx context.Context) voiceRunResult {
+		mark := h.grants.mark()
 		t, refused := h.voiceGrantTarget(ctx, name)
 		if refused != "" {
 			return voiceRunResult{Result: refused}
 		}
-		at := h.nowFn().Round(0)
+		began := h.nowFn()
+		at := began.Round(0)
 		if t.sid != was.sid || t.pane != was.pane || t.pid != was.pid || !at.Before(until) {
 			return voiceRunResult{Result: "changed"}
 		}
-		h.grants.put(voiceGrant{session: name, sid: t.sid, pane: t.pane, pid: t.pid, at: at, until: until})
+		if !h.grants.put(voiceGrant{session: name, sid: t.sid, pane: t.pane, pid: t.pid, at: at, until: until, began: began}, mark) {
+			return voiceRunResult{Result: "changed"} // he withdrew it meanwhile
+		}
 		return voiceRunResult{Result: "allowed", Note: fmt.Sprintf("%s until %s", shown, untilClock(until, at))}
 	}}, ""
 }
@@ -200,8 +230,14 @@ func (h *remoteHub) proposeAllow(ctx context.Context, args []string) (voiceDraft
 type voiceStandingFn func(ctx context.Context) (g voiceGrant, why string, ok bool)
 
 // voiceMaybeKey matches text that tmux could take for a key without -l: "C-c",
-// "^C", and "0x3", which it reads as a character code whatever follows.
-var voiceMaybeKey = regexp.MustCompile(`^(?:\^|0[xX]|[CMScms]-)`)
+// "^C", and "0x3" or "User 4", which it takes for a character code and a user
+// key whatever follows. runVoiceStanding types with -l whatever was proposed,
+// but his own yes to the same command would not.
+var voiceMaybeKey = regexp.MustCompile(`^(?:\^|0[xX]|[CMScms]-|(?i:user)\s*[+-]?\d)`)
+
+// voiceReachesOut matches text about driving other sessions, or ondeck. A
+// session asked to do that could do what the permission never covers.
+var voiceReachesOut = regexp.MustCompile(`(?i)\btmux\b|\bondeck-head\b`)
 
 // voiceExitWords end Claude Code when they are all there is in the prompt.
 var voiceExitWords = []string{"exit", "quit", ":q", ":q!", ":wq", ":wq!"}
@@ -242,6 +278,9 @@ func voiceTyped(c voiceTmuxCmd) (text, why string) {
 	case utf8.RuneCountInString(text) > voiceTextMax:
 		return "", fmt.Sprintf("the text is over %d characters", voiceTextMax)
 	}
+	if voiceReachesOut.MatchString(text) {
+		return "", "the text names tmux or ondeck-head, which reach other sessions"
+	}
 	if reason, ok := privilegedCommand(text); ok {
 		return "", "the text names " + reason
 	}
@@ -270,6 +309,11 @@ func (h *remoteHub) voiceStanding(ctx context.Context, c voiceTmuxCmd, targets [
 	if refused != "" || now.sid != g.sid || now.pane != g.pane || now.pid != g.pid {
 		return g, "that is not the session he allowed any more", true
 	}
+	// With synchronize-panes on, tmux types into every pane of the window.
+	sync, err := h.tmuxFn(ctx, "display-message", "-p", "-t", now.pin, "#{pane_synchronized}")
+	if err != nil || sync.Exit != 0 || strings.TrimSpace(sync.Out) != "0" {
+		return g, "its window may type into every pane at once", true
+	}
 	_, draft, refused := h.readVoiceDraft(ctx, g.session)
 	switch {
 	case refused != "":
@@ -280,6 +324,92 @@ func (h *remoteHub) voiceStanding(ctx context.Context, c voiceTmuxCmd, targets [
 		return g, "its prompt already holds unsent text", true
 	}
 	return g, "", true
+}
+
+// How long a covered text gets to show in the prompt before Enter.
+const (
+	voiceEchoPolls = 10
+	voiceEchoPoll  = 200 * time.Millisecond
+)
+
+// runVoiceStanding does what c does, under g. It types the text with -l and in
+// small pieces, as say does, and presses Enter only once the prompt holds
+// exactly that text: a dialog that comes up meanwhile gets no Enter.
+func (h *remoteHub) runVoiceStanding(ctx context.Context, c voiceTmuxCmd, was []voiceTarget, g voiceGrant) voiceRunResult {
+	text, why := voiceTyped(c)
+	if why != "" || len(was) != 1 {
+		return voiceRunResult{Result: "no_yes"} // never: voiceStanding covered it
+	}
+	sess := swSession{Name: g.session}
+	if !h.claimPane(sess) {
+		return voiceRunResult{Result: "busy"}
+	}
+	defer h.releaseAnswer(sess)
+	if refused := h.checkVoiceTargets(ctx, c, was); refused != "" {
+		return voiceRunResult{Result: refused}
+	}
+	if !h.grants.stands(g, h.nowFn()) {
+		return voiceRunResult{Result: "no_yes"}
+	}
+	send := func(args []string) *voiceRunResult {
+		ctx, cancel := context.WithTimeout(ctx, voiceTmuxTimeout)
+		defer cancel()
+		out, err := h.tmuxFn(ctx, args...)
+		switch {
+		case err != nil:
+			return &voiceRunResult{Result: "failed", Note: voiceOneLine(err.Error(), voiceNoteMax)}
+		case out.Exit != 0:
+			r := voiceTmuxFailed(out)
+			return &r
+		}
+		return nil
+	}
+	pin := was[0].pin
+	enter := []string{"send-keys", "-t", pin, "Enter"}
+	if text == "" {
+		if failed := send(enter); failed != nil {
+			return *failed
+		}
+		return voiceRunResult{Result: "done"}
+	}
+	h.grants.noteTyped(g, text)
+	for i, piece := range nudgePieces(text) {
+		if i > 0 {
+			h.sleepFn(nudgePieceGap)
+			// A dialog that came up since would take the next piece for its answer.
+			if _, _, refused := h.readVoiceDraft(ctx, g.session); refused != "" || !h.grants.stands(g, h.nowFn()) {
+				return voiceRunResult{Result: "typed, not submitted", Note: "only part of the text went in: the prompt changed, or the permission ended"}
+			}
+		}
+		args, _ := sendLiteralArgs(pin, piece)
+		if failed := send(args); failed != nil {
+			return *failed
+		}
+	}
+	if c.set['l'] || c.args[len(c.args)-1] != "Enter" {
+		return voiceRunResult{Result: "done"}
+	}
+	for range voiceEchoPolls {
+		h.sleepFn(voiceEchoPoll)
+		if !h.grants.stands(g, h.nowFn()) {
+			break
+		}
+		t, draft, refused := h.readVoiceDraft(ctx, g.session)
+		if refused != "" || t.pane != g.pane || t.pid != g.pid || voiceNoSpace(draft) != voiceNoSpace(text) {
+			continue
+		}
+		if failed := send(enter); failed != nil {
+			return *failed
+		}
+		return voiceRunResult{Result: "done"}
+	}
+	return voiceRunResult{Result: "typed, not submitted", Note: "the prompt did not show just that text, so Enter was not pressed"}
+}
+
+// hasVoiceConductor reports whether a conductor is running.
+func (h *remoteHub) hasVoiceConductor() bool {
+	sessions, _ := h.fleet.remoteSnapshot()
+	return slices.ContainsFunc(sessions, func(s swSession) bool { return s.VoiceConductor })
 }
 
 // voiceStandingLine is what a proposal says of the permission that stands for

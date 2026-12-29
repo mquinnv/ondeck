@@ -825,11 +825,12 @@ func (h *remoteHub) proposeTmux(ctx context.Context, args []string) (voiceDraft,
 	for _, w := range append(h.voiceEndWarnings(ctx, c, targets), warns...) {
 		lines = append(lines, "WARN "+w)
 	}
-	typed, _ := voiceTyped(c)
-	return voiceDraft{lines: lines, typed: typed, run: func(ctx context.Context) voiceRunResult {
+	return voiceDraft{lines: lines, run: func(ctx context.Context) voiceRunResult {
 		return h.runVoiceTmux(ctx, c, targets)
 	}, standing: func(ctx context.Context) (voiceGrant, string, bool) {
 		return h.voiceStanding(ctx, c, targets)
+	}, runStanding: func(ctx context.Context, g voiceGrant) voiceRunResult {
+		return h.runVoiceStanding(ctx, c, targets, g)
 	}}, ""
 }
 
@@ -867,16 +868,8 @@ func (h *remoteHub) readVoiceTargets(ctx context.Context, c voiceTmuxCmd) (targe
 // resolves them again from what was given, so a name that now means something
 // else is noticed, and then runs on the IDs.
 func (h *remoteHub) runVoiceTmux(ctx context.Context, c voiceTmuxCmd, was []voiceTarget) voiceRunResult {
-	check, cancel := context.WithTimeout(ctx, voiceProposeBudget)
-	defer cancel()
-	now, _, refused := h.readVoiceTargets(check, c)
-	if refused != "" {
+	if refused := h.checkVoiceTargets(ctx, c, was); refused != "" {
 		return voiceRunResult{Result: refused}
-	}
-	for i := range was {
-		if !was[i].same(now[i]) {
-			return voiceRunResult{Result: "changed"}
-		}
 	}
 	run, cancel := context.WithTimeout(ctx, voiceTmuxTimeout)
 	defer cancel()
@@ -890,6 +883,22 @@ func (h *remoteHub) runVoiceTmux(ctx context.Context, c voiceTmuxCmd, was []voic
 		return voiceTmuxFailed(out)
 	}
 	return voiceRunResult{Result: "done", Output: voiceTmuxText(out.Out, out.Err, out.Cut)}
+}
+
+// checkVoiceTargets refuses when any target is not what was read back.
+func (h *remoteHub) checkVoiceTargets(ctx context.Context, c voiceTmuxCmd, was []voiceTarget) (refused string) {
+	ctx, cancel := context.WithTimeout(ctx, voiceProposeBudget)
+	defer cancel()
+	now, _, refused := h.readVoiceTargets(ctx, c)
+	if refused != "" {
+		return refused
+	}
+	for i := range was {
+		if !was[i].same(now[i]) {
+			return "changed"
+		}
+	}
+	return ""
 }
 
 func voiceTmuxFailed(out voiceTmuxOut) voiceRunResult {
