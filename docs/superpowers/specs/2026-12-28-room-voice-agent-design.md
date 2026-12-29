@@ -1,17 +1,17 @@
-# Room voice agent: knows who is talking, silent unless called
+# ondeck's voice agent: knows who is talking, silent unless called
 
-Date: 2026-12-28. Status: design, awaiting Michael's approval. Nothing is built.
-Working name: `earshot`. "Juno" stands for whatever name the agent answers to.
+Date: 2026-12-28, revised 2026-12-29 with Michael's answers. Status: design, awaiting his
+approval of this version. Nothing is built.
 
 ## Recommendation
 
-Build a small Mac program in its own private repository that listens on the Mac
-itself. For each finished sentence it works out which enrolled person spoke and
-throws the words away unless they call the agent by name. A running Claude Code
-session gets only what was said to it, with the speaker's name attached, and can
-speak only in reply to a call. Before building it, spend one short test on
-whether voice matching holds up in the real room, because everything else
-depends on that.
+Give ondeck's voice conductor its own ears and voice. Today Claude Code's `/voice call` does the
+listening and speaking, and ondeck cannot change how that behaves: it does not say who spoke, and
+it answers whatever it hears. A small Mac program in this repository, `earshot`, takes over that
+part. For each finished sentence it works out which enrolled person spoke, and throws the words
+away unless they start with "Claude". The conductor session, its skill and the lobby's rules stay
+as they are, apart from the changes below. Before building the rest, a short test shows whether
+voice matching holds up in the real room.
 
 ## Why
 
@@ -23,31 +23,33 @@ wrong, from that session:
 |---|---|
 | No speaker labels, so it mixed the two people up | Each sentence is matched to an enrolled voice, or marked unknown |
 | It answered nearly everything said in the room, and was asked to stop at least five times | Code, not a prompt, drops what is not addressed to it, and refuses speech nobody asked for |
-| Its mute ended by itself after 9 minutes | "Juno, quiet" lasts until someone says "Juno, come back" |
-| The voice could not see what the main session saw | There is no second assistant. The session itself answers |
+| Its mute ended by itself after 9 minutes | "Claude, quiet" lasts until someone says "Claude, come back" |
+| The voice could not see what the main session saw | The conductor reads and writes to the other sessions through the lobby, as it does now |
 | It repeated itself when interrupted, and ran ahead of "one step at a time" | One reply per call, 300 characters at most, never replayed |
-| It could not play a chime | A chime is the default for anything nobody asked for |
+| It could not play a chime | A chime is the default for anything nobody asked for. Only urgent news is spoken |
 | Game terms and names were misheard | A word list for each session |
 
 ## Goals
 
 - The right name on what each enrolled person says to it.
 - Silence unless called. This matters more than catching every call.
-- Works with a Claude Code session that is already running, without restarting it.
+- The voice conductor ondeck already has, not a second agent. It still reaches every session.
+- Only Michael can approve anything or steer the fleet.
 - No audio leaves the Mac, and none is written to disk in normal use.
 - **Voiceprints, enrolled people's names and recordings stay on this Mac.** Michael set this as
-  the condition for enrolling a second family member, who may be a minor (2026-12-28).
+  the condition for enrolling a second family member (2026-12-28).
 
 ## Not in the first version
 
 - Natural back-and-forth conversation. This is call and answer.
 - Labelling people who are not enrolled, or a transcript of the room.
-- Answering permission prompts, or approving anything, by voice.
+- Wider approval powers. What voice may approve today stays the limit.
 - Phones, glasses, Windows, Linux, or listening when nobody started it.
 
 ## It has failed, even if it runs, when
 
-- It speaks when nobody called it.
+- It speaks when nobody called it, except for urgent news as defined below.
+- Someone else's words approve something, or reach a session Michael did not open to them.
 - It gives one person's words the other's name. Saying "I'm not sure who that was"
   is always better.
 - The room's conversation ends up in a file, a transcript or a cloud service.
@@ -103,29 +105,48 @@ Sources: [ElevenLabs diarization](https://elevenlabs.io/docs/eleven-api/guides/h
 The brief's starting idea (cloud diarization, then a gate) loses to all three. It gives
 "speaker 0", which still has to be matched to a person.
 
-**Where it lives: a new private repository, not ondeck.** This is a Swift audio program that
-handles voiceprints. ondeck is a public Go tool for tmux, and nothing in ondeck is needed to
-reach the session. The pattern is borrowed from the voice conductor: a small command the
-session runs, plus a skill. ondeck could later start it or show a badge. These two documents
-sit here until the repository exists.
+**Where it lives: in ondeck** (Michael, 2026-12-29: "the way our voice agent works, the same one
+we already built"). The Swift program goes in `earshot/`, beside the Go code, and `ondeck-head
+voice` starts it and talks to it. The repository is public, so only code goes in it: voiceprints,
+names and recordings live in a private folder outside it.
+
+`/voice call` keeps working and stays the default until the room test and the first evening pass.
+The two never listen at once: the conductor uses one or the other.
 
 ## Design
 
 ```
-microphone -> echo removal -> cut at pauses -> words + who -> gate -> CALL line -> Claude session
+microphone -> echo removal -> cut at pauses -> words + who -> gate -> CALL line -> conductor <-> lobby <-> sessions
                                                               |                        |
-                                                         not for us:               say / notify
+                                                         not for us:            reply / notify
                                                          forgotten                     |
 speaker  <------------------ voice or chime <------------- speech rules <--------------+
 ```
 
-One program, `earshot`, does the listening and the speaking. The session uses the same
-program as a command, over a private socket on the Mac.
+`earshot` does the listening and speaking. The conductor reaches it only through `ondeck-head
+voice listen`, `reply` and `notify`, so its permissions do not grow.
+
+### Who may do what
+
+- **Michael is the owner.** Exactly one enrolled voice is. His calls can do what the conductor does
+  for him today, under the same limits, read-backs and desk-only list.
+- **The second person may talk to one session,** the one Michael opens with `ondeck-head voice room
+  NAME`, such as the game coach. The conductor passes the question on and speaks the answer. That
+  person cannot approve, start, stop, or hear about any other session. With no room open, they are
+  told so.
+- **The lobby enforces this, not the skill.** While `earshot` runs, every command that changes
+  something names the call it came from. The lobby asks `earshot` who made that call. If it was not
+  a sure match for the owner, only `say` to the open room session is allowed.
+- **A yes to a proposal** must be a sure match for Michael, made after the proposal. "Yes" alone is too
+  short to match, so the read-back ends by asking for "Claude, yes, go ahead".
+- Typing to the conductor still counts as Michael, as it does now.
+- **A voice match is not a password.** A recording of him could pass. It adds a check, and the
+  desk-only list still holds.
 
 ### Who is speaking
 
 - **Two people in the first version:** Michael and a second family member.
-- **Enrolling:** `earshot enroll NAME --label LABEL` asks the person to read three passages of about ten
+- **Enrolling:** `earshot enroll NAME --label LABEL` (with `--owner` for Michael) asks the person to read three passages of about ten
   seconds, in the room, on the microphone that will be used. It keeps only the voice
   embedding (256 numbers), in a file only Michael's account can read. The recording is
   never written down.
@@ -145,40 +166,43 @@ program as a command, over a private socket on the Mac.
 
 ### The gate
 
-The name counts only where people put it to call someone: in the first three words of a
-sentence, or as its last word. "I told Juno that" does not count. When a piece holds several
-sentences because nobody paused, the call starts at the sentence with the name, and what came
-before it is dropped. Each spelling the transcriber produces for
-the name goes on a list.
+**It answers to "Claude".** That is the natural name, and nothing else is needed unless the room
+test says so. It is also a risky one: a single syllable, close to "cloud", and a word that gets said
+*about* Claude all the time. So the rule is strict: it counts only as the **first word of a sentence**,
+or after "hey" or "okay". "Ask Claude" and "I'll tell Claude" do not count, nor do "Claude Code",
+"Claude's", and "Claude said", "says", "thinks" or "was". When a piece holds several sentences
+because nobody paused, the call starts at the sentence with the name, and what came before it is
+dropped. Each spelling the transcriber produces for the name goes on a list; "cloud" counts only with
+a pause or comma after it. If it still wakes by mistake, "Hey Claude" becomes the only form.
 
 | Heard | What happens |
 |---|---|
-| "Juno, where do I go next?" | Heard chime, then sent to the session |
-| "Juno." and a pause | Heard chime. That person's next sentence within 8 s is sent. If the name was too short to match, the next sentence from any enrolled person is |
+| "Claude, where do I go next?" | Heard chime, then sent to the conductor |
+| "Claude." and a pause | Heard chime. That person's next sentence within 8 s is sent. If the name was too short to match, the next sentence from any enrolled person is |
 | A reply to a question it asked | Sent, if the person it asked speaks within 10 s of the question ending |
-| "Juno, stop", from anyone | Speech stops. Waiting replies are dropped and open calls are closed, so nothing starts up seconds later |
-| "Juno, quiet", from anyone | The same, then silent until told to come back. No timer |
-| "Juno, come back" | Listens again. Needs an enrolled voice, or a likely one |
-| "Juno, go ahead" | Plays the updates it is holding |
+| "Claude, stop", from anyone | Speech stops. Waiting replies are dropped and open calls are closed, so nothing starts up seconds later |
+| "Claude, quiet", from anyone | The same, then silent until told to come back. No timer |
+| "Claude, come back" | Listens again. Needs an enrolled voice, or a likely one |
+| "Claude, go ahead" | Plays the updates it is holding |
 | Anything else | Forgotten. Not logged, not sent, not counted by content |
 
 Anyone may stop it, enrolled or not, because that can only make it quieter. "Yes" is too
-short for a sure match, so inside an answer window only, a short sentence is sent as `sure=no`, and the session has to check
+short for a sure match, so inside an answer window only, a short sentence is sent as `sure=no`, and the conductor has to check
 before it relies on it.
 
 There is no language model in the gate. Rules can be tested, cost nothing, and cannot decide
 to be helpful.
 
-### To the session and back
+### To the conductor and back
 
-`earshot listen` prints one line for each call. The session runs it with Claude Code's
-Monitor tool, so each line wakes the session, just as `ondeck-head voice watch` does today:
+`ondeck-head voice listen` prints one line for each call. The conductor runs it with Claude Code's
+Monitor tool, so each line wakes it, just as `ondeck-head voice watch` does today:
 
 ```
-CALL c7 speaker="Player One" sure=yes text="where do I go next?"
+CALL c7 speaker="Player One" owner=yes sure=yes text="where do I go next?"
 ```
 
-- **The session never gets the stored name,** only the label. If a stored name is heard in the
+- **No Claude session gets the stored name,** only the label. If a stored name is heard in the
   words of a call, it is replaced by the label before the line is sent. When a reply contains a
   label, the Mac speaks the real name. A misheard name can slip past this, so likely misspellings
   can be listed for each person.
@@ -186,9 +210,9 @@ CALL c7 speaker="Player One" sure=yes text="where do I go next?"
   gap are kept for 60 seconds; one that expires gets the low tone. If no session has listened
   for 60 seconds, or none has yet, a call gets the low tone at once and is not kept.
 - A call may be delivered twice if the listener dies at the wrong moment. It has the same ID,
-  so the session ignores the second.
+  so the conductor ignores the second.
 - Claude Code treats these lines as events, not as the user typing. That is what we want:
-  speech from the room can ask for help but can never approve anything.
+  the words alone approve nothing. The lobby checks the call behind them.
 - **Channels, the other route,** carry a speaker name properly. They are a research preview,
   need a special start flag and may need an organisation setting, so they cannot join a
   session that is already running. Move to them if Monitor proves slow or unreliable.
@@ -197,18 +221,24 @@ Three commands go the other way:
 
 | Command | Does |
 |---|---|
-| `earshot say CALL TEXT` | Speaks the reply. One per call, at most 300 characters. More than 120 seconds after the session got the call, it becomes a held update instead, with a chime |
-| `earshot say --ask CALL TEXT` | The same, then opens the answer window for that caller |
-| `earshot notify TEXT` | For anything the session starts itself. Chimes once and holds the text |
+| `ondeck-head voice reply CALL TEXT` | Speaks the reply. One per call, at most 300 characters. More than 120 seconds after the conductor got the call, it becomes a held update instead, with a chime |
+| `ondeck-head voice reply --ask CALL TEXT` | The same, then opens the answer window for that caller. For the owner, up to 1,000 characters, so a read-back can be complete. Anything longer waits for the desk |
+| `ondeck-head voice notify [--urgent] TEXT` | For anything nobody asked for |
 
-**Updates the session starts:** chime and hold. It keeps the newest five for ten minutes and
-speaks them only on "Juno, go ahead". There is no urgent override in the first version. While
-quiet, it does not chime either.
+**Updates nobody asked for:** chime and hold. It keeps the newest five for ten minutes and speaks
+them only on "Claude, go ahead". A session that starts waiting for Michael is one of these.
+
+**Urgent ones are spoken** (Michael, 2026-12-29). Urgent means he asked to be told the moment it
+happens, or waiting ten minutes would lose or break something. A session merely waiting is not
+urgent. An urgent update is a chime and then one sentence of at most 150 characters, in a gap in the
+talk, at most one every five minutes; a second one inside that time is held. While quiet, nothing is
+spoken and nothing chimes, urgent or not. What counts as urgent is the conductor's judgment; the
+length, the spacing and the silence are enforced in code.
 
 Replies play one at a time, in order. Before speaking, it waits up to 3 seconds for a gap in
 the talk.
 
-These limits are in the program, not in the skill, so a session that forgets the rules still
+These limits are in the program, not in the skill, so a conductor that forgets the rules still
 cannot talk over the room.
 
 ### Its own voice and the game
@@ -230,8 +260,8 @@ The person needs to know at once that it heard them. The answer can take longer.
 | Moment | Target |
 |---|---|
 | End of sentence to heard chime | 1.5 s, of which 0.6 s is the pause that ends a sentence |
-| "Juno, stop" to silence | 1.5 s |
-| Heard chime to the start of the answer | Typically within 8 s when no tools are needed. Depends on the session; measured, not promised |
+| "Claude, stop" to silence | 1.5 s |
+| Heard chime to the start of the answer | From the conductor itself: typically within 8 s. Passed on to another session: longer, since two sessions take a turn each. Measured, not promised |
 
 A busy session may not see a call until its current step ends. The chime covers that wait.
 
@@ -239,8 +269,8 @@ A busy session may not see a call until its current step ends. The chime covers 
 
 - In normal use no audio is written to disk or sent anywhere. The models download once from
   Hugging Face; after that the program works offline.
-- What passes the gate goes into the Claude session, and so to Anthropic and into that
-  session's transcript, like typed text. That is true for both
+- What passes the gate goes into the conductor, and into the room session if it is passed on, and so
+  to Anthropic and into those transcripts, like typed text. That is true for both
   people: what the second family member asks it leaves the Mac as text. Their voice, voiceprint
   and stored name do not.
 - Only the two enrolled people can call it. Anyone else's words are dropped even if they say the
@@ -252,6 +282,8 @@ A busy session may not see a call until its current step ends. The chime covers 
 - **Deleting one person:** `earshot forget NAME` removes that person's voiceprint, name, label
   and spellings, and nobody else's. It works at once, even while listening, and drops their open
   calls. `earshot voices` lists who is stored. Text already in a Claude session is not removed.
+- The voice file sits outside the conductor's own folder, which that session may read without
+  asking, and its settings also deny reading it.
 - The voice file is left out of Time Machine backups, so no copy of it leaves with a backup disk
   and a deleted voice does not live on in one.
 - The room test needs one recording. It happens only if Michael says yes and both people agree, stays on
@@ -267,7 +299,8 @@ of 150 characters, and would send the reply text to them.
 ## The room test decides
 
 Each person reads 60 short lines that call the agent, in one continuous take, with the game
-playing at its usual volume. Then come five minutes of ordinary talk. The first 10 lines from
+playing at its usual volume. Then come five minutes of ordinary talk, with ten
+sentences in it that mention Claude without calling it. The first 10 lines from
 each person set the matching values, and the other 100 are scored. The recording goes through
 the real pause cutting and the real gate.
 
@@ -280,6 +313,7 @@ the real pause cutting and the real gate.
 | Heard chime, median | 1.5 s or less after the line ends |
 
 - **Wrong person fails:** propose one microphone per person, still local.
+- **It wakes during ordinary talk:** record a short second take with "Hey Claude" as the only form.
 - **Words fail but voices pass:** try another local transcriber.
 - **Nothing local passes:** stop. A cloud service is a new decision for Michael, not the next
   step. The second family member's voiceprint, name and recordings must not go to one.
@@ -290,23 +324,27 @@ pass mark there is no speech that nobody asked for, and no swapped names.
 
 ## Smallest first version
 
-One Mac, one microphone, two enrolled people, one session, the built-in voice, two chimes,
-and the rules above. It fixes who is talking and staying silent.
+One Mac, one microphone, two enrolled people, the existing conductor, one room session, the built-in
+voice, two chimes, and the rules above. It fixes who is talking and staying silent.
 
-Later, if wanted: a better voice, spoken urgent alerts, a phone as a microphone, starting it
-from ondeck.
+It is built on this Mac with `swift build`. Homebrew packaging comes later, as do a better voice, a
+phone as a microphone, and retiring `/voice call`.
 
-## Decisions for Michael
+## Decisions
 
-**Decided 2026-12-28:** a second family member may be enrolled, with their name, as long as it
-all stays on this Mac. Still open:
+**Decided by Michael:**
 
-1. **Go ahead with the room test?** It needs both people's agreement to one recording, kept on
-   this Mac and deleted afterwards. Suggested: yes.
-2. **Is local-only right,** with any cloud service ruled out unless he decides again?
-   Suggested: yes.
-3. **A new private repository for it?** Suggested: yes, a personal one, not a company one.
-4. **What name should it answer to?** Two or three syllables, not a name used at home or in the
-   game. "Claude" is a poor choice, because you say it about other sessions.
-5. **Chime and hold for unasked updates, with nothing urgent enough to be spoken?** Suggested:
-   yes, for the first evening at least.
+- A second family member may be enrolled, with their name, as long as it all stays on this Mac
+  (2026-12-28).
+- Run the room test (2026-12-29). Both people still have to agree to the recording when it is made.
+- It is ondeck's existing voice agent, in this repository, not a separate program or repository
+  (2026-12-29).
+- It answers to "Claude" (2026-12-29), unless the room test shows it cannot.
+- Urgent updates are spoken; the rest chime and wait (2026-12-29). The meaning of "urgent" above is
+  a proposal.
+
+**Follows from the first decision:** listening happens on the Mac, with no cloud service. If nothing
+local passes the room test, work stops and he decides again.
+
+**Still open:** approval of this version of the design. The new parts are "Who may do what" and what
+counts as urgent.
