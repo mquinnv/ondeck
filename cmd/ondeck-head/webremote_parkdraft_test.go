@@ -8,7 +8,7 @@ const parkDraftHarness = `
 const LOBBY = WebConductor.LOBBY;
 const els = { input: { value: '' } };
 const $ = id => els[id];
-const PAL = { q: '' }, KEYS = {};
+const PAL = { q: '' }, KEYS = {}, TK = { name: '', kept: '' };
 const swShown = () => S.view === LOBBY;
 let palOpen = false; const paletteOpen = () => palOpen;
 let S, toasts = [];
@@ -66,7 +66,7 @@ console.log(JSON.stringify(out));
 func TestWebRemoteNewSessionOpensOverDraft(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + "\n"
-	for _, f := range []string{"goView", "parkDraft", "restoreDraft", "pruneDrafts", "palHolds", "awaitNewTick"} {
+	for _, f := range []string{"goView", "parkDraft", "restoreDraft", "pruneDrafts", "conductors", "talkKept", "palHolds", "awaitNewTick"} {
 		src += jsFunction(t, page, f) + "\n"
 	}
 	wantHarness(t, runPageHarness(t, src+parkDraftHarness), map[string]any{

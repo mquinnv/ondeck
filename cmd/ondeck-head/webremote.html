@@ -1464,13 +1464,16 @@ function restoreDraft(name) {
   S.drafts.delete(name);
 }
 // A session that ended takes its parked draft with it, since its name may be
-// reused; the toast quotes the text so it isn't lost unseen.
+// reused; the toast quotes the text so it isn't lost unseen. The conductor's
+// is kept for the next one (talkKept).
 function pruneDrafts() {
   for (const [name, text] of [...S.drafts]) {
     if (byName(name) || S.headless.includes(name)) continue;
     S.drafts.delete(name);
+    if (name === TK.name) { talkKeep(text); continue; }
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
+  talkKept();
   for (const [name, list] of [...S.images]) {
     if (byName(name) || S.headless.includes(name)) continue;
     dropImages(name, list);
@@ -5380,7 +5383,7 @@ async function sendTyped() {
 // there is none. WebTalk decides what is read and when a message may go.
 const SAY_KEY = 'ondeck.remote.read-aloud';
 const SAY_START_MS = 3000;       // an utterance not started by then never will
-const TALK_AGAIN_MS = 700;       // two taps closer than this are one act
+const TALK_AGAIN_MS = 1500;      // a tap sooner after one that showed a reply is not an answer to it
 const TALK_EMPTY_MS = 1000;      // a box empty for less was not emptied by him
 const TALK_LATE_MS = 15000;      // a held message the phone slept on is not sent
 const TALK_START_MS = 50000;     // the lobby answers a start in 40 s at most
@@ -5398,9 +5401,10 @@ const TK = {
   mine: null,         // the one the text in the box answers; null with no text
   was: null,          // mine as the box was emptied: { mine, at }
   asked: 0,           // when Send asked him to look at a new reply; 0 once he has acted
-  out: null,          // his message until the lobby answers: { name, text, mine, at, undo }
+  out: null,          // his message until the lobby answers: { name, text, mine, at, undo, hushed }
   start: '',          // starting a conductor: '', 'asking' or 'listing'
   startBy: 0, startErr: '',
+  kept: '',           // text left for a conductor that has ended, until there is another
   box: null, boxSig: '',
 };
 // Nothing of a session's answers is drawn on this screen.
@@ -5420,6 +5424,7 @@ function openTalk() {
     }
   }
   goView(to, { talk: true });
+  if (S.current) TK.name = S.current;
   talkHasText();
   closeSheet(); render(); pollQueue();
 }
@@ -5438,7 +5443,7 @@ function talkLeave(v) {
   }
   sayStop();
   const name = S.current || TK.name;
-  if (v !== S.view && name && input.value.trim()) parkDraft(name);
+  if ((v !== S.view || !S.current) && name && input.value.trim()) parkDraft(name);
   Object.assign(TK, { st: WebTalk.create(), seen: NOWHERE, mine: null, was: null, asked: 0, start: '', startErr: '' });
   $('sendBtn').disabled = false;
 }
@@ -5461,6 +5466,14 @@ function talkTick() {
   if (to !== S.view) { goView(to, { talk: true }); talkHasText(); }
   if (S.current) TK.name = S.current;
 }
+// talkKept gives text left for a conductor that ended to the one there is now.
+function talkKept() {
+  const all = conductors();
+  if (!TK.kept || all.length !== 1) return;
+  giveBack(all[0].name, TK.kept, []);
+  TK.kept = '';
+}
+function talkKeep(text) { TK.kept = TK.kept ? TK.kept + '\n' + text : text; }
 // talkGone is the conductor's session ending under the screen.
 function talkGone(dropped) {
   if (TK.out && TK.out.undo) TK.out.undo();
@@ -5556,6 +5569,7 @@ async function talkPost(o, p) {
   const s = S.detail.session, held = CV.cv.items;
   sayStop();
   TK.st = WebTalk.sent(TK.st, held.length ? held[held.length - 1].id : '', CV.cv.id, !S.detail.conversation);
+  if (o.hushed) TK.st = WebTalk.hush(TK.st);
   pendGo(p);
   try {
     await api('/api/remote/send', { name: o.name, episode: s.episode, turn: s.turn, text: o.text, phone: true });
@@ -5583,7 +5597,8 @@ function talkBack(o, why, look) {
     input.value = input.value.trim() ? o.text + '\n' + input.value : o.text;
     TK.mine = o.mine; TK.asked = 0;
     autosize();
-  } else giveBack(o.name, o.text, []);
+  } else if (byName(o.name)) giveBack(o.name, o.text, []);
+  else { talkKeep(o.text); talkKept(); }
   if (why) note(o.name, why, true, undefined, look);
   if (S.talk) renderTalkBar();
 }
@@ -5616,6 +5631,13 @@ function sayClear() {
   if (window.speechSynthesis) window.speechSynthesis.cancel();
 }
 function sayStop() { sayClear(); if (S.talk) renderTalkBar(); }
+// sayHush is the Stop button: somebody may be near, so the rest of the answer
+// is not read either, as sayStop alone would have it.
+function sayHush() {
+  if (TK.out) TK.out.hushed = true;
+  TK.st = WebTalk.hush(TK.st);
+  sayStop();
+}
 // say speaks conversation items after what is being spoken.
 function say(list) {
   const pieces = list.flatMap(it => WebTalk.chunks(WebTalk.speech(it))).filter(x => x.trim());
@@ -5747,7 +5769,7 @@ function renderTalkBar() {
   const show = (id, on) => $(id).classList.toggle('hidden', !on);
   const can = talkCan(), d = S.detail;
   const news = can.ok && TK.mine !== null && TK.mine !== talkPlace();
-  set('talkState', news ? TALK_NEWS + ' Read it, then tap Send.' : can.ok && TK.asked ? 'Tap Send again to answer the new reply.'
+  set('talkState', news ? TALK_NEWS + ' Tap Send to go to it.' : can.ok && TK.asked ? 'Read it, then tap Send.'
     : can.ok ? 'Ready' : can.why === WebTalk.WORKING ? 'Working…' : can.why);
   $('sendBtn').disabled = !can.ok;
   show('talkOpen', !!(d && WebTalk.halted(d.session, d)) || !!(NOTE && NOTE.look && NOTE.name === S.current));
@@ -5767,7 +5789,7 @@ function playButton(it) {
 
 $('talkBtn').onclick = () => { if (S.talk) closeTalk(); else openTalk(); };
 $('talkOpen').onclick = () => { if (S.current) openSession(S.current); };
-$('talkStop').onclick = sayStop;
+$('talkStop').onclick = sayHush;
 $('talkHear').onclick = () => { if (SAY.again) sayFrom(SAY.again); };
 $('talkRead').onclick = () => sayTurn(!SAY.on);
 input.addEventListener('input', () => { if (S.talk) talkTyped(); });
@@ -5795,6 +5817,7 @@ function composerDraft() { return $('input').value.trim() || (imagesOf(S.current
 // noImages is why s takes no images now, or ''.
 function noImages(s) {
   if (!s) return 'Open a session first.';
+  if (S.talk) return 'Images can’t be sent from here; open the conductor’s own session for that.';
   if (s.codex) return 'Images can’t be sent to a Codex session yet.';
   if (s.dialog) return 'Answer the open question before sending images.';
   if (s.blocked || s.sleeping || !s.pane) return 'This session can’t take images now.';

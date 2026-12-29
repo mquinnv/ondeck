@@ -133,18 +133,20 @@ const WebTalk = (() => {
   }
 
   // pickVoice is a voice for lang ("en-US") that the browser says runs on the
-  // phone: the default one, else one for the same region, else any. null when
-  // there is none, and then nothing may be spoken.
+  // phone: one for the same region, else any, and of those a default one first
+  // (WebKit calls every voice a default). null when there is none, and then
+  // nothing may be spoken.
   function pickVoice(voices, lang) {
     const norm = (l) => String(l || '').toLowerCase().replaceAll('_', '-');
     const want = norm(lang), base = want.split('-')[0];
     const fit = (voices || []).filter((v) => v.localService === true && base && norm(v.lang).split('-')[0] === base);
-    return fit.find((v) => v.default) || fit.find((v) => norm(v.lang) === want) || fit[0] || null;
+    const near = fit.filter((v) => norm(v.lang) === want), from = near.length ? near : fit;
+    return from.find((v) => v.default) || from[0] || null;
   }
 
   // ---- which items ----
 
-  const create = () => ({ open: false, last: '', convo: '', fresh: false, prompt: '', words: '', worked: false, was: null });
+  const create = () => ({ open: false, last: '', convo: '', fresh: false, prompt: '', words: '', worked: false, hushed: false, was: null });
 
   // after: whether item id a sits after b ("<offset>-<n>"); '' is before all.
   function after(a, b) {
@@ -163,7 +165,10 @@ const WebTalk = (() => {
 
   // refused takes back a sent whose message the lobby did not take: the answer
   // waited for before it, if any, is waited for again, from where it was.
-  const refused = (st) => st.was || create();
+  const refused = (st) => (st.hushed ? hush(st.was || create()) : st.was || create());
+
+  // hush passes over the rest of the answer waited for. The next sent ends it.
+  const hush = (st) => ({ ...st, hushed: true });
 
   // take gives what is new of the answer in items, the conversation convo.
   // busy is busy()'s answer. The wait closes at the end of the turn, or, for a
@@ -194,7 +199,7 @@ const WebTalk = (() => {
       const another = it.kind === 'prompt' && !it.aside && !(it.phone && it.text === next.words);
       if (another || it.kind === 'end') return { st: { ...next, open: false }, say };
       if (it.kind !== 'text') continue;
-      say.push({ id: it.id, text: it.text, ...((it.cut || it.short) && { cut: true }) });
+      if (!next.hushed) say.push({ id: it.id, text: it.text, ...((it.cut || it.short) && { cut: true }) });
       next.last = it.id;
       if (it.end) return { st: { ...next, open: false }, say };
     }
@@ -255,6 +260,6 @@ const WebTalk = (() => {
     return { ok: true, why: '' };
   }
 
-  return { speechText, chunks, pickVoice, speech, create, sent, refused, take, busy, place, halted, canSend, WORKING };
+  return { speechText, chunks, pickVoice, speech, create, sent, refused, hush, take, busy, place, halted, canSend, WORKING };
 })();
 if (typeof module !== 'undefined') module.exports = WebTalk;

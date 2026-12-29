@@ -26,6 +26,7 @@ async function advance(ms) {
   NOW = to; await tick();
 }
 N.prototype.addEventListener = function (ev, f) { (this.on = this.on || {})[ev] = f; };
+N.prototype.contains = function (n) { for (; n; n = n.parentNode) if (n === this) return true; return false; };
 const WIDE = { matches: false };
 const ids = {}, $ = id => ids[id] = ids[id] || Object.assign(el(id === 'main' ? 'main' : 'div'), { id, value: '' });
 LIVE = $('main');
@@ -54,6 +55,7 @@ const toast = m => toasts.push(m);
 let offers = 0; const confirmSheet = () => { offers++; };
 const nop = () => {}, none = () => null;
 let polls = 0; const pollQueue = () => { polls++; }, pollDetail = nop, closeSheet = nop, autosize = nop, renderThumbs = nop, fitView = nop, setComposerHeight = nop, renderHead = nop;
+const palHolds = () => false, answeredHeld = () => false, dropImages = nop;
 const loadEarlier = nop, apiBanner = nop, nextBar = nop, renderComposer = nop, attachLongPress = nop, prChip = none, familyLine = none, svTop = none, renderRail = nop, renderSleeper = nop;
 const screenBusy = () => false, renderScreen = nop, renderEmpty = nop, svNumberChips = c => c, SCR = { card: null }, pageError = e => { throw e; };
 const isGlobalFailure = e => e.code === 'offline', handleApiFailure = nop, handleWriteFailure = () => false;
@@ -61,7 +63,7 @@ const openSession = name => { opened.push(name); goView(name); render(); };
 const render = () => { renderDetail(); };
 const LOBBY = WebConductor.LOBBY, PAL = {}, KEYS = {};
 const S = { talk: false, sessions: [], queue: [], view: LOBBY, viewByConductor: false, get current() { return this.view === LOBBY ? null : this.view; },
-  detail: null, detailError: '', detailAt: 0, online: true, apiError: '', queueAt: 1, drafts: new Map(), images: new Map(), outgoing: '', awaitNew: null, suggestOn: true, replies: ['go on'] };
+  detail: null, detailError: '', detailAt: 0, online: true, apiError: '', queueAt: 1, drafts: new Map(), images: new Map(), outgoing: '', awaitNew: null, headless: [], conduct: false, cond: WebConductor.create(), banner: 'none', suggestOn: true, replies: ['go on'] };
 const byName = n => S.sessions.find(s => s.name === n), imagesOf = () => [];
 const input = $('input');
 let pendingSend = null, NOTE = null;
@@ -89,7 +91,16 @@ const his = (text, o) => { add({ kind: 'prompt', text, phone: true, ...o }); };
 const shown = id => !$(id).classList.contains('hidden');
 const state = () => $('talkState').textContent;
 const type = t => { input.value = t; input.on.input(); };
-const tap = () => { $('sendBtn').on.touchstart({ preventDefault() {} }); $('sendBtn').on.touchend({ preventDefault() {}, changedTouches: [] }); };
+// A finger put down does nothing: iOS counts no tap, so no speech, until it lifts.
+const press = () => {
+  const now = () => JSON.stringify([said, input.value, calls.length, CV.pending.length, TK.mine, TK.asked]), was = now();
+  $('sendBtn').on.touchstart({ preventDefault() {} });
+  if (now() !== was) throw new Error('touchstart acted: ' + was + ' to ' + now());
+};
+const lift = at => { document.elementFromPoint = () => at; $('sendBtn').on.touchend({ preventDefault() {}, changedTouches: [{ clientX: 1, clientY: 1 }] }); };
+const tap = () => { press(); lift($('sendBtn')); };
+// poll is pollQueue with these sessions, in its order.
+const poll = list => { S.sessions = list; pruneDrafts(); if (S.current && !byName(S.current)) talkGone(false); if (S.talk) talkTick(); conductTick(); render(); };
 const last = () => calls[calls.length - 1];
 const noteText = () => NOTE ? NOTE.msg : '';
 const sent = async () => { tap(); await advance(1800); const c = last(); c.ok({ ok: true }); await tick(); };
@@ -102,7 +113,7 @@ func talkSource(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + string(webConvoJS) + string(webTalkJS) + fakeDOM + talkHarness
 	src += placingSource(t, "goView", "parkDraft", "restoreDraft", "takeInput", "giveBack", "sendWithUndo", "note", "sendErr", "clearNote", "renderNote",
-		"pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends")
+		"pruneDrafts", "conductTick", "composerDraft", "outgoing", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends")
 	return src + pageSlice(t, page, "// ---------- the conductor screen ----------", "// ---------- images in the composer ----------") +
 		pageSlice(t, page, "// Return sends on the phone keyboard", "async function sendTyped(") +
 		jsFunction(t, page, "sendTyped") + "\n" + talkDrive
@@ -159,7 +170,7 @@ finish(async () => {
 func TestTalkScreen(t *testing.T) {
 	got := runPageHarness(t, talkSource(t)+`
 finish(async () => {
-  reply('1. one\n1. two\n5. five'); his('ok'); reply('done');
+  reply('1. one\n1. two\n5. five\n\nOr:\n\n1. one\n1. two'); his('ok'); reply('done');
   S.sessions = [other, session()]; openTalk(); show();
   const li = tags($('main'), 'li').map(x => x.value);
   out.numbers = li;
@@ -178,9 +189,9 @@ finish(async () => {
   out.normal = [classed($('main'), 'talk-play').length, tags($('main'), 'li').map(x => x.value === undefined)];
 });
 `)
-	off := []any{true, true, true}
+	off := []any{true, true, true, true, true}
 	wantHarness(t, got, map[string]any{
-		"numbers": []any{1.0, 1.0, 5.0}, "plays": []any{"Hear this reply", "Hear this reply"}, "answers": 0.0, "sameCard": true,
+		"numbers": []any{1.0, 1.0, 5.0, 1.0, 2.0}, "plays": []any{"Hear this reply", "Hear this reply"}, "answers": 0.0, "sameCard": true,
 		"ready": []any{"Ready", false, false}, "working": []any{"Working…", true, false},
 		"dialog": []any{"The conductor has a question open.", true, true},
 		"opened": []any{[]any{"desk"}, false, "desk"}, "blocked": []any{true, true},
@@ -205,11 +216,11 @@ finish(async () => {
   tap(); await advance(3000); out.firstTap = [posts().length, input.value, state()];
   tap(); tap(); await advance(1800); out.secondTap = posts().slice(1).map(p => [p.text, p.turn]); last().ok({}); await tick();
   // A double tap is one act.
-  type('yes'); reply('And z?'); show(); tap(); await advance(200); tap(); await advance(3000); out.doubleTap = [posts().length, input.value];
+  type('yes'); reply('And z?'); show(); tap(); await advance(1400); tap(); await advance(3000); out.doubleTap = [posts().length, input.value];
   // Return held down is not a second act.
   type(''); await advance(2000); type('yes'); reply('And w?'); show();
   const key = r => input.on.keydown({ key: 'Enter', repeat: r, preventDefault() {} });
-  key(false); await advance(900); key(true); await advance(3000); out.heldReturn = posts().length;
+  key(false); await advance(1600); key(true); await advance(3000); out.heldReturn = posts().length;
   // Text emptied for a moment, as dictation does, was still begun before.
   type(''); await advance(2000); type('yes'); reply('And v?'); show(); type(''); type('yes.'); tap(); await advance(3000); out.redictated = posts().length;
   // Begun while the conductor worked.
@@ -218,12 +229,14 @@ finish(async () => {
   type(''); await advance(2000); for (let i = 0; i < 30; i++) reply('line'); show(); CV.scroll.scrollTop = 40; convoScrolled();
   reply('And r?'); show(); type('yes'); out.unseen = [CV.fresh.hidden, state()];
   tap(); await advance(3000); out.unseenTap = [posts().length, CV.stick];
+  // A finger that slides off sends nothing.
+  type(''); await advance(2000); type('no'); press(); lift(el('div')); await advance(3000); out.slid = [posts().length, input.value];
   // It came while the phone was locked.
   type(''); await advance(2000); type('yes'); document.hidden = true; reply('And s?'); show(); document.hidden = false; show(); tap(); await advance(3000); out.hidden = posts().length;
 });
 `)
-	news := "There is a new reply. Read it, then tap Send."
-	again := "Tap Send again to answer the new reply."
+	news := "There is a new reply. Tap Send to go to it."
+	again := "Read it, then tap Send."
 	wantHarness(t, got, map[string]any{
 		"held": []any{"", 0.0, "Sending…"}, "oneAtATime": []any{"next", 0.0},
 		"post":  map[string]any{"name": "desk", "episode": "ep10", "turn": "@at-10", "text": "go on", "phone": true},
@@ -231,7 +244,7 @@ finish(async () => {
 		"news":  []any{"yes", news, false}, "firstTap": []any{1.0, "yes", again},
 		"secondTap": []any{[]any{"yes", "@at-40"}}, "doubleTap": []any{2.0, "yes"},
 		"heldReturn": 2.0, "redictated": 2.0, "early": 2.0,
-		"unseen": []any{false, news}, "unseenTap": []any{2.0, true}, "hidden": 2.0,
+		"unseen": []any{false, news}, "unseenTap": []any{2.0, true}, "hidden": 2.0, "slid": []any{2.0, "no"},
 	})
 }
 
@@ -298,6 +311,18 @@ finish(async () => {
   const speak = async () => { await ask('go'); reply('Long.\nLonger.'); show(); spoken(); };
   const cut = () => [spoken(), shown('talkStop'), shown('talkHear')];
   await speak(); $('talkStop').onclick(); out.stop = cut();
+  // Stop between two parts is for the whole answer, but not for the play button, or the next.
+  await ask('parts'); spoken(); reply('Part one.', { end: false }); show({ waiting: false }); out.part = spoken(); $('talkStop').onclick(); spoken();
+  reply('Private part two.', { end: false }); show({ waiting: false }); out.partTwo = [spoken(), shown('talkStop')];
+  classed($('main'), 'talk-play').pop().onclick(); out.partPlayed = spoken(); heard();
+  reply('Part three.'); show(); out.partThree = spoken();
+  await ask('next'); spoken(); reply('Next.'); show(); out.next = spoken(); heard();
+  // Stop on another reply while his message waits out its Undo is for its answer too.
+  type('later'); tap(); classed($('main'), 'talk-play')[0].onclick(); $('talkStop').onclick(); await advance(1800); last().ok({}); await tick();
+  his('later'); reply('Later.'); spoken(); show(); out.later = spoken();
+  // A page that was hidden reads on.
+  await ask('hide'); reply('H one.', { end: false }); show({ waiting: false }); document.hidden = true; docOn.visibilitychange(); document.hidden = false; spoken();
+  reply('H two.'); show(); out.readsOn = spoken(); heard();
   await speak(); type('new'); tap(); out.newSend = cut(); await advance(1800); last().ok({}); await tick();
   his('new'); reply('ok'); show(); $('talkStop').onclick();
   await speak(); document.hidden = true; docOn.visibilitychange(); out.hide = cut(); document.hidden = false;
@@ -313,6 +338,7 @@ finish(async () => {
 	wantHarness(t, got, map[string]any{
 		"offAtFirst": "false", "off": "", "on": []any{"true", "on", "(quiet)"}, "unprompted": "", "unlock": "(quiet)",
 		"speaking": true, "order": "First part.|Second.\n|Third line.", "silent": []any{false, 0.0}, "notice": "",
+		"part": "Part one.", "partTwo": []any{"", false}, "partPlayed": "Private part two.", "partThree": "", "next": "Next.", "later": "", "readsOn": "H two.",
 		"stop": []any{"(cut)", false, false}, "newSend": []any{"(cut)|(quiet)", false, false}, "hide": []any{"(cut)", false, false},
 		"pagehide": []any{"(cut)", false, false}, "switchOff": []any{"(cut)", false, false}, "leave": "(cut)", "reopened": "",
 		"asleep": "", "awake": "While away.", "play": "Old.",
@@ -376,7 +402,68 @@ console.log(JSON.stringify(out));
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if !strings.Contains(jsFunction(t, page, "conductTick"), "S.talk") {
-		t.Error("conducting must hold still on the conductor screen")
-	}
+}
+
+// Conducting holds still while the screen is open, and goes on once it is closed.
+func TestTalkHoldsConducting(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+`
+finish(async () => {
+  const wait = { ...other, since_unix: 5 }, now = () => [S.talk, S.current];
+  S.conduct = true; S.queue = ['voice']; S.sessions = [wait, session()];
+  openTalk(); poll([wait, session()]); poll([wait, session()]); out.open = now();
+  poll([wait]); poll([wait]); out.none = now();
+  poll([wait, session()]); closeTalk(); poll([wait, session()]); out.closed = now();
+});
+`)
+	wantHarness(t, got, map[string]any{"open": []any{true, "desk"}, "none": []any{true, nil}, "closed": []any{false, "voice"}})
+}
+
+// Text left on the screen of a conductor that has ended is for the next one.
+func TestTalkKeepsTextForTheNextConductor(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+`
+const lost = () => toasts.filter(m => m.includes('unsent draft')).length;
+const next = { ...session(), name: 'desk-2' };
+finish(async () => {
+  reply('Shall I?');
+  // From the queue, and from another session.
+  for (const from of [LOBBY, 'voice']) {
+    poll([other, session()]); goView(from); openTalk(); show(); type('yes, but later');
+    poll([other]); closeTalk(); const key = from === LOBBY ? 'Queue' : '';
+    out['left' + key] = [S.current, input.value];
+    poll([other]); poll([other]); poll([other, next]);
+    out['elsewhere' + key] = [S.current, input.value, lost()];
+    openTalk(); out['back' + key] = [S.current, input.value, TK.mine === ''];
+    type(''); closeTalk(); goView(LOBBY);
+  }
+  // It ends after he has left.
+  poll([other, session()]); openTalk(); show(); type('hm'); closeTalk(); poll([other]); poll([other, next]); openTalk(); out.after = [input.value, lost()];
+  // The screen is open, on none, when the next one comes; and a draft of another session's still goes with it.
+  type(''); closeTalk(); poll([other, session()]); openTalk(); show(); type('wait'); poll([other]); closeTalk(); poll([other]); openTalk(); poll([other, next]); out.comes = [S.current, input.value, TK.mine === ''];
+  // Refused after he had left and it had ended, with the next one already listed.
+  type(''); closeTalk(); poll([other, session()]); openTalk(); show(); type('late'); tap(); await advance(1800);
+  poll([other]); closeTalk(); poll([other, next]); openTalk(); closeTalk(); last().no('gone', 'gone'); await tick(); poll([other, next]);
+  openTalk(); out.refused = [input.value, lost(), TK.mine === '']; type(''); closeTalk();
+  S.drafts.set('voice', 'mine'); poll([next]); out.others = [S.drafts.has('voice'), lost()];
+});
+`)
+	back := []any{"desk-2", "yes, but later", true}
+	wantHarness(t, got, map[string]any{
+		"leftQueue": []any{nil, ""}, "elsewhereQueue": []any{nil, "", 0.0}, "backQueue": back,
+		"left": []any{"voice", ""}, "elsewhere": []any{"voice", "", 0.0}, "back": back,
+		"after": []any{"hm", 0.0}, "comes": []any{"desk-2", "wait", true}, "others": []any{false, 1.0}, "refused": []any{"late", 0.0, true},
+	})
+}
+
+// The screen has nowhere to show an image, so it takes none.
+func TestTalkTakesNoImages(t *testing.T) {
+	page := string(webRemoteHTML)
+	got := runPageHarness(t, talkSource(t)+"const IMAGE_TYPES = ['image/png'], IMAGE_BYTES = 10, IMAGE_MAX = 5; let up = 0; const startImage = () => ({ n: ++up });\n"+
+		jsFunction(t, page, "noImages")+"\n"+jsFunction(t, page, "addImages")+`
+finish(async () => {
+  reply('a'); S.sessions = [other, session()]; openTalk(); show({ pane: true });
+  addImages([{ type: 'image/png', size: 1 }]); out.talk = [up, noteText().includes('Images can’t be sent from here')];
+  closeTalk(); goView('desk'); addImages([{ type: 'image/png', size: 1 }]); out.own = up;
+});
+`)
+	wantHarness(t, got, map[string]any{"talk": []any{0.0, true}, "own": 1.0})
 }

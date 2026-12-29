@@ -25,6 +25,9 @@ test('speechText: a line for each list item, numbers kept', () => {
   assert.equal(speechText('- one\n- two\n  - deep'), 'one\ntwo\ndeep');
   assert.equal(speechText('3. three\n4. four'), '3. three\n4. four');
   assert.equal(speechText('1. a\n3. b\n4. c\n4. d'), '1. a\n3. b\n4. c\n4. d');
+  assert.equal(speechText('2. a\n2. b\n5. c'), '2. a\n2. b\n5. c');
+  assert.equal(speechText('1. a\n1. b\n1. c'), '1. a\n2. b\n3. c');
+  assert.equal(speechText('1. a'), '1. a');
   assert.equal(speechText('- [x] built\n- [ ] sent'), 'Done: built\nNot done: sent');
 });
 
@@ -147,14 +150,31 @@ test('chunks: a long text takes no long time', () => {
   fits('\n'.repeat(50000));
 });
 
+test('hush: the rest of the answer is passed over, not the next one', () => {
+  const { hush } = require('./webtalk.js');
+  const a = [mine('200-0'), text('300-0', 'one')], b = [...a, text('400-0', 'two', true)];
+  const first = take(sent(create(), '', 'c'), a, true, 'c');
+  assert.equal(first.say.length, 1);
+  const rest = take(hush(first.st), b, true, 'c');
+  assert.deepEqual([rest.say, rest.st.open], [[], false]);
+  assert.equal(take(sent(rest.st, '400-0', 'c'), [...b, mine('500-0'), text('600-0', 'three', true)], true, 'c').say.length, 1);
+  // A message the lobby refused brings the hushed answer back, still hushed.
+  assert.deepEqual(take(refused(sent(hush(first.st), '300-0', 'c')), b, true, 'c').say, []);
+  assert.deepEqual(take(refused(hush(sent(first.st, '300-0', 'c'))), b, true, 'c').say, []);
+});
+
 // ---- pickVoice ----
 
-test('pickVoice: only a local voice in the language, the default first', () => {
+test('pickVoice: only a local voice in the language, his region first', () => {
   const v = (name, lang, localService, def) => ({ name, lang, localService, default: !!def });
   const cloud = v('cloud', 'en-US', false, true), us = v('us', 'en-US', true), gb = v('gb', 'en_GB', true), de = v('de', 'de-DE', true, true);
   assert.equal(pickVoice([cloud, de, gb, us], 'en-US'), us);
   assert.equal(pickVoice([cloud, de, gb, us], 'en-AU'), gb);
-  assert.equal(pickVoice([us, v('d', 'en-GB', true, true)], 'en-US').name, 'd');
+  // WebKit calls every voice a default.
+  const au = v('au', 'en-AU', true, true);
+  assert.equal(pickVoice([au, us], 'en-US'), us);
+  assert.equal(pickVoice([au, us, v('us2', 'en-US', true, true)], 'en-US').name, 'us2');
+  assert.equal(pickVoice([gb, au], 'en-US'), au);
   assert.equal(pickVoice([cloud, de], 'en-US'), null);
   assert.equal(pickVoice([v('unsaid', 'en-US', undefined)], 'en-US'), null);
   assert.equal(pickVoice([v('fil', 'fil-PH', true)], 'fi'), null);

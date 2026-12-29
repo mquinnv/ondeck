@@ -488,6 +488,8 @@ const WebConvo = (() => {
       if (!nm || nm.ordered !== first.ordered) break;
       m = nm; i = k;
     }
+    // One number repeated throughout is markdown's way to have them counted.
+    if (items.slice(1).every((it) => it.n === first.start)) items.forEach((it) => { delete it.n; });
     out.push({ t: 'list', ordered: first.ordered, start: first.start, items });
     return i;
   }

@@ -1834,15 +1834,17 @@ once more.
 
 - **Sending** gives you two seconds to undo. Your message answers the reply that was on
   screen when you began writing. If a newer reply comes in, nothing is sent: the text stays
-  in the box, the first tap on Send shows you the reply, and the next one sends. So a "yes"
-  can't land on a read-back you haven't seen.
+  in the box, a tap on Send takes you to the reply, and another, once you have had a moment to
+  read it, sends. So a "yes" can't land on a read-back you haven't seen. Text left there when
+  the conductor ends waits for the next one. Images can't be sent from this screen.
 - **When it can't be sent**, because the conductor is working, has a question open or has text
   in its prompt, the words go back in the box with the reason. **Open its session** takes you
   to the ordinary view of the conductor when that is where you can clear it.
 - **Read aloud** speaks the answers to what you send, and is off until you turn it on. That
   phone's browser remembers it. Notices you didn't ask for are shown, not spoken. The play
-  button under a reply speaks that one. **Stop**, sending, leaving the screen and locking the
-  phone all silence it. If iOS blocks the speech, **Tap to hear the reply** appears. Anyone
+  button under a reply speaks that one. **Stop** silences it for the rest of that answer.
+  Sending and leaving the screen silence it too, and so does locking the phone, though anything
+  new in the answer is read when you come back. If iOS blocks the speech, **Tap to hear the reply** appears. Anyone
   near the phone hears what it says.
 - **Approvals** work as they do at the desk: the conductor reads back what it would do, and
   waits for your yes. This screen has no yes button.
