@@ -1,7 +1,8 @@
 # ondeck's voice agent: knows who is talking, silent unless called
 
-Date: 2026-12-28, revised 2026-12-29 with Michael's answers. Status: design, awaiting his
-approval of this version. Nothing is built.
+Date: 2026-12-28, revised 2026-12-29 with Michael's answers. Status: the room test tool is built
+and waits for him to run it; the rest of the room part waits for its result. He approved the
+[phone part](#the-phone) on 2026-12-29, and it does not wait for the room test.
 
 ## Recommendation
 
@@ -35,7 +36,8 @@ wrong, from that session:
 - Silence unless called. This matters more than catching every call.
 - The voice conductor ondeck already has, not a second agent. It still reaches every session.
 - Only Michael can approve anything or steer the fleet.
-- No audio leaves the Mac, and none is written to disk in normal use.
+- No audio from the room leaves the Mac, and none is written to disk in normal use. Sound from the
+  phone goes to the Mac and nowhere else.
 - **Voiceprints, enrolled people's names and recordings stay on this Mac.** Michael set this as
   the condition for enrolling a second family member (2026-12-28).
 
@@ -44,7 +46,7 @@ wrong, from that session:
 - Natural back-and-forth conversation. This is call and answer.
 - Labelling people who are not enrolled, or a transcript of the room.
 - Wider approval powers. What voice may approve today stays the limit.
-- Phones, glasses, Windows, Linux, or listening when nobody started it.
+- Hands-free listening on the phone, glasses, Windows, Linux, or listening when nobody started it.
 
 ## It has failed, even if it runs, when
 
@@ -267,7 +269,7 @@ A busy session may not see a call until its current step ends. The chime covers 
 
 ### Privacy
 
-- In normal use no audio is written to disk or sent anywhere. The models download once from
+- In normal use no audio from the room is written to disk or sent anywhere. The models download once from
   Hugging Face; after that the program works offline.
 - What passes the gate goes into the conductor, and into the room session if it is passed on, and so
   to Anthropic and into those transcripts, like typed text. That is true for both
@@ -295,6 +297,104 @@ About **$0 an evening** for listening and speaking, using the Mac's built-in voi
 usage comes from the existing plan and should fall, since only calls reach the session. That
 has not been measured. An ElevenLabs voice instead would be about $0.60 for a hundred replies
 of 150 characters, and would send the reply text to them.
+
+## The phone
+
+Michael wants to use the conductor from his iPhone (2026-12-29). The phone remote at `/remote`
+gets a **conductor screen**. He types or holds a button to talk, and the phone reads the answer
+aloud. It is the same conductor session, reached the way the phone remote already reaches every
+session. The room listener has no part in it, so it does not wait for the room test.
+
+```
+iPhone page  -- text ------------------------------> lobby -> conductor's prompt
+             -- held sound -> lobby -> earshot (words) -> back to the page, then sent as text
+iPhone voice <------------- the conductor's reply, as text ---------------------------------
+```
+
+### Two steps
+
+1. **Conductor screen:** the conversation, a message box, and replies read aloud. Speaking to it
+   works through the iPhone keyboard's own dictation. If no conductor is running, a button starts one.
+2. **Hold to talk:** hold the button, speak, let go. The Mac turns the sound into words. They show on
+   the page for about two seconds with Undo, then go to the conductor. Sliding off the button before letting go discards it.
+
+Hands-free is left out. So are notifications, and anything while the page is closed or the phone is locked.
+
+### Who may do what
+
+| Who | From the phone |
+|---|---|
+| Someone the phone remote lets in: the token, or a listed sign-in | Counts as Michael typing to the conductor, as it does today |
+| Anyone else, on the tailnet or not | Nothing |
+| The second person | Nothing. They get no token and no sign-in. Their one room session is reached by voice in the room |
+
+- **What changes:** in the room, a matched voice shows who is asking. On the phone there is **no voice
+  matching**. The token on the phone shows it, plus a finger on the button. So whoever holds the
+  unlocked phone is treated as Michael. That is already true: the phone remote can type into every
+  session. The conductor screen adds no power the token does not have.
+- **Someone near the phone** can be heard while the button is held. The words are shown before they
+  are sent, for that reason.
+- **Approvals do not change.** The conductor proposes, reads back the exact action, and waits. The
+  lobby runs it only after a message typed or spoken after the proposal. The desk-only list holds.
+- **A yes cannot come too early.** While the conductor is working, the page sends nothing. The lobby
+  refuses a message if the conductor has moved on, or has a newer reply than the page was showing, and the
+  words go back in the box. There is no yes button: he says or types it.
+- **The conductor knows it came from the phone.** The lobby puts `[phone]` before the text. The skill
+  then treats it like speech, which may be misheard. It also means that nothing sent from this
+  screen can start a slash, `!` or `#` command.
+- **When the room part is built,** a phone message is its own source, typed by the lobby and counted as
+  the owner's. It never opens a window for a voice in the room, and a voice in the room never
+  answers a read-back made to the phone.
+
+### Privacy
+
+What changes from the rules above:
+
+| Rule for the room | On the phone |
+|---|---|
+| No audio leaves the Mac | Sound travels from the iPhone to the Mac, encrypted by Tailscale and HTTPS. It goes nowhere else |
+| The microphone is on while `earshot` runs | Only while the button is held. The page turns it off at release, and shows when it is on. Longest hold: 60 seconds |
+| Only enrolled voices get through | Whatever is said while the button is held is turned into words, whoever says it |
+
+- **No sound is stored,** on the phone or the Mac, not even for a moment on disk. It is held in memory, turned into
+  words by the same local model as the room, and dropped.
+- **No cloud speech service.** If the Mac cannot do it (`earshot` missing, models not downloaded, not
+  over HTTPS), the button says why, and the keyboard still works. There is no fallback to a service.
+- **Not through Cloudflare.** The phone remote can also be opened through Cloudflare Access, which
+  decrypts what passes. Hold to talk is refused there. Typed text is not, as today.
+- **The words** go to the conductor, and so to Anthropic and into its transcript, like typed text.
+  A stored name or listed spelling heard in them becomes the label first. Text from the
+  keyboard is not changed.
+- **Keyboard dictation is Apple's, not ours.** Depending on the iPhone's settings and language, Apple may
+  process it on its servers. ondeck cannot see or control that. It is the stopgap until hold to talk works.
+- **Replies are read aloud by a voice on the phone.** The page uses only voices the browser says are local, and stays
+  silent without one. Others near the phone can hear it, so reading aloud is off until he turns it on, stops
+  when he presses talk, and stops when the page is hidden.
+- **Logs** hold counts and timings, never words.
+- The page shows the conductor's conversation, which the phone remote already does.
+
+### What is read aloud
+
+Only the answer to a message sent from this screen: what the conductor writes from then until it is back at its
+prompt. Anything it says unprompted, such as a session that starts waiting, is shown and not
+spoken. Each reply has a button to hear it. Commands in a read-back are spoken as written, and the
+screen always shows the exact text. If the conductor itself stops on a prompt of
+Claude Code's, the screen says so and links to the session's own view.
+
+### Setting it up
+
+An iPhone gives a page the microphone only over HTTPS. `tailscale serve` provides that, with the
+listener on loopback, as the README describes. Step 1 works without it.
+
+### Checks on a real iPhone
+
+These need Michael, his phone and his voice. Until they are done, the phone part is built but not proven:
+
+1. The first reply is read aloud after he turns speech on, and again after the phone was locked and unlocked.
+2. Hold to talk asks for the microphone once, and iOS's microphone mark goes out when he lets go.
+3. Speech comes from the loudspeaker at normal volume after he has talked.
+4. A read-back is complete, and his yes runs it, once.
+5. All of it again with the page opened from the home screen.
 
 ## The room test decides
 
@@ -327,8 +427,8 @@ pass mark there is no speech that nobody asked for, and no swapped names.
 One Mac, one microphone, two enrolled people, the existing conductor, one room session, the built-in
 voice, two chimes, and the rules above. It fixes who is talking and staying silent.
 
-It is built on this Mac with `swift build`. Homebrew packaging comes later, as do a better voice, a
-phone as a microphone, and retiring `/voice call`.
+It is built on this Mac with `swift build`. Homebrew packaging comes later, as do a better voice,
+hands-free on the phone, and retiring `/voice call`.
 
 ## Decisions
 
@@ -342,9 +442,14 @@ phone as a microphone, and retiring `/voice call`.
 - It answers to "Claude" (2026-12-29), unless the room test shows it cannot.
 - Urgent updates are spoken; the rest chime and wait (2026-12-29). The meaning of "urgent" above is
   a proposal.
+- The phone (2026-12-29): hold to talk in the existing phone remote over Tailscale HTTPS, words made on
+  the Mac with no cloud speech service, replies spoken on the phone, hands-free later. The conductor
+  screen comes first. It is built without waiting for the room test, and approvals keep their
+  read-back and his yes.
 
 **Follows from the first decision:** listening happens on the Mac, with no cloud service. If nothing
 local passes the room test, work stops and he decides again.
 
-**Still open:** approval of this version of the design. The new parts are "Who may do what" and what
-counts as urgent.
+**Still open:** approval of the room part's "Who may do what" and of what counts as urgent. In the
+phone part, the details he did not name are proposals: the `[phone]` mark, reading aloud only what he asked
+for, two seconds to undo, and no hold to talk through Cloudflare.
