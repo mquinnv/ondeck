@@ -877,6 +877,15 @@ the time it understood, and text it can't read as a time stays a free-text block
 no day is the next one to come. This also works in the phone remote's blocker field. An agent
 uses `ondeck-head defer --until "3:30 PM" --reason "<goal>"`.
 
+The phone remote also has an **Until** row on its Defer, Sleep and Edit blocker sheets:
+**No time**, **In 1 hour**, **Tomorrow 9 AM**, **Pick…**, and the browser's own date and time
+field, which says how far off the time is. Editing starts from the time already set, with the
+reason alone in the text box. **No time** removes it. The time is the moment the phone shows,
+even when the phone's time zone is not the Mac's. A time that has passed, or is more than 300
+days off, is refused, and the sheet stays open. The palette opens the sheet on **Pick…** with
+**Defer \<name> until a date and time…** and **Sleep \<name> until a date and time…**.
+If the session is already deferred, **Defer \<name> until…** opens **Edit blocker**.
+
 For a defer you make often, set a key for it in `defer.presets`:
 
     defer:
@@ -1254,24 +1263,24 @@ Open the conductor with:
 ondeck-head voice start
 ```
 
-or, in the lobby or the browser remote's palette (on a wide screen), type `voice` and
-pick **Start voice conductor**. On a phone, tap **Voice** beside New, under the
-header's ⌄. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
-`$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers
-it to itself; the lobby, phone and glasses still show it, so a prompt in the
-conductor itself is visible at the desk. They never conduct to it, and never
-move you off it because a turn of the call started. The lobby, the status page
-and the browser remote's switchboard view show it with a `VOICE` badge. The
-session runs in Claude Code's `default` permission mode, not the `auto` mode
-other sessions launch in (the launcher takes `ONDECK_PERMISSION_MODE`), and its
-settings allow only `ondeck-head voice` and the `ondeck-voice` skill. So
-anything else it tries stops on screen for you to approve. The settings also
-deny `curl`, `wget`, `env`, `printenv`, `tmux`, `python`, `node`, `nc`, `cat`
-and reading your `summary.api_key_file`, as a second line. The mode is part of
-the session's recorded claude command, so the head's restart keeps it; a reboot
-restore does not bring the conductor back, so start it again. If the
-conductor is already running, the command says so. Switch to the session and
-type `/voice call`. Claude Code has no way to start a call for you.
+or, in the lobby or the browser remote's palette (on a wide screen), type `voice`
+and pick **Start voice conductor**. On a phone, tap **Voice** beside New, under
+the header's ⌄. It launches a session named `voice` in
+`~/.local/state/ondeck/voice` (under `$XDG_STATE_HOME` if set). It is marked as
+the conductor, so voice never offers it to itself; the lobby, phone and glasses
+still show it, so a prompt in the conductor itself is visible at the desk. They
+never conduct to it, and never move you off it because a turn of the call started.
+The lobby, the status page and the browser remote's switchboard view show it with
+a `VOICE` badge. The session runs in Claude Code's `default` permission mode, not
+the `auto` mode other sessions launch in (the launcher takes
+`ONDECK_PERMISSION_MODE`), and its settings allow only `ondeck-head voice` and the
+`ondeck-voice` skill. So anything else it tries stops on screen for you to
+approve. The settings also deny `curl`, `wget`, `env`, `printenv`, `tmux`,
+`python`, `node`, `nc`, `cat` and reading your `summary.api_key_file`, as a second
+line. The mode is part of the session's recorded claude command, so the head's
+restart keeps it; a reboot restore does not bring the conductor back, so start it
+again. If the conductor is already running, the command says so. Switch to the
+session and type `/voice call`. Claude Code has no way to start a call for you.
 
 To give the conductor a project of its own, set `voice.dir` in `config.yml`:
 
@@ -1567,18 +1576,21 @@ For each waiting session it shows:
   shows, or the NORMAL-mode box holds a draft, or the screen isn't one it
   recognises, the remote refuses the send instead of offering to replace. The
   `/done` button and the remote end-session (`/exit`) follow the same rule.
-- **Skip**, **Defer** (anything typed, up to 200 characters, becomes the blocker) and **Esc** (shown on
+- **Skip**, **Defer** (anything typed, up to 200 characters, becomes the blocker; the
+  **Until** row can add [a time](#deferring-until-a-time)) and **Esc** (shown on
   an open question, or as **Interrupt** on a busy session). Skip only
   affects the phone: the session comes back on its next waiting spell, or
   when nothing else is waiting. Defer sets the lobby's `d` mark (free text only: it never links to
   another session, and clearing it doesn't message the session), so a session you
   defer leaves both queues.
 - **Sleep**, beside Defer: the lobby's `s`. It asks for the blocker (pre-filled
-  with anything typed, or the current blocker), defers the session and shuts
+  with anything typed, or the current blocker) and, on the **Until** row, for a
+  time if you want one. It defers the session and shuts
   its tmux session down. Like the lobby, it only sleeps an idle session; a busy
   one is refused, with the reason under the blocker box. On a wide screen the
   `s` key opens the same box with only what you have typed filled in; `S` uses
-  the current blocker when nothing is typed.
+  the current blocker when nothing is typed. For a session deferred until a
+  time, `s` opens with its time, and with its reason when nothing is typed.
 - **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
   since it has no pane: its view shows the summary, the blocker and the last
   prompt, with **Wake** (brings it back, still deferred, without moving the
@@ -1589,10 +1601,12 @@ For each waiting session it shows:
   and the palette can also **Forget** it, for a sleeper that can no longer wake.
   Sending, keys and Defer's clear are refused with "asleep" until it wakes.
   These go through the lobby, which runs its own keys' code for them:
-  `POST /api/remote/sleep {name, reason}` and
+  `POST /api/remote/sleep {name, reason, until}` and
   `POST /api/remote/wake {name, note, undefer}`, plus
-  `POST /api/remote/defer {name, on: true, reason}` on a sleeping name for
-  Edit blocker. They answer 409 `busy` (sleep refused, with the lobby's
+  `POST /api/remote/defer {name, on: true, reason, until}` on a sleeping name for
+  Edit blocker. On a defer or sleep, `until` is the time in Unix seconds; 0 or
+  absent is no time. A time that has passed, or is more than 300 days off, is
+  refused with 400 `when`. They answer 409 `busy` (sleep refused, with the lobby's
   reason), 409 `asleep` / `awake` / `waking`, 404 `gone`, 400 `note` (a
   note without `undefer`), 502 `launch` (a wake whose launcher failed, with
   its last stderr line), 504 `timeout` (the lobby did not finish: 5 seconds
@@ -1602,14 +1616,14 @@ For each waiting session it shows:
 **The header.** On a phone, two pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
 waiting, the list button, `>_` and a ⌄ that opens the rest (topic, activity,
-related sessions, PR, facts, usage meters, and Conduct, New, Voice
-(starts the voice conductor), Sign in with Cloudflare and the colour scheme). It starts folded, and remembers your choice in
-that browser. The second says what the session is about: its topic, or else what
-it is doing now, or else your last prompt, or else the project's description. It
-is cut with an ellipsis when it is too long, and it isn't there when the session
-has none of the four. When the lobby can't be reached, the first line says
-"offline" in place of the waiting count. Error banners and the next-waiting bar
-stay in view.
+related sessions, PR, facts, usage meters, and Conduct, New, Voice (starts the
+voice conductor), Sign in with Cloudflare and the colour scheme). It starts
+folded, and remembers your choice in that browser. The second says what the
+session is about: its topic, or else what it is doing now, or else your last
+prompt, or else the project's description. It is cut with an ellipsis when it is
+too long, and it isn't there when the session has none of the four. When the lobby
+can't be reached, the first line says "offline" in place of the waiting count.
+Error banners and the next-waiting bar stay in view.
 
 **With the keyboard up** on a phone, the session fills the part of the window
 that is left: the header folds to its two lines, the action buttons, suggestions
@@ -1653,11 +1667,12 @@ switchboard `⌘K` goes to the search line instead.
 
 Both list only what the web can already do, and leave out what doesn't apply:
 
-- **Both:** new session (`n`), new session with a chosen account (`N`), start voice
-  conductor (`voice`, `conductor` or `call`; below), pause or resume conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and
-  help (`?`). A deferred session also has edit blocker (`D`) and sleep, edit
-  blocker (`S`). A sleeping one has wake and undefer (`s`), edit blocker (`S`)
-  and forget (`X`).
+- **Both:** new session (`n`), new session with a chosen account (`N`), start
+  voice conductor (`voice`, `conductor` or `call`; below), pause or resume
+  conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and help
+  (`?`). An awake session also has defer until and sleep until a date and time. A
+  deferred session also has edit blocker (`D`) and sleep, edit blocker (`S`). A
+  sleeping one has wake and undefer (`s`), edit blocker (`S`) and forget (`X`).
 - **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`)
   and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
@@ -1667,12 +1682,13 @@ Both list only what the web can already do, and leave out what doesn't apply:
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
 
-**Start voice conductor**, a phone's **Voice** button, is the lobby's action, run by the lobby without moving the
-desk. The page opens the session once it is listed and tells you to type `/voice call`
-there; if it can't start, the page shows the lobby's reason. It isn't offered while
-the conductor is running. It uses `POST /api/remote/voice {}`, which answers
-`{name}`, 409 `busy` (another launch is in flight), 502 `launch`, 504 `timeout` (it
-may still be starting) and 503 `nolobby`.
+**Start voice conductor**, a phone's **Voice** button, is the lobby's action, run
+by the lobby without moving the desk. The page opens the session once it is listed
+and tells you to type `/voice call` there; if it can't start, the page shows the
+lobby's reason. It isn't offered while the conductor is running. It uses
+`POST /api/remote/voice {}`, which answers `{name}`, 409 `busy` (another launch is
+in flight), 502 `launch`, 504 `timeout` (it may still be starting) and 503
+`nolobby`.
 
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,

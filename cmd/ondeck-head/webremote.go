@@ -624,6 +624,9 @@ type remoteSession struct {
 	Model       string `json:"model,omitempty"`
 	Deferred    bool   `json:"deferred"`
 	DeferReason string `json:"defer_reason,omitempty"`
+	// DeferUntil is the time a deferred session's defer waits on, in Unix
+	// seconds, for the picker to start from; 0 for none.
+	DeferUntil int64 `json:"defer_until,omitempty"`
 	// Sleeping and SleptAt (RFC 3339) as on the status page: a sleeping
 	// session has no pane, so the page shows Wake, Undefer and Edit
 	// blocker in place of the screen and composer.
@@ -876,6 +879,9 @@ func toRemoteSession(s swSession, queue int) remoteSession {
 	}
 	if s.Deferred {
 		rs.DeferReason = sanitizeDeferReason(s.DeferReason)
+		if at, ok := untilEventTime(s.DeferEvent); ok {
+			rs.DeferUntil = at.Unix()
+		}
 	}
 	if at, verdict, reason, ok := parseEndResult(s.EndResult); ok {
 		rs.EndResult = &remoteEndResult{At: at, Verdict: verdict, Reason: reason}
@@ -1551,6 +1557,8 @@ type remoteDeferReq struct {
 	Name   string `json:"name"`
 	On     bool   `json:"on"`
 	Reason string `json:"reason"`
+	// Until is the picker's time in Unix seconds, 0 for none; only with On.
+	Until int64 `json:"until,omitempty"`
 }
 
 type remoteEndReq struct {
@@ -2390,6 +2398,9 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 	}
 	if len([]rune(body.Reason)) > remoteDeferReasonMaxRunes {
 		remoteError(w, http.StatusBadRequest, "long", fmt.Sprintf("the reason is over %d characters", remoteDeferReasonMaxRunes))
+		return
+	}
+	if body.On && !remoteTimed(w, &body.Reason, body.Until) {
 		return
 	}
 	r.writeMu.Lock()

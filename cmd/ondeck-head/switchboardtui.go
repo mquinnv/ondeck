@@ -589,8 +589,8 @@ type swModel struct {
 	sleeping map[string]bool
 	// autoWaking names the wakes in flight that the blocker watch started.
 	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
-	// to the record's SleptAt: the watch leaves it alone until a manual wake
-	// or a new record of that name.
+	// to the record's SleptAt: the watch leaves it alone until a manual wake,
+	// an edit to another event or time, or a new record of that name.
 	autoWaking     map[string]bool
 	autoWakeFailed map[string]int64
 	// wakeSwitching names the wakes in flight that end in a switch of the
