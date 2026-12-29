@@ -37,6 +37,8 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
         "Claude's wrong again",
         "Claude\u{2019}s wrong again",
         "Claude Code is slow",
+        "Claude Code's being slow today",
+        "Claude Code\u{2019}s being slow today",
         "Claude said no",
         "Claude says no",
         "Claude thinks so",
@@ -65,6 +67,24 @@ private let claude = WakeName(name: "Claude", aliases: ["Claud"])
     ])
     func stopOrQuietWinsWhereverItIs(heard: String, text: String) {
         #expect(claude.parse(heard) == .called(text))
+    }
+
+    @Test(arguments: [
+        ("Claude, stop, stop!", "stop, stop!"),
+        ("Claude, quiet quiet.", "quiet quiet."),
+        ("Claude, stop, quiet.", "stop, quiet."),
+        ("Claude! Stop! I'm on the phone.", "Stop!"),
+        ("Claude. Quiet, quiet. Please.", "Quiet, quiet."),
+        ("Claude, stop. Claude! Quiet!", "Quiet!"),
+    ])
+    func repeatedOrSeparatedCommands(heard: String, text: String) {
+        #expect(claude.parse(heard) == .called(text))
+    }
+
+    @Test(arguments: ["Hey.", "okay?"])
+    func anEmptyAliasIsDropped(heard: String) {
+        let sloppy = WakeName(name: "Claude", aliases: ["", " ", "..."])
+        #expect(sloppy.parse(heard) == .none)
     }
 
     @Test func aListedCloudCountsLikeTheName() {

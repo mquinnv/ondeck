@@ -57,7 +57,9 @@ public struct Gate: Sendable {
     /// Lets `speaker` answer without the name. `time` is when the question ended.
     public mutating func openAnswer(for speaker: String, at time: Double) {
         if isQuiet { return }
-        open(Window(person: speaker, opened: time, isAnswer: true), from: time)
+        // The question is newer than anything they were already waiting to say.
+        windows.removeAll { $0.person == speaker }
+        windows.append(Window(person: speaker, opened: time, isAnswer: true))
     }
 
     public mutating func hear(_ utterance: Utterance) -> GateAction {
@@ -65,7 +67,8 @@ public struct Gate: Sendable {
         let address = name.parse(utterance.text)
 
         if isQuiet {
-            guard case .called(let text) = address, words(text) == ["come", "back"],
+            guard !utterance.overlapsAgent,
+                  case .called(let text) = address, words(text) == ["come", "back"],
                   utterance.speaker.enrolledName != nil else { return .ignore }
             isQuiet = false
             return .comeBack
@@ -80,11 +83,8 @@ public struct Gate: Sendable {
 
     private mutating func called(_ text: String, _ utterance: Utterance) -> GateAction {
         let command = words(text)
+        if let hush = Hush(command) { return obey(hush) }
         switch command {
-        case ["stop"]:
-            return stop()
-        case ["quiet"]:
-            return quieten()
         case ["come", "back"], ["go", "ahead"]:
             if utterance.overlapsAgent { return .ignore }
             guard utterance.speaker.enrolledName != nil else { return .didNotCatch }
@@ -107,47 +107,41 @@ public struct Gate: Sendable {
         case .unsure: person = nil
         case .unknown, .mixed: return .didNotCatch
         }
-        open(Window(person: person, opened: utterance.end, isAnswer: false), from: utterance.start)
+        // Heard late, it must not add a turn beside a window opened since.
+        if !windows.contains(where: { $0.person == person && $0.opened > utterance.start }) {
+            windows.removeAll { $0.person == person }
+            windows.append(Window(person: person, opened: utterance.end, isAnswer: false))
+        }
         return .opened
     }
 
     /// A sentence without the name, which counts only inside a window.
     private mutating func followUp(_ utterance: Utterance) -> GateAction {
-        // A person's own window goes before one that anyone may use.
-        let usable = windows.indices.filter {
-            windows[$0].accepts(utterance.speaker, from: utterance.start)
-        }
-        guard let index = usable.first(where: { windows[$0].person != nil }) ?? usable.first else {
+        let start = utterance.start
+        guard windows.contains(where: { $0.accepts(utterance.speaker, from: start) }) else {
             return .ignore
         }
         guard let person = utterance.speaker.enrolledName else { return .ignore }
 
         let said = words(utterance.text)
-        if said == ["stop"] { return stop() }
-        if said == ["quiet"] { return quieten() }
+        if let hush = Hush(said) { return obey(hush) }
         if utterance.overlapsAgent || said.isEmpty { return .ignore }
-        windows.remove(at: index)
+        // One sentence uses up every window its speaker could have used.
+        windows.removeAll {
+            ($0.accepts(utterance.speaker, from: start) || $0.person == person) && $0.opened <= start
+        }
         let sure = utterance.speaker == .known(person)
         return .call(speaker: person, sure: sure, text: utterance.text)
     }
 
-    private mutating func stop() -> GateAction {
+    private mutating func obey(_ hush: Hush) -> GateAction {
         windows = []
-        return .stopSpeaking
-    }
-
-    private mutating func quieten() -> GateAction {
-        windows = []
+        if hush == .stop { return .stopSpeaking }
         isQuiet = true
         return .quiet
     }
 
     /// Speech that began at `start` leaves alone any window opened after that.
-    private mutating func open(_ window: Window, from start: Double) {
-        windows.removeAll { $0.person == window.person && $0.opened <= start }
-        windows.append(window)
-    }
-
     private mutating func closeWindows(of person: String, asOf start: Double) {
         windows.removeAll { ($0.person == person || $0.person == nil) && $0.opened <= start }
     }

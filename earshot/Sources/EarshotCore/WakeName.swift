@@ -19,7 +19,9 @@ public struct WakeName: Sendable {
     private static let aboutIt: Set = ["code", "said", "says", "thinks", "was"]
 
     public init(name: String, aliases: [String], heyOnly: Bool = false) {
-        let listed = ([name] + aliases).map { $0.lowercased() }
+        // An alias with nothing to say would match a sentence with no words.
+        let spoken = aliases.filter { $0.contains { $0.isLetter || $0.isNumber } }
+        let listed = ([name] + spoken).map { $0.lowercased() }
         soundalike = listed[0] == "claude" && !listed.contains("cloud") ? "cloud" : nil
         spellings = listed + (soundalike.map { [$0] } ?? [])
         self.heyOnly = heyOnly
@@ -29,8 +31,8 @@ public struct WakeName: Sendable {
         let sentences = sentences(of: text)
         // A "stop" or "quiet" wins wherever it is: it can only make the agent
         // quieter. "quiet" includes "stop", so it wins over that.
-        let commands = sentences.compactMap(command)
-        if let winner = commands.first(where: { words($0) == ["quiet"] }) ?? commands.first {
+        let commands = commands(in: sentences)
+        if let winner = commands.first(where: { Hush(words($0)) == .quiet }) ?? commands.first {
             return .called(winner)
         }
         for sentence in sentences {
@@ -41,11 +43,17 @@ public struct WakeName: Sendable {
         return .none
     }
 
-    /// What follows the name, if the sentence is a call to stop or be quiet.
-    private func command(_ sentence: Substring) -> String? {
-        guard let start = endOfName(in: sentence) else { return nil }
-        let rest = afterPunctuation(sentence[start...])
-        return [["stop"], ["quiet"]].contains(words(rest)) ? rest : nil
+    /// The calls to stop or be quiet. The command is in the sentence with the
+    /// name, or in the next one if the name is all that sentence holds.
+    private func commands(in sentences: [Substring]) -> [String] {
+        sentences.indices.compactMap { index in
+            guard let start = endOfName(in: sentences[index]) else { return nil }
+            var rest = afterPunctuation(sentences[index][start...])
+            if words(rest).isEmpty, index + 1 < sentences.endIndex {
+                rest = afterPunctuation(sentences[index + 1])
+            }
+            return Hush(words(rest)) == nil ? nil : rest
+        }
     }
 
     /// Where the name ends, if the sentence calls it.
@@ -61,7 +69,7 @@ public struct WakeName: Sendable {
         for spelling in spellings {
             guard let after = dropWord(spelling, from: head) else { continue }
             if after.first?.isWhitespace == true,
-               let next = words(after).first, Self.aboutIt.contains(next),
+               let next = words(after).first, Self.aboutIt.contains(withoutPossessive(next)),
                after.drop(while: \.isWhitespace).first?.isLetter == true {
                 continue
             }
@@ -86,6 +94,10 @@ public struct WakeName: Sendable {
         return after
     }
 
+    private func withoutPossessive(_ word: String) -> String {
+        word.hasSuffix("'s") || word.hasSuffix("\u{2019}s") ? String(word.dropLast(2)) : word
+    }
+
     private func afterPunctuation(_ text: Substring) -> String {
         var rest = text.drop { $0.isWhitespace || ",;:.!?…-–—".contains($0) }
         while rest.last?.isWhitespace == true { rest.removeLast() }
@@ -105,6 +117,17 @@ public struct WakeName: Sendable {
         }
         if start < text.endIndex { sentences.append(text[start...]) }
         return sentences
+    }
+}
+
+/// Words that are nothing but "stop" and "quiet", said any number of times.
+/// Any "quiet" makes it quiet, which includes stopping.
+enum Hush: Equatable {
+    case stop, quiet
+
+    init?(_ words: [String]) {
+        guard !words.isEmpty, words.allSatisfy({ $0 == "stop" || $0 == "quiet" }) else { return nil }
+        self = words.contains("quiet") ? .quiet : .stop
     }
 }
 

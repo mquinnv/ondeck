@@ -72,6 +72,17 @@ private func asked() -> Gate {
         #expect(g.hear(said("Claude, stop. Seriously.", alex)) == .stopSpeaking)
     }
 
+    @Test(arguments: [
+        ("Claude, stop, stop!", GateAction.stopSpeaking),
+        ("Claude! Stop! I'm on the phone.", .stopSpeaking),
+        ("Claude, quiet, quiet.", .quiet),
+        ("Claude, stop, quiet!", .quiet),
+    ])
+    func insistingStillWorks(text: String, action: GateAction) {
+        var g = gate()
+        #expect(g.hear(said(text, .unknown, overlapping: true)) == action)
+    }
+
     @Test func commandsAreOnlyCommandsWhenNothingElseFollows() {
         var g = gate()
         #expect(g.hear(said("Claude, stop me if I'm wrong", alex)) == call("alex", "stop me if I'm wrong"))
@@ -122,7 +133,7 @@ private func asked() -> Gate {
         #expect(g.hear(said("where next?", alex, at: 4)) == call("alex", "where next?"))
     }
 
-    @Test(arguments: [("Stop.", GateAction.stopSpeaking), ("quiet", .quiet)])
+    @Test(arguments: [("Stop.", GateAction.stopSpeaking), ("stop, stop!", .stopSpeaking), ("quiet", .quiet)])
     func aBareCommandFromItsPersonActs(text: String, action: GateAction) {
         var g = named()
         #expect(g.hear(said(text, alex, at: 2)) == action)
@@ -133,8 +144,10 @@ private func asked() -> Gate {
     func stopAndQuietFromAnyoneCloseEveryWindow(command: String) {
         var g = named()
         g.openAnswer(for: "sam", at: 1)
-        _ = g.hear(said(command, .unknown, at: 2))
-        _ = g.hear(said("Claude, come back.", alex, at: 3))
+        if g.hear(said(command, .unknown, at: 2)) == .quiet {
+            // An unsure voice brings it back without using up anyone's window.
+            #expect(g.hear(said("Claude, come back.", maybeAlex, at: 3)) == .comeBack)
+        }
         #expect(g.hear(said("where next?", alex, at: 4)) == .ignore)
         #expect(g.hear(said("yes", sam, at: 5)) == .ignore)
     }
@@ -196,6 +209,28 @@ private func asked() -> Gate {
         #expect(g.hear(said("Claude.", alex, at: 3)) == .opened)
         #expect(g.hear(said("yes", maybeAlex, at: 6)) == call("alex", "yes", sure: false))
     }
+
+    @Test func aLateNameAloneDoesNotGiveASecondTurn() {
+        var g = Self.askedAtFive()
+        _ = g.hear(said("Claude.", alex, at: 3))
+        #expect(g.hear(said("yes", alex, at: 6)) == call("alex", "yes"))
+        #expect(g.hear(said("and then?", alex, at: 7)) == .ignore)
+    }
+
+    @Test func oneSentenceUsesUpEveryWindowItsSpeakerHolds() {
+        var g = Self.askedAtFive()
+        _ = g.hear(said("Claude.", maybeSam, at: 6))
+        #expect(g.hear(said("yes", alex, at: 8)) == call("alex", "yes"))
+        #expect(g.hear(said("and then?", alex, at: 9)) == .ignore)
+    }
+
+    @Test func aQuestionReplacesANameWindowOpenedAfterItEnded() {
+        var g = gate()
+        _ = g.hear(said("Claude.", alex, at: 5))
+        g.openAnswer(for: "alex", at: 4)
+        #expect(g.hear(said("yes", alex, at: 5)) == call("alex", "yes"))
+        #expect(g.hear(said("and then?", alex, at: 7)) == .ignore)
+    }
 }
 
 @Suite struct GateQuietTests {
@@ -218,6 +253,12 @@ private func asked() -> Gate {
     func aStrangerCannotBringItBackAndGetsNoTone(speaker: Speaker) {
         var g = Self.quietened()
         #expect(g.hear(said("Claude, come back.", speaker, at: 2)) == .ignore)
+    }
+
+    @Test func comeBackOverItsOwnVoiceIsIgnored() {
+        var g = Self.quietened()
+        #expect(g.hear(said("Claude, come back.", alex, at: 2, overlapping: true)) == .ignore)
+        #expect(g.hear(said("Claude, where next?", alex, at: 4)) == .ignore)
     }
 
     @Test(arguments: [alex, maybeSam])
