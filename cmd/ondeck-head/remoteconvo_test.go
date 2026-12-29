@@ -16,6 +16,16 @@ func TestParseConvoLine(t *testing.T) {
 	prompt := func(text, from string) []convoItem {
 		return []convoItem{{ID: "7-0", Kind: "prompt", Text: text, From: from}}
 	}
+	// aside is a prompt that began no turn.
+	aside := func(text, from string) []convoItem {
+		items := prompt(text, from)
+		items[0].Aside = true
+		return items
+	}
+	ended := func(stop, blocks string) string {
+		return `{"type":"assistant","message":{"stop_reason":"` + stop + `","content":[` + blocks + `]}}`
+	}
+	endMark := convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "end"}}}
 	peer := `"origin":{"kind":"peer","name":"sess","fromMode":"prompting","body":"do the thing"}`
 	huge := strings.Repeat("x", convoTextRunes+5)
 	hugeJSON, _ := json.Marshal(huge)
@@ -38,7 +48,12 @@ func TestParseConvoLine(t *testing.T) {
 		{"meta", `{"type":"user","isMeta":true,"message":{"content":"caveat"}}`, convoRec{}, false},
 		{"compact summary", `{"type":"user","isCompactSummary":true,"message":{"content":"summary"}}`, convoRec{}, false},
 		{"harness text", `{"type":"user","message":{"content":"<task-notification>x</task-notification>"}}`, convoRec{}, false},
-		{"interrupt", `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}`, convoRec{}, false},
+		{"interrupt", `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}`, endMark, true},
+		{"interrupt beside a result", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1"},{"type":"text","text":"[Request interrupted by user for tool use]"}]}}`,
+			convoRec{Off: 7, Items: endMark.Items, Resolved: []string{"t1"}}, true},
+		{"interrupt, meta", `{"type":"user","isMeta":true,"message":{"content":"[Request interrupted by user]"}}`, convoRec{}, false},
+		{"command Claude Code answers", `{"type":"user","message":{"content":"<command-name>/color</command-name><command-args>red</command-args>"}}`,
+			convoRec{Off: 7, Items: aside("/color red", "")}, true},
 		{"peer brief", `{"type":"user","isMeta":true,` + peer + `,"message":{"content":"<x>"}}`,
 			convoRec{Off: 7, Items: prompt("do the thing", "sess")}, true},
 		{"peer brief unnamed", `{"type":"user","isMeta":true,"origin":{"kind":"peer","fromMode":"prompting","body":"b"},"message":{"content":"<x>"}}`,
@@ -47,11 +62,11 @@ func TestParseConvoLine(t *testing.T) {
 		{"peer blank body", `{"type":"user","isMeta":true,"origin":{"kind":"peer","fromMode":"prompting","body":"  "},"message":{"content":"<x>"}}`, convoRec{}, false},
 		{"peer wrong mode", `{"type":"user","isMeta":true,"origin":{"kind":"peer","fromMode":"other","body":"b"},"message":{"content":"<x>"}}`, convoRec{}, false},
 		{"attachment string", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"later"}}`,
-			convoRec{Off: 7, Items: prompt("later", ""), queued: true}, true},
+			convoRec{Off: 7, Items: aside("later", ""), queued: true}, true},
 		{"attachment blocks", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"p"},{"type":"image"}]}}`,
-			convoRec{Off: 7, Items: prompt("p [image]", ""), queued: true}, true},
+			convoRec{Off: 7, Items: aside("p [image]", ""), queued: true}, true},
 		{"attachment peer", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"<x>","isMeta":true,"origin":{"kind":"peer","name":"n","fromMode":"prompting","body":"brief"}}}`,
-			convoRec{Off: 7, Items: prompt("brief", "n"), queued: true}, true},
+			convoRec{Off: 7, Items: aside("brief", "n"), queued: true}, true},
 		{"attachment meta", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"x","isMeta":true}}`, convoRec{}, false},
 		{"attachment harness", `{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"<task-notification>x"}}`, convoRec{}, false},
 		{"attachment other type", `{"type":"attachment","attachment":{"type":"hook_success","commandMode":"prompt","prompt":"x"}}`, convoRec{}, false},
@@ -60,6 +75,18 @@ func TestParseConvoLine(t *testing.T) {
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "ok"}, {ID: "7-1", Kind: "tool", Tool: "Bash", Text: "ls -la"}}}, true},
 		{"reply's last words", `{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}`,
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "a"}, {ID: "7-1", Kind: "text", Text: "b", End: true}}}, true},
+		{"API error", `{"type":"assistant","isApiErrorMessage":true,"message":{"stop_reason":"stop_sequence","content":[{"type":"text","text":"API Error: 500"}]}}`,
+			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "API Error: 500", End: true}}}, true},
+		{"a subagent's last words", `{"type":"assistant","isSidechain":true,"message":{"stop_reason":"end_turn","content":[{"type":"text","text":"a"}]}}`, convoRec{}, false},
+		{"thinking after the last words", ended("end_turn", `{"type":"text","text":"a"},{"type":"thinking","thinking":"hm"}`),
+			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "a", End: true}}}, true},
+		// Its words are in the next record, or Claude Code asks for them.
+		{"thinking alone at the end", ended("end_turn", `{"type":"thinking","thinking":"hm"}`), convoRec{}, false},
+		{"blank words at the end", ended("end_turn", `{"type":"text","text":" "}`), endMark, true},
+		{"out of tokens", ended("max_tokens", `{"type":"text","text":"a"}`),
+			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "a", End: true, Short: true}}}, true},
+		{"out of context", ended("model_context_window_exceeded", `{"type":"text","text":"a"}`),
+			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "a", End: true, Short: true}}}, true},
 		{"words before a tool", `{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"a"}]}}`,
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "text", Text: "a"}}}, true},
 		{"words before a pause", `{"type":"assistant","message":{"stop_reason":"pause_turn","content":[{"type":"text","text":"a"}]}}`,
@@ -92,7 +119,7 @@ func TestParseConvoLine(t *testing.T) {
 		{"compact boundary", `{"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}`,
 			convoRec{Off: 7, Items: []convoItem{{ID: "7-0", Kind: "divider", Text: "Conversation compacted"}}}, true},
 		{"local command", `{"type":"system","subtype":"local_command","content":"<command-name>/color</command-name><command-args>red</command-args>"}`,
-			convoRec{Off: 7, Items: prompt("/color red", "")}, true},
+			convoRec{Off: 7, Items: aside("/color red", "")}, true},
 		{"local command, no name", `{"type":"system","subtype":"local_command","content":"<command-name></command-name><command-args>red</command-args>"}`, convoRec{}, false},
 		{"local command output", `{"type":"system","subtype":"local_command","content":"<local-command-stdout>x</local-command-stdout>"}`, convoRec{}, false},
 		{"system other", `{"type":"system","subtype":"informational","content":"x"}`, convoRec{}, false},

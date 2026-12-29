@@ -8,12 +8,15 @@
 // https links become links; every other construct, tags and odd schemes
 // included, stays text.
 //
-//   block:  {t:'p', c} | {t:'h', level, c} | {t:'code', lang, text}
-//         | {t:'list', ordered, start, items:[{task, c:block[]}]}
+//   block:  {t:'p', c} | {t:'h', level, c} | {t:'code', lang, info?, text}
+//         | {t:'list', ordered, start, items:[{task, n?, c:block[]}]}
 //         | {t:'quote', c:block[]} | {t:'hr'}
 //         | {t:'table', align, head:inline[][], rows:inline[][][]}
 //   inline: {t:'text', v} | {t:'code', v} | {t:'b'|'i'|'s', c} | {t:'a', href, c}
 //         | {t:'br'}
+//
+// info is a fence's whole first line, when it has more than the language. n is
+// an ordered item's own number, when counting up from start does not give it.
 //
 // The rest are the page's decisions, as pure functions: create, apply,
 // rows, heldBack, openPlan, pickView, setManual, settlePending, shownSends,
@@ -264,7 +267,7 @@ const WebConvo = (() => {
     if (len < 3) return null;
     const info = l.slice(k).trim();
     if (ch === '`' && info.includes('`')) return null;
-    return { ch, len, ind, lang: info.split(' ')[0] };
+    return { ch, len, ind, lang: info.split(' ')[0], info };
   }
   function closesFence(l, f) {
     const t = l.trim();
@@ -388,7 +391,7 @@ const WebConvo = (() => {
           i++;
         }
         if (i < n) i++; // the closing fence
-        out.push({ t: 'code', lang: f.lang, text: body.join('\n') });
+        out.push({ t: 'code', lang: f.lang, ...(f.info !== f.lang && { info: f.info }), text: body.join('\n') });
         continue;
       }
       const h = headingAt(l);
@@ -477,7 +480,8 @@ const WebConvo = (() => {
         task = b[1] !== ' ';
         body[0] = b.slice(4);
       }
-      items.push({ task, c: blocks(body, depth + 1) });
+      const counted = !m.ordered || m.start === first.start + items.length;
+      items.push({ task, ...(!counted && { n: m.start }), c: blocks(body, depth + 1) });
       let k = i;
       while (k < n && isBlank(lines[k])) k++;
       const nm = k < n ? markerAt(lines[k]) : null;
@@ -562,12 +566,13 @@ const WebConvo = (() => {
 
   // rows folds consecutive tool items into one row, keyed by its first item so
   // a run the reader opened stays open as it grows. Items in `hidden` (a Set
-  // of ids) and /color commands are left out first.
+  // of ids), /color commands and `end` marks (an interrupted turn) are left
+  // out first.
   function rows(items, hidden) {
     const out = [];
     let run = null;
     for (const item of items) {
-      if ((hidden && hidden.has(item.id)) || colorCommand(item)) continue;
+      if ((hidden && hidden.has(item.id)) || item.kind === 'end' || colorCommand(item)) continue;
       if (item.kind !== 'tool') { run = null; out.push({ id: item.id, kind: item.kind, item }); continue; }
       if (run) { run.items.push(item); continue; }
       run = { id: item.id, kind: 'tools', items: [item], label: '' };

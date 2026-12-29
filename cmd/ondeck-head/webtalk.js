@@ -6,29 +6,33 @@
 // never change an argument.
 //
 // Only the answer to a message sent from the screen is read. st is one such
-// wait, { open, last, convo, fresh, prompt, worked }:
+// wait, { open, last, convo, fresh, prompt, words, worked, was }:
 //
 //   last    the item he had seen when he sent, then the last one given
 //   convo   the conversation it was sent in
 //   fresh   it was sent to a conductor with no conversation yet
-//   prompt  his message, once the conversation has it
+//   prompt  his message, once the conversation has it, and its words
 //   worked  the conductor was seen working after that
+//   was     the wait this one replaced, for a send that is refused
 //
 // The state the lobby publishes lags the conversation, and the page can sleep
 // through any of it, so the conversation decides: the answer starts after his
-// own message and ends at the text marked `end`, a turn's last words.
+// own message and ends at the text marked `end`, a turn's last words, at an
+// item of kind `end`, a turn stopped short, or at a prompt that began another.
 const WebTalk = (() => {
   const parse = (typeof WebConvo !== 'undefined' ? WebConvo : require('./webconvo.js')).markdown;
 
   // ---- words to speak ----
 
   // STAR and LINE stand in for a "*" or "_" that belongs to a path, a pattern
-  // or a sum, so the parser does not take it for emphasis and drop it.
-  const STAR = '\uE000', LINE = '\uE001';
+  // or a sum, so the parser does not take it for emphasis and drop it. BAR is a
+  // "|" inside code, which would end a table's cell.
+  const STAR = '\uE000', LINE = '\uE001', BAR = '\uE002';
   const isWord = (c) => /[A-Za-z0-9]/.test(c);
   function shield(src) {
-    if (src.includes(STAR) || src.includes(LINE)) return src;
-    return src.replace(/\*+|_+/g, (run, at) => {
+    if (/[\uE000-\uE002]/.test(src)) return src;
+    const bars = src.replace(/`[^`\n]+`/g, (code) => code.replace(/\\\||\|/g, (c) => (c === '|' ? BAR : c)));
+    return bars.replace(/\*+|_+/g, (run, at) => {
       const prev = src[at - 1] || ' ', next = src[at + run.length] || ' ';
       if (/\s/.test(prev) || /\s/.test(next) || prev === '\\') return run;
       const ext = next === '.' && isWord(src[at + run.length + 1] || ' ');
@@ -41,19 +45,41 @@ const WebTalk = (() => {
       return keep ? (run[0] === '*' ? STAR : LINE).repeat(run.length) : run;
     });
   }
-  const unshield = (s) => s.replaceAll(STAR, '*').replaceAll(LINE, '_');
+  const unshield = (s) => s.replaceAll(STAR, '*').replaceAll(LINE, '_').replaceAll(BAR, '|');
 
-  const words = (nodes) => nodes.map((n) => (n.t === 'br' ? '\n' : n.c ? words(n.c) : n.v)).join('');
+  // flags puts the dashes that start a flag in words, since a voice may skip
+  // them and he approves by ear: "--force" is "dash dash force". Code has flags
+  // that start with a digit ("kill -9"); in prose that is a minus.
+  function flags(s, code) {
+    return s.replace(/(^|[\s"'`“‘([{=,;|&])(--?)(?!-)(?=(.?))/gu, (all, lead, dashes, next) => {
+      const two = dashes === '--';
+      if (two && /^$|[\s"'`”’)\]},.;:]/.test(next)) return lead + 'dash dash';
+      const starts = /\p{L}/u.test(next) || (two ? /[\d<$[{]/.test(next)
+        : code && (/[?@#<$]/.test(next) || (/\d/.test(next) && /^$|[\s"'`]/.test(lead))));
+      return starts ? lead + (two ? 'dash dash ' : 'dash ') : all;
+    });
+  }
+
+  function words(nodes) {
+    return nodes.map((n, i) => {
+      if (n.t === 'br') return '\n';
+      if (n.t === 'code') return flags(n.v, true);
+      if (n.t !== 's') return n.c ? words(n.c) : n.v;
+      // The comma is where the struck part is heard to end.
+      const on = nodes[i + 1];
+      return 'struck out: ' + words(n.c) + (on && /^[^\S\n]/.test(on.v || '') ? ',' : '');
+    }).join('');
+  }
 
   function lines(blocks) {
     const out = [];
     for (const b of blocks) {
-      if (b.t === 'code') out.push(b.text);
+      if (b.t === 'code') out.push(flags((b.info ? b.info + '\n' : '') + b.text, true));
       else if (b.t === 'quote') out.push(lines(b.c));
       else if (b.t === 'table') for (const row of [b.head, ...b.rows]) out.push(row.map(words).filter((x) => x).join(', '));
       else if (b.t === 'list') {
         b.items.forEach((it, i) => {
-          const number = b.ordered ? b.start + i + '. ' : '';
+          const number = b.ordered ? (it.n === undefined ? b.start + i : it.n) + '. ' : '';
           const task = it.task === null ? '' : it.task ? 'Done: ' : 'Not done: ';
           out.push(number + task + lines(it.c));
         });
@@ -63,13 +89,19 @@ const WebTalk = (() => {
   }
 
   // speechText is a reply as words to speak: a line for each paragraph, list
-  // item and table row, code as written. No punctuation is added to end a
+  // item and table row, code as written but for the dashes of flags. No punctuation is added to end a
   // line, since it could be heard as part of a command; chunks pauses there.
   function speechText(markdown) {
     const src = markdown == null ? '' : String(markdown);
     const shielded = shield(src);
-    const text = lines(parse(shielded));
+    const text = flags(lines(parse(shielded)), false);
     return (shielded === src ? text : unshield(text)).trim();
+  }
+
+  // speech is speechText of an item, or of an entry of take's say, and says so
+  // when its words are not all there.
+  function speech(it) {
+    return speechText(it.text) + (it.cut || it.short ? '\nThat reply was cut off.' : '');
   }
 
   const PIECE = 200;
@@ -112,7 +144,7 @@ const WebTalk = (() => {
 
   // ---- which items ----
 
-  const create = () => ({ open: false, last: '', convo: '', fresh: false, prompt: '', worked: false });
+  const create = () => ({ open: false, last: '', convo: '', fresh: false, prompt: '', words: '', worked: false, was: null });
 
   // after: whether item id a sits after b ("<offset>-<n>"); '' is before all.
   function after(a, b) {
@@ -121,16 +153,21 @@ const WebTalk = (() => {
     return x !== y ? x > y : i > j;
   }
 
-  // sent opens a wait, dropping any other. lastId is the last item held and
+  // sent opens a wait in place of any other. lastId is the last item held and
   // convo the conversation's id, both as they were before the message went.
   // fresh: the lobby shows no conversation, so the answer comes in a new one.
   function sent(st, lastId, convo, fresh) {
-    return { ...create(), open: true, last: fresh ? '' : lastId || '', convo: convo || '', fresh: !!fresh };
+    const was = st.open ? { ...st, was: null } : null;
+    return { ...create(), open: true, last: fresh ? '' : lastId || '', convo: convo || '', fresh: !!fresh, was };
   }
+
+  // refused takes back a sent whose message the lobby did not take: the answer
+  // waited for before it, if any, is waited for again, from where it was.
+  const refused = (st) => st.was || create();
 
   // take gives what is new of the answer in items, the conversation convo.
   // busy is busy()'s answer. The wait closes at the end of the turn, or, for a
-  // turn that has no marked end (he stopped it), when the conductor worked on
+  // turn that has no marked end, when the conductor worked on
   // his message and is back. Until his message is there nothing is said: what
   // came before it is a turn that a notice started.
   function take(st, items, busy, convo) {
@@ -149,11 +186,15 @@ const WebTalk = (() => {
     for (const it of items) {
       if (!after(it.id, next.last)) continue;
       if (!next.prompt) {
-        if (it.kind === 'prompt' && it.phone) next.prompt = next.last = it.id;
+        if (it.kind === 'prompt' && it.phone) next = { ...next, prompt: it.id, last: it.id, words: it.text, was: null };
         continue;
       }
+      // His own message can be written twice; any other that is no aside began
+      // a turn of its own.
+      const another = it.kind === 'prompt' && !it.aside && !(it.phone && it.text === next.words);
+      if (another || it.kind === 'end') return { st: { ...next, open: false }, say };
       if (it.kind !== 'text') continue;
-      say.push({ id: it.id, text: it.text });
+      say.push({ id: it.id, text: it.text, ...((it.cut || it.short) && { cut: true }) });
       next.last = it.id;
       if (it.end) return { st: { ...next, open: false }, say };
     }
@@ -167,20 +208,24 @@ const WebTalk = (() => {
   const dialogOpen = (session, detail) => session.dialog || !!(detail.focus && detail.focus.kind !== 'message');
   const atPrompt = (s) => s.waiting || !!s.resting;
 
+  // holds: whether cv, the conversation held (WebConvo), has all that the
+  // session view's stamp speaks of.
+  const holds = (cv, stamp) => !!cv && cv.id === stamp.id && cv.rev >= stamp.rev;
+
   // busy: whether the conductor is at work or on a dialog, from the session
-  // view detail. null while cv, the conversation held (WebConvo), is behind
-  // it: "back at its prompt" must not close a wait whose last words are still
+  // view detail. null while cv is behind it: "back at its prompt" must not close a wait whose last words are still
   // to be fetched.
   function busy(detail, cv) {
     const stamp = detail && detail.conversation;
-    if (!stamp || stamp.id !== cv.id || cv.rev < stamp.rev) return null;
+    if (!stamp || !holds(cv, stamp)) return null;
     const s = detail.session;
     return !atPrompt(s) || !!s.blocked || dialogOpen(s, detail);
   }
 
   // canSend: whether the conductor is at its prompt with nothing open, and
-  // why not. The lobby checks again, from the transcript.
-  function canSend(session, detail) {
+  // why not. While cv is behind, the turn he would answer is not the one he sees.
+  // The lobby checks again, from the transcript.
+  function canSend(session, detail, cv) {
     const no = (why) => ({ ok: false, why });
     if (!session) return no('The conductor is not running.');
     if (session.sleeping) return no('The conductor is asleep.');
@@ -192,10 +237,13 @@ const WebTalk = (() => {
     // One just started has no conversation before its first message.
     const fresh = session.booting && !detail.conversation;
     if (!atPrompt(session) && !fresh) return no(session.booting ? 'The conductor is starting.' : 'The conductor is working.');
-    if (detail.conversation_error || !session.turn) return no("Can't read the conductor's conversation.");
+    // The part after the @ names the place; the part before is for one-tap
+    // replies (conductorTurn).
+    if (detail.conversation_error || !/@./.test(session.turn || '')) return no("Can't read the conductor's conversation.");
+    if (detail.conversation && !holds(cv, detail.conversation)) return no('Loading the conversation…');
     return { ok: true, why: '' };
   }
 
-  return { speechText, chunks, pickVoice, create, sent, take, busy, canSend };
+  return { speechText, chunks, pickVoice, speech, create, sent, refused, take, busy, canSend };
 })();
 if (typeof module !== 'undefined') module.exports = WebTalk;

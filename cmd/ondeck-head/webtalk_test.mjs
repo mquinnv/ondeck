@@ -5,12 +5,12 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { speechText, chunks, pickVoice, create, sent, take, busy, canSend } = require('./webtalk.js');
+const { speechText, chunks, pickVoice, create, sent, take, refused, speech, busy, canSend } = require('./webtalk.js');
 
 // ---- speechText ----
 
 test('speechText: plain words, no markup', () => {
-  assert.equal(speechText('## Status\n\nThe **build** is *green*, ~~not~~ red.'), 'Status\nThe build is green, not red.');
+  assert.equal(speechText('## Status\n\nThe **build** is *green*, ~~not~~ red.'), 'Status\nThe build is green, struck out: not, red.');
   assert.equal(speechText('one\ntwo\n\n---\n\n> three'), 'one\ntwo\nthree');
   assert.equal(speechText(''), '');
   assert.equal(speechText(undefined), '');
@@ -24,33 +24,67 @@ test('speechText: links by their text, a bare address as it is', () => {
 test('speechText: a line for each list item, numbers kept', () => {
   assert.equal(speechText('- one\n- two\n  - deep'), 'one\ntwo\ndeep');
   assert.equal(speechText('3. three\n4. four'), '3. three\n4. four');
+  assert.equal(speechText('1. a\n3. b\n4. c\n4. d'), '1. a\n3. b\n4. c\n4. d');
   assert.equal(speechText('- [x] built\n- [ ] sent'), 'Done: built\nNot done: sent');
 });
 
 test('speechText: tables cell by cell', () => {
   assert.equal(speechText('| Name | State |\n|---|---|\n| api | `idle` |\n| web | |'), 'Name, State\napi, idle\nweb');
+  assert.equal(speechText('| Name | Runs |\n|---|---|\n| a\\|b | `ps | grep x` |'), 'Name, Runs\na|b, ps | grep x');
 });
 
 test('speechText: a read-back is complete and exact', () => {
   const cmd = 'tmux kill-session -t api --force -- "a  b" 2>&1 | tee /tmp/__out__/x_*.log';
+  const heard = 'tmux kill-session dash t api dash dash force dash dash "a  b" 2>&1 | tee /tmp/__out__/x_*.log';
   const text = speechText('I will run:\n\n```sh\n' + cmd + '\nsecond --line=2\n```\n\n**WARN** it has 3 unsaved files in `~/src/_new_/a*b*.go`.\nWARN: port 7474 closes.\n\nSay yes to run it.');
-  assert.equal(text, 'I will run:\n' + cmd + '\nsecond --line=2\nWARN it has 3 unsaved files in ~/src/_new_/a*b*.go.\nWARN: port 7474 closes.\nSay yes to run it.');
+  assert.equal(text, 'I will run:\n' + heard + '\nsecond dash dash line=2\nWARN it has 3 unsaved files in ~/src/_new_/a*b*.go.\nWARN: port 7474 closes.\nSay yes to run it.');
   assert.equal(chunks(text).join(''), text);
 });
 
 test('speechText: inline code word for word', () => {
-  assert.equal(speechText('Run `git push --force-with-lease origin HEAD:main`, then `**x** [a](b)`.'), 'Run git push --force-with-lease origin HEAD:main, then **x** [a](b).');
-  assert.equal(speechText('- `rm -rf --no-preserve-root ./out`'), 'rm -rf --no-preserve-root ./out');
+  assert.equal(speechText('Run `git push --force-with-lease origin HEAD:main`, then `**x** [a](b)`.'), 'Run git push dash dash force-with-lease origin HEAD:main, then **x** [a](b).');
+  assert.equal(speechText('- `rm -rf --no-preserve-root ./out`'), 'rm dash rf dash dash no-preserve-root ./out');
 });
 
-test('speechText: a command in prose keeps its flags and dashes', () => {
+test('speechText: the dashes that start a flag are words', () => {
+  for (const [s, want] of [
+    ['I will run git push --force --dry-run -n origin main.', 'I will run git push dash dash force dash dash dry-run dash n origin main.'],
+    ['--force is on', 'dash dash force is on'],
+    ['with **--force** and (-t) or "-x"', 'with dash dash force and (dash t) or "dash x"'],
+    ['git checkout -- notes.txt', 'git checkout dash dash notes.txt'],
+    ['`git checkout --`', 'git checkout dash dash'],
+    ['`kill -9 41` then `head -n5`', 'kill dash 9 41 then head dash n5'],
+    ['```\nssh -p 22 \\\n  --opts=-v,-w\n```', 'ssh dash p 22 \\\n  dash dash opts=dash v,dash w'],
+    ['`--<name> --$X`', 'dash dash <name> dash dash $X'],
+  ]) assert.equal(speechText(s), want);
+});
+
+test('speechText: other dashes stay', () => {
   for (const s of [
-    'I will run git push --force --dry-run -n origin main.',
-    '--force is on',
-    'git checkout -- notes.txt',
+    'it is -5 degrees, or -$3',
     'from 1.5 to 2,000 - about 3x',
+    'lines 10-20 and 10 - 20',
+    'a well-known, re-used `x`-ray',
     'the pane <api> at 2026-12-29',
-  ]) assert.equal(speechText(s), s);
+    'yes — or no – maybe',
+  ]) assert.equal(speechText(s), s.replaceAll('`', ''));
+  assert.equal(speechText('a\n\n---\n\n- b'), 'a\nb');
+  assert.equal(speechText('`a[-1] x=-1 y->z a-b ---`'), 'a[-1] x=-1 y->z a-b ---');
+});
+
+test('speechText: struck text says so', () => {
+  assert.equal(speechText('~~api~~'), 'struck out: api');
+  assert.equal(speechText('stop ~~api~~ web'), 'stop struck out: api, web');
+});
+
+test('speechText: a command on the fence line is spoken', () => {
+  assert.equal(speechText('```tmux kill-session -t api\n```'), 'tmux kill-session dash t api');
+  assert.equal(speechText('```sh\nls\n```'), 'ls');
+});
+
+test('speech: a reply that was cut off says so', () => {
+  assert.equal(speech({ text: 'Say yes' }), 'Say yes');
+  for (const k of ['short', 'cut']) assert.equal(speech({ text: 'Say `x', [k]: true }), 'Say `x\nThat reply was cut off.');
 });
 
 test('speechText: a path or pattern in prose is not emphasis', () => {
@@ -61,7 +95,7 @@ test('speechText: a path or pattern in prose is not emphasis', () => {
     'cp a/**/b c/**/d',
     'kill foo*bar* now',
     '2*3*4 is 24',
-    'set --name=*tmp* and --x=_y_',
+    'set name=*tmp* and x=_y_',
     '{*.ts,*.js}',
   ]) assert.equal(speechText(s), s);
   // and emphasis next to punctuation still is
@@ -184,6 +218,47 @@ test('take: a state still at rest after the send closes nothing', () => {
   assert.deepEqual(run(opened(), [[OLD, false], [a, false], [b, false], [b, false], [b, true], [c, true]]).said, ['', '', 'one', '', '', 'two']);
 });
 
+const stop = (id) => ({ id, kind: 'end' });
+
+test('take: an interrupted turn is over, whatever comes after it', () => {
+  const a = [...OLD, mine('200-0'), text('300-0', 'partial'), stop('400-0')];
+  const desk = { id: '500-0', kind: 'prompt', text: 'at the desk' };
+  const late = [...a, desk, text('600-0', 'to the desk', true), text('700-0', 'unprompted', true)];
+  assert.deepEqual(run(opened(), [[late, false]]).said, ['partial']); // asleep
+  assert.deepEqual(run(opened(), [[a.slice(0, 3), false], [a, false], [late, false]]).said, ['partial', '', '']); // between polls
+  assert.equal(run(opened(), [[[mine('200-0'), stop('300-0')], false]]).st.open, false);
+  // one that ended the turn before his message says nothing of his
+  assert.deepEqual(run(opened(), [[[stop('150-0'), mine('200-0'), text('300-0', 'yes', true)], false]]).said, ['yes']);
+});
+
+test('take: a later prompt that begins a turn ends the wait', () => {
+  const a = [...OLD, mine('200-0'), text('300-0', 'one')];
+  const p = (over) => [...a, { id: '400-0', kind: 'prompt', text: 'x', ...over }, text('500-0', 'two', true)];
+  assert.deepEqual(run(opened(), [[p(), false]]).said, ['one']);
+  assert.deepEqual(run(opened(), [[p({ from: 'api' }), false]]).said, ['one']);
+  assert.deepEqual(run(opened(), [[p({ phone: true }), false]]).said, ['one']); // another device's
+  // one taken into the running turn is answered with his
+  assert.deepEqual(run(opened(), [[p({ aside: true }), false]]).said, ['one|two']);
+  // his own, written twice
+  assert.deepEqual(run(opened(), [[p({ phone: true, text: 'hello' }), false]]).said, ['one|two']);
+  // his message itself taken into a turn
+  assert.deepEqual(run(opened(), [[[{ ...mine('200-0'), aside: true }, text('300-0', 'yes', true)], false]]).said, ['yes']);
+});
+
+test('take: a reply cut off is marked', () => {
+  const items = [mine('200-0'), { ...text('300-0', 'Say', true), short: true }];
+  assert.deepEqual(take(opened(), items, false, 'c1').say, [{ id: '300-0', text: 'Say', cut: true }]);
+});
+
+test('refused: the answer still waited for is waited for again', () => {
+  const a = [...OLD, mine('200-0'), text('300-0', 'one')], b = [...a, text('400-0', 'two', true)];
+  const { st, said } = run(sent(run(opened(), [[a, true]]).st, '300-0', 'c1'), [[b, false]]);
+  assert.deepEqual(said, ['']);
+  assert.deepEqual(run(refused(st), [[b, false]]).said, ['two']);
+  assert.equal(refused(sent(create(), '', 'c1')).open, false);
+  assert.equal(refused(create()).open, false);
+});
+
 test('take: a turn with no marked end closes once the conductor worked and is back', () => {
   const a = [...OLD, mine('200-0'), text('300-0', 'one')], late = [...a, text('400-0', 'unprompted', true)];
   assert.deepEqual(run(opened(), [[a, true], [a, false], [late, false]]).said, ['one', '', '']);
@@ -249,24 +324,26 @@ test('busy: from a state no newer than the conversation held', () => {
 
 // ---- canSend ----
 
+const CV = { id: 'c1', rev: 300 };
+
 test('canSend: at its prompt, waiting or resting', () => {
-  assert.deepEqual(canSend(S(), D(S())), { ok: true, why: '' });
+  assert.deepEqual(canSend(S(), D(S()), CV), { ok: true, why: '' });
   const r = S({ waiting: false, resting: true, state: 'Background:1' });
-  assert.equal(canSend(r, D(r)).ok, true);
+  assert.equal(canSend(r, D(r), CV).ok, true);
 });
 
 test('canSend: a conductor just started', () => {
   const f = S({ waiting: false, booting: true, state: 'Starting', turn: '@new' });
   const none = { conversation: undefined };
-  assert.equal(canSend(f, D(f, none)).ok, true);
-  assert.equal(canSend({ ...f, turn: '' }, D(f, none)).ok, false);
-  assert.equal(canSend(f, D(f)).ok, false);
-  assert.equal(canSend(f, D(f, { conversation: undefined, conversation_error: "can't read it" })).ok, false);
+  assert.equal(canSend(f, D(f, none), CV).ok, true);
+  assert.equal(canSend({ ...f, turn: '' }, D(f, none), CV).ok, false);
+  assert.equal(canSend(f, D(f), CV).ok, false);
+  assert.equal(canSend(f, D(f, { conversation: undefined, conversation_error: "can't read it" }), CV).ok, false);
 });
 
 test('canSend: says why not', () => {
   const no = (over, re, d) => {
-    const s = S(over), r = canSend(s, D(s, d));
+    const s = S(over), r = canSend(s, D(s, d), CV);
     assert.equal(r.ok, false);
     assert.match(r.why, re);
   };
@@ -277,9 +354,18 @@ test('canSend: says why not', () => {
   no({ dialog: true, state: 'Asking' }, /question/);
   no({}, /question/, { focus: { kind: 'permit', text: 'x' } });
   no({ blocked: "on Claude Code's account dialog" }, /on Claude Code's account dialog/);
-  no({ turn: '' }, /conversation/);
+  for (const turn of ['', '1a2b', '1a2b@', '@']) no({ turn }, /conversation/);
   no({}, /conversation/, { conversation_error: "can't read it" });
-  assert.equal(canSend(S(), D(S(), { focus: { kind: 'message', text: 'hi' } })).ok, true);
+  assert.equal(canSend(S(), D(S(), { focus: { kind: 'message', text: 'hi' } }), CV).ok, true);
   assert.match(canSend(null, null).why, /not running/);
   assert.match(canSend(S(), null).why, /loading/i);
+});
+
+test('canSend: not before the page holds the newest reply', () => {
+  const at = (cv) => canSend(S(), D(S()), cv);
+  for (const cv of [{ id: 'c1', rev: 299 }, { id: '', rev: 0 }, { id: 'c0', rev: 900 }, undefined]) {
+    assert.deepEqual(at(cv), { ok: false, why: 'Loading the conversation…' });
+  }
+  assert.equal(at({ id: 'c1', rev: 300 }).ok, true);
+  assert.equal(at({ id: 'c1', rev: 301 }).ok, true);
 });
