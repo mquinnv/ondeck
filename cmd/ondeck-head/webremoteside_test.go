@@ -56,7 +56,7 @@ func writeSidePane(t *testing.T, sid string) {
 	if err := os.WriteFile(filepath.Join(paneMapDir(), "1.json"), blob, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if id := remoteClaudeID("%1"); id != sid {
+	if id := remoteClaudeID(swSession{ClaudePane: "%1"}); id != sid {
 		t.Fatalf("pane's session = %q, want %q", id, sid)
 	}
 }
@@ -64,6 +64,21 @@ func writeSidePane(t *testing.T, sid string) {
 func (r *webRemote) sideMove(s *swSession, state string) {
 	s.State, s.Since = state, s.Since.Add(time.Minute)
 	r.fleet.publish(swSnapshot{Sessions: []swSession{*s}}, RateLimits{}, false, nil, rt0)
+}
+
+// sideKept checks how many questions and waiting messages are kept for s, in
+// memory and in the file.
+func (r *webRemote) sideKept(t *testing.T, what string, s swSession, asks, waiting int) {
+	t.Helper()
+	for where, d := range map[string]*remoteSide{"memory": &r.side, "the file": {path: r.side.path}} {
+		v := d.view(s)
+		if v == nil {
+			v = &remoteSideView{}
+		}
+		if len(v.Asks) != asks || len(v.Waiting) != waiting {
+			t.Errorf("%s, in %s: %+v, want %d questions and %d messages", what, where, v, asks, waiting)
+		}
+	}
 }
 
 func sidePost(t *testing.T, h http.Handler, path string, body map[string]any, want int) map[string]any {
@@ -1030,7 +1045,8 @@ func TestHeldQuestionMissingSession(t *testing.T) {
 		after        time.Duration
 		listed, kept bool
 	}{
-		{0, false, true},
+		{0, true, true},
+		{10 * time.Second, false, true},
 		{30 * time.Second, true, true},
 		{90 * time.Second, false, true},
 		{150 * time.Second, false, true},
@@ -1045,6 +1061,136 @@ func TestHeldQuestionMissingSession(t *testing.T) {
 		if kept := r.side.view(*s) != nil; kept != c.kept {
 			t.Fatalf("after %v: kept %v, want %v", c.after, kept, c.kept)
 		}
+	}
+}
+
+// sizeOpen is what a message says of the question "Which size?".
+const sizeOpen = ` (Your question "Which size?" is still open. I'll answer it separately, so don't assume an answer.)`
+
+// After a reboot a session can take long to be restored: what is kept for one
+// this lobby has not seen yet stays, and goes to it once it is back.
+func TestKeptUntilRestored(t *testing.T) {
+	r, ft, _, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+	r.side.wait(*s, "hm", nil)
+	r.side = remoteSide{path: r.side.path}
+	without := func(after time.Duration) {
+		r.fleet.publish(swSnapshot{Sessions: []swSession{{Name: "b"}}}, RateLimits{}, false, nil, rt0)
+		r.deliverWaiting(rt0.Add(after))
+	}
+	without(0)
+	without(10 * time.Minute)
+	r.sideKept(t, "not restored yet", *s, 1, 1)
+
+	s.Created = 8
+	writeSidePane(t, "sid-1")
+	ft.screens["%1"] = idleScreen("")
+	r.sideMove(s, "Idle")
+	r.deliverWaiting(rt0.Add(11 * time.Minute))
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm" + sizeOpen, "keys %1 Enter"}) {
+		t.Errorf("restored: calls %q", got)
+	}
+	r.sideKept(t, "restored", *s, 1, 0)
+
+	// Seen now, it is gone a minute after it ends.
+	without(12 * time.Minute)
+	r.sideKept(t, "just ended", *s, 1, 0)
+	without(14 * time.Minute)
+	r.sideKept(t, "ended", *s, 0, 0)
+}
+
+// A session whose head pane is missing still runs: it is not gone, and nothing
+// can be typed into it.
+func TestKeptWhileHeadless(t *testing.T) {
+	r, ft, _, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+	r.side.wait(*s, "hm", nil)
+	r.deliverWaiting(rt0) // seen
+	ft.screens["%1"] = idleScreen("")
+	for _, c := range []struct {
+		after    time.Duration
+		headless []string
+	}{
+		{0, nil}, {30 * time.Second, []string{"a"}}, {10 * time.Minute, []string{"a"}},
+		{10*time.Minute + time.Second, nil}, // an absence of its own
+	} {
+		r.fleet.publish(swSnapshot{Sessions: []swSession{{Name: "b"}}, Headless: c.headless}, RateLimits{}, false, nil, rt0)
+		r.deliverWaiting(rt0.Add(c.after))
+		r.sideKept(t, "after "+c.after.String(), *s, 1, 1)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// Sleep keeps a question and a message however long it lasts, and waking
+// delivers the message with no page looking.
+func TestWaitingMessageSleeps(t *testing.T) {
+	r, ft, _, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+	r.side.wait(*s, "hm", nil)
+	r.deliverWaiting(rt0) // seen
+	ft.screens["%1"] = idleScreen("")
+	asleep := *s
+	asleep.Sleeping, asleep.Created, asleep.ClaudePane = true, 0, ""
+	r.sideMove(&asleep, "Idle")
+	for _, after := range []time.Duration{0, 10 * time.Minute} {
+		r.deliverWaiting(rt0.Add(after))
+		r.sideKept(t, "asleep", *s, 1, 1)
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Fatalf("asleep: calls %q", got)
+	}
+	s.Created = 8
+	writeSidePane(t, "sid-1")
+	r.sideMove(s, "Idle")
+	r.deliverWaiting(rt0.Add(11 * time.Minute))
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm" + sizeOpen, "keys %1 Enter"}) {
+		t.Errorf("awake: calls %q", got)
+	}
+	r.sideKept(t, "awake", *s, 1, 0)
+}
+
+// Pane numbers restart with the tmux server: a pane's file from before the
+// session was made names another's claude, so nothing is known until its own
+// hooks have written it.
+func TestKeptBehindAnOldPaneFile(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+	r.side.wait(*s, "hm", nil)
+	s.Created = time.Now().Unix()
+	old := time.Unix(s.Created-60, 0)
+	if err := os.Chtimes(filepath.Join(paneMapDir(), "1.json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	r.sideMove(s, "Idle")
+	r.deliverWaiting(rt0)
+	if v := sideOf(t, h); v != nil || len(ft.log()) != 0 {
+		t.Fatalf("by an old file: shown %+v, calls %q", v, ft.log())
+	}
+	writeSidePane(t, "sid-1")
+	if v := sideOf(t, h); v == nil || len(v.Asks) != 1 || len(v.Waiting) != 1 {
+		t.Fatalf("by its own: %+v", v)
+	}
+	r.deliverWaiting(rt0)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm" + sizeOpen, "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
+	}
+}
+
+// One screen that can't be read is no failure of the message.
+func TestWaitingMessageFailedCapture(t *testing.T) {
+	r, ft, _, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.wait(*s, "hm", nil)
+	ft.failCapture = true
+	r.deliverWaiting(rt0)
+	if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error != "" || len(ft.log()) != 0 {
+		t.Fatalf("unread: %+v, calls %q", v, ft.log())
+	}
+	ft.failCapture = false
+	r.deliverWaiting(rt0)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm", "keys %1 Enter"}) {
+		t.Errorf("calls %q", got)
 	}
 }
 
@@ -1389,7 +1535,7 @@ func TestOtherRefused(t *testing.T) {
 }
 
 // A new message does not overtake one that waits: the question is closed for
-// it, and the ticker sends both in order. One that failed holds up no new one.
+// it, and the ticker sends both in order. Failed ones alone hold up no new one.
 func TestSideMessageWaitsItsTurn(t *testing.T) {
 	r, ft, h, s := sideRemote(t, "Asking", readFixture(t, "dialog_ask_single.txt"))
 	r.side.wait(*s, "first", nil)
@@ -1421,6 +1567,30 @@ func TestSideMessageWaitsItsTurn(t *testing.T) {
 	}
 	if v := r.side.view(*s); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error == "" {
 		t.Errorf("the failed one: %+v", v)
+	}
+}
+
+// One that failed holds up those behind it, and so any new one too.
+func TestSideMessageBehindAFailedOne(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen("someone's draft"))
+	first := r.side.wait(*s, "first", nil)
+	r.deliverWaiting(rt0)
+	r.side.wait(*s, "second", nil)
+	ft.screens["%1"] = idleScreen("")
+	out := sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "third", "side": true}, 200)
+	if got := ft.log(); out["waiting"] != true || len(got) != 0 {
+		t.Fatalf("reply %v, calls %q", out, got)
+	}
+	if v := r.side.view(*s); v == nil || len(v.Waiting) != 3 || v.Waiting[0].Error == "" || v.Waiting[1].Error != "" || v.Waiting[2].Text != "third" {
+		t.Fatalf("kept %+v", v)
+	}
+	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": first, "retry": true}, 200)
+	for range 3 {
+		r.deliverWaiting(rt0)
+	}
+	want := []string{"type %1 first", "keys %1 Enter", "type %1 second", "keys %1 Enter", "type %1 third", "keys %1 Enter"}
+	if got := ft.log(); !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
 	}
 }
 
@@ -1470,6 +1640,37 @@ func TestCommandLeavesTheQuestionUntold(t *testing.T) {
 	want := []string{"type %1 /compact", "keys %1 Enter", `type %1 hm (Your question "Which size?" is still open. I'll answer it separately, so don't assume an answer.)`, "keys %1 Enter"}
 	if got := ft.log(); !reflect.DeepEqual(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
+	}
+}
+
+// An image alone can't say that a question is open; one with text does.
+func TestImagesBesideAQuestion(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+	id, err := saveRemoteImage([]byte(testPNG), "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := remoteImageDir()
+	paste := "paste %1 " + filepath.Join(dir, id)
+	ft.onPaste = func(string) string { return idleScreen("[Image #1] ") }
+	for _, c := range []struct {
+		text  string
+		told  bool
+		calls []string
+	}{
+		{"", false, []string{paste, "keys %1 Enter"}},
+		{"what is this?", true, []string{paste, "type %1 what is this?" + sizeOpen, "keys %1 Enter"}},
+	} {
+		ft.calls, ft.screens["%1"] = nil, idleScreen("")
+		sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": c.text, "images": []string{id}, "side": true}, 200)
+		if got := ft.log(); !reflect.DeepEqual(got, c.calls) {
+			t.Errorf("%q: calls %q, want %q", c.text, got, c.calls)
+		}
+		if a := r.side.open(*s); len(a) != 1 || a[0].Told != c.told {
+			t.Errorf("%q: held %+v, want told %v", c.text, a, c.told)
+		}
 	}
 }
 
@@ -1573,6 +1774,20 @@ func TestWebRemoteAnswersOffersOther(t *testing.T) {
 		"sent":     []any{"not yet", true, "not yet"},
 		"replaced": []any{"", 1.0},
 	})
+}
+
+// On a wide screen each answer has a number key of its own, in the order drawn:
+// a card's, the suggestions', then the reply's question's.
+func TestWebRemoteAnswerKeys(t *testing.T) {
+	got := runPageHarness(t, sideAnswersHarness(t)+`
+const items = [{ label: 'Postgres', text: 'use postgres' }, { label: 'SQLite', text: 'use sqlite' }];
+const r = draw(idle, { side: { asks: [held] }, question: 'Which host?', suggestions: { status: 'ready', items } }, said);
+out.keys = r.all(n => n.dataset.key !== undefined).map(n => [n.dataset.key, n.textContent]);
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{"keys": []any{
+		[]any{"1", "1Yes"}, []any{"2", "2Other…"}, []any{"3", "3Postgresuse postgres"}, []any{"4", "4SQLiteuse sqlite"}, []any{"5", "5Other…"},
+	}})
 }
 
 // Editing a drafted reply opens the box that answers its question, filled in:

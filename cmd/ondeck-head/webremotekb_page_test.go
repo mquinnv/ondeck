@@ -344,3 +344,30 @@ console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{"less": 0.0, "more": 0.0, "up": 500.0, "again": 0.0, "lessAgain": 0.0, "clamped": 0.0})
 }
+
+// A long press calls fn once, and its touch makes no click for what fn may have
+// put under the finger; a tap stays a tap, and a scroll is neither.
+func TestWebRemoteLongPress(t *testing.T) {
+	got := runPageHarness(t, `
+let timer = null, presses = 0;
+globalThis.setTimeout = fn => { timer = fn; return 1; };
+globalThis.clearTimeout = () => { timer = null; };
+const on = [], out = {}, node = { addEventListener(ev, fn, o) { on.push([ev, fn, !!(o && o.passive)]); } };
+// fire is whether ev was prevented, which a passive listener can't do.
+const fire = ev => {
+  let prevented = false;
+  on.filter(l => l[0] === ev).forEach(([, fn, passive]) => fn({ cancelable: true, stopImmediatePropagation() {}, preventDefault() { prevented = prevented || !passive; } }));
+  return prevented;
+};
+const held = () => { if (timer) { const f = timer; timer = null; f(); } };
+`+jsWhole(t, string(webRemoteHTML), "attachLongPress")+`
+attachLongPress(node, () => { presses++; });
+fire('touchstart'); held(); out.long = [fire('touchend'), presses];
+fire('touchstart'); out.tap = [fire('touchend'), fire('click')]; held(); out.tap.push(presses);
+fire('touchstart'); fire('touchmove'); held(); out.scroll = [fire('touchend'), presses];
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"long": []any{true, 1.0}, "tap": []any{false, false, 1.0}, "scroll": []any{false, 1.0},
+	})
+}

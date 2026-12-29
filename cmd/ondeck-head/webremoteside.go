@@ -91,7 +91,10 @@ type sideState struct {
 	episode string
 	answers map[string]string
 	typed   string
-	missing time.Time // when the session was first not listed
+	// seen is set once the ticker has found the session listed. One read from
+	// the file may be of a session not restored yet after a reboot.
+	seen    bool
+	missing time.Time // when a seen session was first not listed
 }
 
 type remoteSide struct {
@@ -132,7 +135,7 @@ func (d *remoteSide) at(s swSession) *sideState {
 	} else if !st.of(s) {
 		return &sideState{Created: s.Created}
 	}
-	if st.Claude != "" && st.Created != s.Created && remoteClaudeID(s.ClaudePane) == st.Claude {
+	if st.Claude != "" && st.Created != s.Created && remoteClaudeID(s) == st.Claude {
 		st.Created = s.Created
 	}
 	return st
@@ -200,7 +203,7 @@ func (st *sideState) of(s swSession) bool {
 	if st.Created == s.Created || s.Sleeping {
 		return true
 	}
-	claude := remoteClaudeID(s.ClaudePane)
+	claude := remoteClaudeID(s)
 	return st.Claude != "" && (claude == "" || claude == st.Claude)
 }
 
@@ -309,7 +312,7 @@ func (d *remoteSide) open(s swSession) []heldAsk {
 	if st.Created != s.Created {
 		return nil
 	}
-	if n := d.claudeLocked(st, s, remoteClaudeID(s.ClaudePane)); n > 0 {
+	if n := d.claudeLocked(st, s, remoteClaudeID(s)); n > 0 {
 		teardownLogf("remote: %d questions held for %s are let go (cleared)", n, s.Name)
 	}
 	return slices.Clone(st.Asks)
@@ -435,7 +438,7 @@ func (d *remoteSide) wait(s swSession, text string, ask *heldAsk) string {
 	if ask != nil {
 		st.closeLocked(ask.ID)
 	}
-	d.claudeLocked(st, s, remoteClaudeID(s.ClaudePane))
+	d.claudeLocked(st, s, remoteClaudeID(s))
 	d.saveLocked()
 	return id
 }
@@ -501,7 +504,7 @@ func (r *webRemote) sideView(s swSession, reply string) *remoteSideView {
 	if st.Created != s.Created {
 		return nil // not known yet to be its
 	}
-	claude := remoteClaudeID(s.ClaudePane)
+	claude := remoteClaudeID(s)
 	cleared := d.claudeLocked(st, s, claude)
 	again := 0
 	if len(st.Asks) > 0 {
@@ -551,13 +554,19 @@ func (a *heldAsk) asks(q string) bool {
 	return q != "" && slices.ContainsFunc(a.Questions, func(h heldQuestion) bool { return sideKey(h.Question) == sideKey(q) })
 }
 
-// remoteClaudeID is the claude session id the pane's hook recorded, "" when
-// there is none.
-func remoteClaudeID(pane string) string {
-	if pane == "" {
+// remoteClaudeID is the claude session id the hook recorded for s's pane, ""
+// when it is not known. Pane numbers restart with the tmux server, so a record
+// older than s is of another session (liveSessionIDs).
+func remoteClaudeID(s swSession) string {
+	if s.ClaudePane == "" {
 		return ""
 	}
-	id, _ := readPaneSession(paneMapDir(), pane)
+	dir := paneMapDir()
+	info, err := os.Stat(filepath.Join(dir, strings.TrimPrefix(s.ClaudePane, "%")+".json"))
+	if err != nil || info.ModTime().Unix() < s.Created {
+		return ""
+	}
+	id, _ := readPaneSession(dir, s.ClaudePane)
 	return id
 }
 
@@ -573,7 +582,7 @@ func replyHash(s string) uint32 {
 // or a question is blank.
 func dialogAskOf(s swSession, dlg paneDialog) (_ heldAsk, ok bool) {
 	ask := heldAsk{Dialog: true}
-	if m, ok := readAskMarker(askMarkerDir(), remoteClaudeID(s.ClaudePane)); ok &&
+	if m, ok := readAskMarker(askMarkerDir(), remoteClaudeID(s)); ok &&
 		(len(dlg.Rows) == 0 && len(m.Questions) > 0 ||
 			slices.ContainsFunc(m.Questions, func(q askQuestion) bool { return sideKey(q.Question) == sideKey(dlg.Prompt) })) {
 		for _, q := range m.Questions {
@@ -730,7 +739,7 @@ func (r *webRemote) lastReply(s swSession) string {
 	_, text, err := r.convo.stampErr(s.ClaudePane)
 	if err != nil {
 		if !errors.Is(err, errNoConvo) {
-			teardownLogf("remote: reading the last reply of %s: %v", s.Name, err)
+			warnLogf("remote: reading the last reply of %s: %v", s.Name, err)
 		}
 		return ""
 	}
@@ -961,8 +970,8 @@ func (r *webRemote) handleWaiting(w http.ResponseWriter, req *http.Request) {
 const (
 	remoteWaitingPoll  = time.Second
 	remoteWaitingTries = 30
-	// remoteWaitingGone is how long a session may be missing from the fleet
-	// before what is kept for it goes.
+	// remoteWaitingGone is how long a session this lobby has seen may be
+	// missing from the fleet before what is kept for it goes.
 	remoteWaitingGone = time.Minute
 )
 
@@ -981,8 +990,9 @@ func (r *webRemote) runWaiting(stop <-chan struct{}) {
 }
 
 // deliverWaiting tries the first waiting message of each session: send finds
-// out whether its dialog is gone. It forgets sessions that have ended, and
-// retries a save that failed.
+// out whether its dialog is gone. It forgets sessions that have ended, but not
+// one it has yet to see (a reboot, not restored yet) nor one that only lost its
+// head pane, and retries a save that failed.
 func (r *webRemote) deliverWaiting(now time.Time) {
 	d := &r.side
 	d.mu.Lock()
@@ -994,6 +1004,7 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 	if len(fleet) == 0 {
 		return // no listing yet
 	}
+	headless := r.fleet.headless()
 	type job struct {
 		s swSession
 		m waitingSend
@@ -1004,9 +1015,13 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 	for name, st := range d.m {
 		i := slices.IndexFunc(fleet, func(s swSession) bool { return s.Name == name && st.of(s) })
 		if i < 0 {
-			if st.missing.IsZero() {
+			switch {
+			case slices.Contains(headless, name):
+				st.missing = time.Time{} // still there, without its head pane
+			case !st.seen:
+			case st.missing.IsZero():
 				st.missing = now
-			} else if now.Sub(st.missing) > remoteWaitingGone {
+			case now.Sub(st.missing) > remoteWaitingGone:
 				d.discardLocked(name, "its session ended")
 			}
 			continue
@@ -1016,6 +1031,7 @@ func (r *webRemote) deliverWaiting(now time.Time) {
 		if d.at(s); st.Created != s.Created {
 			continue // a new session of the name, or the one that slept: not known yet
 		}
+		st.seen = true
 		if len(st.Waiting) == 0 || st.Waiting[0].Error != "" || s.Sleeping || s.ClaudePane == "" {
 			continue
 		}
@@ -1078,12 +1094,15 @@ func (d *remoteSide) isWaiting(s swSession, id string) (ok, answers bool) {
 }
 
 // queued is whether a message waits for s that is still to go in, so that a
-// new one must not overtake it. One that has stopped trying holds up nothing.
+// new one must not overtake it. One that has stopped trying holds up those
+// behind it (deliverWaiting), and a new one joins them; with none behind it, it
+// holds up nothing.
 func (d *remoteSide) queued(s swSession) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	st := d.at(s)
-	return st.Created == s.Created && len(st.Waiting) > 0 && st.Waiting[0].Error == ""
+	return st.Created == s.Created &&
+		slices.ContainsFunc(st.Waiting, func(m waitingSend) bool { return m.Error == "" })
 }
 
 // unsent is whether a message waiting for s has stopped trying.

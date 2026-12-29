@@ -696,8 +696,8 @@ const WebConvo = (() => {
   // when the text was sent, or '' and -1 when no conversation was held. state is 'held' (not sent
   // yet: undoable, or waiting for its images), 'sending' (the POST is out), 'sent',
   // 'seen' (its prompt is in the conversation) or 'unconfirmed'; queued is
-  // set while the message waits in Claude Code's queue. side is set on one sent
-  // beside what is asked, and answers, one a question, on one sent as an answer:
+  // set while the message waits in Claude Code's queue. side is set on what is sent
+  // from the message box, and answers, one a question, on one sent as an answer:
   // the lobby may have added words to those (asTyped).
   //
   // An entry of cv's session is seen once a prompt item past that offset
@@ -705,7 +705,9 @@ const WebConvo = (() => {
   // from) carries the same text, whitespace runs collapsed, or that text as the
   // lobby typed it (asTyped). seen records that prompt's { id, off }, so no other entry takes it on a later call. An entry
   // is queued while a queued message matches it; the server lists those
-  // trimmed and cut to 500 runes, so they are compared on that basis. A queued
+  // trimmed and cut to 500 runes, so they are compared on that basis, and on the
+  // exact text only: one the lobby added words to, unknown here as the reply was
+  // lost, settles when its prompt appears. A queued
   // entry still goes on to take its prompt; one that leaves the queue with no
   // prompt for it, in its session's loaded conversation, is not queued any
   // more, and its `at` restarts, so it has 30 s more for its prompt to turn up

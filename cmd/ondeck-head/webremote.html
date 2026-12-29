@@ -3992,7 +3992,8 @@ async function takeBack(name, m) {
   else if (err && !handleWriteFailure(err, name)) sendErr(name, err.message);
   pollDetail();
 }
-// waitingRows is the messages held back until a prompt is answered.
+// waitingRows is the messages held back until a dialog is answered, or the
+// message before them has gone in.
 function waitingRows(name, side) {
   return (side && side.waiting || []).map((m, i) => {
     const again = () => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry: true }), back = () => takeBack(name, m);

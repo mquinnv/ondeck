@@ -1528,7 +1528,7 @@ For each waiting session it shows:
   × to remove them, and the session gets nothing until you press Send. Each is
   uploaded to the lobby as you add it, kept in `~/.local/state/ondeck/images`
   (readable only by you) and deleted after 7 days. Not for Codex sessions yet, and not while
-  a question is open. On a Mac, Ctrl+V works too, but only over https; elsewhere
+  a dialog is up. On a Mac, Ctrl+V works too, but only over https; elsewhere
   press ⌘V.
 - **Quick replies**, the canned answers in `web.replies` (default
   `yes, go ahead`, `continue`, `commit and push`), shown when the session is
@@ -1713,15 +1713,17 @@ the only place that answers it.
   the prompt is answered. A dialog the remote can't read is treated the same way.
   If it can't be typed then (there is a draft in the prompt, say), it stops and is
   marked **Not sent**, with **Try again** and **Take back**, and the session list marks
-  the session too.
+  the session too. Messages already waiting behind it, and new ones after those, wait
+  until you do either.
 - **A question in Claude's reply**: it stays with its suggestions after a message, and
   an answer says which question it is for. A reply that asks nothing is answered as
   typed, and a command you send (`/`, `!`, `#`) goes in as it is.
 
 An open question goes when you answer it, press its ✕, clear or end the session, or
 when Claude asks it again (noticed while its session is on screen); sleep and wake keep
-it. Ending a session also drops the messages waiting for it. If Claude asks something else, that
-takes the number keys and the open one stays under it. Several can be open at once. The lobby keeps open questions and waiting messages in
+it. Ending a session also drops the messages waiting for it. If another dialog comes up, that
+takes the number keys and the open one stays under it; if Claude asks in a reply, the
+open one comes first and its answers are numbered first. Several can be open at once. The lobby keeps open questions and waiting messages in
 `~/.claude/claudemux/remote-side.json`, so they show on every device and outlive a
 restart. Conducting stays on a session while you have its question open. Images still
 can't be sent while a dialog is up.

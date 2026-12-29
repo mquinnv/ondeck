@@ -1014,7 +1014,7 @@ type remoteSessionView struct {
 	PromptEmpty bool               `json:"prompt_empty"`
 	Suggestions remoteSuggestState `json:"suggestions"`
 	// Side is the questions left open by messages, and the messages waiting
-	// for a dialog (webremoteside.go).
+	// for a dialog, or for the message before them (webremoteside.go).
 	Side *remoteSideView `json:"side,omitempty"`
 	// Question is what the last reply asks, at a prompt (lastQuestion).
 	Question string `json:"question,omitempty"`
@@ -1614,8 +1614,9 @@ type remoteOK struct {
 	// Text is the message as typed into the session, with any note added: it
 	// is what the conversation will show. Always set by send when text was
 	// typed, never by handleOther, whose text goes into a dialog.
-	// Waiting says the message waits for a dialog instead. Side is what is
-	// open or waiting after it (remoteSessionView.Side).
+	// Waiting says the message waits instead, for a dialog or for the message
+	// before it. Side is what is open or waiting after it
+	// (remoteSessionView.Side).
 	Text    string          `json:"text,omitempty"`
 	Waiting bool            `json:"waiting,omitempty"`
 	Side    *remoteSideView `json:"side,omitempty"`
@@ -2018,7 +2019,7 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		done = "dialog dismissed"
 		if ask != nil {
 			ask.Reply = replyHash(r.lastReply(s))
-			r.side.hold(s, remoteClaudeID(pane), *ask)
+			r.side.hold(s, remoteClaudeID(s), *ask)
 			done = "question set aside"
 		}
 		r.sleep(remoteEscapeSettle)
@@ -2159,6 +2160,8 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 	}
 	if body.Side && body.waiting == "" && len(images) == 0 && r.side.queued(s) {
 		// Not ahead of one sent earlier: deliverWaiting sends both, in order.
+		// One with images can't wait, as waitingSend keeps only text. Answers
+		// skip the queue on purpose: each names its question.
 		r.side.wait(s, text, nil)
 		teardownLogf("remote: %d chars for %s wait for the message before them", len(text), s.Name)
 		remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})
@@ -2224,7 +2227,7 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		return
 	}
 	if opened != nil {
-		r.side.hold(s, remoteClaudeID(pane), *opened)
+		r.side.hold(s, remoteClaudeID(s), *opened)
 	}
 	if body.waiting != "" {
 		r.side.waitingDone(s, body.waiting)
