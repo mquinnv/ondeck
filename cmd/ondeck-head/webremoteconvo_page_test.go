@@ -35,6 +35,7 @@ func TestWebRemoteConversationView(t *testing.T) {
 // a browser, reading scrollTop clamps it to what there is, for good, and a node
 // taken out of the page loses it.
 const fakeDOM = `
+globalThis.markPick ||= () => {}; // the page's own, in a source that has it
 let ROOM = 400, LIVE = null;
 class N {
   constructor(tag) { this.tag = tag; this.childNodes = []; this.parentNode = null; this.dataset = {}; this.style = { setProperty() {}, removeProperty() {} }; this.attrs = {}; this.className = ''; this.own = ''; this.hidden = false; this.at = 0;
