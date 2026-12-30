@@ -123,13 +123,17 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 		// launched even though its transcript has no conversation turn yet.
 		return bgOverride(State{Kind: StateIdle, Since: now}, bgCount, bgOldest, bgUnsure)
 	}
+	// Restarting does not lift a usage limit, so the notice it leaves about
+	// cut-off background work does not hide one.
+	if bgCutOffNotice(last) {
+		if before, ok := conversationBeforeNotice(events); ok && before.UsageLimited && now.Before(limitedUntil(before, stateSince(before, now))) {
+			last = before
+		}
+	}
 	switch last.Type {
 	case "assistant":
-		since := parseTimestamp(last.Timestamp)
-		anchored := !since.IsZero()
-		if !anchored {
-			since = now
-		}
+		since := stateSince(last, now)
+		anchored := !parseTimestamp(last.Timestamp).IsZero()
 		if last.UsageLimited {
 			s := bgOverride(State{Kind: StateIdle, Since: since, Anchored: anchored}, bgCount, bgOldest, bgUnsure)
 			if until := limitedUntil(last, since); s.Kind == StateIdle && now.Before(until) {
@@ -301,12 +305,30 @@ func askOverride(s State, events []Event, markerTime time.Time) State {
 // auto-compaction mid-turn follows a tool_result (Thinking, until the
 // assistant turn that resumes the work).
 func lastConversationEvent(events []Event) (Event, bool) {
+	return lastConversationEventBut(events, func(Event) bool { return false })
+}
+
+// conversationBeforeNotice is lastConversationEvent without the notices that
+// restarts leave (bgCutOffNotice).
+func conversationBeforeNotice(events []Event) (Event, bool) {
+	return lastConversationEventBut(events, bgCutOffNotice)
+}
+
+// stateSince is when e happened, now when it does not say.
+func stateSince(e Event, now time.Time) time.Time {
+	if at := parseTimestamp(e.Timestamp); !at.IsZero() {
+		return at
+	}
+	return now
+}
+
+func lastConversationEventBut(events []Event, skip func(Event) bool) (Event, bool) {
 	for i := len(events) - 1; i >= 0; i-- {
 		if events[i].IsCompactSummary {
 			continue
 		}
 		t := events[i].Type
-		if t == "user" || t == "assistant" {
+		if (t == "user" || t == "assistant") && !skip(events[i]) {
 			return events[i], true
 		}
 	}
