@@ -26,15 +26,19 @@
 #
 # The second half is what voice does once he has said yes. A fake conductor
 # session has a transcript this script writes, so it can say things for him,
-# and `ondeck` is a stub that starts a fake session. Takes well under a
-# minute after the build; a watchdog ends it after RUN_MAX seconds.
+# and `ondeck` is a stub that starts a fake session.
+#
+# The last part is the phone's conductor screen: its messages go through the
+# phone remote's own routes, the fake conductor writes them to its transcript,
+# and `tailscale` is a stub that names an invented node. Takes about a minute
+# after the build; a watchdog ends it after RUN_MAX seconds.
 
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SOCK=ondeck-voice-test
 SCREEN_SOCK=ondeck-voice-screen
-RUN_MAX=90
+RUN_MAX=150
 TOKEN=voicetest0000000000000000000000
 MARKER=.ondeck-voice-e2e
 
@@ -117,11 +121,19 @@ echo "voice-e2e: building into $BIN"
 (cd "$REPO" && CGO_ENABLED=0 go build -o "$FAKE/claude" ./scripts/voice-e2e/fakeclaude)
 ln -s "$REAL_TMUX" "$BIN/tmux"
 
-for name in claude gh security tailscale claudemux op zoxide osascript open; do
+for name in claude gh security claudemux op zoxide osascript open; do
 	# shellcheck disable=SC2016 # $0 is for the shim to expand
 	printf '#!/bin/sh\necho "voice-e2e: $0 is disabled" >&2\nexit 1\n' >"$SHIMS/$name"
 	chmod 755 "$SHIMS/$name"
 done
+
+# The node the lobby believes it runs on.
+cat >"$SHIMS/tailscale" <<'EOF'
+#!/bin/sh
+[ "$*" = "status --json" ] || { echo "voice-e2e: tailscale $* is disabled" >&2; exit 1; }
+echo '{"MagicDNSSuffix":"tailnet.example","Self":{"DNSName":"my-mac.tailnet.example.","TailscaleIPs":["100.64.0.7","fd7a:115c:a1e0::7"]}}'
+EOF
+chmod 755 "$SHIMS/tailscale"
 
 # The launcher: a session with a fake head and an idle fake claude, in the
 # directory given last. Its arguments are kept for the checks. -N: it must
@@ -153,6 +165,7 @@ summary:
   enabled: false
 web:
   listen: 127.0.0.1:$PORT
+  control: true
 remote:
   enabled: true
 launch:
@@ -332,11 +345,11 @@ refused() {
 }
 
 # The conductor: marked as one, with a pane map and a transcript to speak in.
-session voice idle 0 "" Idle
-t set-option -t "=voice:" @claudemux_voice 1
 SAID=$HOME_DIR/.claude/projects/-voice/voicecall.jsonl
 mkdir -p "$(dirname "$SAID")" "$HOME_DIR/.claude/claudemux/panes"
 : >"$SAID"
+session voice idle 0 "$SAID" Idle
+t set-option -t "=voice:" @claudemux_voice 1
 vpane=$(claude_pane voice)
 printf '{"session_id":"voicecall","transcript_path":"%s","cwd":"%s"}\n' "$SAID" "$HOME_DIR/project" \
 	>"$HOME_DIR/.claude/claudemux/panes/${vpane#%}.json"
@@ -555,5 +568,101 @@ cap=$(t capture-pane -p -t "$(claude_pane widget-1)")
 grep -qF "❯ $brief" <<<"$cap" || fail "the new session shows the brief" "$cap"
 refused expired brief "$id"
 ok "new: $res; a sent brief is not sent again (expired)"
+
+# ---------------------------------------------------------------- the phone
+
+# api METHOD PATH [BODY] [CURL ARGS...]: a call to the phone remote with the
+# token. Sets res to the answer's body and code to its status.
+bearer=$TOKEN
+api() {
+	local method=$1 path=$2 body=${3:-}
+	shift 2
+	[ $# -eq 0 ] || shift
+	res=$(e /usr/bin/curl -sS -m 10 -w '\n%{http_code}' -X "$method" ${body:+-d "$body"} \
+		-H "Authorization: Bearer $bearer" -H 'Content-Type: application/json' \
+		"$@" "http://127.0.0.1:$PORT$path" 2>&1) || fail "$method $path" "$res"
+	code=${res##*$'\n'}
+	res=${res%$'\n'*}
+}
+# at reads the conductor as the page does: sets episode and turn.
+at() {
+	api GET '/api/remote/session?name=voice'
+	[ "$code" = 200 ] || fail "the phone reads the conductor" "$code $res"
+	IFS=$'\t' read -r episode turn < <(/usr/bin/perl -MJSON::PP -0777 -ne '
+		my $s = decode_json($_)->{session}; print join("\t", $s->{episode}, $s->{turn} // ""), "\n"' <<<"$res")
+}
+# phone TEXT EPISODE TURN: a message as the conductor screen sends it.
+phone() { api POST /api/remote/send "{\"name\":\"voice\",\"text\":\"$1\",\"episode\":\"$2\",\"turn\":\"$3\",\"phone\":true}"; }
+# moved WHAT WORDS: the last message was refused because the conductor moved on.
+moved() { { [ "$code" = 409 ] && grep -q '"code":"moved"' <<<"$res" && grep -qF "$2" <<<"$res"; } || fail "$1" "$code $res"; }
+# reply TEXT: the conductor ends its turn with TEXT and is at its prompt.
+# A second apart, since the state's time is in whole seconds.
+reply() {
+	sleep 1
+	printf '{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"%s"}]}}\n' "$1" >>"$SAID"
+	t set-option -t "=voice:" @claudemux_state_since "$(date +%s)"
+	t set-option -t "=voice:" @claudemux_state Idle
+}
+# state_is STATE: the phone sees the conductor in STATE; at has its place then.
+state_is() { at; [ "${episode%%@*}" = "$1" ]; }
+typed() { grep -c '"content":"\[phone\] ' "$SAID" || true; }
+
+serve=(-H 'X-Forwarded-Proto: https' -H 'X-Forwarded-For: 100.64.0.9' -H 'Tailscale-User-Login: somebody@example.com')
+for host in my-mac.tailnet.example my-mac.tailnet.example:7474 my-mac:7474 100.64.0.7:7474 '[fd7a:115c:a1e0::7]:7474'; do
+	api GET /api/remote/queue "" -H "Host: $host" "${serve[@]}"
+	[ "$code" = 200 ] || fail "the loopback listener answers for $host" "$code $res"
+done
+bearer=wrong-token-0000000
+api GET /api/remote/queue "" -H 'Host: my-mac.tailnet.example' "${serve[@]}"
+bearer=$TOKEN
+[ "$code" = 401 ] || fail "a tailnet sign-in is no token" "$code $res"
+for host in other-mac fleet.example.com 100.64.0.8; do
+	api GET /api/remote/queue "" -H "Host: $host"
+	[ "$code" = 403 ] || fail "$host is refused" "$code $res"
+done
+api GET / "" -H 'Host: my-mac.tailnet.example' -H 'Tailscale-Funnel-Request: ?1'
+[ "$code" = 403 ] || fail "Funnel is refused" "$code $res"
+ok "behind tailscale serve on loopback: the node's names and addresses pass, others and Funnel don't, and the token is still needed"
+
+reply "Nothing is waiting."
+until_ok state_is Idle || fail "the conductor is at its prompt" "$res"
+[ -n "$turn" ] || fail "the phone knows which reply it shows" "$res"
+early=$turn
+phone "start a session called phone-test" "$episode" "$turn"
+[ "$code" = 200 ] || fail "a phone message is sent" "$code $res"
+in_prompt() { grep -qF "❯ [phone] $1" <<<"$(t capture-pane -p -t "$vpane")"; }
+until_ok in_prompt "start a session called phone-test" || fail "the conductor's prompt got it, marked" "$(t capture-pane -p -t "$vpane")"
+ok "a phone message reaches the conductor's prompt, marked [phone]"
+
+until_ok state_is Thinking || fail "the conductor works" "$res"
+phone "yes" "$episode" "$turn"
+moved "a message while it works is refused" "still working"
+[ "$(typed)" = 1 ] || fail "nothing more was typed" "$(cat "$SAID")"
+ok "a message while it works: refused, nothing typed"
+
+propose tmux new-session -d -s phone-test "echo ran >>$ROOT/ran; exec /bin/sh"
+refused no_yes run "$id"
+reply "That makes a session called phone-test. Shall I?"
+until_ok state_is Idle || fail "the read-back is there" "$res"
+[ "$turn" != "$early" ] || fail "the read-back is a new turn" "$turn"
+phone "yes" "$episode" "$early"
+moved "a yes to the reply before the read-back is refused" "newer reply"
+[ "$(typed)" = 1 ] || fail "nothing more was typed" "$(cat "$SAID")"
+refused no_yes run "$id"
+[ ! -e "$ROOT/ran" ] || fail "nothing ran yet"
+ok "a yes to the reply before the read-back: refused, and nothing may run"
+
+phone "yes, do it" "$episode" "$turn"
+[ "$code" = 200 ] || fail "a yes to the read-back is sent" "$code $res"
+until_ok in_prompt "yes, do it" || fail "the yes reached the prompt" "$(t capture-pane -p -t "$vpane")"
+res=$(voice run "$id" 2>&1) || fail "run after the phone's yes" "$res"
+[ "$res" = DONE ] || fail "run after the phone's yes says DONE" "$res"
+refused expired run "$id"
+ran() { [ -s "$ROOT/ran" ]; }
+until_ok ran || fail "the action ran"
+sleep 1
+[ "$(cat "$ROOT/ran")" = ran ] || fail "the action ran once" "$(cat "$ROOT/ran")"
+t has-session -t "=phone-test" || fail "phone-test is there"
+ok "a yes to the read-back: sent, and the action ran exactly once"
 
 echo "voice-e2e: $pass checks passed in ${SECONDS}s"
