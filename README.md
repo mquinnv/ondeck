@@ -1059,7 +1059,8 @@ The lobby also refuses, with a 403, whatever address it is bound to:
 
 These checks look at the connection and the Host. A raw TCP forward to the port
 (`ssh -R`, `ngrok tcp`, a raw TCP funnel) arrives from loopback, and its client
-chooses the Host, so it gets past all of them. Don't forward the port that way.
+chooses the Host, so it gets past all of them. Don't forward the port that way. The one
+under [Adding HTTPS](#reaching-it-tailscale-and-what-else-works) is safe because only the tailnet can reach it.
 
 The headline is a billable call on your key, gated the way the per-session
 summary is: it only fires when a session's state, topic, summary or blocker
@@ -1091,14 +1092,54 @@ anywhere your phone has a connection.
 
 Everyone your tailnet's access rules let reach that port can read the status page. On a
 shared tailnet, limit the port in those rules if that is too many people.
-[Headscale](https://headscale.net) works the same way.
+[Headscale](https://headscale.net) works the same way, except for HTTPS, which it has only
+from 0.30.
 
-For HTTPS, bind loopback and let `tailscale serve` hold the certificate (it needs
-MagicDNS and HTTPS certificates enabled on the tailnet):
+**Adding HTTPS.** A phone gives a page the microphone only over HTTPS, so
+[Hold to talk](#setting-up-hold-to-talk) needs it. `tailscale serve` holds the certificate,
+and a second line keeps the plain address you already gave to teammates.
+
+1. Turn on MagicDNS and HTTPS certificates for the tailnet, on the DNS page of Tailscale's admin
+   console. The node's full name then appears in the public list of issued certificates, so
+   rename the node first if its name says too much. On Headscale before 0.30, stop here: the
+   next steps would end in a certificate error. From 0.30, set up its `dns.certificates`,
+   which needs a public domain you control.
+2. Check that this prints the node's name, not `null` or nothing:
+
+   ```sh
+   tailscale status --json | grep -A1 CertDomains
+   ```
+
+3. Set `web.listen: 127.0.0.1:7474` and restart the lobby (`R`) with Tailscale running.
+   The old address is down from here until step 4.
+4. Run both:
+
+   ```sh
+   tailscale serve --bg 7474                                # https://<node>.<tailnet>.ts.net/
+   tailscale serve --bg --tcp=7474 tcp://127.0.0.1:7474     # http://<node>:7474/, as before
+   ```
+
+The first HTTPS visit can take a while, as the certificate is fetched then. Both lines last
+through a reboot. `tailscale serve status` lists them.
+
+- **The old address** works as before by short name, full name and tailnet IP. Use `--tcp` for
+  it, not `--http`, which doesn't answer to the IP. The lobby's title row now shows
+  `127.0.0.1:7474`, which is no use to teammates.
+- **HTTPS** works by the full name only.
+- **Who gets in** is up to the tailnet's access rules, as before, but HTTPS is on port 443: a rule
+  that opens only 7474 doesn't cover it.
+- **The checks above and the token** work the same at both addresses. The browser keeps the
+  token per address, so open the `#token=` link once at the new one. `web.control_users` still
+  counts only a Cloudflare sign-in: ondeck doesn't read the user name that `tailscale serve`
+  adds to a request.
+- **If the lobby started while Tailscale was down**, it knows none of the node's names or
+  addresses and answers 403 to all but `localhost`. Restart it (`R`).
+
+To undo it, run these, set `web.listen` back to `tailscale:7474` and restart the lobby:
 
 ```sh
-# config.yml has web.listen: 127.0.0.1:7474
-tailscale serve --bg 7474      # https://<node>.<tailnet>.ts.net/
+tailscale serve --https=443 off
+tailscale serve --tcp=7474 off
 ```
 
 > [!CAUTION]
@@ -1958,7 +1999,7 @@ once more.
 - **Hold to talk:** hold the button, wait for *Listening*, speak, and let go. Your computer turns
   the sound into words, which show for two seconds with Undo and then go to the conductor, or wait
   for your tap (see below). Slide off
-  the button to drop it. A press lasts 60 seconds at most; then what you said is used. The first press may
+  the button to drop it. A press lasts 60 seconds at most; then the words wait in the box for your tap. The first press may
   only bring up the browser's question about the microphone: answer it, then hold again. On a
   keyboard, hold Space or Enter, and press Escape to drop it. The words stay in the box for you
   to send when you had already written something there, when the conductor can't take them, or when a newer reply came
@@ -1969,11 +2010,11 @@ once more.
   - it is longer than four words, or a question, or starts with a refusal ("no", "stop", "don't", "cancel", "wait");
   - it has no word that could agree or choose, such as "yes", "okay", "go", "please", "send", "merge",
     "first", "both" or any number;
-  - nothing the conductor wrote since your last message asks you to go ahead ("Shall I?", "Want me
-    to?", "Is that right?", or any question but an open one like "Which session?"). While it does, everything you say waits, "no" included.
-- **When the button is off**, the reason is next to it. It needs the page over HTTPS (or on
-  `localhost`), `earshot` on your computer, and the browser's leave to use the microphone, and it
-  doesn't work through Cloudflare. The microphone is on only while you hold the button.
+  - nothing the conductor wrote since your last message asks you to go ahead ("Shall I?", "Say go",
+    "y/n", or any question that isn't plainly open). While it does, everything you say waits, "no"
+    included. A plainly open one, like "Which session?" or "What should I tell it?", doesn't hold your words.
+- **When the button is off**, the reason is next to it. [What it needs](#setting-up-hold-to-talk) is below.
+  The microphone is on only while you hold the button.
 - **When it can't be sent**, because the conductor is working, has a question open or has text
   in its prompt, the words go back in the box with the reason. **Open its session** takes you
   to the ordinary view of the conductor when that is where you can clear it.
@@ -1984,12 +2025,40 @@ once more.
   new in the answer is read when you come back. If iOS blocks the speech, **Tap to hear the reply** appears. Anyone
   near the phone hears what it says.
 - **Approvals** work as they do at the desk: the conductor reads back what it would do, and
-  waits for your yes. This screen has no yes button.
+  waits for your yes. This screen has no yes button. A [standing permission](#asking-voice-to-do-something)
+  is granted the same way, and what it covers then runs without a new yes, also when you ask from here.
 - While it is open, the page doesn't move you to the next waiting session. On a wide screen
   the address opens the conductor's ordinary session view instead.
 
 If the conductor was killed in the middle of a turn and then resumed, it can show as working
 until something is typed to it at the desk.
+
+##### Setting up Hold to talk
+
+The rest of the screen works without this. Hold to talk needs the page
+[over HTTPS](#reaching-it-tailscale-and-what-else-works) (or on `localhost`), the browser's leave to use the
+microphone, and `earshot`, the program in this repository that turns the sound into words. It
+doesn't work through Cloudflare, which would decrypt the sound.
+
+`earshot` runs on a Mac with macOS 15 or later, and building it needs Swift 6.2 or later. In a checkout:
+
+```sh
+cd earshot
+swift build -c release --disable-keychain
+.build/release/earshot models      # downloads the speech models once, about 560 MB
+```
+
+Then give the lobby its full path in `config.yml` and restart the lobby (`R`):
+
+```yaml
+voice:
+  earshot: ~/src/ondeck/earshot/.build/release/earshot   # default: earshot on the lobby's PATH
+```
+
+The lobby starts `earshot` when you first use the button and stops it after ten minutes without
+use. The room listener's voice enrolment isn't needed, and the phone doesn't check whose voice it
+is: anyone holding your unlocked phone counts as you, as on the rest of the remote.
+[docs/phone-checks.md](docs/phone-checks.md) is a ten-minute check of the whole screen on an iPhone.
 
 ## Install
 
@@ -2618,6 +2687,9 @@ web:
 - `web.hide_private_orgs` — GitHub owners whose private repos' sessions are left
   off the web status page (see **Sharing the fleet on the tailnet** above).
   Default empty: every session shows.
+- `voice.earshot` — the program that turns Hold to talk's sound into words (see **Setting up
+  Hold to talk** above): a full path, or one that starts with `~/`. Default: `earshot` on the
+  lobby's `PATH`. Restart the lobby after changing it.
 - `web.control` — serve the phone remote at `/remote` (see **Answering from your
   phone** above). Default `false`. Also needs `web.control_users`, or
   `ONDECK_REMOTE_TOKEN` (16+ bytes; hex from `openssl rand -hex 16` is easiest) in
@@ -3257,7 +3329,9 @@ each only when that feature is in use:
   is Apple's: depending on its settings and language, Apple may process it on its servers.
 - **What you say while holding the talk button** goes from the phone to your own lobby, which turns
   it into words on your computer. It goes to no speech service, and is not written to disk or a log on
-  either side. The words then go to the conductor like typed ones.
+  either side. Whatever is said near the phone during the hold is included. The words then go to the
+  conductor like typed ones, with any name enrolled in `earshot` replaced by its label.
+- **Hugging Face**, when you run `earshot models`: it downloads the speech models from there.
 
 ## Billing
 
