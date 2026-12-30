@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1531,5 +1532,42 @@ func TestBgQueueRemoveDoesNotRetireAResumedAgent(t *testing.T) {
 	b.observe([]Event{done}, resumed.Add(5*time.Minute))
 	if n, _ := b.outstanding(resumed.Add(5 * time.Minute)); n != 0 {
 		t.Errorf("outstanding = %d, want 0: the resumed run's own notification retires it", n)
+	}
+}
+
+// One restart notice names every agent it cut off. Retiring only the first
+// left the rest counting as running, then as doubtful.
+func TestCompletionRetiresEveryTaskID(t *testing.T) {
+	ids := []string{"a0c391342aac851a1", "a1fe5643644890600", "a8a3b78192759cad9"}
+	notice := Event{Type: "user", UserText: restartNotice}
+	if got := bgCompletions(notice); !slices.Equal(got, ids) {
+		t.Errorf("bgCompletions = %q, want %q", got, ids)
+	}
+
+	now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	b := newBgTracker()
+	b.subagentsDir = t.TempDir()
+	for _, id := range ids {
+		b.observe(bgAgentLaunch(t, id, "2026-12-24T10:00:00Z"), now)
+		bgTouchAgentFile(t, b.subagentsDir, id, now)
+	}
+	if n, _ := b.outstanding(now); n != 3 {
+		t.Fatalf("outstanding = %d, want 3 before the notice", n)
+	}
+	b.observe([]Event{notice}, now)
+	if n, _ := b.outstanding(now); n != 0 {
+		t.Errorf("outstanding = %d, want 0", n)
+	}
+	if n := b.unsure(); n != 0 {
+		t.Errorf("unsure = %d, want 0", n)
+	}
+
+	// An id quoted in the text of a notification is not one of its own.
+	for _, tag := range []string{"summary", "result"} {
+		text := "<task-notification>\n<task-id>mine</task-id>\n<status>completed</status>\n<" +
+			tag + ">saw <task-id>quoted</task-id></" + tag + ">\n</task-notification>"
+		if got := bgCompletions(Event{Type: "user", UserText: text}); !slices.Equal(got, []string{"mine"}) {
+			t.Errorf("%s: bgCompletions = %q, want [mine]", tag, got)
+		}
 	}
 }

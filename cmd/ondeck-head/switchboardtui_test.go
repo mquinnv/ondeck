@@ -1023,6 +1023,7 @@ func TestSwitchboardShouldAutoRestart(t *testing.T) {
 		func(m *swModel) { m.restore = &swRestoreOffer{busy: true} },
 		func(m *swModel) { m.restore = &swRestoreOffer{picking: true} },
 		func(m *swModel) { m.setRunErr("boom", true) },
+		func(m *swModel) { m.pendingWake = map[string]pendingWake{"web": {since: now}} },
 	} {
 		mm := newSwModel("%1")
 		mm.launchBin, mm.launchBinOK = stamp, true
@@ -1909,8 +1910,8 @@ func TestSwDeferTargetUsesHeadPane(t *testing.T) {
 	// No head pane recorded: fall back to the explicit session form, which
 	// tmux resolves as a session and nothing else.
 	got = swDeferTarget(swSession{Name: "claudemux"})
-	if got != "claudemux:" {
-		t.Fatalf("fallback target = %q, want %q", got, "claudemux:")
+	if got != "=claudemux:" {
+		t.Fatalf("fallback target = %q, want %q", got, "=claudemux:")
 	}
 }
 
