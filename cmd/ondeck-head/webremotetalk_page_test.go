@@ -499,7 +499,7 @@ const why = () => $('holdWhy').textContent, label = () => $('holdText').textCont
 const listen = async () => { down(); await settle(); mic.asks[mic.asks.length - 1].ok(); await settle(); mic.sound(500); await advance(1000); };
 const speak = async () => { await listen(); up(); await advance(100); await settle(); };
 const words = async t => { talks()[talks().length - 1].ok({ text: t }); await settle(); };
-const begin = async () => { reply('Shall I?'); S.sessions = [other, session()]; openTalk(); show(); await settle(); };
+const begin = async first => { reply('Alpha is done.'); S.sessions = [other, session()]; openTalk(); show(); await settle(); HD.allowed = !first; };
 const clear = async () => { await advance(3000); clearNote('desk'); type(''); await advance(2000); HD.why = ''; };
 `
 
@@ -519,11 +519,11 @@ finish(async () => {
   await advance(1000); up(); out.released = [HD.state, live()];
   await advance(100); await settle(); out.posted = [talks().length, talks()[0].body instanceof Int16Array, talks()[0].body.length, open(), label()];
   const sound = talks()[0].body; out.heard = sound[4000] > 3000;
-  await words('what is waiting'); out.emptied = sound.every(x => x === 0);
+  await words('What is waiting?'); out.emptied = sound.every(x => x === 0);
   out.shown = [HD.state, posts().length, input.value, CV.pending.filter(p => p.state === 'held').map(p => p.text)];
   await advance(1800); out.post = posts()[0]; last().ok({ ok: true }); await tick();
   // Undo puts the words in the box.
-  await clear(); reply('Next?'); show(); await speak(); await words('tell alpha to stop'); CV.pending.find(p => p.state === 'held').undo(); await advance(3000);
+  await clear(); reply('Next.'); show(); await speak(); await words('tell alpha to stop now'); CV.pending.find(p => p.state === 'held').undo(); await advance(3000);
   out.undone = [posts().length, input.value]; type('');
   // What was captured before he let go is still on its way for a moment.
   await clear(); await listen(); up(); mic.sound(250); await advance(100); await settle(); out.tail = [talks()[2].body.length, live()]; mic.sound(250); await words('who is next');
@@ -535,9 +535,9 @@ finish(async () => {
 		"granted":   []any{"asking", "Starting the microphone…", 1.0, "/remote/talk-worklet.js"},
 		"listening": []any{"listening", "Listening. Let go to send", 1.0}, "released": []any{"sending", 0.0},
 		"posted": []any{1.0, true, 8000.0, 0.0, "Turning it into words…"}, "heard": true, "emptied": true,
-		"shown":  []any{"idle", 0.0, "", []any{"what is waiting"}},
-		"post":   map[string]any{"name": "desk", "episode": "ep10", "turn": "@at-10", "text": "what is waiting", "phone": true},
-		"undone": []any{1.0, "tell alpha to stop"}, "tail": []any{12000.0, 0.0},
+		"shown":  []any{"idle", 0.0, "", []any{"What is waiting?"}},
+		"post":   map[string]any{"name": "desk", "episode": "ep10", "turn": "@at-10", "text": "What is waiting?", "phone": true},
+		"undone": []any{1.0, "tell alpha to stop now"}, "tail": []any{12000.0, 0.0},
 	})
 }
 
@@ -575,8 +575,8 @@ finish(async () => {
   await clear(); down(); await settle(); await advance(200); up(); mic.asks[mic.asks.length - 1].ok(); await settle(); out.tap = [HD.state, live(), why()];
   await clear(); down(); await settle(); mic.asks[mic.asks.length - 1].ok(); await settle(); mic.sound(100); await advance(100); up(); await settle(); out.quick = [HD.state, live(), why(), talks().length];
   // Sixty seconds of sound, then it goes as it is.
-  await clear(); await listen(); await advance(58500); out.near = HD.state; for (let i = 0; i < 130; i++) mic.sound(500); await advance(700); await settle();
-  out.limit = [HD.state, live(), talks().length, talks()[0].body.length]; up(); await words('all of it'); out.afterLimit = [HD.state, CV.pending.filter(p => p.state === 'held').length];
+  await clear(); await listen(); await advance(58700); out.near = HD.state; for (let i = 0; i < 130; i++) mic.sound(500); await advance(700); await settle();
+  out.limit = [HD.state, live(), talks().length, talks()[0].body.length]; up(); await words('What is waiting?'); out.afterLimit = [HD.state, CV.pending.filter(p => p.state === 'held').length];
 });
 `)
 	off := []any{"listening", 1.0, "idle", 0.0, 0.0}
@@ -699,7 +699,7 @@ finish(async () => {
 `)
 	wantHarness(t, got, map[string]any{
 		"speaking": "Part one.", "press": []any{"(cut)", false}, "whileOn": []any{"", 1.0, false}, "lift": []any{"(quiet)", 0.0},
-		"readsOn": "Shall I?", "off": "",
+		"readsOn": "Alpha is done.", "off": "",
 	})
 }
 
@@ -783,5 +783,121 @@ finish(async () => {
 	wantHarness(t, got, map[string]any{
 		"closed": []any{"for voice only", 0.0, ""}, "polled": []any{"for voice only", 0.0, ""}, "mine": []any{"", "mine"},
 		"ordinary": []any{"typing here", "kept"}, "opened": []any{"kept\ntyping here", "", true},
+	})
+}
+
+// Something the conductor asks him to agree to holds back all he says, from
+// any part of its answer and past a notice.
+func TestHoldWhileAsked(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const tell = async w => { await clear(); show(); await speak(); await words(w); await advance(4000); const n = posts().length; return [n, input.value, noteText()]; };
+finish(async () => {
+  await begin();
+  out.go = await tell('Go.'); out.one = await tell('One.');
+  his('stop alpha'); reply('I would stop alpha. Shall I?', { end: false }); reply('It is idle.');
+  out.no = await tell('No.');
+  add({ kind: 'prompt', text: 'delta waits', from: 'delta' }); reply('delta is waiting.'); out.notice = await tell('Tell alpha to run the tests again.');
+  his('what else'); reply('Nothing else.', { short: true }); out.short = await tell('Tell alpha to run the tests again.');
+  his('what else'); reply('Nothing else.');
+  // His last message is further up than the page has loaded, and a question could be too.
+  const whole = items; items = items.slice(-1); CV.cv.more = true; out.unread = await tell('Tell alpha to run the tests again.'); items = whole; CV.cv.more = false;
+  out.free = (await tell('Tell alpha to run the tests again.'))[0];
+});
+`)
+	check := "Check the words, then tap Send."
+	wantHarness(t, got, map[string]any{
+		"go": []any{0.0, "Go.", check}, "one": []any{0.0, "One.", check}, "no": []any{0.0, "No.", check},
+		"notice": []any{0.0, "Tell alpha to run the tests again.", check}, "short": []any{0.0, "Tell alpha to run the tests again.", check}, "free": 1.0,
+		"unread": []any{0.0, "Tell alpha to run the tests again.", check},
+	})
+}
+
+// No hold is without an end: not one that never gives sound, nor one whose
+// finger was lifted where the page could not see it.
+func TestHoldEnds(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const look = () => [HD.state, live(), open(), why()], ask = () => mic.asks[mic.asks.length - 1];
+finish(async () => {
+  await begin(true);
+  // The first grant came through a question, however fast; no finger is seen to lift.
+  down(); await settle(); await advance(300); ask().ok(); await settle(); out.first = look(); if (mic.nodes.length) mic.sound(500); await advance(3000); out.firstLater = look(); up();
+  await clear(); await listen(); out.second = HD.state; hb.on.touchcancel(at(100, 720));
+  // A later one that took a second was asked for again.
+  await clear(); down(); await settle(); await advance(1100); ask().ok(); await settle(); out.slow = look(); up();
+  // The browser says that it need not ask.
+  HD.allowed = false; HD.leave = { state: 'granted' }; await clear(); await listen(); out.known = HD.state; hb.on.touchcancel(at(100, 720)); HD.leave = null;
+  // Granted, and silent for good.
+  await clear(); down(); await settle(); ask().ok(); await settle(); await advance(2000); out.waiting = [HD.state, live()]; await advance(4000); out.silent = look(); up();
+  // Never answered.
+  await clear(); down(); await settle(); await advance(59900); out.unanswered = HD.state; await advance(200); out.unansweredEnd = look().slice(0, 3); ask().ok(); await settle(); out.unansweredLate = live(); up();
+  // Sound came late; still sixty seconds from the press.
+  await clear(); const n = talks().length; down(); await settle(); ask().ok(); await settle(); await advance(3000); mic.sound(500); await advance(56900); out.near = [HD.state, live()]; await advance(100); out.end = [HD.state, live()]; await advance(100); await settle(); out.sent = talks().length - n;
+});
+`)
+	allowed := []any{"idle", 0.0, 0.0, "The microphone is allowed now. Hold to talk."}
+	wantHarness(t, got, map[string]any{
+		"first": allowed, "firstLater": allowed, "second": "listening", "slow": allowed, "known": "listening", "waiting": []any{"asking", 1.0},
+		"silent":     []any{"idle", 0.0, 0.0, "The microphone could not be started. Hold the button to try again."},
+		"unanswered": "asking", "unansweredEnd": []any{"idle", 0.0, 0.0}, "unansweredLate": 0.0,
+		"near": []any{"listening", 1.0}, "end": []any{"sending", 0.0}, "sent": 1.0,
+	})
+}
+
+// What is said beside the button, and what a screen reader hears.
+func TestHoldTells(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+finish(async () => {
+  await begin();
+  await speak(); down(); out.again = [HD.state, why(), mic.asks.length]; up(); await words('No.'); out.afterwards = why(); await advance(1800); last().ok({}); await tick();
+  await clear(); show(); await listen(); const was = state(); show({ waiting: false }); note('desk', 'x', true); renderTalkBar(); out.held = [state() === was, $('note').textContent.includes('x')]; hb.on.touchcancel(at(100, 720)); out.told = [state(), $('note').textContent.includes('x')]; NOTE = null; HD.why = ''; show();
+  location.hostname = '[::1]'; show(); out.v6 = [hb.disabled, why().includes('IPv6')]; location.hostname = '127.0.0.1'; show(); out.v4 = [hb.disabled, why()];
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"again": []any{"sending", "Still working on what you said before.", 1.0}, "afterwards": "", "held": []any{true, false}, "told": []any{"Working…", true},
+		"v6": []any{true, true}, "v4": []any{false, ""},
+	})
+}
+
+// An answer that waited for the microphone is not begun only to be cut by the
+// message that follows. Speech is unlocked at any tap that leads here or lands here.
+func TestHoldSpeechQueueAndUnlock(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const spoken = () => said.splice(0).join('|');
+const tapAt = (ev, n) => { if (docOn[ev]) docOn[ev]({ target: n || $('main') }); };
+finish(async () => {
+  await begin(); $('talkRead').onclick(); spoken();
+  const wait = async () => { await clear(); show(); type('go'); await sent(); his('go'); show({ waiting: false }); await listen(); reply('Part.'); show(); up(); await advance(100); await settle(); spoken(); };
+  await wait(); HD.h.mine = talkPlace(); await words('What is waiting?'); out.sent = spoken(); await clear();
+  await wait(); await words('Yes.'); out.waits = spoken(); heard(); spoken();
+  // Locked: iOS tells nothing of an utterance it dropped.
+  SAY.open = false; closeTalk(); spoken(); tapAt('click'); out.elsewhere = spoken();
+  $('talkBtn').onclick(); tapAt('click', $('talkBtn')); out.header = spoken(); show(); tapAt('touchend'); out.tap = spoken();
+  classed($('main'), 'talk-play')[0].onclick(); spoken(); tapAt('touchend'); out.running = spoken(); heard();
+  // The one that was heard: it is open from then on.
+  SAY.open = false; tapAt('touchend'); spoken(); SAY.quiet.onstart && SAY.quiet.onstart(); tapAt('touchend'); tapAt('click'); out.open = spoken();
+  SAY.open = false; $('talkRead').onclick(); spoken(); tapAt('touchend'); out.off = spoken();
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"sent": "(quiet)", "waits": "Part.", "elsewhere": "", "header": "(quiet)", "tap": "(quiet)", "running": "", "open": "", "off": "",
+	})
+}
+
+// Loose text of a session that ended is kept apart from a conductor that comes.
+func TestTalkKeepsOtherTextApart(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+`
+finish(async () => {
+  reply('a'); poll([other]); goView(LOBBY); input.value = 'for the old one'; openTalk(); render();
+  poll([other, session()]); out.came = [S.current, input.value];
+  type('for desk'); closeTalk(); out.left = [input.value, S.drafts.get('desk')];
+  // The conductor was there when he opened the screen.
+  S.drafts.clear(); openTalk(); show(); out.opened = [S.current, input.value];
+  // Its own view is not the place for it either.
+  $('talkOpen').onclick(); out.own = [S.current, S.talk, input.value]; goView('voice'); out.next = input.value;
+});
+`)
+	wantHarness(t, got, map[string]any{
+		"came": []any{"desk", ""}, "left": []any{"for the old one", "for desk"}, "opened": []any{"desk", ""}, "own": []any{"desk", false, ""}, "next": "for the old one",
 	})
 }

@@ -1839,14 +1839,21 @@ once more.
   the conductor ends waits for the next one, and is in the box when you open this screen
   again. Reloading the page loses any text that was not sent. Images can't be sent from this screen.
 - **Hold to talk:** hold the button, wait for *Listening*, speak, and let go. Your computer turns
-  the sound into words, which show for two seconds with Undo and then go to the conductor. Slide off
-  the button to drop it. A press lasts 60 seconds at most; then what you said is sent. On a
+  the sound into words, which show for two seconds with Undo and then go to the conductor, or wait
+  for your tap (see below). Slide off
+  the button to drop it. A press lasts 60 seconds at most; then what you said is used. The first press may
+  only bring up the browser's question about the microphone: answer it, then hold again. On a
   keyboard, hold Space or Enter, and press Escape to drop it. The words stay in the box for you
   to send when you had already written something there, when the conductor can't take them, or when a newer reply came
   in while you spoke.
-- **A spoken yes waits for a tap on Send.** Now and then "no" is heard as "yeah", so words that could be
-  an agreement ("yes", "okay", "go ahead", "that's right") go in the box and are never sent by
-  themselves.
+- **What you say is sent by itself only when it can't be a yes.** Now and then "no" is heard as "yeah", so
+  most short messages wait in the box with *Check the words, then tap Send*. Yours goes out without
+  that tap only if all of this holds:
+  - it is longer than four words, or a question, or starts with a refusal ("no", "stop", "don't", "cancel", "wait");
+  - it has no word that could agree or choose, such as "yes", "okay", "go", "please", "send", "merge",
+    "first", "both" or any number;
+  - nothing the conductor wrote since your last message asks you to go ahead ("Shall I?", "Want me
+    to?", "Is that right?", or any question but an open one like "Which session?"). While it does, everything you say waits, "no" included.
 - **When the button is off**, the reason is next to it. It needs the page over HTTPS (or on
   `localhost`), `earshot` on your computer, and the browser's leave to use the microphone, and it
   doesn't work through Cloudflare. The microphone is on only while you hold the button.

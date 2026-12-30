@@ -276,23 +276,52 @@ const WebTalk = (() => {
   };
   const hold = (state, event) => (Object.hasOwn(HOLD[state], event) ? HOLD[state][event] : state);
 
-  // agrees: whether spoken words hold any that the conductor could take as a
-  // yes. The transcriber now and then writes "Yeah." for "No.", so those wait
-  // for a tap on Send. Letters are compared without their doubles ("yesss"),
-  // and text with nothing to go by, or in another script, counts as a yes.
+  // plain is text as words between single spaces, compared without case,
+  // apostrophes and doubled letters ("yesss").
   const undouble = (s) => s.replace(/(.)\1+/gu, '$1');
-  const plain = (s) => ' ' + undouble(s.normalize('NFKC').toLowerCase()).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
-  const YES = ['yes', 'yeah', 'yea', 'yeh', 'yah', 'ya', 'yep', 'yup', 'yessir', 'aye', 'ok', 'o k', 'okay', 'okey', 'kay', 'k', 'sure', 'surely', 'alright', 'right',
-    'correct', 'good', 'great', 'fine', 'perfect', 'exactly', 'absolutely', 'definitely', 'certainly', 'affirmative', 'indeed', 'of course', 'by all means',
-    'agree', 'agreed', 'accept', 'accepted', 'approve', 'approved', 'approval', 'confirm', 'confirmed', 'proceed', 'permission', 'allow', 'allowed',
-    'go ahead', 'go for it', 'go on', 'carry on', 'continue', 'do it', 'do that', 'do so', 'do both', 'do them', 'do all', 'do this', 'please do', 'run it', 'run that', 'send it', 'ship it',
-    'make it so', 'you can', 'you may', 'that works', 'works for me', 'why not', 'no problem', 'no objection', 'no objections', 'uh huh', 'mm hm', 'mm hmm', 'mhm', 'mmhmm',
-    'si', 'sí', 'oui', 'ja', 'da', 'sim', 'claro'].map(plain);
+  const plain = (s) => ' ' + undouble(s.normalize('NFKC').toLowerCase().replace(/(\p{L})['’](?=\p{L})/gu, '$1')).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+  const has = (said, list) => list.some((x) => said.includes(x));
+
+  // agrees: whether spoken words hold any that the conductor could take as a
+  // yes, or as the choice of something it offered. Text with nothing to go by,
+  // or in another script, counts as one.
+  const YES = ['yes', 'yeah', 'yea', 'yeh', 'yah', 'ya', 'yep', 'yeap', 'yup', 'yessir', 'aye', 'ok', 'o k', 'okay', 'okey', 'kay', 'k', 'sure', 'surely', 'alright', 'right',
+    'correct', 'true', 'good', 'great', 'fine', 'cool', 'perfect', 'exactly', 'totally', 'absolutely', 'definitely', 'certainly', 'affirmative', 'indeed', 'of course', 'by all means', 'roger', 'copy that',
+    'agree', 'agreed', 'accept', 'accepted', 'approve', 'approved', 'approval', 'confirm', 'confirmed', 'proceed', 'permission', 'allow', 'allowed', 'grant', 'granted', 'you bet', 'be my guest',
+    'go', 'goahead', 'lets', 'please', 'carry on', 'continue', 'do it', 'do that', 'do so', 'do both', 'do them', 'do this', 'run it', 'run that', 'send', 'ship it', 'merge', 'delete',
+    'make it so', 'you can', 'you may', 'that works', 'works for me', 'why not', 'no problem', 'no worries', 'no objection', 'no objections', 'uh huh', 'uhhuh', 'mm', 'hm', 'mhm', 'mmhmm',
+    'si', 'sí', 'oui', 'ja', 'da', 'sim', 'claro',
+    'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'first', 'second', 'third', 'fourth', 'fifth', 'last', 'both', 'all', 'option', 'number'].map(plain);
   function agrees(text) {
     if (typeof text !== 'string') return true;
     const said = plain(text);
-    if (!/\p{L}/u.test(said) || /(?!\p{Script=Latin})\p{L}/u.test(said)) return true;
-    return YES.some((y) => said.includes(y));
+    if (!/\p{L}/u.test(said) || /(?!\p{Script=Latin})\p{L}/u.test(said) || / \p{N}+(st|nd|rd|th)? /u.test(said)) return true;
+    return has(said, YES);
+  }
+
+  // asks: whether the conductor's words ask him to agree to something. Any
+  // question does but an open one ("Which session?"). null is a reply not known whole.
+  const ASK = ['shall i', 'shall we', 'should i', 'should we', 'want me to', 'like me to', 'may i', 'can i', 'could i', 'ok to', 'okay to', 'ok if', 'okay if', 'how about', 'what about', 'what if', 'why dont i', 'why dont we',
+    'does that sound', 'sound good', 'is that right', 'is this right', 'is that correct', 'is this correct', 'yes or no', 'say yes', 'a yes', 'your yes', 'go ahead', 'your ok', 'your okay', 'your word', 'say the word', 'just say',
+    'let me know', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
+  const OPEN = / (what|whats|which|who|whos|whose|where|wheres|when|why|how) /;
+  function asks(reply) {
+    if (typeof reply !== 'string') return true;
+    if (has(plain(reply), ASK)) return true;
+    // The mark in a pattern or an address asks nothing.
+    const ends = reply.replace(/`[^`\n]*`/g, 'code').match(/[^.!?\n]*\?+(?=[^\p{L}\p{N}=&/]|$)/gu) || [];
+    return ends.some((q) => !OPEN.test(plain(q).split(' ').slice(0, 2).join(' ') + ' '));
+  }
+
+  // mayGo: whether spoken words may go to the conductor without a tap on Send.
+  // reply is what it wrote since his last message. The transcriber now and then
+  // writes "Yeah." for "No.", and the lobby takes anything he says after a
+  // proposal for an answer, so what could be a yes, or is too short to tell,
+  // waits; and so does everything while something is asked, a refusal too.
+  function mayGo(text, reply) {
+    if (agrees(text) || asks(reply)) return false;
+    const refuses = /^ (no|nope|stop|dont|do not|cancel|wait) /.test(plain(text));
+    return refuses || /\?["'”’)]*\s*$/.test(text) || text.split(/[^\p{L}\p{N}'’]+/u).filter((w) => w).length > 4;
   }
 
   // resample turns the microphone's sound, chunks of Float32 at rate, into
@@ -334,6 +363,6 @@ const WebTalk = (() => {
     return out;
   }
 
-  return { hold, agrees, resample, speechText, chunks, pickVoice, speech, create, sent, refused, hush, take, busy, place, halted, canSend, WORKING };
+  return { hold, agrees, mayGo, resample, speechText, chunks, pickVoice, speech, create, sent, refused, hush, take, busy, place, halted, canSend, WORKING };
 })();
 if (typeof module !== 'undefined') module.exports = WebTalk;

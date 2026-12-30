@@ -1333,6 +1333,7 @@ const S = {
   apiError: '',       // a non-network API failure, shown as a banner
   sending: false,     // a typed message is in flight
   drafts: new Map(),  // session name → unsent text parked with it (parkDraft)
+  loose: '',          // text left in the box by a session that ended, while a conductor has the box
   setupError: hashTokenError,
   signIn: '',         // the signed-in address of this page, when that is a way in (loadSignIn)
   accessUrl: '',      // the Cloudflare Access address of this page, to offer once inside (loadAccessUrl)
@@ -1478,6 +1479,7 @@ function goView(v, opts) {
     S.detail = null; S.detailError = '';
     openConvo(v);
     restoreDraft(v);
+    if (S.loose) talkOther(v);
     renderThumbs();
     pollDetail();
   }
@@ -2023,6 +2025,7 @@ function note(name, msg, err, undo, look) {
 function sendErr(name, msg) { note(name, msg, true); }
 function clearNote(name) { if (NOTE && NOTE.name === name) { NOTE = null; renderNote(); } }
 function renderNote() {
+  if (S.talk && holdMic()) return; // announced once the microphone is off
   const box = $('note');
   let n = NOTE && NOTE.name === S.current ? NOTE : null;
   // The terminal has no place for a message on its way, so it is said here.
@@ -5456,6 +5459,7 @@ function openTalk() {
       toast('Your draft is kept with ' + S.current, { duration: 4000 });
       parkDraft(S.current);
     }
+    if (!S.current && all.length === 1) talkApart();
   }
   goView(to, { talk: true });
   if (S.current) TK.name = S.current;
@@ -5502,10 +5506,26 @@ function talkTick() {
   if (to !== S.view) {
     holdDrop();
     if (S.current) TK.ours = !!input.value.trim();
+    else if (!TK.ours) talkApart();
     goView(to, { talk: true }); talkHasText();
   }
   if (S.current) { TK.name = S.current; TK.ours = false; }
   talkKept();
+}
+// talkApart takes text that no session on screen owns out of the box before a
+// conductor gets it, and talkOther gives it back in the first other view with an empty box.
+function talkApart() {
+  const text = input.value;
+  if (!text.trim()) return;
+  S.loose = S.loose ? S.loose + '\n' + text : text;
+  input.value = ''; autosize();
+  toast('Your other text is kept for when you leave the conductor', { duration: 4000 });
+}
+function talkOther(v) {
+  const s = byName(v);
+  if (S.talk || s && s.voice || input.value.trim()) return;
+  input.value = S.loose; S.loose = '';
+  autosize();
 }
 // talkKept gives text left for a conductor that ended to the one there is now,
 // and only this screen calls it: in the ordinary view it would join what he writes there.
@@ -5653,7 +5673,8 @@ function talkBack(o, why, look) {
 // SAY is what is being spoken: queue, one utterance a piece, cur the one at its
 // head. The browser forgets an utterance nothing holds, and its events with it.
 // again is what is left of a speech that failed, for a tap to go on with.
-const SAY = { on: store.get(SAY_KEY) === 'on', queue: [], cur: null, timer: null, again: null, quiet: null, waited: false, why: '' };
+// open: something was spoken, so later speech needs no tap.
+const SAY = { on: store.get(SAY_KEY) === 'on', queue: [], cur: null, timer: null, again: null, quiet: null, open: false, waited: false, why: '' };
 function sayVoice() {
   const y = window.speechSynthesis;
   return y ? WebTalk.pickVoice(y.getVoices(), navigator.language) : null;
@@ -5666,7 +5687,14 @@ function sayUnlock() {
   const u = SAY.quiet = new SpeechSynthesisUtterance(' '), v = sayVoice();
   u.volume = 0;
   if (v) u.voice = v;
+  u.onstart = u.onend = () => { SAY.open = true; };
   y.speak(u);
+}
+// sayTap unlocks speech at any tap on this screen, or on the button that opens
+// it, for iOS may not count the finger that lifts after a long hold. It adds to
+// what is being said and cuts nothing.
+function sayTap(e) {
+  if (S.talk && SAY.on && !SAY.open && !SAY.cur && !$('holdBtn').contains(e.target)) sayUnlock();
 }
 // sayClear forgets what is spoken before cancelling it, which can fire its
 // error or end event on the spot.
@@ -5701,7 +5729,7 @@ function sayNext() {
   if (voice) {
     const u = new SpeechSynthesisUtterance(SAY.queue[0]);
     u.voice = voice; u.lang = voice.lang;
-    u.onstart = () => { if (SAY.cur === u) clearTimeout(SAY.timer); };
+    u.onstart = () => { SAY.open = true; if (SAY.cur === u) clearTimeout(SAY.timer); };
     u.onend = () => { if (SAY.cur === u) { SAY.queue.shift(); sayNext(); } };
     u.onerror = () => { if (SAY.cur === u) sayFailed(); };
     SAY.cur = u; SAY.why = '';
@@ -5752,13 +5780,17 @@ function talkListen() {
 // which sends back the words and keeps nothing; here it is in memory until then.
 const HOLD_WORKLET = '/remote/talk-worklet.js';
 const HOLD_TAP_MS = 300;         // a shorter press was a tap
-const HOLD_MAX_MS = 60000;
+const HOLD_MAX_MS = 60000;       // from the press, whatever was heard
+const HOLD_SOUND_MS = 4000;      // for sound to come once the microphone is granted
+const HOLD_ASK_MS = 1000;        // a grant that took this long was asked of him
 const HOLD_WATCH_MS = 250;
 const HOLD_TAIL_MS = 60;         // for sound caught before he let go, still on its way from the worklet
 const HOLD_LEAST = 4800, HOLD_MOST = 960000; // samples the lobby takes: 0.3 s to 60 s
 const HOLD_ANSWER_MS = 170000;   // the lobby can take 160 s, the first time
 const HOLD_SLACK = 16;           // px round the button that still count as on it
 const HOLD_CUT = 'The microphone was cut off, so nothing was sent. Hold to say it again.';
+const HOLD_ALLOWED = 'The microphone is allowed now. Hold to talk.';
+const HOLD_FAILED = 'The microphone could not be started. Hold the button to try again.';
 const HOLD_CHECK = 'Check the words, then tap Send.';
 const HOLD_TEXT = { idle: 'Hold to talk', asking: 'Starting the microphone…', listening: 'Listening. Let go to send', sending: 'Turning it into words…' };
 const HD = {
@@ -5768,6 +5800,8 @@ const HD = {
   lifted: 0,          // when a press last ended: a mouse's click comes right after
   why: '',            // what became of the last press, if it failed
   denied: '',         // why the browser gives no microphone, until he has been away
+  allowed: false,     // the browser has granted it since the page loaded
+  leave: null,        // the browser's own word on that, kept up to date by it; null if it has none
   warmed: false, warms: 0,
   warn: '',           // why the lobby could not get ready
 };
@@ -5777,6 +5811,8 @@ function holdMic() { return !!HD.h && !HD.h.off; }
 function holdOff() {
   const md = navigator.mediaDevices;
   if (!window.isSecureContext) return 'Hold to talk needs HTTPS: the README says how to set it up. You can still type or dictate.';
+  // The content policy can't name such an address, so the worklet can't load.
+  if (/^\[/.test(location.hostname || '')) return 'Hold to talk does not work at an IPv6 address. Open the page by its name.';
   if (!md || !md.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) return 'This browser gives the page no microphone.';
   if (!S.online) return 'Offline';
   if (!S.hear || !S.hear.ok) return S.hear && S.hear.why || 'This lobby can’t turn speech into words yet.';
@@ -5794,12 +5830,19 @@ async function holdWarm() {
   holdDraw();
 }
 
+// holdAsk keeps the browser's word on whether it would have to ask him.
+function holdAsk() {
+  if (HD.leave || !navigator.permissions) return;
+  navigator.permissions.query({ name: 'microphone' }).then(p => { HD.leave = p; }, () => {});
+}
+
 function holdPress() {
+  if (HD.state === 'sending') { HD.why = 'Still working on what you said before.'; holdDraw(); return; }
   if (HD.state !== 'idle' || holdOff()) return;
   HD.state = WebTalk.hold(HD.state, 'press');
   // The words answer the reply he sees now, not one that comes while he speaks.
   talkSee();
-  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false };
+  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), granted: 0, heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false };
   HD.why = '';
   sayStop();
   holdWarm();
@@ -5810,13 +5853,17 @@ function holdPress() {
 async function holdListen(h) {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
-    if (h.off) {
+    // To answer the browser's question he lifts his finger, and iOS may not
+    // tell the page. So a grant that he may have been asked for starts nothing.
+    const asked = !HD.allowed && !(HD.leave && HD.leave.state === 'granted') || Date.now() - h.at >= HOLD_ASK_MS;
+    HD.allowed = true;
+    if (h.off || asked) {
       stream.getTracks().forEach(t => t.stop());
-      // He let go to answer the browser's question.
-      if (HD.state === 'idle' && !HD.why) { HD.why = 'The microphone is allowed now. Hold to talk.'; holdDraw(); }
+      if (!h.off) holdDrop('hidden', HOLD_ALLOWED);
+      else if (HD.state === 'idle' && !HD.why) { HD.why = HOLD_ALLOWED; holdDraw(); }
       return;
     }
-    h.stream = stream;
+    h.stream = stream; h.granted = Date.now();
     const cut = () => { if (HD.h === h) holdDrop('failed', HOLD_CUT); };
     stream.getTracks().forEach(t => { t.onended = cut; t.onmute = () => { if (h.heard) cut(); }; });
     // Made only now: while the microphone is on, iOS lets an audio context run
@@ -5836,7 +5883,7 @@ async function holdListen(h) {
     const denied = e.name === 'NotAllowedError' || e.name === 'SecurityError';
     if (denied && !h.stream) HD.denied = 'The microphone is not allowed for this page. Allow it in the browser’s settings, then reload.';
     if (h.off) { holdDraw(); return; }
-    holdDrop(denied ? 'denied' : 'failed', denied && !h.stream ? '' : e.name === 'NotFoundError' ? 'This device has no microphone.' : 'The microphone could not be started. Hold the button to try again.');
+    holdDrop(denied ? 'denied' : 'failed', denied && !h.stream ? '' : e.name === 'NotFoundError' ? 'This device has no microphone.' : HOLD_FAILED);
   }
 }
 function holdSound(h, piece) {
@@ -5854,9 +5901,10 @@ function holdWatch(h) {
   h.timer = setTimeout(() => {
     if (h.off) return;
     if (!inside || !S.talk || S.current !== h.name || document.hidden || $('composer').classList.contains('hidden')) holdDrop();
-    else if (h.heard && Date.now() - h.heard >= HOLD_MAX_MS) holdEnd('limit');
+    else if (Date.now() - h.at >= HOLD_MAX_MS) holdEnd('limit');
+    else if (h.granted && !h.heard && Date.now() - h.granted >= HOLD_SOUND_MS) holdDrop('failed', HOLD_FAILED);
     else holdWatch(h);
-  }, HOLD_WATCH_MS);
+  }, Math.min(HOLD_WATCH_MS, h.at + HOLD_MAX_MS - Date.now()));
 }
 
 // holdMute turns the microphone off, and holdClose lets go of all the rest.
@@ -5879,14 +5927,17 @@ function holdDrop(event, why) {
   if (!h || h.off) return;
   holdClose(h);
   holdDone(event || 'hidden', why === undefined && h.heard ? HOLD_CUT : why);
+  holdResume();
 }
 function holdDone(event, why) {
   HD.h = null; HD.lifted = Date.now();
   HD.state = WebTalk.hold(HD.state, event);
   HD.why = why || '';
   holdDraw();
-  if (SAY.queue.length && !SAY.cur && !SAY.timer) sayNext();
+  if (S.talk) { renderTalkBar(); renderNote(); }
 }
+// holdResume goes on with what was to be read while the microphone was on.
+function holdResume() { if (SAY.queue.length && !SAY.cur && !SAY.timer) sayNext(); }
 // holdEnd is letting go on the button, or the longest hold.
 function holdEnd(event) {
   const h = HD.h;
@@ -5919,21 +5970,31 @@ async function holdSend(h) {
     if (pcm) pcm.fill(0);
   }
   holdDone(words ? 'done' : 'failed', why);
-  if (words) holdWords(h, words);
+  if (!words || !holdWords(h, words)) holdResume();
 }
-// holdWords sends the words of a press, with the usual time to undo it. They
-// wait in the box instead when they can't go now, when he has a draft there, and
-// when they could be a yes: that has to be his, not a mistake of the transcriber's.
+// holdAnswers is what the conductor wrote since his last message, for
+// WebTalk.mayGo. null when some of it is missing here.
+function holdAnswers() {
+  const list = CV.cv.items, his = list.findLastIndex(it => it.kind === 'prompt' && !it.aside && !it.from);
+  if (his < 0 && CV.cv.more) return null;
+  const texts = list.slice(his + 1).filter(it => it.kind === 'text');
+  return texts.some(it => it.cut || it.short) ? null : texts.map(it => it.text).join('\n\n');
+}
+// holdWords sends the words of a press, with the usual time to undo it, and
+// says whether it did. They wait in the box instead when they can't go now,
+// when he has a draft there, and when they could be a yes: that has to be
+// his, not a mistake of the transcriber's.
 function holdWords(h, words) {
-  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, 'What you said is kept in the conductor’s box.'); return; }
+  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, 'What you said is kept in the conductor’s box.'); return false; }
   const draft = input.value.trim(), why = document.hidden ? 'The page was hidden.' : TK.out ? 'Your last message is still on its way.' : talkWhyNot(h.mine);
-  if (!why && !draft && !WebTalk.agrees(words)) { talkGo(words, h.mine); return; }
+  if (!why && !draft && WebTalk.mayGo(words, holdAnswers())) { talkGo(words, h.mine); return true; }
   input.value = draft ? input.value.trimEnd() + ' ' + words : words;
   if (!draft || TK.mine === h.mine) TK.mine = h.mine; else TK.mine = NOWHERE;
   TK.asked = 0;
   autosize();
   note(h.name, why ? 'Not sent. ' + why : (draft ? 'Added to your text. ' : '') + HOLD_CHECK, !!why);
   renderTalkBar();
+  return false;
 }
 
 // holdDraw writes only what changed. While the microphone is on nothing here is
@@ -6072,15 +6133,17 @@ function renderTalkBar() {
   const show = (id, on) => $(id).classList.toggle('hidden', !on);
   const can = talkCan(), d = S.detail;
   const news = can.ok && TK.mine !== null && TK.mine !== talkPlace();
-  set('talkState', news ? TALK_NEWS + ' Tap Send to go to it.' : can.ok && TK.asked ? 'Read it, then tap Send.'
+  // Not while the microphone is on: a screen reader's voice would be recorded.
+  if (!holdMic()) set('talkState', news ? TALK_NEWS + ' Tap Send to go to it.' : can.ok && TK.asked ? 'Read it, then tap Send.'
     : can.ok ? 'Ready' : can.why === WebTalk.WORKING ? 'Working…' : can.why);
   $('sendBtn').disabled = !can.ok;
   show('talkOpen', !!(d && WebTalk.halted(d.session, d)) || !!(NOTE && NOTE.look && NOTE.name === S.current));
   show('talkStop', !!SAY.cur);
   show('talkHear', !!SAY.again);
   $('talkRead').setAttribute('aria-checked', String(SAY.on));
-  set('talkWhy', SAY.why); show('talkWhy', !!SAY.why);
-  if (!HD.warmed && !holdOff()) { HD.warmed = true; holdWarm(); }
+  if (!holdMic()) set('talkWhy', SAY.why);
+  show('talkWhy', !!SAY.why);
+  if (!HD.warmed && !holdOff()) { HD.warmed = true; holdWarm(); holdAsk(); }
   holdDraw();
   setComposerHeight();
 }
@@ -6098,6 +6161,7 @@ $('talkStop').onclick = sayHush;
 $('talkHear').onclick = () => { if (SAY.again) sayFrom(SAY.again); };
 $('talkRead').onclick = () => sayTurn(!SAY.on);
 input.addEventListener('input', () => { if (S.talk) talkTyped(); });
+['click', 'touchend'].forEach(ev => document.addEventListener(ev, sayTap));
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { holdDrop(); sayStop(); }
   // He may have been to the settings.

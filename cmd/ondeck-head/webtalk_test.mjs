@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { speechText, chunks, pickVoice, create, sent, take, refused, speech, busy, place, halted, canSend, agrees, resample, hold } = require('./webtalk.js');
+const { speechText, chunks, pickVoice, create, sent, take, refused, speech, busy, place, halted, canSend, agrees, mayGo, resample, hold } = require('./webtalk.js');
 
 // ---- speechText ----
 
@@ -427,14 +427,40 @@ test('hold: every state and event', () => {
 test('agrees: words the conductor could take as a yes', () => {
   for (const yes of ['Yes', 'yes.', 'YEAH!', 'Yep', 'yup', 'Ok', 'okay,', 'O.K.', 'Sure.', 'go ahead', 'Go  ahead!', 'Do it.', 'go for it', 'approve', 'Approved.',
     'I confirm', 'confirmed', 'Sounds good', 'Correct.', "That's right", 'Please do.', 'Uh-huh.', 'mm-hmm', 'Yeah, no.', 'No. Yes.', "don't do it", 'Wait, yes, that one',
-    'yesss', 'Okaaay', '“Yes”', 'yes—now', 'Alright', 'all right', 'Absolutely', 'of course', 'proceed', 'run it', 'Sí', 'ja', 'Do that.']) {
+    'yesss', 'Okaaay', '“Yes”', 'yes—now', 'Alright', 'all right', 'Absolutely', 'of course', 'proceed', 'run it', 'Sí', 'ja', 'Do that.', 'Go.', 'One.', "Let's go", 'Goahead', 'Yeap', 'Mm', 'Uhhuh', 'Roger', 'Please', 'Cool', 'You bet', 'Granted', 'Be my guest',
+    'Option 1', 'Number one', 'The first one', 'Both', 'All of them', 'Merge it', 'Delete it', 'Send', 'the second session', 'number 7', 'The last.']) {
     assert.equal(agrees(yes), true, yes);
   }
-  for (const no of ['No.', 'Nope', 'What is waiting?', 'Yesterday it failed', 'Tell the second session to run the tests again.', 'The bright one', 'Stop', 'not now', 'Read me the surefire log', 'Who is next?']) {
+  for (const no of ['No.', 'Nope', 'What is waiting?', 'Yesterday it failed', 'Tell alpha to run the tests again.', 'The bright side', 'Stop', 'not now', 'Read me the surefire log', 'Who is next?']) {
     assert.equal(agrees(no), false, no);
   }
   // Nothing it can read: it can't tell, so it is a yes.
   for (const odd of ['', '   ', '...', '👍', '1', 'Да', 'はい', undefined, null, 7]) assert.equal(agrees(odd), true, String(odd));
+});
+
+const READBACK = '`tmux send-keys -t %12 \'make test > out.log\' Enter`. In api two\'s fish pane, that runs make test, sends its output to the file `out.log`, replacing what was there, and presses Enter. Shall I?';
+
+test('mayGo: what goes by itself, with nothing asked', () => {
+  const plain = 'Two sessions are waiting. Alpha failed its build.';
+  for (const w of ['What is waiting?', 'Why?', 'No.', 'Stop.', "Don't.", 'Don’t', 'Cancel that.', 'Wait.', 'No, leave it.', 'Tell alpha to run the tests again.',
+    'Ask the payments session why its build failed.', 'Read me what alpha wrote.']) {
+    assert.equal(mayGo(w, plain), true, w);
+    assert.equal(mayGo(w, ''), true, w + ' (a new conductor)');
+  }
+  for (const w of ['Go.', 'One.', "Let's go", 'Goahead', 'Yeap', 'Mm', 'Uhhuh', 'Roger', 'Please', 'Cool', 'You bet', 'Granted', 'Be my guest', 'Option 1', 'Number one', 'The first one',
+    'Both', 'All of them', 'Merge it', 'Delete it', 'Send', 'Yeah.', 'Go?', 'Send?', 'No. Go.', 'Wait, yes.', 'What is waiting', 'Kill alpha', 'Restart alpha now please', 'Tell alpha yes, run the tests again.',
+    'Alpha', 'The tests failed again', '', undefined]) assert.equal(mayGo(w, plain), false, String(w));
+});
+
+test('mayGo: while he is asked to go ahead, everything waits', () => {
+  const said = ['No.', 'Stop.', 'What does it do?', 'Tell alpha to run the tests again.'];
+  for (const reply of [READBACK, 'I would delete x.\nShall I?', 'Shall I? It takes a minute.', 'SHALL  I?', 'Should I go on?', 'Do you want me to stop alpha?', 'Want me to merge?', 'May I?', 'Can I go ahead', 'OK to run it?', 'Okay to run it.',
+    'You mean alpha. Is that right?', 'Delete it, yes?', 'Ready?', 'Merge it?', 'Would you like me to try?', 'How about I restart it?', 'Say yes and I will run it.', 'I need your go-ahead.', 'It is alpha, right?', 'Which one, and shall I merge it?', undefined, null]) {
+    for (const w of said) assert.equal(mayGo(w, reply), false, w + ' to ' + reply);
+  }
+  for (const reply of ['What would you like next?', 'Which session do you mean?', 'Nothing is waiting.', 'Alpha is at `ls?`, it says.', 'See https://example.com/a?b=c for it.']) {
+    assert.equal(mayGo('Tell alpha to run the tests again.', reply), true, reply);
+  }
 });
 
 const RATE = 16000;
