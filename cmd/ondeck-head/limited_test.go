@@ -116,3 +116,24 @@ func TestTransferredThenLimitedAgain(t *testing.T) {
 		t.Errorf("state = %+v, want Limited since the new notice", s)
 	}
 }
+
+// Restarting a limited session leaves a notice about its background work, which
+// does not lift the limit.
+func TestUsageLimitOutlastsARestartNotice(t *testing.T) {
+	ev, _ := parseEvent(limitRecord)
+	notice := Event{Type: "user", UserText: restartNotice, Timestamp: parseTimestamp(ev.Timestamp).Add(time.Minute).Format(time.RFC3339)}
+	for name, c := range map[string]struct {
+		events []Event
+		after  time.Duration // the reset
+		want   StateKind
+	}{
+		"before the reset": {[]Event{ev, notice}, -time.Minute, StateLimited},
+		"restarted twice":  {[]Event{ev, notice, notice}, -time.Minute, StateLimited},
+		"after the reset":  {[]Event{ev, notice}, time.Minute, StateIdle},
+		"answered since":   {[]Event{ev, {Type: "assistant", UserText: "Done."}, notice}, -time.Minute, StateIdle},
+	} {
+		if got := classifyState(c.events, 0, time.Time{}, 0, ev.LimitResets.Add(c.after)); got.Kind != c.want {
+			t.Errorf("%s: %+v, want %v", name, got, c.want)
+		}
+	}
+}

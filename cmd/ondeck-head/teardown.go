@@ -145,29 +145,41 @@ func repoOwnerOf(dir string) (owner string, placement repoPlacement) {
 	return filepath.Dir(common), repoOwned
 }
 
-// worktreeIsGone reports whether the session's worktree has been torn down.
+// worktreeIsGone reports whether dir, the root of a linked worktree, has been
+// torn down.
 //
 // Two ways to be gone, because a wrap-up may do either: the directory is
 // deleted (the common case — `git worktree remove`), or the directory survives
-// but git no longer registers it. Anything unclear — no main checkout captured,
-// git unavailable, a stat error that isn't "not exist" — reports NOT gone. The
-// gate this feeds guards a kill-session, so uncertainty must hold it shut.
-func worktreeIsGone(ctx context.Context, workDir, mainCheckout string) bool {
-	if workDir == "" {
+// but git no longer registers it, in the repository that it belonged to.
+// Anything unclear reports NOT gone: a directory that is not known to have been
+// a worktree's root (linkedOwner), git unavailable, a stat error that isn't
+// "not exist". The gate this feeds guards a kill-session, so uncertainty must
+// hold it shut.
+func worktreeIsGone(ctx context.Context, dir string) bool {
+	if dir == "" {
 		return false
 	}
-	if _, err := os.Stat(workDir); os.IsNotExist(err) {
+	owner, ok := linkedOwner(dir)
+	if !ok {
+		return false
+	}
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return true
 	}
-	if mainCheckout == "" {
-		return false
+	// Its own link to a git directory that is there outweighs a list that
+	// may spell the path in another way.
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		gitDir, linked := linkedGitDir(dir)
+		if _, err := os.Stat(gitDir); !linked || !os.IsNotExist(err) {
+			return false
+		}
 	}
-	out, err := gitCmd(ctx, mainCheckout,
+	out, err := gitCmd(ctx, owner,
 		"worktree", "list", "--porcelain").Output()
 	if err != nil {
 		return false
 	}
-	return !worktreeListed(string(out), workDir)
+	return !worktreeListed(string(out), dir)
 }
 
 // gitCleanReason reports why dir's checkout is not provably wrapped up: a
@@ -195,6 +207,12 @@ func gitCleanReason(ctx context.Context, dir string) string {
 	if len(bytes.TrimSpace(status)) > 0 {
 		return "dirty tree"
 	}
+	return gitPushReason(ctx, dir)
+}
+
+// gitPushReason is gitCleanReason's second half: why the commits in dir's
+// checkout are not provably pushed, "" when they are.
+func gitPushReason(ctx context.Context, dir string) string {
 	ahead, err := gitCmd(ctx, dir, "rev-list", "--count", "@{upstream}..HEAD").Output()
 	if err != nil {
 		// rev-list fails when no upstream is configured — indistinguishable
@@ -722,7 +740,20 @@ type teardownProbeMsg struct {
 	worktreeGone bool
 	cleanReason  string
 	checkedClean bool
-	gen          int
+	// alsoReason is what the first of the other places (model.teardownAlso)
+	// not clean and pushed has against it, and alsoDir that place.
+	alsoReason, alsoDir string
+	// places is how many of those it looked at. The session can go to one more
+	// while it runs, and it then says too little.
+	places int
+	gen    int
+}
+
+// endCleanProbeMsg is the probe an endclean request, stamped at, asked for:
+// what it says decides whether the session is ended.
+type endCleanProbeMsg struct {
+	teardownProbeMsg
+	at time.Time
 }
 
 // claudeGoneMsg reports whether the pane /exit was typed into has exited.
@@ -979,7 +1010,7 @@ func accountExitSelected(capture string) bool {
 // Every answer that says text was left typed (leftTyped) also goes to the
 // warning log: the next Enter at the desk would submit it.
 func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea.Cmd {
-	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, false, cancelled))
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, sendExit, cancelled))
 }
 
 // teardownWrapUpCmd is teardownSendCmd for the wrap-up command, which is
@@ -987,8 +1018,42 @@ func teardownSendCmd(selfPane, paneDir, text string, cancelled *atomic.Bool) tea
 // whatever row is selected, nor into a pane whose capture failed or came back
 // blank. It is never cancelled before its Enter.
 func teardownWrapUpCmd(selfPane, paneDir, text string) tea.Cmd {
-	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, true, nil))
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, sendWrapUp, nil))
 }
+
+// teardownWrapCleanCmd is teardownWrapUpCmd for a wrapclean request, which
+// nobody at the desk made: it types only into a prompt that is empty (see
+// wrapCleanPromptNote), where the others clear whatever is there.
+func teardownWrapCleanCmd(selfPane, paneDir, text string) tea.Cmd {
+	return warnLeftTyped(selfPane, text, teardownSend(selfPane, paneDir, text, sendWrapClean, nil))
+}
+
+// wrapCleanPromptNote judges claude's input box in a capture-pane -e (raw)
+// before a wrapclean's command is typed: "" when it is empty, ghost text
+// included, otherwise why nothing is typed. The mode vim is in is not its
+// business (teardownVimGate).
+func wrapCleanPromptNote(raw string) string {
+	const unread = "its prompt couldn't be read"
+	if _, code := remotePromptState(raw, false); code == "unrecognized" {
+		return unread
+	}
+	switch text, ok := promptDraft(raw); {
+	case !ok:
+		return unread
+	case text != "":
+		return "there is unsent text in its prompt"
+	}
+	return ""
+}
+
+// teardownSendKind is how careful a teardownSend is before it types.
+type teardownSendKind int
+
+const (
+	sendExit      teardownSendKind = iota // "/exit": typed even into an unread pane
+	sendWrapUp                            // only into a pane it could read
+	sendWrapClean                         // and only into an empty prompt
+)
 
 // warnLeftTyped wraps a send: an answer saying text was left typed also goes
 // to the warning log.
@@ -1002,9 +1067,9 @@ func warnLeftTyped(selfPane, text string, send tea.Cmd) tea.Cmd {
 	}
 }
 
-// teardownSend is the send behind teardownSendCmd and teardownWrapUpCmd,
-// before its left-typed warning. mustRead is the wrap-up's stricter check.
-func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atomic.Bool) tea.Cmd {
+// teardownSend is the send behind teardownSendCmd, teardownWrapUpCmd and
+// teardownWrapCleanCmd, before its left-typed warning.
+func teardownSend(selfPane, paneDir, text string, kind teardownSendKind, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
 		_, _, pane, ok := mappedTranscript(selfPane, paneDir)
 		if !ok || pane == "" {
@@ -1016,8 +1081,16 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atom
 		}
 		// Its own deadline, like every tmux call here (see sendPromptKeys).
 		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
-		out, err := swTmux(ctx, "capture-pane", "-p", "-t", pane)
+		args := []string{"capture-pane", "-p", "-t", pane}
+		if kind == sendWrapClean {
+			args = []string{"capture-pane", "-e", "-p", "-t", pane} // only its style tells ghost text
+		}
+		raw, err := swTmux(ctx, args...)
 		cancel()
+		out := raw
+		if kind == sendWrapClean {
+			out = stripLines(raw)
+		}
 		if err == nil && paneBlank(out) {
 			err = errPaneBlank // a blank pane is an unread one
 		}
@@ -1025,9 +1098,15 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atom
 			teardownLogf("teardown: capture pane=%s failed: %v", pane, err)
 		}
 		switch {
-		case mustRead:
+		case kind != sendExit:
 			if note := wrapUpRefusal(out, err == nil); note != "" {
 				return teardownSentMsg{note: note, blocked: err == nil}
+			}
+			if kind != sendWrapClean {
+				break
+			}
+			if note := wrapCleanPromptNote(raw); note != "" {
+				return teardownSentMsg{note: note}
 			}
 		case err != nil:
 			// An unread pane does not stop the "/exit": it is typed without
@@ -1134,16 +1213,38 @@ func teardownSend(selfPane, paneDir, text string, mustRead bool, cancelled *atom
 // directory when the session's cwd is unknown or has left the launch repo (see
 // captureTeardownTarget).
 // checkClean selects the auto/non-worktree evidence (git cleanliness) instead
-// of worktree-goneness; both run under the same deadline.
-func teardownProbeCmd(workDir, mainCheckout string, checkClean bool) tea.Cmd {
+// of worktree-goneness; both run under the same deadline. also are the other
+// places the session works in (model.teardownAlso).
+func teardownProbeCmd(workDir string, checkClean bool, also ...string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 		defer cancel()
+		msg := teardownProbeMsg{places: len(also)}
 		if checkClean {
-			return teardownProbeMsg{cleanReason: gitCleanReason(ctx, workDir), checkedClean: true}
+			msg.cleanReason, msg.checkedClean = gitCleanReason(ctx, workDir), true
+		} else {
+			msg.worktreeGone = worktreeIsGone(ctx, workDir)
 		}
-		return teardownProbeMsg{worktreeGone: worktreeIsGone(ctx, workDir, mainCheckout)}
+		for _, dir := range also {
+			if msg.alsoReason = placeReason(dir); msg.alsoReason != "" {
+				msg.alsoDir = dir
+				break
+			}
+		}
+		return msg
 	}
+}
+
+// placeReason is why the work in dir could be lost, "" when dir is a worktree
+// that is gone or a checkout that is clean and pushed. It has a deadline of its
+// own.
+func placeReason(dir string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+	defer cancel()
+	if worktreeIsGone(ctx, dir) {
+		return ""
+	}
+	return gitCleanReason(ctx, dir)
 }
 
 // paneExited reports whether pane has left a listPanes listing — the one

@@ -94,8 +94,8 @@ func fakeWrapUpTmux(t *testing.T, fixture string) func() string {
 echo "$*" >> "` + log + `"
 case "$1" in
 list-panes)
-	echo "%1 @1 ondeck-head /tmp/repo"
-	echo "%2 @1 claude /tmp/repo"
+	echo "%1 @1 ondeck-head /gone/repo"
+	echo "%2 @1 claude /gone/repo"
 	;;
 capture-pane) ` + capture + ` ;;
 display-message) exit 1 ;;

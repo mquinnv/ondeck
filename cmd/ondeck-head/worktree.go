@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -88,19 +89,23 @@ func linkedWorktreeRoots(cwd string, now time.Time) []worktreeRoot {
 			return e.roots
 		}
 	}
-	roots := resolveLinkedWorktreeRoots(cwd)
+	roots, ok := resolveLinkedWorktreeRoots(cwd)
+	if v, was := worktreeListCache.Load(cwd); !ok && was {
+		roots = v.(worktreeListEntry).roots // git failing says nothing about them
+	}
 	worktreeListCache.Store(cwd, worktreeListEntry{roots: roots, at: now})
 	return roots
 }
 
-func resolveLinkedWorktreeRoots(cwd string) []worktreeRoot {
+// resolveLinkedWorktreeRoots asks git. ok is false when it did not answer.
+func resolveLinkedWorktreeRoots(cwd string) (roots []worktreeRoot, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	gitRevParseCalls.Add(1)
 	out, err := gitCmd(ctx, cwd,
 		"worktree", "list", "--porcelain").Output()
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	// Porcelain lists the main worktree first, then each linked one, each as a
 	// block beginning "worktree <abs-path>". Drop the first (main); the rest are
@@ -112,13 +117,97 @@ func resolveLinkedWorktreeRoots(cwd string) []worktreeRoot {
 		}
 	}
 	if len(paths) <= 1 {
-		return nil
+		return nil, true
 	}
-	roots := make([]worktreeRoot, 0, len(paths)-1)
+	for _, p := range paths[1:] {
+		linkedOwners.Store(p, paths[0])
+	}
+	roots = make([]worktreeRoot, 0, len(paths)-1)
 	for _, p := range paths[1:] {
 		roots = append(roots, worktreeRoot{path: p, name: filepath.Base(p)})
 	}
-	return roots
+	return roots, true
+}
+
+// linkedOwners is every linked worktree seen so far, by its resolved root, with
+// the main checkout it belongs to. Once a worktree is gone nothing else tells
+// its path from any other that is not there.
+var linkedOwners sync.Map // string -> string
+
+// linkedOwner is the main checkout of the linked worktree whose root is dir. ok
+// is false when dir is not known to be, or to have been, such a root.
+func linkedOwner(dir string) (owner string, ok bool) {
+	if gitDir, ok := linkedGitDir(dir); ok {
+		owner = filepath.Dir(filepath.Dir(filepath.Dir(gitDir)))
+		linkedOwners.Store(dir, owner)
+		return owner, true
+	}
+	if v, ok := linkedOwners.Load(dir); ok {
+		return v.(string), true
+	}
+	worktrees := filepath.Dir(dir)
+	if claude := filepath.Dir(worktrees); filepath.Base(worktrees) == "worktrees" && filepath.Base(claude) == ".claude" {
+		return filepath.Dir(claude), true
+	}
+	return "", false
+}
+
+// linkedGitDir is the git directory that dir's .git file names, when dir is the
+// root of a linked worktree: <main>/.git/worktrees/<id>. A submodule has such a
+// file too, and names one elsewhere.
+func linkedGitDir(dir string) (string, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return "", false
+	}
+	path, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if !ok {
+		return "", false
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	return path, filepath.Base(filepath.Dir(path)) == "worktrees"
+}
+
+// checkoutOf is the resolved root of the checkout that dir is in, or was in
+// before it was deleted, and whether that is a linked worktree. "" when there
+// is none. It needs no answer from git, whose failing would make a worktree
+// look like a plain directory.
+func checkoutOf(dir string) (root string, linked bool) {
+	if dir == "" {
+		return "", false
+	}
+	for d := resolveDir(dir); ; d = filepath.Dir(d) {
+		_, err := os.Lstat(filepath.Join(d, ".git"))
+		if _, ok := linkedOwner(d); ok {
+			// A checkout of its own can sit where a worktree would.
+			if _, live := linkedGitDir(d); live || err != nil {
+				return d, true
+			}
+		}
+		if err == nil {
+			return d, false
+		}
+		if d == filepath.Dir(d) {
+			return "", false
+		}
+	}
+}
+
+// resolveDir is dir with its symlinks resolved, as git prints paths. Of one
+// that does not exist, that is as much of it as does.
+func resolveDir(dir string) string {
+	rest := ""
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if d == filepath.Dir(d) {
+			return filepath.Clean(dir)
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+	}
 }
 
 // dominantWorktree attributes each command in the window to at most one linked
@@ -128,34 +217,39 @@ func resolveLinkedWorktreeRoots(cwd string) []worktreeRoot {
 // than twice any rival — a lone stray `git -C other` is ignored, and a genuine
 // tie clears rather than flicker.
 func dominantWorktree(commands []string, roots []worktreeRoot) string {
+	return dominantWorktreeRoot(commands, roots).name
+}
+
+// dominantWorktreeRoot is dominantWorktree with its path.
+func dominantWorktreeRoot(commands []string, roots []worktreeRoot) worktreeRoot {
 	if len(roots) == 0 {
-		return ""
+		return worktreeRoot{}
 	}
-	counts := map[string]int{}
+	counts := map[worktreeRoot]int{}
 	for _, c := range commands {
-		best := ""
+		var best worktreeRoot
 		bestLen := 0
 		for _, r := range roots {
 			if len(r.path) > bestLen && strings.Contains(c, r.path) {
-				best, bestLen = r.name, len(r.path)
+				best, bestLen = r, len(r.path)
 			}
 		}
-		if best != "" {
+		if best.path != "" {
 			counts[best]++
 		}
 	}
-	topName, topCount, secondCount := "", 0, 0
-	for name, n := range counts {
+	top, topCount, secondCount := worktreeRoot{}, 0, 0
+	for root, n := range counts {
 		if n > topCount {
-			topName, secondCount, topCount = name, topCount, n
+			top, secondCount, topCount = root, topCount, n
 		} else if n > secondCount {
 			secondCount = n
 		}
 	}
 	if topCount >= minWorktreeRefs && topCount > 2*secondCount {
-		return topName
+		return top
 	}
-	return ""
+	return worktreeRoot{}
 }
 
 const minWorktreeRefs = 3
@@ -166,14 +260,19 @@ const minWorktreeRefs = 3
 // tool_use inputs) against the repo's known worktree roots. "" when the session
 // isn't focused on any one worktree.
 func commandWorktree(sessionCwd string, events []Event, now time.Time) string {
+	return commandWorktreeRoot(sessionCwd, events, now).name
+}
+
+// commandWorktreeRoot is commandWorktree with its path.
+func commandWorktreeRoot(sessionCwd string, events []Event, now time.Time) worktreeRoot {
 	if sessionCwd == "" {
-		return ""
+		return worktreeRoot{}
 	}
 	roots := linkedWorktreeRoots(sessionCwd, now)
 	if len(roots) == 0 {
-		return ""
+		return worktreeRoot{}
 	}
-	return dominantWorktree(recentCommandStrings(events, worktreeCmdWindow), roots)
+	return dominantWorktreeRoot(recentCommandStrings(events, worktreeCmdWindow), roots)
 }
 
 const worktreeCmdWindow = 30

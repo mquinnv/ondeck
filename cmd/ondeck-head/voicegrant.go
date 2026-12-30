@@ -122,6 +122,15 @@ func (gs *voiceGrants) revoke(session string, now time.Time) bool {
 	return had
 }
 
+// drop forgets g, if it still stands, and not one granted since.
+func (gs *voiceGrants) drop(g voiceGrant) {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	if cur, ok := gs.by[g.session]; ok && cur.at.Equal(g.at) {
+		delete(gs.by, g.session)
+	}
+}
+
 // noteTyped records what a covered run typed, if g still stands.
 func (gs *voiceGrants) noteTyped(g voiceGrant, text string) {
 	gs.mu.Lock()
@@ -309,6 +318,9 @@ func (h *remoteHub) voiceStanding(ctx context.Context, c voiceTmuxCmd, targets [
 	if refused != "" || now.sid != g.sid || now.pane != g.pane || now.pid != g.pid {
 		return g, "that is not the session he allowed any more", true
 	}
+	if why := h.voiceClosingWhy(ctx, g.session); why != "" {
+		return g, why, true
+	}
 	// With synchronize-panes on, tmux types into every pane of the window.
 	sync, err := h.tmuxFn(ctx, "display-message", "-p", "-t", now.pin, "#{pane_synchronized}")
 	if err != nil || sync.Exit != 0 || strings.TrimSpace(sync.Out) != "0" {
@@ -326,6 +338,48 @@ func (h *remoteHub) voiceStanding(ctx context.Context, c voiceTmuxCmd, targets [
 	return g, "", true
 }
 
+// voiceClosingWhy is why a permission does not cover the session name while it
+// closes, "" when nothing says that it does. A wrap-up asks before it deletes
+// the worktree and the branch, and that answer is always his. The lobby's list
+// is as old as its last poll, so the head's own word counts too, and is needed:
+// with no head to ask, nothing is covered. A head that has stopped watching a
+// wrap-up (Esc or R at its pane, a new transcript) says nothing of it.
+func (h *remoteHub) voiceClosingWhy(ctx context.Context, name string) string {
+	const closing = "the session is wrapping up or closing, and he answers that himself"
+	s, ok := h.lookup(name)
+	switch {
+	case !ok:
+		return "that session is not in the list any more"
+	case s.Closing != "":
+		return closing
+	}
+	phase, ok := h.headPhase(ctx, s.HeadPane)
+	switch {
+	case !ok:
+		return "whether the session is wrapping up couldn't be checked"
+	case phase != "":
+		return closing
+	}
+	return ""
+}
+
+// headPhase is the phase that the head in headPane publishes now, "" for none.
+// ok is false when there is no such pane, or tmux did not answer. The pane is
+// asked for its own ID, as tmux has no error for one that is gone.
+func (h *remoteHub) headPhase(ctx context.Context, headPane string) (phase string, ok bool) {
+	if headPane == "" {
+		return "", false
+	}
+	out, err := h.tmuxFn(ctx, "display-message", "-p", "-t", headPane, headPhaseFormat)
+	if err != nil || out.Exit != 0 {
+		return "", false
+	}
+	pane, phase, _ := strings.Cut(strings.TrimSpace(out.Out), " ")
+	return phase, pane == headPane
+}
+
+const headPhaseFormat = "#{pane_id} #{" + closingOption + "}"
+
 // How long a covered text gets to show in the prompt before Enter.
 const (
 	voiceEchoPolls = 10
@@ -334,7 +388,8 @@ const (
 
 // runVoiceStanding does what c does, under g. It types the text with -l and in
 // small pieces, as say does, and presses Enter only once the prompt holds
-// exactly that text: a dialog that comes up meanwhile gets no Enter.
+// exactly that text: a dialog that comes up meanwhile gets no Enter, nor does a
+// session that began to wrap up.
 func (h *remoteHub) runVoiceStanding(ctx context.Context, c voiceTmuxCmd, was []voiceTarget, g voiceGrant) voiceRunResult {
 	text, why := voiceTyped(c)
 	if why != "" || len(was) != 1 {
@@ -367,6 +422,9 @@ func (h *remoteHub) runVoiceStanding(ctx context.Context, c voiceTmuxCmd, was []
 	pin := was[0].pin
 	enter := []string{"send-keys", "-t", pin, "Enter"}
 	if text == "" {
+		if h.voiceClosingWhy(ctx, g.session) != "" {
+			return voiceRunResult{Result: "changed"}
+		}
 		if failed := send(enter); failed != nil {
 			return *failed
 		}
@@ -397,6 +455,9 @@ func (h *remoteHub) runVoiceStanding(ctx context.Context, c voiceTmuxCmd, was []
 		t, draft, refused := h.readVoiceDraft(ctx, g.session)
 		if refused != "" || t.pane != g.pane || t.pid != g.pid || voiceNoSpace(draft) != voiceNoSpace(text) {
 			continue
+		}
+		if why := h.voiceClosingWhy(ctx, g.session); why != "" {
+			return voiceRunResult{Result: "typed, not submitted", Note: why}
 		}
 		if failed := send(enter); failed != nil {
 			return *failed
@@ -461,12 +522,31 @@ type voiceAllowedView struct {
 type voiceAllowed struct {
 	Session string    `json:"session"`
 	Until   time.Time `json:"until"`
+	// Idle is why it covers nothing at the moment, "" when it does.
+	Idle string `json:"idle,omitempty"`
 }
 
-func (h *remoteHub) serveVoiceAllowed(w http.ResponseWriter, _ *http.Request) {
+// serveVoiceAllowed lists the permissions that stand, also one whose session
+// can't be typed to at the moment. One whose Claude has been replaced never
+// covers anything again, and is dropped.
+func (h *remoteHub) serveVoiceAllowed(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), voiceProposeBudget)
+	defer cancel()
 	v := voiceAllowedView{Allowed: []voiceAllowed{}}
 	for _, g := range h.grants.list(h.nowFn()) {
-		v.Allowed = append(v.Allowed, voiceAllowed{g.session, g.until})
+		idle := ""
+		switch t, refused := h.voiceGrantTarget(ctx, g.session); {
+		case refused == "asleep":
+			idle = "the session is asleep"
+		case refused == "gone":
+			idle = "its Claude can't be found"
+		case refused != "":
+			idle = "the session couldn't be checked"
+		case t.sid != g.sid || t.pane != g.pane || t.pid != g.pid:
+			h.grants.drop(g)
+			continue
+		}
+		v.Allowed = append(v.Allowed, voiceAllowed{g.session, g.until, idle})
 	}
 	writeRemoteJSON(w, http.StatusOK, v)
 }
@@ -479,7 +559,11 @@ func renderAllowed(v voiceAllowedView, now time.Time) string {
 	var b strings.Builder
 	for _, a := range v.Allowed {
 		name := stripControls(a.Session)
-		fmt.Fprintf(&b, "ALLOWED %s (%s) until %s\n", name, spokenName(name), untilClock(a.Until.Local(), now))
+		fmt.Fprintf(&b, "ALLOWED %s (%s) until %s", name, spokenName(name), untilClock(a.Until.Local(), now))
+		if a.Idle != "" {
+			fmt.Fprintf(&b, ", not usable now: %s", a.Idle)
+		}
+		b.WriteByte('\n')
 	}
 	return b.String()
 }

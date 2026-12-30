@@ -126,3 +126,20 @@ func TestRenderFleetSpeaksState(t *testing.T) {
 		t.Errorf("renderFleet = %q, want %q", got, want)
 	}
 }
+
+func TestRenderClosing(t *testing.T) {
+	got := renderFleet(remoteFleetView{Sessions: []remoteFleetSession{
+		{Name: "api", State: "Idle", Waiting: true, Closing: "wrap-up finished, ready to end"},
+		{Name: "web", State: "Thinking", Closing: "wrapping up"},
+	}})
+	want := "SESSION api (api): waiting, wrap-up finished, ready to end\nSESSION web (web): thinking, wrapping up\n"
+	if got != want {
+		t.Errorf("renderFleet = %q, want %q", got, want)
+	}
+	v := voiceNextView{Closing: "wrapping up", remoteNextView: remoteNextView{
+		Detail: &remoteDetail{Session: "api", Kind: "idle", Episode: "ep1", Body: "ok"}}}
+	want = "SESSION api (api)\nHANDLE api ep1\nKIND idle\nCLOSING wrapping up\nASKS ok\nQUEUE 0 of 0, 0 working\n"
+	if got := renderBrief(v); got != want {
+		t.Errorf("renderBrief = %q, want %q", got, want)
+	}
+}

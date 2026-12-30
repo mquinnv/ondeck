@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // The switchboard's HTTP surface: one embedded page and one JSON route,
@@ -452,6 +454,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	if cfg.Remote.Enabled {
 		hub = newRemoteHubWith(fleet, cfg.Remote, secret, sum)
 		hub.projectDirs = slices.Clone(cfg.Launch.ProjectDirs)
+		hub.claude = cfg.Claude
 	}
 	var extra func(*http.ServeMux)
 	var phone *webRemote
@@ -462,6 +465,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		phone.stopSweep = make(chan struct{})
 		if hub != nil {
 			hub.launchMu = &phone.launchMu
+			hub.sideFn = phone.side.held
 		}
 		extra = func(mux *http.ServeMux) { phone.register(mux, nil) }
 	}
@@ -478,6 +482,16 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 	}
 	worker := startHeadlineWorkerWith(fleet, sum, cfg.Web.HeadlineInterval.Duration)
 	return &swWeb{fleet: fleet, worker: worker, server: server, remote: hub, secret: secret, phone: phone, sum: sum}, nil
+}
+
+// setSleepWake gives both remotes the lobby's sleep and wake, through send
+// (tea.Program.Send).
+func (w *swWeb) setSleepWake(send func(tea.Msg)) {
+	wake := remoteWakeVia(send, remoteWakeTimeout)
+	// Voice waits for as long as voiceSleepWait itself, and holds the session
+	// until the lobby has answered.
+	w.remote.setSleepWakeFns(remoteSleepVia(send, voiceSleepActLimit), wake)
+	w.phone.setLobbyFns(remoteSleepVia(send, remoteDeferTimeout), wake)
 }
 
 func (w *swWeb) addr() string {

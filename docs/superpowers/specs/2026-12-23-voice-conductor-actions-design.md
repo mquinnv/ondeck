@@ -2,7 +2,8 @@
 
 Extends `2026-12-21-voice-conductor-design.md`. Michael asked for this on
 2026-12-23, and on the same day loosened the first draft: nothing is always
-refused.
+refused. `2026-12-24-voice-session-management-design.md` extends this one: ending,
+sleeping and moving sessions have commands of their own.
 
 ## Intent
 

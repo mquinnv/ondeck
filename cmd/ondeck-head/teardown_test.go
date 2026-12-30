@@ -72,9 +72,12 @@ func TestMainCheckoutFromCommonDir(t *testing.T) {
 // A deleted work dir is gone regardless of what git says — the common case,
 // and the one where git can't be run from the work dir at all.
 func TestWorktreeIsGoneMissingDir(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "deleted")
-	if !worktreeIsGone(context.Background(), missing, "") {
-		t.Error("missing work dir reported as present")
+	root := t.TempDir()
+	if !worktreeIsGone(context.Background(), filepath.Join(root, ".claude", "worktrees", "deleted")) {
+		t.Error("missing worktree reported as present")
+	}
+	if worktreeIsGone(context.Background(), filepath.Join(root, "deleted")) {
+		t.Error("a directory that may never have been a worktree reported as gone")
 	}
 }
 
@@ -89,7 +92,7 @@ func TestWorktreeIsGoneLiveWorktree(t *testing.T) {
 	if got := mainCheckoutFor(wt); got != repo {
 		t.Errorf("mainCheckoutFor = %q, want %q", got, repo)
 	}
-	if worktreeIsGone(context.Background(), wt, repo) {
+	if worktreeIsGone(context.Background(), wt) {
 		t.Error("live worktree reported as gone")
 	}
 
@@ -98,7 +101,7 @@ func TestWorktreeIsGoneLiveWorktree(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git worktree remove: %v\n%s", err, out)
 	}
-	if !worktreeIsGone(context.Background(), wt, repo) {
+	if !worktreeIsGone(context.Background(), wt) {
 		t.Error("removed worktree reported as present")
 	}
 }
@@ -366,8 +369,8 @@ func TestTeardownSendCmdNoPane(t *testing.T) {
 // The probe reports gone for a work dir that no longer exists — no tmux, no
 // repo, no session required.
 func TestTeardownProbeCmdMissingDir(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "deleted")
-	msg := teardownProbeCmd(missing, "", false)()
+	missing := filepath.Join(t.TempDir(), ".claude", "worktrees", "deleted")
+	msg := teardownProbeCmd(missing, false)()
 	probe, ok := msg.(teardownProbeMsg)
 	if !ok {
 		t.Fatalf("msg = %T, want teardownProbeMsg", msg)
@@ -378,7 +381,7 @@ func TestTeardownProbeCmdMissingDir(t *testing.T) {
 }
 
 func TestTeardownProbeCmdLiveDir(t *testing.T) {
-	msg := teardownProbeCmd(t.TempDir(), "", false)()
+	msg := teardownProbeCmd(t.TempDir(), false)()
 	if probe := msg.(teardownProbeMsg); probe.worktreeGone {
 		t.Error("worktreeGone = true for a directory that still exists")
 	}

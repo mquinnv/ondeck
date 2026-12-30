@@ -317,6 +317,28 @@ func (d *remoteSide) dropLocked(st *sideState, gone func(a heldAsk, question str
 	return dropped
 }
 
+// held names the questions held for s, and the messages that wait here to go to
+// it. A set of questions gets a new ID as some are answered, so a question goes
+// by when it was held and its text.
+func (d *remoteSide) held(s swSession) (side voiceSide) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st := d.at(s)
+	if st.Created != s.Created {
+		return voiceSide{}
+	}
+	d.claudeLocked(st, s, remoteClaudeID(s))
+	for _, a := range st.Asks {
+		for _, q := range a.Questions {
+			side.questions = append(side.questions, fmt.Sprintf("%d %s", a.At, sideKey(q.Question)))
+		}
+	}
+	for _, m := range st.Waiting {
+		side.messages = append(side.messages, m.ID)
+	}
+	return side
+}
+
 // open is the questions held for s, oldest first, without those /clear ended.
 func (d *remoteSide) open(s swSession) []heldAsk {
 	d.mu.Lock()
