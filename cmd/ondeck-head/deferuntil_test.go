@@ -67,7 +67,7 @@ func TestDeferSubmitUntil(t *testing.T) {
 func TestKeepEventSinceUntilDue(t *testing.T) {
 	at := time.Now().Add(-5 * time.Second)
 	cur := untilEvent(at, at.Add(-time.Hour))
-	if got := keepEventSince(untilEvent(at.AddDate(0, 0, 1), time.Now()), cur); got != cur {
+	if got := keepEventSince(untilEvent(at.AddDate(0, 0, 1), time.Now()), cur, "until "+at.Format("3:04 PM")); got != cur {
 		t.Errorf("got %v, want %v", got, cur)
 	}
 }

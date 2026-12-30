@@ -209,10 +209,10 @@ func TestConvoLastText(t *testing.T) {
 		mustConvo(t, 0, `{"type":"assistant","message":{"content":[{"type":"text","text":"one"}]}}`),
 		mustConvo(t, 1, `{"type":"assistant","message":{"content":[{"type":"text","text":"two"},{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}`),
 	}
-	if got := convoLastText(recs); got != "two" {
+	if got, _ := convoLastText(recs); got != "two" {
 		t.Fatalf("got %q", got)
 	}
-	if got := convoLastText(nil); got != "" {
+	if got, _ := convoLastText(nil); got != "" {
 		t.Fatalf("got %q", got)
 	}
 }

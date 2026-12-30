@@ -589,8 +589,8 @@ type swModel struct {
 	sleeping map[string]bool
 	// autoWaking names the wakes in flight that the blocker watch started.
 	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
-	// to the record's SleptAt: the watch leaves it alone until a manual wake
-	// or a new record of that name.
+	// to the record's SleptAt: the watch leaves it alone until a manual wake,
+	// an edit to another event or time, or a new record of that name.
 	autoWaking     map[string]bool
 	autoWakeFailed map[string]int64
 	// wakeSwitching names the wakes in flight that end in a switch of the
@@ -1446,6 +1446,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case remoteWakeMsg:
 		cmd := m.remoteWake(msg)
+		return m, cmd
+	case remoteVoiceMsg:
+		cmd := m.remoteVoice(msg)
 		return m, cmd
 	case swTickMsg:
 		// Re-resolved every tick while the lobby is still on abtop's file, for
@@ -2988,6 +2991,7 @@ func runSwitchboard(stderr io.Writer) int {
 		web.remote.setDeferFn(remoteDeferVia(p.Send, remoteDeferTimeout))
 		web.remote.setScreenFn(voiceScreenVia(p.Send, remoteDeferTimeout))
 		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout))
+		web.phone.setVoiceFn(remoteVoiceVia(p.Send, remoteVoiceTimeout))
 	}
 	final, runErr := p.Run()
 	if runErr != nil {

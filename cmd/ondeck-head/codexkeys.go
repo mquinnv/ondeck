@@ -77,7 +77,7 @@ func (h *codexHead) key(k tea.KeyMsg, now time.Time) tea.Cmd {
 			}
 			self, rows := m.deferScope()
 			reason, link, ev := deferSubmit(m.deferInput, self, rows, now)
-			ev = keepEventSince(ev, m.currentEvent())
+			ev = keepEventSince(ev, m.currentEvent(), m.deferInput)
 			if !ev.set() {
 				link = sleepLinkFor(m.deferEditValue, link, m.deferMark.Link)
 			}

@@ -432,14 +432,14 @@ func convoOpen(recs []convoRec) []string {
 	return open
 }
 
-// convoLastText is the newest assistant text.
-func convoLastText(recs []convoRec) string {
+// convoLastText is the newest assistant text, and the Off of its record.
+func convoLastText(recs []convoRec) (string, int64) {
 	for i := len(recs) - 1; i >= 0; i-- {
 		for j := len(recs[i].Items) - 1; j >= 0; j-- {
 			if recs[i].Items[j].Kind == "text" {
-				return recs[i].Items[j].Text
+				return recs[i].Items[j].Text, recs[i].Off
 			}
 		}
 	}
-	return ""
+	return "", 0
 }

@@ -56,6 +56,8 @@ type remoteWakeMsg struct {
 type remoteSleepReq struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	// Until is the picker's time in Unix seconds, 0 for none.
+	Until int64 `json:"until,omitempty"`
 }
 
 type remoteWakeReq struct {
@@ -161,10 +163,23 @@ func remoteReasonOK(w http.ResponseWriter, text, what string) bool {
 	return true
 }
 
+// remoteTimed puts the picker's time, if any, on reason, answering a time that
+// can't be set. It runs after remoteReasonOK: the length limit is on what was
+// typed.
+func remoteTimed(w http.ResponseWriter, reason *string, until int64) bool {
+	text, err := remoteBlockerText(*reason, until, time.Now())
+	if err != nil {
+		remoteError(w, http.StatusBadRequest, "when", err.Error())
+		return false
+	}
+	*reason = text
+	return true
+}
+
 // handleSleep is POST /api/remote/sleep: the lobby's `s` on an awake row.
 func (r *webRemote) handleSleep(w http.ResponseWriter, req *http.Request) {
 	var body remoteSleepReq
-	if !decodeRemote(w, req, &body) || !remoteReasonOK(w, body.Reason, "reason") {
+	if !decodeRemote(w, req, &body) || !remoteReasonOK(w, body.Reason, "reason") || !remoteTimed(w, &body.Reason, body.Until) {
 		return
 	}
 	// writeMu covers the checks only: the lobby serializes the sleep in its
@@ -315,7 +330,7 @@ func (m *swModel) remoteSleep(msg remoteSleepMsg) tea.Cmd {
 	// An already-deferred session keeps its link and WAIT mark, as `S` in
 	// the lobby keeps them (the phone's Sleep pre-fills its blocker).
 	editValue, wait := sleepEditMark(sess)
-	cmd, started := m.sleepStart(sess, reason, typed, ev, editValue, wait)
+	cmd, started := m.sleepStart(sess, msg.reason, reason, typed, ev, editValue, wait)
 	if !started {
 		return fail("busy", sleepInFlightText(msg.name))
 	}
@@ -418,7 +433,7 @@ func (m *swModel) rewriteSleeper(name, input string) error {
 	}
 	rec = cur
 	reason, link, ev := deferSubmit(input, name, fleetFromSnapshot(m.snap.Sessions), time.Now())
-	ev = keepEventSince(ev, deferEvent{Name: rec.DeferEvent, Since: rec.DeferEventSince})
+	ev = keepEventSince(ev, deferEvent{Name: rec.DeferEvent, Since: rec.DeferEventSince}, input)
 	rec.DeferReason = sanitizeDeferReason(reason)
 	// New text with an event sets it (since now, unless it is the event the
 	// record already waits on) and drops any link; text without one clears
@@ -434,6 +449,11 @@ func (m *swModel) rewriteSleeper(name, input string) error {
 		return &remoteLobbyError{code: "write", msg: name + " blocker not saved: " + err.Error()}
 	}
 	m.sleepers[name] = rec
+	// A new event or time is one the user expects to wake it, so it ends the
+	// back-off a failed auto-wake left (watchSleepers).
+	if rec.DeferEvent != cur.DeferEvent {
+		delete(m.autoWakeFailed, name)
+	}
 	for i := range m.snap.Sessions {
 		if m.snap.Sessions[i].Name == name && m.snap.Sessions[i].Sleeping {
 			m.snap.Sessions[i].DeferReason = rec.DeferReason

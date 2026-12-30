@@ -877,6 +877,15 @@ the time it understood, and text it can't read as a time stays a free-text block
 no day is the next one to come. This also works in the phone remote's blocker field. An agent
 uses `ondeck-head defer --until "3:30 PM" --reason "<goal>"`.
 
+The phone remote also has an **Until** row on its Defer, Sleep and Edit blocker sheets:
+**No time**, **In 1 hour**, **Tomorrow 9 AM**, **Pick…**, and the browser's own date and time
+field, which says how far off the time is. Editing starts from the time already set, with the
+reason alone in the text box. **No time** removes it. The time is the moment the phone shows,
+even when the phone's time zone is not the Mac's. A time that has passed, or is more than 300
+days off, is refused, and the sheet stays open. The palette opens the sheet on **Pick…** with
+**Defer \<name> until a date and time…** and **Sleep \<name> until a date and time…**.
+If the session is already deferred, **Defer \<name> until…** opens **Edit blocker**.
+
 For a defer you make often, set a key for it in `defer.presets`:
 
     defer:
@@ -1254,22 +1263,24 @@ Open the conductor with:
 ondeck-head voice start
 ```
 
-or, in the lobby, type `voice` and pick **Start voice conductor**. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
-`$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers
-it to itself; the lobby, phone and glasses still show it, so a prompt in the
-conductor itself is visible at the desk. They never conduct to it, and never
-move you off it because a turn of the call started. The lobby, the status page
-and the browser remote's switchboard view show it with a `VOICE` badge. The
-session runs in Claude Code's `default` permission mode, not the `auto` mode
-other sessions launch in (the launcher takes `ONDECK_PERMISSION_MODE`), and its
-settings allow only `ondeck-head voice` and the `ondeck-voice` skill. So
-anything else it tries stops on screen for you to approve. The settings also
-deny `curl`, `wget`, `env`, `printenv`, `tmux`, `python`, `node`, `nc`, `cat`
-and reading your `summary.api_key_file`, as a second line. The mode is part of
-the session's recorded claude command, so the head's restart keeps it; a reboot
-restore does not bring the conductor back, so start it again. If the
-conductor is already running, the command says so. Switch to the session and
-type `/voice call`. Claude Code has no way to start a call for you.
+or, in the lobby or the browser remote's palette (on a wide screen), type `voice`
+and pick **Start voice conductor**. On a phone, tap **Voice** beside New, under
+the header's ⌄. It launches a session named `voice` in
+`~/.local/state/ondeck/voice` (under `$XDG_STATE_HOME` if set). It is marked as
+the conductor, so voice never offers it to itself; the lobby, phone and glasses
+still show it, so a prompt in the conductor itself is visible at the desk. They
+never conduct to it, and never move you off it because a turn of the call started.
+The lobby, the status page and the browser remote's switchboard view show it with
+a `VOICE` badge. The session runs in Claude Code's `default` permission mode, not
+the `auto` mode other sessions launch in (the launcher takes
+`ONDECK_PERMISSION_MODE`), and its settings allow only `ondeck-head voice` and the
+`ondeck-voice` skill. So anything else it tries stops on screen for you to
+approve. The settings also deny `curl`, `wget`, `env`, `printenv`, `tmux`,
+`python`, `node`, `nc`, `cat` and reading your `summary.api_key_file`, as a second
+line. The mode is part of the session's recorded claude command, so the head's
+restart keeps it; a reboot restore does not bring the conductor back, so start it
+again. If the conductor is already running, the command says so. Switch to the
+session and type `/voice call`. Claude Code has no way to start a call for you.
 
 To give the conductor a project of its own, set `voice.dir` in `config.yml`:
 
@@ -1277,7 +1288,15 @@ To give the conductor a project of its own, set `voice.dir` in `config.yml`:
 voice:
   dir: ~/Projects/my-conductor
   account: work   # optional: always this claude account
+  permission_mode: default   # or auto, acceptEdits, plan
 ```
+
+`permission_mode` replaces the `default` mode described above. It works with or
+without `dir`, and applies the next time the conductor starts. In `default`, what its settings don't allow stops on screen. In
+`auto`, Claude Code's own check decides instead, so nothing waits at the desk
+while you are away, and the settings' allow list is no longer the limit; the deny
+list still holds. `acceptEdits` also lets it edit files in its folder unasked, and
+`plan` is Claude Code's plan mode, not tried with the conductor. Any other value stops ondeck from starting.
 
 `voice start` then opens it there and writes nothing: the `CLAUDE.md` and
 `.claude/settings.json` are the project's. It refuses to start if the settings
@@ -1304,7 +1323,9 @@ What voice may answer from the queue:
   offered by voice at all.
 - **A plan approval**: the rows that do not switch mode.
 - **An idle session**: a spoken reply, up to 1000 characters, typed only into an
-  empty prompt. No slash, bang or `#` commands, even after leading spaces.
+  empty prompt. No slash, bang or `#` commands, even after leading spaces. A
+  session whose turn has ended but which has a monitor or background task running
+  takes one too, though it is not in the queue: it counts as working there.
 
 What waits for the desk, unless you approve the exact key (see below):
 
@@ -1388,7 +1409,7 @@ What the lobby checks before a `run`:
 - It runs what was proposed and nothing else. An ID works once, for ten minutes,
   and a new proposal replaces it.
 - You said something on the call, or typed something to the conductor, after the
-  proposal was made. This is read from the conductor's own transcript, where text
+  proposal was made, or a standing permission covers it (see below). This is read from the conductor's own transcript, where text
   from sessions, tools and other agents does not count. Otherwise: `no_yes`.
 - The target is still the same pane, program, dialog and unsent text. Otherwise:
   `changed`. A name must match a session exactly; tmux alone would take `api` for
@@ -1398,6 +1419,28 @@ What it cannot check is what your words meant. Any speech after the proposal
 passes, so telling a yes from "hold on" is the conductor's job, by the rules in
 its skill. This guards against the conductor's mistakes. It is not a boundary
 against other programs running as you, which can use tmux anyway.
+
+**Standing permission.** To be asked less, allow one session until a set time:
+"you can type to bee swarm without asking until six thirty". The conductor reads
+back the session, the end time and what it never covers (`voice propose allow
+NAME UNTIL`), and only your yes to that grants it. UNTIL is a length (`90m`, `2h`)
+or a time (`6:30pm`, `tomorrow 7am`), at most 12 hours off. Until then `voice run`
+needs no new yes to type one message at that session's Claude prompt, with or
+without Enter, also while it works.
+
+The lobby enforces what it covers, by a list of what is allowed rather than of
+what isn't. It never covers another session or pane, a permission prompt, a
+question or a plan, slash, `!` and `#` commands, any key but Enter, a prompt that
+holds unsent text of yours, text that names a migration, deploy, merge, push to
+main, `tmux` or `ondeck-head`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
+Enter is pressed only once the prompt shows just that message. What it can't tell
+is what a message in plain words would set off, so asking a session to merge,
+deploy, delete, write to people, act on another session or wrap up still gets a read-back, as a rule in
+the skill.
+
+Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`)
+in any shell; `ondeck-head voice allowed` lists what stands. It also ends at its
+time, when the lobby restarts, and when the session is replaced.
 
 Reading needs no yes: `voice look` runs the listing commands, `show-options` and
 `capture-pane -p`, with a fixed set of flags.
@@ -1516,7 +1559,8 @@ For each waiting session it shows:
   background work it started runs on), they're the next things
   you'd likely type, listed under Suggested. Tap one to send it.
   You get about two seconds to undo it, on the message itself, since a mis-tap on a phone is easy.
-  Tap ✎ on a typed suggestion to load it into the keyboard and edit it first. There's at most one
+  Tap ✎ on a typed suggestion to edit it first: in the question's **Other…** box when one
+  is open, else in the message box. There's at most one
   successful call per screen: a multi-question dialog drafts again after each
   number key or Enter you press, and a failed call retries after a back-off,
   and the next session in the queue is drafted while you read this one.
@@ -1533,6 +1577,9 @@ For each waiting session it shows:
   again right after a run. Their safety filter runs first, so a slash-form
   review (`/code-review`) or a `/pr-loop 3` from the model is dropped, not
   converted; only a bare `/pr-loop` gets through.
+- **An answer you pick**, by tap, click or number key, is highlighted at once and
+  the others step back. Once it has landed they all fade out. Undo, or a refusal,
+  brings them back.
 - **What you send** appears in the conversation at once, faded and marked
   "Sending…" until the lobby has typed it, then like any message of yours. (In
   the terminal view, a line above the message box says it is on its way.) If it
@@ -1544,20 +1591,20 @@ For each waiting session it shows:
   × to remove them, and the session gets nothing until you press Send. Each is
   uploaded to the lobby as you add it, kept in `~/.local/state/ondeck/images`
   (readable only by you) and deleted after 7 days. Not for Codex sessions yet, and not while
-  a question is open. On a Mac, Ctrl+V works too, but only over https; elsewhere
+  a dialog is up. On a Mac, Ctrl+V works too, but only over https; elsewhere
   press ⌘V.
 - **Quick replies**, the canned answers in `web.replies` (default
   `yes, go ahead`, `continue`, `commit and push`), shown when the session is
-  at its prompt, background work or not (not on an open question or a busy session). Long-press one to edit it
-  before sending.
+  at its prompt, background work or not (not while a dialog is up or on a busy session). Long-press one to edit it
+  before sending, in the same box as ✎ on a suggestion.
 - **Answer keys** when a question is open: `1`–`4`, Up/Down, Enter and Esc.
   The number keys get the same undo window; Up/Down, Enter and Esc go
   straight through.
 - **The keyboard**, which is always there at the bottom, on every session.
   Return sends (Shift+Return on a hardware keyboard adds a newline), and
-  multi-line text, pasted say, goes in as one paste. If a question is
-  open, the remote offers to dismiss it and send your text as a normal
-  prompt. If there's a draft in the session's input box, it asks before
+  multi-line text, pasted say, goes in as one paste. It only
+  sends messages: it never answers an open question (see **Messages beside a
+  question** below). If there's a draft in the session's input box, it asks before
   replacing it. It never types over one silently. Replacing clears the input
   line (Ctrl-U), so a multi-line draft may not be cleared completely; the
   remote checks that the clear worked before typing, and refuses if it
@@ -1567,18 +1614,21 @@ For each waiting session it shows:
   shows, or the NORMAL-mode box holds a draft, or the screen isn't one it
   recognises, the remote refuses the send instead of offering to replace. The
   `/done` button and the remote end-session (`/exit`) follow the same rule.
-- **Skip**, **Defer** (anything typed, up to 200 characters, becomes the blocker) and **Esc** (shown on
+- **Skip**, **Defer** (anything typed, up to 200 characters, becomes the blocker; the
+  **Until** row can add [a time](#deferring-until-a-time)) and **Esc** (shown on
   an open question, or as **Interrupt** on a busy session). Skip only
   affects the phone: the session comes back on its next waiting spell, or
   when nothing else is waiting. Defer sets the lobby's `d` mark (free text only: it never links to
   another session, and clearing it doesn't message the session), so a session you
   defer leaves both queues.
 - **Sleep**, beside Defer: the lobby's `s`. It asks for the blocker (pre-filled
-  with anything typed, or the current blocker), defers the session and shuts
+  with anything typed, or the current blocker) and, on the **Until** row, for a
+  time if you want one. It defers the session and shuts
   its tmux session down. Like the lobby, it only sleeps an idle session; a busy
   one is refused, with the reason under the blocker box. On a wide screen the
   `s` key opens the same box with only what you have typed filled in; `S` uses
-  the current blocker when nothing is typed.
+  the current blocker when nothing is typed. For a session deferred until a
+  time, `s` opens with its time, and with its reason when nothing is typed.
 - **A sleeping session** (`SLEEP` in the list) has no screen and no keyboard,
   since it has no pane: its view shows the summary, the blocker and the last
   prompt, with **Wake** (brings it back, still deferred, without moving the
@@ -1589,10 +1639,12 @@ For each waiting session it shows:
   and the palette can also **Forget** it, for a sleeper that can no longer wake.
   Sending, keys and Defer's clear are refused with "asleep" until it wakes.
   These go through the lobby, which runs its own keys' code for them:
-  `POST /api/remote/sleep {name, reason}` and
+  `POST /api/remote/sleep {name, reason, until}` and
   `POST /api/remote/wake {name, note, undefer}`, plus
-  `POST /api/remote/defer {name, on: true, reason}` on a sleeping name for
-  Edit blocker. They answer 409 `busy` (sleep refused, with the lobby's
+  `POST /api/remote/defer {name, on: true, reason, until}` on a sleeping name for
+  Edit blocker. On a defer or sleep, `until` is the time in Unix seconds; 0 or
+  absent is no time. A time that has passed, or is more than 300 days off, is
+  refused with 400 `when`. They answer 409 `busy` (sleep refused, with the lobby's
   reason), 409 `asleep` / `awake` / `waking`, 404 `gone`, 400 `note` (a
   note without `undefer`), 502 `launch` (a wake whose launcher failed, with
   its last stderr line), 504 `timeout` (the lobby did not finish: 5 seconds
@@ -1601,26 +1653,30 @@ For each waiting session it shows:
 
 **The header.** On a phone, two pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
-waiting, the speech bubble (the conductor), the list button, `>_` and a ⌄ that opens the rest (topic, activity,
-related sessions, PR, facts, usage meters, and Conduct, New, Sign in with
-Cloudflare and the colour scheme). It starts folded, and remembers your choice in
-that browser. The second says what the session is about: its topic, or else what
-it is doing now, or else your last prompt, or else the project's description. It
-is cut with an ellipsis when it is too long, and it isn't there when the session
-has none of the four. When the lobby can't be reached, the first line says
-"offline" in place of the waiting count. Error banners and the next-waiting bar
-stay in view.
+waiting, the speech bubble (the conductor), the list button, `>_` and a ⌄ that
+opens the rest (topic, activity, related sessions, PR, facts, usage meters, and
+Conduct, New, Voice (starts the voice conductor), Sign in with Cloudflare and the
+colour scheme). It starts folded, and remembers your choice in that browser. The
+second says what the session is about: its topic, or else what it is doing now,
+or else your last prompt, or else the project's description. It is cut with an
+ellipsis when it is too long, and it isn't there when the session has none of the
+four. When the lobby can't be reached, the first line says "offline" in place of
+the waiting count. Error banners and the next-waiting bar stay in view.
 
 **With the keyboard up** on a phone, the session fills the part of the window
 that is left: the header folds to its two lines, the action buttons, suggestions
 and quick replies hide, and the conversation shrinks to sit above the message box.
-An open question and its answers stay, and Esc (or Interrupt) moves beside Send.
+An open question shrinks to one line, "Still open: …", to tap to go back to its
+answers, and Esc (or Interrupt) moves beside Send. While you type an answer of your
+own (**Other…**), its box replaces the message box.
 Closing the keyboard puts it all back.
 
 **On a wide screen** the same page is the switchboard instead: the lobby's rows,
 meters and preview, and a view of the open session. The browser runs its own
 conductor by the lobby's rules, and the arrival card (`conductor.banner`) announces
-each move. The conductor waits while a search has text or the palette is open.
+each move. The conductor waits while a search has text or the palette is open, while
+the session on screen has a question under **Still open**, and while you type an
+**Other…** answer.
 
 **A session on a wide screen** has one pinned line across the window, with its
 name, state, topic and links, and two columns under it. The left one has the
@@ -1645,6 +1701,13 @@ resumes conducting. `Esc` clears the search; with nothing typed, `Esc` or `⌫`
 goes back to the last session. A click selects a row, a double click opens it,
 and a click on an action runs it.
 
+**Compact list.** **Compact list** (`c`, `Enter`) draws one line a session: the
+second line goes, and a deferred row's blocker follows its badge, cut to fit.
+**Full list** brings it back. On a phone the button is in the opened header (`⌄`)
+and at the top of the session list (`☰`), where a compact row keeps the name, PR,
+topic or blocker, countdown and state. Each browser remembers its own choice,
+apart from the lobby's.
+
 **The palette over a session.** `⌘K` or `Ctrl+K` (or `⌘F`) opens it, and the same
 keys or `Esc` close it. With nothing typed it lists this session's actions with
 their keys, then the other sessions; typing narrows both. Your draft stays as it
@@ -1653,19 +1716,28 @@ switchboard `⌘K` goes to the search line instead.
 
 Both list only what the web can already do, and leave out what doesn't apply:
 
-- **Both:** new session (`n`), new session with a chosen account (`N`), pause or
-  resume conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and
-  help (`?`). A deferred session also has edit blocker (`D`) and sleep, edit
-  blocker (`S`). A sleeping one has wake and undefer (`s`), edit blocker (`S`)
-  and forget (`X`).
-- **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`)
-  and reload the page (`R`).
+- **Both:** new session (`n`), new session with a chosen account (`N`), start
+  voice conductor (`voice`, `conductor` or `call`; below), pause or resume
+  conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and help
+  (`?`). An awake session also has defer until and sleep until a date and time. A
+  deferred session also has edit blocker (`D`) and sleep, edit blocker (`S`). A
+  sleeping one has wake and undefer (`s`), edit blocker (`S`) and forget (`X`).
+- **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`),
+  compact list or full list (`c`) and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
   wrap up (`x`), close (`X`), restart Claude, resuming or fresh (`c`), parent
   session (`p`) and open the pull request (`o`).
 
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
+
+**Start voice conductor**, a phone's **Voice** button, is the lobby's action, run
+by the lobby without moving the desk. The page opens the session once it is listed
+and tells you to type `/voice call` there; if it can't start, the page shows the
+lobby's reason. It isn't offered while the conductor is running. It uses
+`POST /api/remote/voice {}`, which answers `{name}`, 409 `busy` (another launch is
+in flight), 502 `launch`, 504 `timeout` (it may still be starting) and 503
+`nolobby`.
 
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,
@@ -1705,17 +1777,62 @@ possibly started (check the list), not as failed. The status page
 links to the picker (**＋ New session**) for someone who may control sessions: signed
 in and listed, or with the token saved in that browser. Read-only viewers don't see it.
 
-Every reply carries the waiting spell it was meant for. If the session has
-moved on by the time the request arrives (someone answered it at the desk,
-say), the send is refused rather than landing on the next question, and a
-second typed reply to the same question is refused (keys can still step through
-a multi-question dialog). The **Esc** / **Interrupt** button and Defer don't
-carry a spell (the Answer row's Esc does): they act on whatever the session is
-doing now. Tap
-**☰** to open any session, including busy ones, and type to it. A busy
-session's state changes often, so if it changes before your send lands, the
-send is refused and your text stays in the box to resend; only one follow-up
-is accepted per busy spell. **Conduct** pauses and resumes the walk.
+**Messages beside a question.** The message box and the answers are separate. What you
+send from the box leaves an open question open; the answers (choices, suggestions, quick
+replies and **Other…**, a box for an answer in your own words) are the only place that
+answers it.
+
+- **One of Claude's own questions** (`AskUserQuestion`): Claude Code takes no message
+  while the dialog is up, so the remote closes it (Esc), sends your message with a note
+  that the question is still open, and keeps the question under **Still open** with all
+  its choices. Answering there sends `Answering your earlier question "…": …`. Several
+  questions asked together stay together and go in one message. Answers already given
+  from the page are kept (a choice picked by its number, or one typed in Other…), but
+  not multi-select ticks or answers given at the desk. If another dialog is up when you
+  answer under Still open, the answer waits like a message (below), with **Undo**. With
+  no message sent, answers go into Claude's own dialog as before, Other… in its "Type
+  something" row.
+- **Text typed in Other…** goes to the message box, with a note, when its question goes
+  away before you send it.
+- **A permission or plan prompt** is never closed for a message. The message waits,
+  marked **Sends after you answer this**, with **Undo**. It goes in on its own once the
+  prompt is answered. A dialog the remote can't read is treated the same way. If it
+  can't be typed then (there is a draft in the prompt, say), it stops and is marked
+  **Not sent**, with **Try again** and **Take back**, and the session list marks the
+  session too. Messages already waiting behind it, and new ones after those, wait until
+  you do either; answers, and messages with images, don't wait behind them. An answer
+  taken back goes back to its question; if that has been asked again or has ended, it
+  goes in the message box instead. An answer still waiting when you `/clear` is not
+  sent: it stops the same way.
+- **A question in Claude's reply**: it stays with its suggestions after a message, or
+  after a late answer to another question, and an answer says which question it is for.
+  A reply that asks nothing is answered as typed, and a command you send (`/`, `!`,
+  `#`) goes in as it is.
+
+An open question goes when you answer it, press its ✕, clear or end the session, or when
+Claude asks it again (noticed while its session is on screen); sleep and wake, or
+restarting Claude in its pane, keep it.
+Ending a session also drops the messages waiting for it. If another dialog comes up,
+that takes the number keys and the open one stays under it; if Claude asks in a reply,
+the open one comes first and its answers are numbered first. Several can be open at
+once. The lobby keeps open questions and waiting messages in
+`~/.claude/claudemux/remote-side.json`, so they show on every device and outlive a
+restart. Conducting stays on a session while you have its question open. Images still
+can't be sent while a dialog is up.
+
+A reply to what a session is asking or doing now carries the waiting spell it was meant
+for. If the session has moved on by the time the request arrives (someone answered it at
+the desk, say), the send is refused rather than landing on the next question, and a
+second typed reply to the same question is refused (keys can still step through a
+multi-question dialog). The **Esc** / **Interrupt** button and Defer don't carry a spell
+(the Answer row's Esc does): they act on whatever the session is doing now. Tap **☰** to
+open any session, including busy ones, and type to it. A busy session's state changes
+often, so if it changes before your send lands, the send is refused and your text stays
+in the box to resend; only one follow-up is accepted per busy spell. Two things differ
+around open questions. An answer under **Still open**, and a message that waited for a
+dialog, carry no spell: they go to the session whatever it is doing by then, unless a
+dialog is up. And while a question is still open, you can send more than one message in
+the same spell. **Conduct** pauses and resumes the walk.
 
 The remote can also end a session. **End session** shows once a session's `/done` wrap-up
 has finished and it is `closing · ready` at its prompt; after a confirm it does what the

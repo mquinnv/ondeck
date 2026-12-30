@@ -325,7 +325,8 @@ const WebConductor = (() => {
   // hidden, so a kept draft (its session vanished) holds nothing there:
   // the conductor dispatches, and the draft shows in the next session's
   // composer, addressed to it, to be sent or cleared by hand. hold is the
-  // page's own reason to keep the view still: a search being typed.
+  // page's own reason to keep the view still: a search being typed, a
+  // question left open, or an answer being typed (conductTick).
   function shouldTick({ conduct, draft, view, hold }) {
     if (!conduct || hold) return false;
     if (view === LOBBY) return true;

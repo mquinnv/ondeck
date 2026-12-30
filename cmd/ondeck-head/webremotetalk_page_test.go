@@ -68,6 +68,7 @@ const S = { talk: false, sessions: [], queue: [], view: LOBBY, viewByConductor: 
 const byName = n => S.sessions.find(s => s.name === n), imagesOf = () => [];
 const input = $('input');
 let pendingSend = null, NOTE = null;
+let PICK = null; const setPick = nop, pickDone = nop, NEW_TIMEOUT_MS = 40000;
 $('talkState').className = '';
 `
 
@@ -148,7 +149,9 @@ finish(async () => {
   const fail = async (code, msg) => { button('Start the conductor').onclick(); await tick(); last().no(code, msg); await tick(); render(); return [words().includes(msg), !!button('Start the conductor')]; };
   out.busy = await fail('busy', 'a session is already starting');
   out.launch = await fail('launch', 'could not start it');
-  out.running = await fail('running', 'already running');
+  out.maybe = await fail('unconfirmed', 'no answer');
+  await advance(31000); render();
+  out.slow = await fail('timeout', 'still starting');
   await advance(31000); render(); out.neverListed = [words().includes('isn’t listed'), !!button('Start the conductor')];
   // It goes while he writes: the words stay, and nothing takes them elsewhere.
   show(); type('yes'); talkGone(false); render(); out.gone = [S.talk, S.current, input.value, shown('composer')];
@@ -156,12 +159,12 @@ finish(async () => {
 `)
 	wantHarness(t, got, map[string]any{
 		"none": []any{true, nil, true, false, true, "#conductor"}, "parked": []any{"", "half a thought"},
-		"start":    []any{[]any{"/api/remote/conductor/start", "{}"}},
+		"start":    []any{[]any{"/api/remote/voice", "{}"}},
 		"starting": []any{false, true}, "waits": []any{nil, true},
 		"listed": []any{"desk", true, "Ready", "#conductor"}, "renamed": "desk-2",
 		"two":  []any{nil, true, false},
 		"back": []any{false, "voice", true, "half a thought", ""},
-		"busy": []any{true, true}, "launch": []any{true, true}, "running": []any{false, false},
+		"busy": []any{true, true}, "launch": []any{true, true}, "maybe": []any{false, false}, "slow": []any{false, false},
 		"neverListed": []any{true, true}, "gone": []any{true, nil, "yes", false},
 	})
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -155,6 +154,8 @@ func TestPhoneSendRefusals(t *testing.T) {
 		{"no turn", "turn", remoteSendReq{Episode: ep, Text: "yes"}},
 		{"replace", "phone", remoteSendReq{Episode: ep, Text: "yes", Turn: turn, Replace: true}},
 		{"escape", "phone", remoteSendReq{Episode: ep, Text: "yes", Turn: turn, Escape: true}},
+		{"side, which could wait", "phone", remoteSendReq{Episode: ep, Text: "yes", Turn: turn, Side: true}},
+		{"answer", "phone", remoteSendReq{Episode: ep, Text: "yes", Turn: turn, Answer: true}},
 		{"images", "phone", remoteSendReq{Episode: ep, Text: "yes", Turn: turn, Images: []string{"x"}}},
 		{"no episode", "episode", remoteSendReq{Text: "yes", Turn: turn}},
 		{"nothing said", "empty", remoteSendReq{Episode: ep, Text: " \n", Turn: turn}},
@@ -570,122 +571,5 @@ func TestPhoneYesCountsAfterTheProposal(t *testing.T) {
 		if got, err := voiceSpokeAfter(yesFile(t, line), yesAt); err != nil || got != want {
 			t.Errorf("said %s from the proposal: %v, %v, want %v", d, got, err, want)
 		}
-	}
-}
-
-const talkStartPath = "/api/remote/conductor/start"
-
-func TestConductorStart(t *testing.T) {
-	start := func(h http.Handler) *httptest.ResponseRecorder {
-		return remoteDoRaw(t, h, "POST", talkStartPath, "Bearer "+testRemoteToken, "{}")
-	}
-	calls := fakeVoiceStart(t, nil)
-	r, ft, h := newTestRemote(t, testFleet(idleSession()), nil)
-	if rec := start(h); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"ok":true}` || *calls != 1 {
-		t.Errorf("start: %d %s, %d calls", rec.Code, rec.Body, *calls)
-	}
-	if got := ft.log(); len(got) != 0 {
-		t.Errorf("the lobby's terminal was touched: %q", got)
-	}
-	r.launchMu.Lock()
-	if rec := start(h); rec.Code != http.StatusConflict || remoteCode(t, rec) != "busy" || *calls != 1 {
-		t.Errorf("while one starts: %d %s, %d calls", rec.Code, rec.Body, *calls)
-	}
-	r.launchMu.Unlock()
-	if rec := remoteDoRaw(t, h, "POST", talkStartPath, "Bearer "+testRemoteToken, `{"dir":"/x"}`); rec.Code != http.StatusBadRequest || *calls != 1 {
-		t.Errorf("with a field: %d %s, %d calls", rec.Code, rec.Body, *calls)
-	}
-
-	_, _, h = newTestRemote(t, testFleet(conductorSession()), nil)
-	if rec := start(h); rec.Code != http.StatusConflict || remoteCode(t, rec) != "running" || *calls != 1 {
-		t.Errorf("with one listed: %d %s, %d calls", rec.Code, rec.Body, *calls)
-	}
-
-	fakeVoiceStart(t, errors.New("a session named voice already exists"))
-	_, _, h = newTestRemote(t, testFleet(), nil)
-	for range 2 { // a failure leaves the way free
-		if rec := start(h); rec.Code != http.StatusBadGateway || remoteCode(t, rec) != "launch" || !strings.Contains(rec.Body.String(), "a session named voice already exists") {
-			t.Errorf("failed: %d %s", rec.Code, rec.Body)
-		}
-	}
-}
-
-// The lobby's own start may be making the session at that moment, not marked
-// yet: that is a conductor, not a stranger in its place.
-func TestConductorStartBesideTheLobbys(t *testing.T) {
-	fakeVoiceStart(t, errors.New("a session named voice already exists that isn't the conductor; rename or close it"))
-	fleet := testFleet()
-	r, _, h := newTestRemote(t, fleet, nil)
-	start := func() *httptest.ResponseRecorder {
-		return remoteDoRaw(t, h, "POST", talkStartPath, "Bearer "+testRemoteToken, "{}")
-	}
-	if rec := start(); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "check the list") {
-		t.Errorf("a stranger: %d %s", rec.Code, rec.Body)
-	}
-	looks := 0
-	r.sleep = func(time.Duration) {
-		if looks++; looks == 2 {
-			fleet.publish(swSnapshot{Sessions: []swSession{conductorSession()}}, RateLimits{}, false, nil, rt0)
-		}
-	}
-	if rec := start(); rec.Code != http.StatusConflict || remoteCode(t, rec) != "running" {
-		t.Errorf("marked meanwhile: %d %s", rec.Code, rec.Body)
-	}
-}
-
-// deadlineRecorder is a response that takes a write deadline.
-type deadlineRecorder struct {
-	*httptest.ResponseRecorder
-	by time.Time
-}
-
-func (d *deadlineRecorder) SetWriteDeadline(by time.Time) error { d.by = by; return nil }
-
-func TestConductorStartOutlastsTheLaunch(t *testing.T) {
-	fakeVoiceStart(t, nil)
-	r, _, _ := newTestRemote(t, testFleet(), nil)
-	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
-	r.handleConductorStart(rec, httptest.NewRequest("POST", talkStartPath, strings.NewReader("{}")))
-	if left := time.Until(rec.by); left < swLaunchTimeout+swLaunchWaitDelay {
-		t.Errorf("the answer may take %s, less than a launch", left)
-	}
-}
-
-func TestConductorStartAccess(t *testing.T) {
-	calls := fakeVoiceStart(t, nil)
-	_, _, h := newTestRemote(t, testFleet(), nil)
-	for _, auth := range []string{"", "Bearer wrong-token-wrong-token", testRemoteToken} {
-		if rec := remoteDoRaw(t, h, "POST", talkStartPath, auth, "{}"); rec.Code != http.StatusUnauthorized {
-			t.Errorf("with %q: %d, want 401", auth, rec.Code)
-		}
-	}
-	do := func(change func(*http.Request)) int {
-		req := httptest.NewRequest("POST", talkStartPath, strings.NewReader("{}"))
-		req.RemoteAddr, req.Host = "127.0.0.1:5555", "localhost:7474"
-		req.Header.Set("Authorization", "Bearer "+testRemoteToken)
-		req.Header.Set("Content-Type", "application/json")
-		change(req)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec.Code
-	}
-	if c := do(func(r *http.Request) { r.RemoteAddr = "203.0.113.9:4444" }); c != http.StatusForbidden {
-		t.Errorf("off the tailnet: %d, want 403", c)
-	}
-	if c := do(func(r *http.Request) { r.Host = "example.com" }); c != http.StatusForbidden {
-		t.Errorf("another host: %d, want 403", c)
-	}
-	if c := do(func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }); c != http.StatusUnsupportedMediaType {
-		t.Errorf("a form post: %d, want 415", c)
-	}
-	if c := do(func(r *http.Request) { r.Method = "GET" }); c == http.StatusOK {
-		t.Errorf("a GET: %d", c)
-	}
-	_, _, off := newTestRemoteWith(t, testFleet(), nil, "", errors.New("no token set"))
-	if rec := remoteDoRaw(t, off, "POST", talkStartPath, "Bearer "+testRemoteToken, "{}"); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("with no token set up: %d, want 503", rec.Code)
-	}
-	if *calls != 0 {
-		t.Errorf("%d starts got through", *calls)
 	}
 }

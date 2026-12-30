@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"math"
@@ -140,12 +141,36 @@ func (c *convoStore) stamp(pane string) (st convoStamp, lastText string, ok bool
 // stampErr is stamp with why it is not ok: errNoConvo for want of a
 // conversation, else the error that kept the transcript from being read.
 func (c *convoStore) stampErr(pane string) (convoStamp, string, error) {
+	st, reply, err := c.replyErr(pane)
+	return st, reply.Text, err
+}
+
+// convoReply is a session's last reply. Key tells it from any other, an
+// earlier one in the same words too, and is the same after a lobby restart; it
+// is 0 when there is none.
+type convoReply struct {
+	Text string
+	Key  uint32
+}
+
+// replyErr is stampErr with the newest assistant text as a convoReply.
+func (c *convoStore) replyErr(pane string) (convoStamp, convoReply, error) {
 	e, path, err := c.acquire(pane)
 	if err != nil {
-		return convoStamp{}, "", err
+		return convoStamp{}, convoReply{}, err
 	}
 	defer e.mu.Unlock()
-	return e.stamp(path), convoLastText(e.newest()), nil
+	reply := convoReply{}
+	if text, off := convoLastText(e.newest()); text != "" {
+		reply = convoReply{Text: text, Key: replyKey(path, off, text)}
+	}
+	return e.stamp(path), reply, nil
+}
+
+func replyKey(path string, off int64, text string) uint32 {
+	h := fnv.New32a()
+	fmt.Fprintf(h, "%s\n%d\n%s", filepath.Base(path), off, text)
+	return h.Sum32()
 }
 
 // convoReadError is a short, path-free class for a transcript read error,

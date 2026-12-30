@@ -6,17 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
 )
 
 // The phone's conductor screen: what a message to the voice conductor from it
-// must pass, and starting the conductor.
+// must pass. It is started as from the palette (voiceremote.go).
 //
 // The conductor reads an action back and waits for a yes. A yes given before
 // the read-back was finished must never reach it, so a phone message names the
@@ -352,53 +350,4 @@ func (r *webRemote) phoneSendRecheck(name, episode, turn string) string {
 		return "the conductor has moved on since you looked; nothing was sent"
 	}
 	return r.phoneSendRefusal(s, turn)
-}
-
-// After a failed start the list is looked at talkStartPolls times,
-// talkStartPoll apart, for a conductor started elsewhere.
-const (
-	talkStartPolls = 8
-	talkStartPoll  = 500 * time.Millisecond
-)
-
-func (r *webRemote) conductorListed() bool {
-	return slices.ContainsFunc(r.fleet.rawSessions(), func(s swSession) bool { return s.VoiceConductor })
-}
-
-// handleConductorStart is POST /api/remote/conductor/start: the palette's
-// "Start voice conductor", without the lobby then going to the session.
-func (r *webRemote) handleConductorStart(w http.ResponseWriter, req *http.Request) {
-	if !decodeRemote(w, req, &struct{}{}) {
-		return
-	}
-	if r.conductorListed() {
-		remoteError(w, http.StatusConflict, "running", "the conductor is already running")
-		return
-	}
-	// Shared with New and with launches by voice (see handleNew).
-	if !r.launchMu.TryLock() {
-		remoteError(w, http.StatusConflict, "busy", "a session is already starting")
-		return
-	}
-	defer r.launchMu.Unlock()
-	by := time.Now().Add(swLaunchTimeout + webWriteTimeout)
-	if err := http.NewResponseController(w).SetWriteDeadline(by); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		teardownLogf("remote: conductor start: write deadline: %v", err)
-	}
-	if err := swVoiceStart(); err != nil {
-		teardownLogf("remote: starting the conductor failed: %v", err)
-		// The lobby's own start may be under way, its session made and not yet
-		// marked, which reads as a stranger by that name.
-		for range talkStartPolls {
-			r.sleep(talkStartPoll)
-			if r.conductorListed() {
-				remoteError(w, http.StatusConflict, "running", "the conductor is already running")
-				return
-			}
-		}
-		remoteError(w, http.StatusBadGateway, "launch", "couldn't start the conductor: "+truncateRunes(err.Error(), 200)+"; check the list before retrying")
-		return
-	}
-	teardownLogf("remote: started the conductor")
-	remoteJSON(w, remoteOK{OK: true})
 }
