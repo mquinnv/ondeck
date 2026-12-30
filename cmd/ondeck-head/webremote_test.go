@@ -3594,7 +3594,7 @@ func TestWebRemoteWideHasSessionView(t *testing.T) {
 	for _, want := range []string{
 		"function renderSessionView(",
 		`<aside id="svRail" class="hidden"`,
-		"? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · i answers beside · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart",
+		"? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · ⇧1-9 tick · i answers beside · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart",
 		// Digits are unique in the view: a key suggestion marks the option
 		// (or bare key) it would press instead of taking a chip of its own,
 		// and text suggestions number on after every digit already shown.

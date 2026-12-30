@@ -63,7 +63,8 @@ view, a button over the message box says what is there ("✦ 3 suggestions ↓",
 - A suggestion has a tick box and ✎ beside it. A click on the card still sends
   it at once.
 - With something ticked, a click on any suggestion or quick reply ticks it
-  instead, and a bar under them offers **Send 2**, **Add a note** and **Clear**.
+  instead, and a bar under them offers **Send 2**, **Add a note**, **Edit text**
+  and **Clear**.
 - ✎ ticks its card and opens the note: "yes, and…". So one path does both.
 - Keys: `Shift`+digit ticks, `Enter` sends what is ticked, `e` adds a note,
   `Esc` clears.
@@ -76,8 +77,12 @@ view, a button over the message box says what is there ("✦ 3 suggestions ↓",
   together. On a permission or plan prompt the choice is pressed first and the
   note follows as a message, which already waits for any prompt still open.
   Not on a question that takes several answers. *(my call)*
-- Wrap up asks with a box for a note, as Defer and Sleep do already.
-- The old use of ✎, changing the text itself, is "Edit text" beside the note.
+- On a phone, Wrap up asks with a box for a note, as Defer and Sleep do already.
+  On a wide screen `x` stays immediate, as in the terminal, and ⌘K has "Wrap up
+  with a note…". *(my call)*
+- The old use of ✎, changing the text itself, is "Edit text" beside Send.
+- Only what is still on show is sent: a pick that a new draft took away waits,
+  unticked, and is back if the draft is.
 
 What is ticked belongs to the question it answers. When that has gone, so have
 the ticks, and a typed note moves to the message box, as Other… does now.

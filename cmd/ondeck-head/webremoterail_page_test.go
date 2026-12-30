@@ -21,7 +21,7 @@ func railSource(t *testing.T) string {
 	harness := strings.Replace(placingHarness, "const $ = () => main,", "const ids = { main }, $ = id => ids[id] = ids[id] || el('div'),", 1)
 	harness = strings.Replace(harness, "const renderRail = a => { if (a) RAIL.append(a); };", "", 1)
 	harness = strings.Replace(harness, ", answersTop = nop;", ";\ndocument.body = el('body');", 1)
-	return string(webConvoJS) + fakeDOM + placingSource(t, "fillKept", "renderRail", "hideRail", "answersTop", "chooseDigit") + harness + railNodes +
+	return string(webConvoJS) + fakeDOM + placingSource(t, "fillKept", "renderRail", "hideRail", "answersTop", "digitButton", "chooseDigit", "tickDigit") + harness + railNodes +
 		jsWhole(t, page, "renderSleeper") + `
 N.prototype.click = function () { this.onclick(); };
 N.prototype.querySelector = function (sel) {

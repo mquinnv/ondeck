@@ -222,6 +222,19 @@ main {
 /* One is picked: it stands out and the rest step back, then, once it has gone,
    they all fade. The rest stay live: a second pick replaces the first. */
 [data-pick] { cursor: pointer; transition: opacity .25s ease; }
+/* Several can be ticked, and sent together with a note from the bar under them. */
+.tick { flex: none; width: 44px; font-size: 20px; color: var(--dim); border-right: 1px solid var(--chip-line); cursor: pointer; }
+.tick[aria-checked="true"] { color: var(--accent); }
+.opt.ticked, .fixed.ticked, .sugg:has(.sugg-send.ticked) { background: color-mix(in srgb, var(--accent) 16%, var(--chip)); border-color: var(--accent); }
+.noted { display: flex; min-width: 0; position: relative; }
+.noted > [data-pick] { flex: 1; min-width: 0; padding-right: 52px; }
+.noted > .sugg-edit { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 44px; }
+.tick-bar:not(:empty) {
+  position: sticky; bottom: 0; z-index: 2; margin-top: 10px; padding: 8px; border-radius: 12px;
+  display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--accent);
+}
+.tick-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tick-act { min-height: 44px; padding: 0 10px; font-size: 14px; border-radius: 12px; border: 1px solid var(--chip-line); background: var(--chip); font-weight: 600; }
 .picking [data-pick]:not(.picked), .picking .sugg:not(:has(.picked)) .sugg-edit { opacity: .3; }
 .opt.picked, .fixed.picked, .key.picked, .sugg:has(.sugg-send.picked) { background: color-mix(in srgb, var(--accent) 24%, var(--chip)); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .pick-gone > :not(.ask, .ask-note) { opacity: 0; pointer-events: none; transition: opacity .45s ease; }
@@ -654,6 +667,7 @@ body.chat .arrival { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%
 /* Typing: the room goes to what is being answered. */
 body.chat.kb-open main { padding-top: 6px; padding-bottom: 6px; }
 body.chat.kb-open :is(.actions, .suggestions, .fixed-row, .section-label:has(+ :is(.suggestions, .fixed-row))) { display: none; }
+body.chat.kb-open:not(.othering) .tick-bar { display: none; }
 body.chat.kb-open .esc-near { display: block; }
 /* A message is being typed: the question is one line, to tap to go back to. An
    answer is: its box takes the message box's place, under the question and its
@@ -1108,6 +1122,14 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   body.sv .sugg-text { font-size: inherit; color: var(--sw-faint); margin: 0; white-space: pre-wrap; }
   body.sv .sugg-edit { width: 5ch; border-left: 1px solid var(--sw-border); color: var(--sw-faint); font-size: inherit; cursor: pointer; }
   body.sv .sugg-edit:hover { background: var(--sw-sel-bg); color: var(--sw-fg); }
+  body.sv .tick { width: 4ch; font-size: 1.15em; border-color: var(--sw-border); color: var(--sw-faint); }
+  body.sv .tick:hover { background: var(--sw-sel-bg); color: var(--sw-fg); }
+  body.sv .tick[aria-checked="true"] { color: var(--sw-wait); }
+  body.sv :is(.opt, .fixed).ticked, body.sv .sugg:has(.sugg-send.ticked) { background: color-mix(in srgb, var(--sw-wait) 14%, var(--sw-bg)); border-color: var(--sw-wait); }
+  body.sv .noted > [data-pick] { padding-right: 6ch; }
+  body.sv .tick-bar:not(:empty) { background: var(--sw-bg); border-color: var(--sw-wait); border-radius: 6px; margin: 8px 1ch 0; padding: 6px 1ch; }
+  body.sv .tick-act { min-height: 0; padding: 7px 1.25ch; border-radius: 6px; background: none; border-color: var(--sw-border); color: var(--sw-fg); font: inherit; cursor: pointer; }
+  body.sv .tick-act:hover { background: var(--sw-sel-bg); }
   body.sv .other-box { gap: 1ch; }
   body.sv .other-box .other-input { border: 1px solid var(--sw-wait); border-radius: 6px; font: inherit; min-height: 0; padding: 8px 1.25ch; background: var(--sw-bg); color: var(--sw-fg); }
   body.sv .other-go, body.sv .held-go { min-height: 0; padding: 8px 1.25ch; border-radius: 6px; background: var(--sw-badge-wait, var(--sw-wait)); color: var(--sw-ink); cursor: pointer; }
@@ -2015,7 +2037,8 @@ let pendingSend = null;
 // doSend's pend. A key press has no message: it is noted by the composer. pick
 // is the data-pick of the answer chosen, if it was one (setPick).
 // ticks says that answer only ticks a box, so its question stays open.
-function sendWithUndo(name, label, fn, text, pick, ticks) {
+// undone is told when it is taken back, or replaced by the next one.
+function sendWithUndo(name, label, fn, text, pick, ticks, undone) {
   // A second tap inside the window replaces the pending send; say so, so
   // the first one is never dropped silently.
   let was = '';
@@ -2030,6 +2053,7 @@ function sendWithUndo(name, label, fn, text, pick, ticks) {
     if (pendingSend === mine) pendingSend = null;
     setPick(null);
     if (p) pendDrop(p); else clearNote(name);
+    if (undone) undone();
   };
   mine.timer = setTimeout(async () => {
     pendingSend = null;
@@ -2046,7 +2070,8 @@ function sendWithUndo(name, label, fn, text, pick, ticks) {
 // tickBox reports an option of a question that takes several: "[ ] Ham".
 function tickBox(label) { return /^\[.?\] /.test(label); }
 
-// PICK is the answer just chosen: { name, at, id, gone, ticks }. It is marked at once
+// PICK is the answer just chosen: { name, at, id, gone, ticks }, where id is a
+// list for several sent together. It is marked at once
 // and, once it has landed (gone), the answers fade, since they are used up. at
 // is what they answered (DEC.for): answers to anything else are not marked,
 // except a Still open card's, which go by its id (markPick).
@@ -2066,12 +2091,12 @@ function markPick() {
   if (!DEC.node) return;
   // A held question's answers are its own card's, whatever else is asked now.
   const cards = Array.from(DEC.node.querySelectorAll('.held'));
-  const card = PICK && PICK.name === DEC.on[0] ? cards.find(c => PICK.id.startsWith('h:' + c.dataset.ask + ':')) : null;
+  const card = PICK && PICK.name === DEC.on[0] ? cards.find(c => String(PICK.id).startsWith('h:' + c.dataset.ask + ':')) : null;
   const p = PICK && (card || PICK.at === DEC.for) ? PICK : null;
   DEC.node.classList.toggle('picking', !!p && !card);
   DEC.node.classList.toggle('pick-gone', !!p && !card && p.gone);
   cards.forEach(c => { c.classList.toggle('picking', c === card); c.classList.toggle('pick-gone', c === card && !!p.gone); });
-  DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('picked', !!p && b.dataset.pick === p.id));
+  DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('picked', !!p && [].concat(p.id).includes(b.dataset.pick)));
 }
 
 // outgoing: something typed or tapped for the session on screen is still on
@@ -2243,15 +2268,18 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // question has replaced it or no dialog is on screen), or left out when the
 // page saw no dialog (not checked). Keys sent without an offer (arrows,
 // Enter, Esc) skip the check.
-async function doKey(name, episode, key, advance, okMsg, offer) {
+// note is a message to follow the choice. The lobby keeps it until no prompt is
+// open, so that it can't land in the next one.
+async function doKey(name, episode, key, advance, okMsg, offer, note, unsure) {
   try {
-    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question : undefined });
+    const done = await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question : undefined, note: note || undefined });
+    if (note) sideCame(name, done);
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
     return true;
   } catch (e) {
-    if (e.code === 'unconfirmed') { sendErr(name, e.message); pollDetail(); return; }
+    if (e.code === 'unconfirmed') { if (unsure) unsure(); sendErr(name, e.message); pollDetail(); return; }
     // An Esc or Enter the lobby would not send: on the account dialog Esc
     // exits Claude Code and Enter confirms the selected row. Re-read the
     // queue and the detail, which show the blocked card once the session
@@ -3612,6 +3640,7 @@ const DEC = {
   key: '',    // which question is in box; '' for none
   asked: '',  // the last one the conversation had
   for: '',    // what the answers are for: session, episode, turn, question
+  can: new Map(), // what each answer on show sends, by its id (TICKS)
   on: [],     // what there is to answer, in either view: session, its waiting spell, the dialog's question
 };
 // termButton goes to the terminal, for what is not shown here.
@@ -3678,7 +3707,17 @@ function renderDecision(ds, d) {
   // The same question with the marker on another row is not a new one, nor is
   // an ask's whose rows were read last time, or have been typed into since.
   const key = asked ? JSON.stringify([ds.name, ds.episode, fc.kind, fc.kind === 'ask' && fc.text ? fc.text : block.replace(/[❯☐☒✔]/g, ' ')]) : '';
-  if (!DEC.node) { DEC.node = el('div'); DEC.ask = el('div', 'sv-ask'); }
+  if (!DEC.node) {
+    DEC.node = el('div'); DEC.ask = el('div', 'sv-ask'); DEC.bar = el('div', 'tick-bar');
+    // A click doesn't take the focus: Enter is then for what is ticked, not for
+    // the box or card clicked last, and on a phone the bar stays while its note
+    // has the keyboard. With a mouse, the message box gives the focus up.
+    DEC.node.addEventListener('mousedown', e => {
+      if (!e.target.closest('.tick, [data-pick], .sugg-edit, .tick-bar button')) return;
+      e.preventDefault();
+      if (WIDE.matches && document.activeElement === $('input')) $('input').blur();
+    });
+  }
   const res = { node: DEC.node, ask: wide && asked ? DEC.ask : null, holds: !!plan || !!asked && fc.kind === 'ask', asks: key !== '' && key !== DEC.asked };
   DEC.key = key;
   if (!term && key || !ds.dialog) DEC.asked = key;
@@ -3707,11 +3746,13 @@ function renderDecision(ds, d) {
   DEC.for = JSON.stringify([ds.name, ds.episode, d && d.session && d.session.turn || '', !!ds.dialog, question]);
   const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, d && d.session && d.session.turn, !!d, !!(d && d.screen), detailErr,
     fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies, d && d.side, d && d.question, sideSig(ds.name)]);
-  if (sig === DEC.sig) { markPick(); return res; }
+  if (sig === DEC.sig) { markPick(); drawTicks(); return res; }
   DEC.sig = sig;
   const typing = keepOther();
   Array.from(DEC.node.childNodes).forEach(n => { if (!DEC.box.includes(n)) n.remove(); });
+  DEC.can = new Map();
   DEC.node.append(answerNodes(ds, d, fc, term, can));
+  drawTicks();
   // Over a phone's keyboard, what is asked in one line (CSS).
   const q = question || openQuestion(ds);
   if (q && !WIDE.matches) {
@@ -3749,6 +3790,7 @@ function answerNodes(ds, d, fc, term, can) {
     const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
       const opts = el('div', 'opts');
+      const own = fc.options.find(o => o.free && /^(\[.?\] )?Type something/.test(o.label));
       rows.forEach(o => {
         const k = String(o.n);
         const b = el('button', 'opt');
@@ -3757,10 +3799,20 @@ function answerNodes(ds, d, fc, term, can) {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }), '', b.dataset.pick, tickBox(o.label));
-        opts.append(b);
+        const press = (note, unsure) => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }, note, unsure);
+        const now = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => press(), '', b.dataset.pick, tickBox(o.label));
+        // With a note, a question's choice goes in as the answer in your own
+        // words, so that both arrive as one; an approval's is pressed, and the
+        // note follows it. One that takes several answers has no such whole.
+        const asks = fc.kind === 'ask';
+        if (tickBox(o.label) || !(asks ? own : fc.kind === 'permit' || fc.kind === 'plan')) { b.onclick = now; opts.append(b); return; }
+        DEC.can.set(b.dataset.pick, { key: k, label: o.label,
+          send: (note, unsure) => note && asks ? sendOther(ds.name, ds.episode, fc.text, o.label.replace(/[.\s]+$/, '') + '. ' + note, unsure) : press(note, unsure) });
+        b.onclick = () => answerWith(b.dataset.pick, now);
+        const wrap = el('div', 'noted');
+        wrap.append(b, noteButton(b.dataset.pick, o.label));
+        opts.append(wrap);
       });
-      const own = fc.options.find(o => o.free && /^(\[.?\] )?Type something/.test(o.label));
       if (own) opts.append(otherNode(ds.name, 'd:' + fc.text, own.n <= 9 ? own.n : 0, (text, landed, unsure) => sendOther(ds.name, ds.episode, fc.text, text, unsure)));
       after.append(opts);
     }
@@ -3881,12 +3933,17 @@ function answerNodes(ds, d, fc, term, can) {
     S.replies.forEach(r => {
       const b = el('button', 'fixed', r);
       b.dataset.pick = 'r:' + r;
-      b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend, answer: true }), r, b.dataset.pick);
+      DEC.can.set(b.dataset.pick, { text: r, label: r, turn });
+      b.onclick = () => answerWith(b.dataset.pick, () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend, answer: true }), r, b.dataset.pick));
       attachLongPress(b, () => editAnswer(r));
-      row.append(b);
+      const wrap = el('div', 'noted');
+      wrap.append(b);
+      if (takesNote(r)) wrap.append(noteButton(b.dataset.pick, r));
+      row.append(wrap);
     });
     after.append(row);
   }
+  if (after.firstChild) after.append(DEC.bar);
   return after;
 }
 
@@ -3931,6 +3988,7 @@ function freeOthers(ds, d) {
   if (ds.sleeping || d.session && d.session.sleeping) return;
   const asks = d.side && d.side.asks || [];
   asks.forEach(ask => lateOf(ask));
+  [...TICKS.keys()].forEach(at => { if (JSON.parse(at)[0] === ds.name && ticksGone(at, ds, d)) TICKS.delete(at); });
   let any = false, unsure = false;
   [...OTHERS].reverse().forEach(([key, o]) => {
     const text = o.node.value.trim();
@@ -3948,6 +4006,7 @@ function freeOthers(ds, d) {
 // waits is not gone: just taken back, it is open again at the next look.
 function otherGone(what, ds, d, asks) {
   const q = what.slice(2), fc = d.focus;
+  if (what.startsWith('n:')) return ticksGone(q, ds, d);
   if (what.startsWith('p:')) return !d.conversation_error && d.question !== q && !asks.some(a => a.questions.some(x => x.question === q));
   if (what.startsWith('d:')) return !ds.dialog || !!fc && fc.kind === 'ask' && !!fc.text && fc.text !== q;
   const waiting = (d.side && d.side.waiting || []).map(m => m.ask).filter(Boolean);
@@ -4020,6 +4079,131 @@ function editAnswer(text) {
   renderDetail();
   o.node.focus(); fitOther(o);
   o.node.setSelectionRange(text.length, text.length);
+}
+
+// ---------- several answers at once, and a note with them ----------
+// TICKS is the answers ticked so far, by the question they are for (DEC.for):
+// ids of DEC.can, which has what each answer on show sends: { text, label, turn }
+// for a reply, { key, label, send } for a prompt's choice, of which there is one.
+// The note that goes with them is a box of OTHERS ('n:' and the question).
+const TICKS = new Map();
+function noteOf(make) {
+  const what = 'n:' + DEC.for;
+  return make ? otherOf(DEC.on[0], what) : OTHERS.get(otherKey(DEC.on[0], what));
+}
+// ticked is those still on show, in the order shown.
+function ticked() { const ids = TICKS.get(DEC.for) || []; return [...DEC.can.keys()].filter(id => ids.includes(id)); }
+function ticking() { const o = noteOf(); return ticked().length > 0 || !!(o && o.open); }
+// ticksGone is whether what was ticked or noted at a question (at, a DEC.for)
+// is past use. A dialog that can't be read this time proves nothing.
+function ticksGone(at, ds, d) {
+  const [, episode, turn, dialog, question] = JSON.parse(at), fc = d.focus, now = d.session && d.session.turn;
+  if (ds.episode !== episode || !!ds.dialog !== dialog) return true;
+  if (dialog) return !!fc && fc.kind !== 'message' && fc.kind !== 'dialog' && dialogFocusQuestion(fc) !== question;
+  return !atPrompt(ds) || !!turn && !!now && now !== turn;
+}
+// A command is sent alone, its note on its line. Nothing may follow a shell
+// command or a memory.
+const isCommand = text => /^[/!#]/.test(text), takesNote = text => !/^[!#]/.test(text);
+function canNote() { return ticked().every(id => DEC.can.get(id).key || takesNote(DEC.can.get(id).text)); }
+// answerWith is a click on an answer: it goes at once (now), unless some are being
+// ticked, when it is ticked with them.
+function answerWith(id, now) { if (ticking()) toggleTick(id); else now(); }
+function toggleTick(id) {
+  const o = noteOf(), was = ticked();
+  if (o && o.busy) return;
+  const alone = x => { const c = DEC.can.get(x); return !!c.key || isCommand(c.text); };
+  TICKS.set(DEC.for, was.includes(id) ? was.filter(x => x !== id) : alone(id) || was.some(alone) ? [id] : [...was, id]);
+  renderDetail();
+}
+function noteButton(id, label) {
+  const b = el('button', 'sugg-edit', '✎');
+  b.title = 'Send with a note';
+  b.setAttribute('aria-label', 'Add a note: ' + label);
+  b.onclick = () => { if (!ticked().includes(id)) toggleTick(id); openNote(); };
+  return b;
+}
+function openNote() {
+  if (!ticked().length) return false;
+  if (!canNote()) return false;
+  const o = noteOf(true);
+  if (o.busy) return;
+  o.open = true; o.go = sendTicked;
+  o.node.placeholder = 'and also…'; o.node.setAttribute('aria-label', 'Note');
+  renderDetail();
+  o.node.focus(); fitOther(o);
+}
+// clearTicks unticks them all and closes the note; it reports whether there was
+// anything to clear.
+function clearTicks() {
+  const o = noteOf();
+  if (!ticking()) return false;
+  if (o && o.busy) return true;
+  TICKS.delete(DEC.for);
+  if (o) { o.open = false; o.node.blur(); }
+  renderDetail();
+  return true;
+}
+// ticksText is the message several replies and a note make.
+function ticksText(texts, note) {
+  const text = texts.length > 1 ? 'Do all of these:\n' + texts.map((t, i) => (i + 1) + '. ' + t.replace(/\n/g, '\n   ')).join('\n') : texts[0];
+  return !note ? text : isCommand(text) ? text + ' ' + note.replace(/\s*\n\s*/g, ' ') : text + '\n\n' + note;
+}
+function sendTicked() {
+  const ids = ticked(), picks = ids.map(id => DEC.can.get(id)), o = noteOf(true), at = DEC.for, [name, episode] = JSON.parse(at);
+  if (!picks.length || o.busy) return;
+  const note = o.open && canNote() ? o.node.value.trim() : '', one = picks[0];
+  const free = () => { o.busy = o.node.readOnly = false; };
+  // A note that wasn't sent stays, and is given back once its question goes.
+  const landed = () => { if (note) ungive(o); if (note || !o.node.value.trim()) shutOther(o); TICKS.delete(at); renderDetail(); };
+  const unsure = () => { o.unsure = !!note; };
+  const text = one.key ? '' : ticksText(picks.map(p => p.text), note);
+  const go = one.key
+    ? async () => { const ok = await one.send(note, unsure); if (ok === true) landed(); return ok; }
+    : pend => doSend(name, episode, text, { turn: one.turn, pend, answer: true, onSent: landed, onUnsure: unsure });
+  const label = one.key ? 'Answering ' + one.label + (note ? ', with your note' : '') : picks.map(p => p.label).join(' + ');
+  o.busy = o.node.readOnly = true; o.unsure = false; o.gave = '';
+  sendWithUndo(name, label, async pend => { try { return await go(pend); } finally { free(); renderDetail(); } }, text, ids, false, () => { free(); renderDetail(); });
+  renderDetail();
+}
+// drawTicks marks what is ticked and draws the bar that sends it, again after
+// each redraw of the answers.
+function drawTicks() {
+  const ids = ticked(), o = noteOf(), open = !!(o && o.open) && canNote(), busy = !!(o && o.busy), on = ticking();
+  DEC.node.querySelectorAll('[data-pick]').forEach(b => {
+    const is = ids.includes(b.dataset.pick);
+    b.classList.toggle('ticked', is);
+    // Only while a click ticks is it a button to press in and out.
+    if (on && DEC.can.has(b.dataset.pick)) b.setAttribute('aria-pressed', String(is)); else b.removeAttribute('aria-pressed');
+  });
+  DEC.node.querySelectorAll('[data-tick]').forEach(b => {
+    const on = ids.includes(b.dataset.tick);
+    b.textContent = on ? '☑' : '☐';
+    b.setAttribute('aria-checked', String(on));
+  });
+  const sig = JSON.stringify([DEC.for, ids, open, busy]);
+  if (sig === DEC.barSig) return;
+  DEC.barSig = sig;
+  const typing = keepOther(), bar = DEC.bar;
+  bar.replaceChildren();
+  if (!ids.length && !open) { typing(); return; }
+  const picks = ids.map(id => DEC.can.get(id));
+  if (open) { o.go = sendTicked; const row = el('div', 'other-box'); row.append(o.node); bar.append(row); }
+  const acts = el('div', 'tick-acts');
+  const act = (cls, label, fn, off) => { const b = el('button', cls, label); b.onclick = fn; b.disabled = !!off; acts.append(b); };
+  act('other-go', busy ? 'Sending…' : !ids.length ? 'Pick one to send' : (ids.length > 1 ? 'Send ' + ids.length : 'Send') + (open ? ' with note' : ''), sendTicked, busy || !ids.length);
+  if (!busy) {
+    if (!open && canNote()) act('tick-act', 'Add a note', openNote);
+    if (ids.length && !picks[0].key) act('tick-act', 'Edit text', () => {
+      const text = ticksText(picks.map(p => p.text), open ? o.node.value.trim() : '');
+      TICKS.delete(DEC.for);
+      if (open) shutOther(o);
+      editAnswer(text);
+    });
+    act('tick-act', 'Clear', clearTicks);
+  }
+  bar.append(acts);
+  typing();
 }
 // keepOther remembers which box is being typed in over a redraw, which takes
 // it out of the page; what it returns puts the caret back.
@@ -4348,11 +4532,16 @@ function suggestionChip(s, it, fc, question, turn) {
     send.dataset.pick = 't:' + it.text;
     send.append(el('div', 'sugg-label', it.label));
     if (it.text && it.text !== it.label) send.append(el('div', 'sugg-text', it.text));
-    send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend, answer: true }), it.text, send.dataset.pick);
-    const edit = el('button', 'sugg-edit', '✎');
-    edit.setAttribute('aria-label', 'Edit before sending');
-    edit.onclick = () => editAnswer(it.text);
-    wrap.append(send, edit);
+    const id = send.dataset.pick;
+    DEC.can.set(id, { text: it.text, label: it.label, turn });
+    send.onclick = () => answerWith(id, () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend, answer: true }), it.text, id));
+    const box = el('button', 'tick');
+    box.dataset.tick = id;
+    box.setAttribute('role', 'checkbox'); box.setAttribute('aria-checked', 'false');
+    box.setAttribute('aria-label', 'Pick with others: ' + it.label);
+    box.onclick = () => toggleTick(id);
+    wrap.append(box, send);
+    if (takesNote(it.text)) wrap.append(noteButton(id, it.label));
   }
   return wrap;
 }
@@ -4427,7 +4616,7 @@ function renderComposer(s) {
 // with its action key chips, and the key footer. renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
 // hold replays, and they branch on WIDE for the head and the chips.
-const SV_FOOTER = '⌘K palette · ? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · i answers beside · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
+const SV_FOOTER = '⌘K palette · ? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · ⇧1-9 tick · i answers beside · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
 function renderSessionView() {
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
@@ -5901,7 +6090,7 @@ function confirmSheet(title, body, goLabel, onGo) {
 // Return saves; the line may be left empty. With until ({at, pick}) it also
 // asks when (untilRow), and onGo gets that time last.
 const DEFER_REASON_MAX = 200; // remoteDeferReasonMaxRunes in webremote.go
-function reasonSheet({ title, body, goLabel, until }, prefill, onGo) {
+function reasonSheet({ title, body, goLabel, until, max = DEFER_REASON_MAX }, prefill, onGo) {
   const host = $('confirmHost'); host.textContent = '';
   const back = el('div', 'confirm-back');
   const c = el('div', 'confirm');
@@ -5916,8 +6105,8 @@ function reasonSheet({ title, body, goLabel, until }, prefill, onGo) {
   const runes = () => [...box.value.trim()].length;
   const recount = () => {
     const n = runes();
-    count.textContent = n > DEFER_REASON_MAX - 40 ? n + '/' + DEFER_REASON_MAX : '';
-    count.style.color = n > DEFER_REASON_MAX ? 'var(--bad)' : '';
+    count.textContent = n > max - 40 ? n + '/' + max : '';
+    count.style.color = n > max ? 'var(--bad)' : '';
   };
   // The sheet may be taller than what is visible, so what went wrong is
   // brought into view.
@@ -5930,7 +6119,7 @@ function reasonSheet({ title, body, goLabel, until }, prefill, onGo) {
   let busy = false;
   const submit = async () => {
     if (busy) return;
-    if (runes() > DEFER_REASON_MAX) { showErr('Over ' + DEFER_REASON_MAX + ' characters; shorten it.'); return; }
+    if (runes() > max) { showErr('Over ' + max + ' characters; shorten it.'); return; }
     const bad = when && when.problem();
     if (bad) { showErr(bad); return; }
     busy = true; go.disabled = true;
@@ -6253,7 +6442,9 @@ $('escNear').addEventListener('mousedown', e => e.preventDefault()); // the keyb
 // refused outright rather than offered "Dismiss and send".
 // sendDone sends the wrap-up command to the session on screen, after the
 // same checks either way. The button confirms first (a tap has no other
-// guard); the x key doesn't, as in the terminal, whose x types it at once.
+// guard), with room for a note, which goes as the command's argument; the x key
+// doesn't, as in the terminal, whose x types it at once.
+const WRAP_NOTE_MAX = 1000;
 function sendDone(confirm) {
   const cmd = S.doneCommand;
   const s = byName(S.current); if (!s || !cmd) return;
@@ -6268,11 +6459,11 @@ function sendDone(confirm) {
     return;
   }
   const name = s.name, episode = s.episode;
-  const go = () => sendWithUndo(name, cmd, pend => doSend(name, episode, cmd, { noEscape: true, pend }), cmd);
+  const go = note => { const text = ticksText([cmd], note); sendWithUndo(name, text, pend => doSend(name, episode, text, { noEscape: true, pend }), text); };
   if (!confirm) { go(); return; }
-  confirmSheet('Run ' + cmd + ' in ' + name + '?',
-    'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.',
-    'Send ' + cmd, go);
+  const title = 'Run ' + cmd + ' in ' + name + '?', body = 'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.';
+  if (!takesNote(cmd)) { confirmSheet(title, body, 'Send ' + cmd, () => go()); return; }
+  reasonSheet({ title, body: body + ' A note goes with it.', goLabel: 'Send ' + cmd, max: WRAP_NOTE_MAX }, '', note => { go(note); return true; });
 }
 $('doneBtn').onclick = () => sendDone(true);
 // endBtn asks the session's head to end it (POST /api/remote/end): the head
@@ -6918,6 +7109,7 @@ function svStep(d) {
 // lobby return alone snoozes nothing, so it would bring the view straight
 // back. An answered episode is already handed back: nothing to skip.
 function svEsc() {
+  if (clearTicks()) return;
   const cur = byName(S.current);
   if (cur && cur.waiting && cur.dialog && !$('escBtn').classList.contains('hidden')) { $('escBtn').click(); return; }
   skipSession(cur);
@@ -7021,6 +7213,7 @@ function paletteActions(s, where) {
       on('leave', '', S.viewByConductor && s.waiting ? 'Skip ' + name : 'Back to switchboard', ['skip', 'back', 'lobby'], skipSession);
       // Where the Wrap up button shows (renderDetail).
       if (S.doneCommand && s.waiting && !s.closing && !s.dialog && !s.blocked) on('wrap', 'x', 'Wrap up ' + name, ['done', 'finish'], () => sendDone(false));
+      if (S.doneCommand && takesNote(S.doneCommand) && s.waiting && !s.closing && !s.dialog && !s.blocked) on('wrap-note', '', 'Wrap up ' + name + ' with a note…', ['done', 'finish'], () => sendDone(true));
       if (!s.sleeping && endMode(s)) on('close', 'X', 'Close ' + name + '…', ['end', 'quit', 'exit'], onEndTap);
       if (!s.sleeping) [false, true].forEach(fresh => on(fresh ? 'restart-fresh' : 'restart', 'c', 'Restart Claude: ' + (fresh ? 'fresh' : 'resume'), ['reload'], now => {
         KEYS.restart = { name, episode: now.episode };
@@ -7048,15 +7241,23 @@ function paletteActions(s, where) {
 // chooseDigit is 1-9: it clicks the answer with that digit, in the rail or
 // the main column. The dialog's own option button first (it names its row),
 // then a suggestion chip or a bare key.
-function chooseDigit(k) {
+function digitButton(k) {
   const find = sel => $('main').querySelector(sel) || $('svRail').querySelector(sel);
-  const b = find('.opt[data-key="' + k + '"]') || find('[data-key="' + k + '"]');
+  return find('.opt[data-key="' + k + '"]') || find('[data-key="' + k + '"]');
+}
+function chooseDigit(k) {
+  const b = digitButton(k);
   if (!b) return false;
   b.click();
 }
+function tickDigit(k) {
+  const b = digitButton(k), id = b && b.dataset.pick;
+  if (!id || !DEC.can.has(id)) return false;
+  toggleTick(id);
+}
 const SESSION_KEYS = [
   [[' '], 'Conduct / standby', () => toggleConduct()],
-  [['Escape'], 'Dismiss the dialog on screen; otherwise skip, back to the switchboard (conducting moves on)', () => svEsc()],
+  [['Escape'], 'Clear what is ticked; else dismiss the dialog on screen; otherwise skip, back to the switchboard (conducting moves on)', () => svEsc()],
   [['Tab'], 'Reply: focus the message box (Esc leaves it)', () => {
     // No box on a blocked session or a sleeper (their input row is hidden).
     const cur = byName(S.current);
@@ -7065,6 +7266,14 @@ const SESSION_KEYS = [
   }],
   [['v'], 'Conversation / terminal', () => toggleView()],
   [['1-9'], 'Choose an option or a suggestion', k => chooseDigit(k)],
+  [['⇧1-9'], 'Tick it instead, to send several together', k => tickDigit(k.slice(1))],
+  [['Enter'], 'Send what is ticked', () => {
+    // A button with the focus takes its own Enter.
+    const at = document.activeElement;
+    if (!ticked().length || at && at.closest('button, a, summary')) return false;
+    sendTicked();
+  }],
+  [['e'], 'Add a note to what is ticked', () => openNote()],
   [['i'], 'Answers under the conversation / in a column on the right', () => toggleAside()],
   [['j'], 'Open the next session (switchboard order)', () => svStep(1)],
   [['k'], 'Open the previous session', () => svStep(-1)],
@@ -7231,7 +7440,9 @@ function onShortcut(e) {
     if (e.key === '?' && $('confirmHost').querySelector('.help')) { $('confirmHost').textContent = ''; e.preventDefault(); }
     return;
   }
-  const k = e.key;
+  // By the key's place, as Shift makes a digit a sign; where Shift is how a
+  // digit is typed, it is the digit.
+  const k = e.shiftKey && /^Digit[1-9]$/.test(e.code) && !/^[0-9?]$/.test(e.key) ? '⇧' + e.code.slice(5) : e.key;
   // The c prompt takes the next key: c resumes, n starts fresh, anything
   // else (Esc included) cancels.
   if (KEYS.restart) {
@@ -7240,7 +7451,7 @@ function onShortcut(e) {
     else { KEYS.restart = null; render(); }
     return;
   }
-  const entry = SESSION_KEYS.find(([keys]) => keys.some(x => x === k || (x === '1-9' && /^[1-9]$/.test(k))));
+  const entry = SESSION_KEYS.find(([keys]) => keys.some(x => x === k || (x === '1-9' && /^[1-9]$/.test(k)) || (x === '⇧1-9' && /^⇧[1-9]$/.test(k))));
   if (entry && entry[2](k) !== false) e.preventDefault();
 }
 document.addEventListener('keydown', onShortcut);

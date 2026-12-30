@@ -1585,8 +1585,7 @@ For each waiting session it shows:
   background work it started runs on), they're the next things
   you'd likely type, listed under Suggested. Tap one to send it.
   You get about two seconds to undo it, on the message itself, since a mis-tap on a phone is easy.
-  Tap ✎ on a typed suggestion to edit it first: in the question's **Other…** box when one
-  is open, else in the message box. There's at most one
+  There's at most one
   successful call per screen: a multi-question dialog drafts again after each
   number key or Enter you press, and a failed call retries after a back-off,
   and the next session in the queue is drafted while you read this one.
@@ -1603,6 +1602,18 @@ For each waiting session it shows:
   again right after a run. Their safety filter runs first, so a slash-form
   review (`/code-review`) or a `/pr-loop 3` from the model is dropped, not
   converted; only a bare `/pr-loop` gets through.
+- **Several at once.** Tick the box on each suggestion you want, then **Send 2**:
+  they go as one message, a numbered list. While something is ticked, a tap on a
+  suggestion or a quick reply ticks it too instead of sending it. **Clear** unticks them.
+  A slash command goes alone.
+- **✎ is "yes, and…".** It ticks its answer and opens a box for a note, which goes
+  along when you send: after the text, or on a slash command's own line. The
+  suggestions, the quick replies and the choices of a prompt have it. On a question
+  Claude asks, the choice and the note go in together, as an answer in your own words;
+  on a permission or plan prompt the choice is pressed, and the note follows once no
+  prompt is open. A question that takes several answers has no ✎. To change the words
+  themselves, use **Edit text** next to Send: it puts them in the question's **Other…**
+  box when one is open, else in the message box.
 - **An answer you pick**, by tap, click or number key, is highlighted at once and
   the others step back. Once it has landed they all fade out. Undo, or a refusal,
   brings them back.
@@ -1622,7 +1633,7 @@ For each waiting session it shows:
 - **Quick replies**, the canned answers in `web.replies` (default
   `yes, go ahead`, `continue`, `commit and push`), shown when the session is
   at its prompt, background work or not (not while a dialog is up or on a busy session). Long-press one to edit it
-  before sending, in the same box as ✎ on a suggestion.
+  before sending, in the same box as **Edit text**.
 - **Answer keys** when a question is open: `1`–`4`, Up/Down, Enter and Esc.
   The number keys get the same undo window; Up/Down, Enter and Esc go
   straight through.
@@ -1758,7 +1769,7 @@ Both list only what the web can already do, and leave out what doesn't apply:
 - **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`),
   compact list or full list (`c`) and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
-  wrap up (`x`), close (`X`), restart Claude, resuming or fresh (`c`), parent
+  wrap up (`x`), or with a note for the wrap-up command, close (`X`), restart Claude, resuming or fresh (`c`), parent
   session (`p`), open the pull request (`o`) and, from 1200px, where the answers
   are shown (`i`).
 
@@ -1775,8 +1786,9 @@ in flight), 502 `launch`, 504 `timeout` (it may still be starting) and 503
 
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,
-`1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc`
-dismisses an open dialog or else skips, `i` moves the answers beside the
+`1`–`9` choose an answer or suggestion, `Shift` with a digit ticks it instead,
+`Enter` sends what is ticked, `e` adds a note to it, `Tab` focuses the message box, `Esc`
+clears what is ticked, or dismisses an open dialog, or else skips, `i` moves the answers beside the
 conversation or under it, `j`/`k` step through the sessions, `d`
 defers or undefers, `D` edits the blocker, `s`/`S` sleep, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice
