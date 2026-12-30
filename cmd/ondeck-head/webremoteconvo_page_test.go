@@ -710,6 +710,7 @@ let groupBy = 'status';
 	}
 	got = runPageHarness(t, src+`
 const out = {}, row = (name, o) => ({ name, state: 'Idle', family_group: 0, ...o });
+const compact = false; // the switchboard's list mode
 const marks = () => { renderSidebar(); return classed(list, 'row-name').flatMap(r => classed(r, 'row-unsent').map(b => [classed(r, 'nm')[0].textContent, b.textContent])); };
 S.sessions = [row('api'), row('remix-3')]; out.none = marks();
 S.sessions = [row('api'), row('remix-3', { unsent: true })]; out.unsent = marks();
