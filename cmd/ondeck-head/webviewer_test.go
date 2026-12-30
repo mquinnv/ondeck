@@ -109,7 +109,7 @@ func TestWebPageViewerLinks(t *testing.T) {
 // Until the lobby lets this page in, its header has no session controls.
 func TestWebRemoteHeaderHiddenUntilInside(t *testing.T) {
 	page := string(webRemoteHTML)
-	if !strings.Contains(page, "body.no-token :is(#count, #conductBtn, #newBtn, #listBtn) { display: none; }") {
+	if !strings.Contains(page, "body.no-token :is(#count, #conductBtn, #newBtn, #listBtn, .listmode) { display: none; }") {
 		t.Error("the header shows session controls to someone who can't use them")
 	}
 	if !strings.Contains(jsFunction(t, page, "render"), "classList.toggle('no-token', !inside)") {
