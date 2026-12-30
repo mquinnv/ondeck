@@ -1648,15 +1648,15 @@ For each waiting session it shows:
   for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
   carries on) and 503 `nolobby` before the lobby is up.
 
-**The header.** On a phone, two pinned lines replace the top bar and the session
+**The header.** On a phone, a few pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
 waiting, the list button, `>_` and a ⌄ that opens the rest (topic, activity,
 related sessions, PR, facts, usage meters, and Conduct, New, Voice (starts the
 voice conductor), Sign in with Cloudflare and the colour scheme). It starts
-folded, and remembers your choice in that browser. The second says what the
-session is about: its topic, or else what it is doing now, or else your last
-prompt, or else the project's description. It is cut with an ellipsis when it is
-too long, and it isn't there when the session has none of the four. When the lobby
+folded, and remembers your choice in that browser. Under it are the rows of the
+terminal's head: gauges, topic, now and last prompt, or else the project's
+description, each cut with an ellipsis when it is too long. With the rest open, or
+the keyboard up, only the first of those lines stays. When the lobby
 can't be reached, the first line says "offline" in place of the waiting count.
 Error banners and the next-waiting bar stay in view.
 
@@ -1677,7 +1677,7 @@ the session on screen has a question under **Still open**, and while you type an
 
 **A session's head** is the terminal head's, on every screen: its name, state and
 links, then the context and usage meters, then `topic`, `now` and `last`, one
-line each (hover for the whole text), then its close or defer note. A session
+line each (hover for the whole text), then, on a wide screen, its close or defer note. A session
 with none of those three shows what its project is. A phone shows the context,
 5-hour and weekly meters, and only the topic while the keyboard is up; a short
 window leaves out `last`, then `now`.
@@ -1730,7 +1730,8 @@ Both list only what the web can already do, and leave out what doesn't apply:
   compact list or full list (`c`) and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
   wrap up (`x`), close (`X`), restart Claude, resuming or fresh (`c`), parent
-  session (`p`) and open the pull request (`o`).
+  session (`p`), open the pull request (`o`) and, from 1200px, where the answers
+  are shown (`i`).
 
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
@@ -1746,7 +1747,8 @@ in flight), 502 `launch`, 504 `timeout` (it may still be starting) and 503
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,
 `1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc`
-dismisses an open dialog or else skips, `j`/`k` step through the sessions, `d`
+dismisses an open dialog or else skips, `i` moves the answers beside the
+conversation or under it, `j`/`k` step through the sessions, `d`
 defers or undefers, `D` edits the blocker, `s`/`S` sleep, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice
 closes directly, and `c` restarts Claude. `?` lists the keys; on the switchboard

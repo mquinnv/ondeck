@@ -52,6 +52,7 @@ class N {
   replaceChildren(...xs) { this.childNodes.slice().forEach(c => c.remove()); this.own = ''; this.append(...xs); }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener() {}
+  focus() {}
   replaceWith(x) { this.parentNode.insertBefore(x, this); this.remove(); }
   isEqualNode(x) { const own = n => JSON.stringify([n.tag, n.className, n.own, n.title, n.href, n.hidden, n.attrs]);
     return own(this) === own(x) && this.childNodes.length === x.childNodes.length && this.childNodes.every((c, i) => c.isEqualNode(x.childNodes[i])); }
@@ -73,7 +74,8 @@ class N {
   get clientHeight() { return ROOM; }
   get scrollTop() { return this.isConnected ? this.at = Math.min(this.at, this.scrollHeight - ROOM) : 0; }
   set scrollTop(v) { if (this.isConnected) this.at = Math.max(0, Math.min(v, this.scrollHeight - ROOM)); }
-  querySelectorAll(sel) { return this.all(n => n.classList.contains(sel.slice(1))); }
+  querySelectorAll(sel) { return this.all(n => sel[0] === '.' ? n.classList.contains(sel.slice(1)) : n.tag === sel); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   all(f) { return this.childNodes.flatMap(c => [...(f(c) ? [c] : []), ...c.all(f)]); }
 }
 function text(v) { const n = new N('#text'); n.own = v; return n; }
@@ -370,7 +372,7 @@ func placingSource(t *testing.T, more ...string) string {
 	page := string(webRemoteHTML)
 	src := ""
 	for _, f := range append(more, "renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
-		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "convoJump", "typing", "renderConvo", "convoState", "convoTail",
+		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "convoJump", "answersStart", "keepOther", "typing", "renderConvo", "convoState", "convoTail",
 		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "atPrompt", "offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips", "markKeyChip") {
 		src += jsWhole(t, page, f) + "\n"
 	}
@@ -851,6 +853,11 @@ extra = sg(1); poll(); out.one = up();
 say(); load(); poll(); out.withNew = [look()[0], CV.fresh.hidden];
 FIT.chat = FIT.kb = true; out.keyboard = up(); FIT.chat = FIT.kb = false;
 start(); load(); poll(); read(0); poll(permit(4)); out.asked = look();
+// A prompt taller than the room opens at its top: the answers are still below,
+// and the button goes to them, not to the top of the question again.
+start(); load(); poll(); poll(permit(30)); convoJump(); out.long = [askAt(), look()[0]];
+let focused = 0; DEC.node.all(n => n.tag === 'button').forEach(b => { b.focus = () => { focused++; }; });
+CV.jump.onclick(); const opts = classed(main, 'opts')[0]; out.longWent = [look()[0], opts.offsetTop >= top() && opts.offsetTop < top() + ROOM, focused];
 WIDE.matches = true; poll(permit(4)); convoJump(); out.wide = look();
 console.log(JSON.stringify(out));
 `)
@@ -858,6 +865,6 @@ console.log(JSON.stringify(out));
 	wantHarness(t, got, map[string]any{
 		"nothing": none, "atEnd": none, "three": []any{"✦ 3 suggestions ↓", true}, "went": []any{"", true},
 		"one": []any{"✦ 1 suggestion ↓", true}, "withNew": []any{"✦ 1 suggestion ↓", false}, "keyboard": none,
-		"asked": []any{"Answer ↓", true}, "wide": none,
+		"asked": []any{"Answer ↓", true}, "long": []any{0.0, "Answer ↓"}, "longWent": []any{"", true, 1.0}, "wide": none,
 	})
 }

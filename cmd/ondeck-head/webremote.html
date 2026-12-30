@@ -96,11 +96,13 @@ header {
   content: ''; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
 }
 .head-more[aria-expanded="true"]::before { transform: translateY(2px) rotate(-135deg); }
-/* Never folded: 27px with its padding, which body.chat's --room counts. */
 /* The terminal head's rows (headRows), under the name: gauges, then the topic,
    what it is doing now and your last prompt. */
 .head-about { padding: 0 14px 8px; font-size: 13px; line-height: 18px; color: var(--dim); }
 .head-about > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Open, the header has the rest itself, and one line of these is what
+   body.chat's --room counts. */
+.head-about:has(~ .head-extra:not([hidden])) > :not(.ha-first) { display: none; }
 .head-about .ha-lab { color: var(--faint); }
 .head-about .ha-first { color: var(--text); font-weight: 600; }
 .head-about .ha-meters { display: flex; gap: 12px; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
@@ -628,7 +630,7 @@ body.chat > * { flex: none; }
    has what is left, if anything. */
 body.chat .head-extra {
   --room: calc(var(--vvh, 100vh) - var(--safe-t) - var(--composer-h, 140px));
-  max-height: max(min(60vh, var(--room) - 207px), min(220px, var(--room) - 91px));
+  max-height: max(min(60vh, var(--room) - 207px), min(220px, var(--room) - 98px));
 }
 body.chat main {
   flex: 1 1 0; min-height: 0; width: 100%; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain;
@@ -851,6 +853,9 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   .sw-row { cursor: default; user-select: none; }
   .sw-row.sel { background: var(--sw-sel-bg); }
   .sw-line { display: grid; grid-template-columns: var(--sw-cols); column-gap: 1ch; padding-left: 1ch; }
+  /* A window too narrow for every column keeps the badges, which say what waits
+     for you, and gives up the context and the model. */
+  @media (max-width: 1060px) { .sw { --sw-ctx-w: 0px; --sw-model-w: 0px; --sw-name-w: 21ch; --sw-topic-min: 4ch; } }
   .sw-line > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .sw-line2 > .sw-detail { grid-column: 2 / -1; }
   .sw-line > .sw-prc { overflow: visible; }
@@ -893,7 +898,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
   .sw-cbar > i { position: absolute; inset: 0 auto 0 0; display: block; }
   .sw-preview {
-    flex: 1 1 0; min-height: 10em; margin: 1.5em 0 0; padding: 0 1ch;
+    flex: 1 1 0; min-width: 0; min-height: 10em; margin: 1.5em 0 0; padding: 0 1ch;
     border: 1px solid var(--sw-border); display: flex; flex-direction: column; overflow: hidden;
   }
   .sw-preview legend { color: var(--sw-unknown); padding: 0 1ch; }
@@ -1016,7 +1021,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   /* One line each, as in the terminal, with the whole of it in the title. */
   .sv-row { display: flex; }
   .sv-row .sv-lab { color: var(--sw-faint); flex: none; white-space: pre; }
-  .sv-row .sv-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sw-faint); }
+  .sv-row .sv-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--sw-fg) 80%, var(--sw-bg)); }
   .sv-row .sv-topic { color: var(--sw-fg); font-weight: 700; }
   .sv-row .sv-defer { color: var(--sw-defer); }
   .sv-row .sv-close { color: var(--sw-close); }
@@ -1029,10 +1034,13 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   /* A window too short for them all loses rows from the bottom, as the
      terminal's pane does, and the key footer. */
   @media (max-height: 640px) {
-    .sv-row.last, body.sv .composer .sv-footer { display: none; }
-    body.sv main > :is(.cv-card, .screen-card) { min-height: 80px; }
+    .sv-row.last:not(:has(.sv-topic)), body.sv .composer .sv-footer { display: none; }
+    body.sv main > :is(.cv-card, .screen-card):is(.cv-card, .screen-card) { min-height: 80px; }
   }
-  @media (max-height: 520px) { .sv-row.now { display: none; } }
+  @media (max-height: 520px) { .sv-row.now:not(:has(.sv-topic)) { display: none; } }
+  /* Where even that is too much, all of it scrolls under the head, so that no
+     answer stays behind the message box. */
+  @media (max-height: 760px) { body.sv main { overflow-y: auto; } }
   @media (max-width: 999px) { .sv-hand { display: none; } }
   /* The live screen: the preview box's frame, as the main body. */
   body.sv .screen-card { margin: 0; border: 1px solid var(--sw-border); border-radius: 0; background: var(--sw-bg); }
@@ -2980,6 +2988,7 @@ function renderDetail() {
   // answers under that, or in the rail (answersAside); on a phone both are under
   // the terminal, or are the conversation's last row (renderConvo).
   const side = wide && answersAside();
+  const back = keepOther();
   if (wide) {
     // With nothing to answer the node is empty: take it out of wherever a
     // phone's layout had it.
@@ -2997,6 +3006,7 @@ function renderDetail() {
     const next = i ? under[i - 1] : null;
     if (n.parentNode !== main || n.nextSibling !== next) main.insertBefore(n, next);
   });
+  back();
   if (wide && !side && dec.node.firstChild) answersTop(dec.node);
   if (chat) {
     // Out of the page, the scroller lost its place.
@@ -3379,7 +3389,13 @@ function makeConvoCard() {
   CV.scroll.append(CV.col);
   CV.jump = el('button', 'cv-new');
   CV.jump.hidden = true;
-  CV.jump.onclick = () => { convoScrolled(); CV.scroll.scrollTop = Math.max(0, DEC.node.offsetTop - 8); convoTook(); convoJump(); };
+  CV.jump.onclick = () => {
+    const at = answersStart(), b = at.querySelector('button') || DEC.node.querySelector('button');
+    convoScrolled(); CV.scroll.scrollTop = Math.max(0, at.offsetTop - 8); convoTook();
+    // Its own button goes: the focus moves on to the answers.
+    if (b) b.focus({ preventScroll: true });
+    convoJump();
+  };
   CV.card.append(CV.scroll, CV.fresh, CV.jump);
   CV.scroll.addEventListener('scroll', () => { convoScrolled(); convoJump(); }, { passive: true });
   // The room or the text changes size without a scroll (the answers grow, the
@@ -3388,15 +3404,21 @@ function makeConvoCard() {
   CV.ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) { convoScrolled(); convoRest(); } });
   CV.ro.observe(CV.scroll); CV.ro.observe(CV.col);
 }
+// answersStart is where a phone's answers begin, after the question if one is
+// drawn with them: that alone may fill the screen.
+function answersStart() {
+  const last = DEC.box[DEC.box.length - 1];
+  return last && last.parentNode === DEC.node ? last.nextSibling : DEC.node;
+}
 // convoJump offers a phone's reader the answers while they are under what is in
 // view: how many suggestions there are, or that there is something to answer. It
 // goes before "New messages", since the answers come after those.
 function convoJump() {
-  const n = DEC.node, sc = CV.scroll;
-  const below = !!n && n.parentNode === CV.col && !typing() && n.offsetTop > sc.scrollTop + sc.clientHeight - CONVO_NEAR_PX;
-  const drafts = below ? n.querySelectorAll('.sugg').length : 0;
-  const says = !below ? '' : drafts ? '✦ ' + drafts + (drafts > 1 ? ' suggestions ↓' : ' suggestion ↓') : n.querySelectorAll('.opt').length || n.querySelectorAll('.key').length ? 'Answer ↓' : '';
-  if (CV.jump.textContent !== says) CV.jump.textContent = says;
+  const n = DEC.node, sc = CV.scroll, at = answersStart(), has = c => n.querySelectorAll(c).length;
+  const below = !!at && n.parentNode === CV.col && !typing() && at.offsetTop > sc.scrollTop + sc.clientHeight - CONVO_NEAR_PX;
+  const drafts = below ? has('.sugg') : 0;
+  const says = !below ? '' : drafts ? '✦ ' + drafts + (drafts > 1 ? ' suggestions ↓' : ' suggestion ↓') : ['.opt', '.key', '.fixed', '.other-box'].some(has) ? 'Answer ↓' : '';
+  if (CV.jump.textContent !== says) { CV.jump.textContent = says; CV.jump.setAttribute('aria-label', 'Go to ' + (drafts ? drafts + ' suggestions' : 'the answers')); }
   CV.jump.hidden = !says;
   CV.card.classList.toggle('jumps', !!says);
 }
@@ -3459,7 +3481,7 @@ function convoRest() {
   CV.top = sc.scrollTop;
   CV.size = size;
   // The same goes for what the keyboard hides.
-  if (gone && (CV.dialog || typing())) return;
+  if (gone && (CV.dialog || typing())) { convoJump(); return; }
   // With no question to return, the end is where they are now.
   if (gone) CV.stick = convoAtEnd();
   convoMark();
@@ -4530,6 +4552,7 @@ function toggleAside() {
   if (!ROOMY.matches) { toast('No room for a column in a window this narrow', { duration: 3000 }); return; }
   aside = !aside;
   store.set(ASIDE_KEY, aside ? 'side' : 'under');
+  if (!DEC.node || !DEC.node.firstChild) toast('Answers will show ' + (aside ? 'on the right' : 'under the conversation'), { duration: 3000 });
   render();
 }
 // renderRail shows the rail with answers in it, or puts it away for null.
@@ -5242,9 +5265,9 @@ function renderSwitchboard() {
   S.sessions.forEach(s => {
     if (s.account) acctW = Math.max(acctW, (s.account_label || s.account).length);
   });
-  const cols = ['1ch', (SW_NAME_COL_W + 3) + 'ch', prW && prW + 'ch', acctW && acctW + 'ch',
-    'minmax(12ch, ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', SW_CTX_COL_W + 'ch',
-    SW_MODEL_COL_W + 'ch', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
+  const cols = ['1ch', 'var(--sw-name-w, ' + (SW_NAME_COL_W + 3) + 'ch)', prW && prW + 'ch', acctW && acctW + 'ch',
+    'minmax(var(--sw-topic-min, 12ch), ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', 'var(--sw-ctx-w, ' + SW_CTX_COL_W + 'ch)',
+    'var(--sw-model-w, ' + SW_MODEL_COL_W + 'ch)', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
   const y = SW.list.scrollTop;
   const f = document.createDocumentFragment();
   if (!rows.length && !acts.length) f.append(el('div', 'sw-empty', PAL.q ? 'no matches' : S.online ? 'no ondeck sessions' : ''));

@@ -148,7 +148,7 @@ func boardSource(t *testing.T) string {
 	for _, b := range []string{"const SW_FOOTER_ACTS = {"} {
 		src += jsBlock(t, page, b)
 	}
-	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\nconst ROOMY = { matches: false };" + pageSlice(t, page, "\nconst ASIDE_KEY", "\n// renderRail shows") + "\n"
+	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\nconst ROOMY = { matches: false }; let DEC = { node: null };" + pageSlice(t, page, "\nconst ASIDE_KEY", "\n// renderRail shows") + "\n"
 	for _, c := range []string{"SESSION_KEYS", "SWITCHBOARD_HELP", "CHORD_HELP"} {
 		src += webKeyMapBody(t, page, c) + "\n];\n"
 	}

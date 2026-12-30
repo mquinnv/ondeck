@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -125,6 +126,19 @@ console.log(JSON.stringify(out));
 		"aside": []any{"top talk ask", "", "12", false}, "back": under, "term": []any{"top screen answers", "12", "", true},
 		"phone": []any{true, "12"}, "wideAgain": under, "closed": none,
 	})
+}
+
+// The wide layout is chosen twice, by the styles and by the script. They must
+// agree, or a window between them has half of each.
+func TestWebRemoteWideBreakpoint(t *testing.T) {
+	page := string(webRemoteHTML)
+	js := regexp.MustCompile(`const WIDE = matchMedia\('([^']+)'\)`).FindStringSubmatch(page)
+	if js == nil {
+		js = regexp.MustCompile(`const WIDE = window\.matchMedia\('([^']+)'\)`).FindStringSubmatch(page)
+	}
+	if js == nil || !strings.Contains(page, "@media "+js[1]+" {") {
+		t.Fatalf("no @media block for the script's wide query %q", js)
+	}
 }
 
 // The wide head is the terminal's: its line, the gauges, then the topic, now
