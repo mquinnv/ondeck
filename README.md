@@ -2000,7 +2000,8 @@ once more.
   the sound into words, which show for two seconds with Undo and then go to the conductor, or wait
   for your tap (see below). Slide off
   the button to drop it. A press lasts 60 seconds at most; then the words wait in the box for your tap. The first press may
-  only bring up the browser's question about the microphone: answer it, then hold again. On a
+  only bring up the browser's question about the microphone: answer it, then hold again. A headset or microphone that is
+  always slow to start can cost a second press too, each time the page is loaded. On a
   keyboard, hold Space or Enter, and press Escape to drop it. The words stay in the box for you
   to send when you had already written something there, when the conductor can't take them, or when a newer reply came
   in while you spoke.
@@ -2012,7 +2013,8 @@ once more.
     "first", "both" or any number;
   - nothing the conductor wrote since your last message asks you to go ahead ("Shall I?", "Say go",
     "y/n", or any question that isn't plainly open). While it does, everything you say waits, "no"
-    included. A plainly open one, like "Which session?" or "What should I tell it?", doesn't hold your words.
+    included. A plainly open one, like "Which session?" or "What should I tell it?", doesn't hold your words,
+    but "When should I ...?" and "Why should I ...?" do.
 - **When the button is off**, the reason is next to it. [What it needs](#setting-up-hold-to-talk) is below.
   The microphone is on only while you hold the button.
 - **When it can't be sent**, because the conductor is working, has a question open or has text
@@ -2027,6 +2029,9 @@ once more.
 - **Approvals** work as they do at the desk: the conductor reads back what it would do, and
   waits for your yes. This screen has no yes button. A [standing permission](#asking-voice-to-do-something)
   is granted the same way, and what it covers then runs without a new yes, also when you ask from here.
+  **Withdrawing one from here is not instant:** nothing can be sent while the conductor is working, and a
+  spoken "stop" waits for your tap on Send if the conductor has just asked something. At the desk,
+  `ondeck-head voice revoke --all` works at any time while the lobby runs, whatever the conductor is doing.
 - While it is open, the page doesn't move you to the next waiting session. On a wide screen
   the address opens the conductor's ordinary session view instead.
 

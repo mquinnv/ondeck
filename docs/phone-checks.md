@@ -10,7 +10,9 @@ show. Do them in order. Write down the number of any that goes differently, and 
   `https://` address throughout. Without that, do checks 1 to 5 at the ordinary address.
 - Turn the iPhone's volume to the middle and silent mode off. Use no headset.
 - No [standing permission](../README.md#asking-voice-to-do-something) is needed. If one is in force, what it covers
-  runs without a yes, on the phone too; the requests below are not of that kind.
+  runs without a yes, on the phone too; the requests below are not of that kind. Withdrawing one from the
+  phone has to wait until the conductor has finished working, and a spoken "stop" may need a tap on Send.
+  At the desk, `ondeck-head voice revoke --all` works at any time.
 
 The requests only make and remove an empty tmux session called `phone-test`.
 
@@ -46,11 +48,14 @@ The requests only make and remove an empty tmux session called `phone-test`.
 6. **The first hold.** Hold the **Hold to talk** button. The iPhone asks whether the page may use the microphone:
    allow it.
    *You should see* "The microphone is allowed now", and no orange dot at the top of the screen. If the
-   page is already listening, let go; that is fine too.
+   page is already listening, let go; that is fine too. Then hold once more: a microphone that is slow to
+   start can show the same message a second time. After that every hold should listen. Note it if a third
+   one doesn't.
 
 7. **A long hold, then the answer aloud.** Close the page completely (swipe it away) and open it from the
    home screen again. Touch nothing else. Hold the button, wait for "Listening", and say slowly, for about ten
    seconds: "I would like to know which of my sessions have been working the longest today." Let go.
+   If "The microphone is allowed now" comes up instead, hold again, twice at most.
    *You should see* the orange dot go out when you let go, and your words with **Undo**. If they wait
    in the box instead, tap Send and note it. *You should hear* the answer, with no "Tap to hear the reply",
    as loud as in check 2 and from the same loudspeaker. Note whether the iPhone asked about the microphone again.
