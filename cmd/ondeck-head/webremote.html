@@ -120,7 +120,7 @@ header {
 .hbtn { white-space: nowrap; flex: none; }
 /* Before anyone is let in there is nothing to count, conduct, start or list.
    Only the colour scheme is left, so it sits on the line with nothing to open. */
-body.no-token :is(#count, #conductBtn, #newBtn, #listBtn) { display: none; }
+body.no-token :is(#count, #conductBtn, #newBtn, #listBtn, .listmode) { display: none; }
 body.no-token :is(#headSub, #headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }
 body.no-token header { display: flex; align-items: center; }
 body.no-token .head-line { flex: 1; }
@@ -411,13 +411,14 @@ a.prchip:hover { text-decoration: underline; }
 .prchip .ck-pending { color: var(--pr-pending); }
 .prchip .ck-fail { color: var(--pr-closed); }
 /* The compact list (body.compact): one line a session, on the switchboard
-   (swRow leaves the second out) and in the phone's list. */
-body.compact .row { padding-top: 8px; padding-bottom: 8px; }
-body.compact .row-main { display: flex; align-items: baseline; gap: 8px; }
-body.compact .row-name { flex: 0 1 auto; overflow: hidden; }
-body.compact .row-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-body.compact .row-sub { flex: 1 1 0; min-width: 0; }
-body.compact .row .pill { flex: 0 1 auto; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+   (swRow leaves the second out) and in the phone's list. The New session
+   sheet's projects (.pick-row) keep their folders. */
+body.compact .row:where(:not(.pick-row)) { padding-top: 8px; padding-bottom: 8px; }
+body.compact :where(.row:not(.pick-row)) .row-main { display: flex; align-items: baseline; gap: 8px; }
+body.compact :where(.row:not(.pick-row)) .row-name { flex: 0 1 auto; overflow: hidden; }
+body.compact :where(.row:not(.pick-row)) .row-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.compact :where(.row:not(.pick-row)) .row-sub { flex: 1 1 0; min-width: 0; }
+body.compact .row:where(:not(.pick-row)) .pill { flex: 0 1 auto; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sheet > .listmode { display: block; margin-left: auto; }
 .side-filter { display: none; }
 /* Group-by toggle (Status | Project), in the sidebar's filter bar and the
@@ -5031,7 +5032,7 @@ function openNewSheet(opts) {
   return loaded;
 }
 function pickRow(title, sub, go, onPick) {
-  const r = el('button', 'row');
+  const r = el('button', 'row pick-row');
   const mid = el('div', 'row-main');
   mid.append(el('div', 'row-name', title));
   if (sub) mid.append(el('div', 'row-sub', sub));
