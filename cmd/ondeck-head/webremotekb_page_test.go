@@ -223,25 +223,35 @@ console.log(JSON.stringify(out));
 }
 
 // On a phone the header names the session, so the composer has only its
-// warnings; and the Esc beside Send is the action row's.
+// warnings; and the Esc beside Send is the action row's. A message never
+// answers an open question, and the line says so.
 func TestWebRemoteComposerLine(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := fakeDOM + `
 const WIDE = { matches: false }, ids = {}, $ = id => ids[id] = ids[id] || el('div');
 const S = { viewByConductor: true, doneCommand: '' }, renderEndBtn = () => {}, svChips = () => {}, setComposerHeight = () => {}, noImages = () => '', renderThumbs = () => {}, renderNote = () => {};
 const hid = id => $(id).classList.contains('hidden');
-` + jsWhole(t, page, "renderComposer") + `
+` + jsWhole(t, page, "openQuestion") + "\n" + jsWhole(t, page, "renderComposer") + `
 const look = s => { $('composer').classList.toggle('hidden', false); renderComposer({ name: 'a', ...s }); return [hid('target'), $('target').textContent, hid('escBtn'), hid('escNear'), $('escNear').textContent]; };
 const out = {}, states = { idle: { waiting: true }, asking: { waiting: true, dialog: true }, busy: {}, blocked: { waiting: true, blocked: 'x' } };
 for (const [k, s] of Object.entries(states)) { WIDE.matches = false; out[k] = look(s); WIDE.matches = true; out[k + 'Wide'] = look(s).slice(0, 2); }
+WIDE.matches = false;
+const says = (s, detail) => { S.detail = { session: { name: 'a' }, ...detail }; return look({ waiting: true, ...s })[1]; };
+out.says = [
+  says({ dialog: true }, { focus: { kind: 'ask' }, question: 'Which?' }), says({ dialog: true }, { focus: { kind: 'permit' }, question: 'Which?' }),
+  says({}, { question: 'Which?' }), says({}, { side: { asks: [{ questions: [{ question: 'Size?' }] }] } }),
+  says({}, {}), says({}, { session: { name: 'b' }, question: 'Which?' }),
+];
 console.log(JSON.stringify(out));
 `
-	const ask, busy, blocked = "question open: sending will offer to dismiss it", "busy: your message queues behind the turn", "blocked: nothing can be typed into this dialog"
+	const ask, busy, blocked = "goes in once you have answered the prompt", "busy: your message queues behind the turn", "blocked: nothing can be typed into this dialog"
+	const noAnswer, noOpen = "a message: it won’t answer the question", "a message: it won’t answer the open question"
 	wantHarness(t, runPageHarness(t, src), map[string]any{
 		"idle": []any{true, "", true, true, "Esc"}, "idleWide": []any{false, "to a"},
 		"asking": []any{false, ask, false, false, "Esc"}, "askingWide": []any{false, "to a · " + ask},
 		"busy": []any{false, busy, false, false, "Interrupt"}, "busyWide": []any{false, "to a · " + busy},
 		"blocked": []any{false, blocked, true, true, "Esc"}, "blockedWide": []any{false, "to a · " + blocked},
+		"says": []any{noAnswer, ask, noOpen, noOpen, "", ""},
 	})
 }
 
@@ -333,4 +343,31 @@ pre.scrollTop -= 23; setComposerHeight(); out.clamped = gap();
 console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{"less": 0.0, "more": 0.0, "up": 500.0, "again": 0.0, "lessAgain": 0.0, "clamped": 0.0})
+}
+
+// A long press calls fn once, and its touch makes no click for what fn may have
+// put under the finger; a tap stays a tap, and a scroll is neither.
+func TestWebRemoteLongPress(t *testing.T) {
+	got := runPageHarness(t, `
+let timer = null, presses = 0;
+globalThis.setTimeout = fn => { timer = fn; return 1; };
+globalThis.clearTimeout = () => { timer = null; };
+const on = [], out = {}, node = { addEventListener(ev, fn, o) { on.push([ev, fn, !!(o && o.passive)]); } };
+// fire is whether ev was prevented, which a passive listener can't do.
+const fire = ev => {
+  let prevented = false;
+  on.filter(l => l[0] === ev).forEach(([, fn, passive]) => fn({ cancelable: true, stopImmediatePropagation() {}, preventDefault() { prevented = prevented || !passive; } }));
+  return prevented;
+};
+const held = () => { if (timer) { const f = timer; timer = null; f(); } };
+`+jsWhole(t, string(webRemoteHTML), "attachLongPress")+`
+attachLongPress(node, () => { presses++; });
+fire('touchstart'); held(); out.long = [fire('touchend'), presses];
+fire('touchstart'); out.tap = [fire('touchend'), fire('click')]; held(); out.tap.push(presses);
+fire('touchstart'); fire('touchmove'); held(); out.scroll = [fire('touchend'), presses];
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"long": []any{true, 1.0}, "tap": []any{false, false, 1.0}, "scroll": []any{false, 1.0},
+	})
 }

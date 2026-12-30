@@ -573,6 +573,179 @@ console.log(JSON.stringify(out));
 	})
 }
 
+// A message waiting for the prompt on screen is a row at the conversation's
+// end, saying when it goes in or why it did not, and Undo takes it back.
+func TestWebRemoteWaitingInConversation(t *testing.T) {
+	src := string(webConvoJS) + fakeDOM + placingSource(t) + pageSlice(t, string(webRemoteHTML), "// OTHERS is the", "\n// liveChips builds") + placingHarness + unconfirmedHarness
+	got := runPageHarness(t, src+`
+const posts = [], back = [];
+const api = async (path, body) => { posts.push([path, body]); return { ok: true }; };
+const pollDetail = () => {}, giveBack = (name, text) => back.push([name, text]);
+const row = () => tailRows().map((r, i) => [r[0], r[1], tags(tail().children[i], 'button').map(b => b.textContent)]);
+const waits = (...waiting) => { extra = { side: { waiting } }; poll(permit(4)); return row(); };
+(async () => {
+  start(); load(); poll(); out.none = row();
+  out.failed = waits({ id: 'x', text: 'too late', error: 'the session is gone' });
+  out.waits = waits({ id: 'w', text: 'and the tests' });
+  await tags(tail(), 'button')[0].onclick();
+  out.posts = posts; out.back = back;
+  extra = {}; poll(); out.gone = row();
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"none":   []any{},
+		"failed": []any{[]any{"Not sent: the session is gone", "too late", []any{"Try again", "Take back"}}},
+		"waits":  []any{[]any{"Sends after you answer this", "and the tests", []any{"Undo"}}},
+		"posts":  []any{[]any{"/api/remote/waiting", map[string]any{"name": "a", "id": "w", "retry": false}}},
+		"back":   []any{[]any{"a", "and the tests"}},
+		"gone":   []any{},
+	})
+}
+
+// What the answers draw besides the session itself is redrawn when it changes,
+// by a poll or a tap: the reply's question, an open Other… box, the questions
+// left open and what is chosen for them. Each step changes one of them only.
+func TestWebRemoteDecisionRedrawsAnswers(t *testing.T) {
+	src := string(webConvoJS) + fakeDOM + placingSource(t) + pageSlice(t, string(webRemoteHTML), "// OTHERS is the", "\n// liveChips builds") + placingHarness + unconfirmedHarness
+	got := runPageHarness(t, src+`
+Object.assign(N.prototype, { focus() {}, blur() {} });
+const boxes = () => [classed(main, 'other').length, classed(main, 'other-box').length];
+start(); load(); poll(); out.none = boxes();
+extra = { question: 'Ship it?' }; poll(); out.asked = boxes();
+classed(main, 'other')[0].onclick(); out.opened = boxes();
+poll(); out.polled = boxes();
+classed(main, 'other-no')[0].onclick(); out.shut = boxes();
+const cards = () => classed(main, 'held').map(c => classed(c, 'held-q').map(q => q.textContent));
+const chosen = () => classed(main, 'chosen').map(b => b.textContent);
+const q = (question, ...labels) => ({ question, options: labels.map(label => ({ label })) });
+extra = { ...extra, side: { asks: [{ id: 'h1', questions: [q('Which size?', 'Small', 'Large'), q('Which crust?', 'Thin', 'Thick')] }] } };
+poll(); out.card = [cards(), chosen()];
+classed(main, 'held')[0].all(n => n.tag === 'button' && n.textContent === 'Large')[0].onclick(); out.chosen = chosen();
+poll(); out.chosenPolled = chosen();
+extra = { question: 'Ship it?' }; poll(); out.gone = [cards(), chosen()];
+console.log(JSON.stringify(out));
+`)
+	large := []any{"Large"}
+	wantHarness(t, got, map[string]any{
+		"none": []any{0.0, 0.0}, "asked": []any{1.0, 0.0}, "opened": []any{0.0, 1.0}, "polled": []any{0.0, 1.0}, "shut": []any{1.0, 0.0},
+		"card":   []any{[]any{[]any{"Which size?", "Which crust?"}}, []any{}},
+		"chosen": large, "chosenPolled": large, "gone": []any{[]any{}, []any{}},
+	})
+}
+
+// Enter in an Other… box answers, once however long it takes; a line break, a
+// word being composed and a held key do not. A redraw takes the box out of the
+// page, and puts it back with the focus and the caret where they were.
+func TestWebRemoteOtherBoxTyping(t *testing.T) {
+	src := string(webConvoJS) + fakeDOM + placingSource(t) + pageSlice(t, string(webRemoteHTML), "// OTHERS is the", "\n// liveChips builds") + placingHarness + unconfirmedHarness
+	got := runPageHarness(t, src+`
+// As in a browser, what has the focus loses it when it leaves the page; here
+// the caret goes too.
+document.body = document.activeElement = el('body');
+const takeOut = N.prototype.remove;
+Object.assign(N.prototype, {
+  addEventListener(ev, f) { (this.on = this.on || {})[ev] = f; },
+  focus() { document.activeElement = this; if (this.on && this.on.focus) this.on.focus(); },
+  blur() { if (document.activeElement !== this) return; document.activeElement = document.body; if (this.on && this.on.blur) this.on.blur(); },
+  setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+  remove() {
+    takeOut.call(this);
+    const at = document.activeElement;
+    if (at !== document.body && !at.isConnected) { document.activeElement = document.body; at.setSelectionRange(0, 0); lost++; }
+  },
+});
+let lost = 0, land;
+const sent = [], doSend = (name, episode, text, opts) => { sent.push([name, episode, text, !!opts.answer]); return new Promise(r => { land = r; }); };
+(async () => {
+  start(); load(); extra = { question: 'Ship it?' }; poll();
+  classed(main, 'other')[0].onclick();
+  const box = classed(main, 'other-input')[0];
+  box.value = 'not yet'; box.setSelectionRange(2, 5);
+  const now = () => [document.activeElement === box, box.isConnected, box.value, box.selectionStart, box.selectionEnd, document.body.classList.contains('othering')];
+  out.typing = now();
+  extra = { ...extra, side: { asks: [{ id: 'h1', questions: [{ question: 'Which size?', options: [{ label: 'Small' }] }] }] } };
+  poll(); out.redrawn = now(); out.lost = lost > 0; out.card = classed(main, 'held').length;
+  const enter = o => { let stopped = false; box.on.keydown({ key: 'Enter', shiftKey: false, isComposing: false, repeat: false, preventDefault() { stopped = true; }, ...o }); return [stopped, sent.length]; };
+  out.not = [enter({ shiftKey: true }), enter({ isComposing: true }), enter({ repeat: true })];
+  out.enter = enter(); out.again = enter(); out.sent = sent;
+  land(true); await new Promise(r => setTimeout(r, 0));
+  out.landed = [box.value, classed(main, 'other-box').length, sent.length];
+  console.log(JSON.stringify(out));
+})();
+`)
+	typing, not := []any{true, true, "not yet", 2.0, 5.0, true}, []any{false, 0.0}
+	wantHarness(t, got, map[string]any{
+		"typing": typing, "redrawn": typing, "lost": true, "card": 1.0,
+		"not": []any{not, not, not}, "enter": []any{true, 1.0}, "again": []any{true, 1.0},
+		"sent":   []any{[]any{"a", "e", "not yet", true}},
+		"landed": []any{"", 0.0, 1.0},
+	})
+}
+
+// A session with a message that was not sent says so in its row, on the
+// switchboard and in the sidebar, from the poll that says it.
+func TestWebRemoteUnsentRows(t *testing.T) {
+	page := string(webRemoteHTML)
+	got := runPageHarness(t, boardSource(t)+`
+const marks = () => { renderSwitchboard(); return SW.list.querySelectorAll('.sw-row').flatMap(r => classed(r, 'unsent').map(b => [r.dataset.name, b.textContent])); };
+S.sessions = [row('api'), row('remix-3')]; out.none = marks();
+S.sessions = [row('api'), row('remix-3', { unsent: true })]; out.unsent = marks();
+console.log(JSON.stringify(out));
+`)
+	want := func(mark string) map[string]any {
+		return map[string]any{"none": []any{}, "unsent": []any{[]any{"remix-3", mark}}}
+	}
+	wantHarness(t, got, want("NOT SENT"))
+
+	src := fakeDOM + `
+N.prototype.querySelectorAll = function (sel) { return this.all(n => n.className.split(' ').includes(sel.slice(1))); };
+const S = { current: '', queue: [], sessions: [] }, byName = n => S.sessions.find(s => s.name === n) || null;
+const openSession = () => {}, prChip = () => null, swatch = () => el('div'), stateText = s => s.state, stateClass = () => '', blockerGlyph = (r, other) => other;
+const side = el('div'), list = el('div'), $ = id => id === 'sidebar' ? side : list;
+let groupBy = 'status';
+` + jsLine(t, page, "SW_GROUP_CLOSING") + "\n" + jsLine(t, page, "sidebarSig") + "\n" + string(webCountdownJS)
+	for _, f := range []string{"backText", "sessionRow", "statusGroups", "projectGroups", "sessionGroups", "familyOrder", "fillSessionList", "renderSidebar"} {
+		src += jsWhole(t, page, f) + "\n"
+	}
+	got = runPageHarness(t, src+`
+const out = {}, row = (name, o) => ({ name, state: 'Idle', family_group: 0, ...o });
+const compact = false; // the switchboard's list mode
+const marks = () => { renderSidebar(); return classed(list, 'row-name').flatMap(r => classed(r, 'row-unsent').map(b => [classed(r, 'nm')[0].textContent, b.textContent])); };
+S.sessions = [row('api'), row('remix-3')]; out.none = marks();
+S.sessions = [row('api'), row('remix-3', { unsent: true })]; out.unsent = marks();
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, want("not sent"))
+}
+
+// A message that stops trying on a session not on screen is said once: not at
+// every poll after, nor for one already so when the page loaded, nor for the
+// session on screen, which shows it itself.
+func TestWebRemoteUnsentToast(t *testing.T) {
+	got := runPageHarness(t, `
+globalThis.setTimeout = () => 0;
+const nop = () => {}, document = { hidden: false }, WebConductor = { bannerStyle: nop }, S = { current: 'c', sessions: [] }, toasts = [];
+const applyPriorityHolds = nop, renderMeters = nop, setSignedOut = nop, forgetStale = nop, pruneDrafts = nop, settleEndPending = nop, awaitNewTick = nop, conductTick = nop, render = nop;
+const toast = m => toasts.push(m), byName = n => S.sessions.find(s => s.name === n), handleApiFailure = e => { throw e; }, pageError = e => { throw e; };
+let inside = true, queueSeq = 0, queueTimer = 0, unsent = [];
+const api = async () => ({ queue: [], sessions: ['a', 'b', 'c'].map(name => ({ name, unsent: unsent.includes(name) })) });
+`+jsFunction(t, string(webRemoteHTML), "pollQueue")+`
+(async () => {
+  const out = {};
+  const poll = async (...names) => { unsent = names; await pollQueue(); return toasts.splice(0).map(m => ['a', 'b', 'c'].filter(n => m.includes(' ' + n + ' '))); };
+  out.loaded = await poll('a');
+  out.turned = await poll('a', 'b');
+  out.next = await poll('a', 'b');
+  out.onScreen = await poll('a', 'b', 'c');
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"loaded": []any{}, "turned": []any{[]any{"b"}}, "next": []any{}, "onScreen": []any{},
+	})
+}
+
 // jsWhole is the page's top-level function name up to the brace that closes it
 // at the start of a line, which jsFunction gets wrong when a parameter is a
 // pattern.

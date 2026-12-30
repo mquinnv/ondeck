@@ -63,11 +63,20 @@ type Config struct {
 // settings; ondeck checks them and writes neither. Empty is ondeck's own
 // folder under the state directory, whose files voice start writes. Account is
 // the Claude account it runs on, whatever claude.select would pick; empty
-// leaves it to the launcher.
+// leaves it to the launcher. PermissionMode is the Claude Code permission mode it
+// starts in, one of voicePermissionModes.
 type VoiceConfig struct {
-	Dir     string `yaml:"dir"`
-	Account string `yaml:"account"`
+	Dir            string `yaml:"dir"`
+	Account        string `yaml:"account"`
+	PermissionMode string `yaml:"permission_mode"`
 }
+
+// voicePermissionDefault is the mode in which whatever is off the conductor's
+// allow-list stops on screen.
+const voicePermissionDefault = "default"
+
+// voicePermissionModes are the modes bin/ondeck takes (claude_base_cmd).
+var voicePermissionModes = []string{voicePermissionDefault, "auto", "acceptEdits", "plan"}
 
 // ConductorConfig configures the conductor. Banner is the card shown on
 // arrival: scoreboard (the default), train, or none.
@@ -403,6 +412,9 @@ func defaultConfig() Config {
 		Conductor: ConductorConfig{
 			Banner: bannerScoreboard,
 		},
+		Voice: VoiceConfig{
+			PermissionMode: voicePermissionDefault,
+		},
 		Remote: RemoteConfig{
 			Suggest: true,
 			Replies: []string{"Yes, go ahead", "Continue", "No, stop and wait for me"},
@@ -637,6 +649,10 @@ func (c Config) validate() error {
 	if c.Launch.Layout != "" && !slices.Contains(legalLayouts, c.Launch.Layout) {
 		return fmt.Errorf("launch.layout is %q: must be one of %s",
 			c.Launch.Layout, strings.Join(legalLayouts, ", "))
+	}
+	if !slices.Contains(voicePermissionModes, c.Voice.PermissionMode) {
+		return fmt.Errorf("voice.permission_mode is %q: must be one of %s",
+			c.Voice.PermissionMode, strings.Join(voicePermissionModes, ", "))
 	}
 	if !slices.Contains(bannerStyles, c.Conductor.Banner) {
 		return fmt.Errorf("conductor.banner is %q: must be one of %s",

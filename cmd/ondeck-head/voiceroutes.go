@@ -39,7 +39,7 @@ func (h *remoteHub) voiceDetailOf(sess swSession) (remoteDetail, error) {
 	if err != nil {
 		return d, err
 	}
-	return voiceDetail(d, parsePaneDialog(in.Capture), sess.Since), nil
+	return voiceFreePrompt(voiceDetail(d, parsePaneDialog(in.Capture), sess.Since), in), nil
 }
 
 // voiceView is what voice is shown for sess: the policy's detail, a desk
@@ -214,6 +214,13 @@ func (h *remoteHub) serveVoiceShow(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d := h.voiceView(sess, sent)
+	if restsInBackground(sess.State) && d.Kind == "idle" && d.Note == "" {
+		if h.backgroundSent(sess.Name, d.Episode) {
+			d = remoteSentDetail(d, sess.Since)
+		} else {
+			d.Note = spokenState(sess.State)
+		}
+	}
 	v.Detail = &d
 	writeRemoteJSON(w, http.StatusOK, v)
 }
@@ -222,7 +229,8 @@ func (h *remoteHub) serveVoiceShow(w http.ResponseWriter, r *http.Request) {
 // An option must be offered by the voice-filtered detail; the sender's own
 // re-check rebuilds that same filtered detail, so a dialog that changes
 // between the check and the key cannot slip a broad or privileged option
-// through. Free text goes only into an idle session's empty prompt.
+// through. Free text goes only into the empty prompt of a session
+// that is idle, or has only background work running (voicebackground.go).
 func (h *remoteHub) serveVoiceAnswer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Session string `json:"session"`
@@ -258,11 +266,16 @@ func (h *remoteHub) serveVoiceAnswer(w http.ResponseWriter, r *http.Request) {
 		writeRemoteJSON(w, http.StatusConflict, remoteResult{"desk"})
 		return
 	}
+	background := restsInBackground(sess.State)
 	if refused := h.claimAnswer(sess); refused != "" {
 		writeRemoteJSON(w, http.StatusConflict, remoteResult{refused})
 		return
 	}
 	defer h.releaseAnswer(sess)
+	if background && h.backgroundSent(sess.Name, req.Episode) {
+		writeRemoteJSON(w, http.StatusConflict, remoteResult{"changed"})
+		return
+	}
 
 	// sess is fixed for the whole answer, as in serveAnswer.
 	pane := sess.ClaudePane
@@ -281,7 +294,11 @@ func (h *remoteHub) serveVoiceAnswer(w http.ResponseWriter, r *http.Request) {
 	if code == http.StatusInternalServerError {
 		teardownLogf("remote: voice answering %s: %v", sess.Name, err)
 	}
-	h.noteAnswer(sess, result, &h.voice.remoteCursor)
+	if background {
+		h.noteBackgroundSent(sess.Name, req.Episode, result)
+	} else {
+		h.noteAnswer(sess, result, &h.voice.remoteCursor)
+	}
 	writeRemoteJSON(w, code, remoteResult{result})
 }
 

@@ -46,6 +46,11 @@ type voiceProposal struct {
 	At       time.Time
 	Lines    []string
 	run      func(ctx context.Context) voiceRunResult
+	standing voiceStandingFn
+	// runStanding is run under that permission.
+	runStanding func(ctx context.Context, g voiceGrant) voiceRunResult
+	// unasked: it was said to be covered, so he was never asked.
+	unasked bool
 }
 
 // voiceDraft is what a kind makes of its arguments: the lines to read back
@@ -53,6 +58,11 @@ type voiceProposal struct {
 type voiceDraft struct {
 	lines []string
 	run   func(ctx context.Context) voiceRunResult
+	// standing says whether his standing permission covers it (voicegrant.go).
+	// Nil, as for every kind that does not set it, means it never can.
+	standing    voiceStandingFn
+	runStanding func(ctx context.Context, g voiceGrant) voiceRunResult
+	unasked     bool
 }
 
 // voiceProposalKinds maps `propose KIND` to what builds it. A kind changes
@@ -63,6 +73,7 @@ var voiceProposalKinds = map[string]func(h *remoteHub, ctx context.Context, args
 	// voicememoryroutes.go
 	"remember": (*remoteHub).proposeRemember,
 	"new":      (*remoteHub).proposeNew,
+	"allow":    (*remoteHub).proposeAllow, // voicegrant.go
 }
 
 // voiceProposals holds the one proposal that may be run. The zero value is
@@ -74,6 +85,10 @@ type voiceProposals struct {
 
 // put makes a proposal, in place of any other.
 func (ps *voiceProposals) put(kind string, lines []string, run func(context.Context) voiceRunResult, now time.Time) voiceProposal {
+	return ps.putDraft(kind, voiceDraft{lines: lines, run: run}, now)
+}
+
+func (ps *voiceProposals) putDraft(kind string, d voiceDraft, now time.Time) voiceProposal {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	id := voiceProposalID()
@@ -82,7 +97,7 @@ func (ps *voiceProposals) put(kind string, lines []string, run func(context.Cont
 	}
 	// Round drops the monotonic clock, which stops while the Mac sleeps: ten
 	// minutes are ten minutes on the wall.
-	p := voiceProposal{ID: id, Kind: kind, At: now.Round(0), Lines: lines, run: run}
+	p := voiceProposal{ID: id, Kind: kind, At: now.Round(0), Lines: d.lines, run: d.run, standing: d.standing, runStanding: d.runStanding, unasked: d.unasked}
 	ps.cur = &p
 	return p
 }
@@ -164,6 +179,8 @@ var voiceRefusals = map[string]int{
 	"busy":          http.StatusConflict,
 	"private":       http.StatusConflict,
 	"long":          http.StatusConflict,
+	"bad_time":      http.StatusBadRequest,
+	"not_allowed":   http.StatusConflict,
 }
 
 func writeVoiceRun(w http.ResponseWriter, r voiceRunResult) {
@@ -210,9 +227,13 @@ func (h *remoteHub) serveVoicePropose(w http.ResponseWriter, r *http.Request) {
 		}{refused, d.lines})
 		return
 	}
+	if l, covered := voiceStandingLine(ctx, d.standing, h.nowFn()); l != "" {
+		d.lines = append(d.lines, l)
+		d.unasked = covered
+	}
 	// Timed once everything is resolved: words said before the proposal
 	// existed cannot be a yes to it.
-	p := h.proposals.put(req.Kind, d.lines, d.run, time.Now())
+	p := h.proposals.putDraft(req.Kind, d, time.Now())
 	writeRemoteJSON(w, http.StatusOK, struct {
 		ID    string   `json:"id"`
 		Lines []string `json:"lines"`
@@ -249,8 +270,9 @@ func (h *remoteHub) serveVoiceCancel(w http.ResponseWriter, _ *http.Request) {
 }
 
 // serveVoiceRun runs the proposal under an ID. Without speech it refuses and
-// leaves the proposal to be run later; past that the ID is used up before
-// anything else happens, whatever comes of it.
+// leaves the proposal to be run later, unless his standing permission covers it
+// now; past that the ID is used up before anything else happens, whatever comes
+// of it.
 func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID string `json:"id"`
@@ -271,7 +293,19 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		teardownLogf("remote: voice run %s: whether he spoke can't be told: %v", p.ID, err)
 	}
-	if err != nil || !spoke {
+	// Without a conductor, or a transcript of its to read, there is no telling
+	// whose call this is, so a standing permission does not stand in for one.
+	var g voiceGrant
+	covered := false
+	if err == nil && p.standing != nil && h.hasVoiceConductor() {
+		allowVoiceTime(w, voiceRunClientTimeout)
+		check, cancel := context.WithTimeout(r.Context(), voiceProposeBudget)
+		var why string
+		g, why, covered = p.standing(check)
+		covered = covered && why == ""
+		cancel()
+	}
+	if err != nil || !spoke && !covered && !p.unasked {
 		writeVoiceRun(w, voiceRunResult{Result: "no_yes"})
 		return
 	}
@@ -279,6 +313,11 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	p, refused := h.proposals.take(req.ID, time.Now())
 	if refused != "" {
 		writeVoiceRun(w, voiceRunResult{Result: refused})
+		return
+	}
+	if p.unasked && !covered {
+		// It was not read back to him, so nothing he said since is a yes to it.
+		writeVoiceRun(w, voiceRunResult{Result: "changed"})
 		return
 	}
 	allowVoiceTime(w, voiceRunClientTimeout)
@@ -289,8 +328,18 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	ctx = context.WithValue(ctx, voiceRunIDKey{}, p.ID)
 	// Logged before as well: the action may end the lobby.
 	what := voiceRunLogText(p)
+	if covered {
+		what += "; under his standing permission until " + g.until.Format(time.RFC3339)
+	}
 	teardownLogf("remote: voice run %s (%s) starting: %s", p.ID, p.Kind, what)
-	res := p.run(ctx)
+	var res voiceRunResult
+	if covered {
+		// Also when he has spoken: on a call he says things that are no yes to
+		// this, and the careful way does the same.
+		res = p.runStanding(ctx, g)
+	} else {
+		res = p.run(ctx)
+	}
 	teardownLogf("remote: voice run %s (%s): %s %s: %s", p.ID, p.Kind, res.Result, res.Note, what)
 	writeVoiceRun(w, res)
 }

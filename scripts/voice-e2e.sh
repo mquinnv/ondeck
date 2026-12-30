@@ -452,6 +452,55 @@ answered() { grep -q 'Answer received' <<<"$(t capture-pane -p -t "$cpane")"; }
 until_ok answered || fail "charlie's prompt was answered" "$(t capture-pane -p -t "$cpane")"
 ok "a desk-only permission prompt, answered by its own proposal"
 
+# ---------------------------------------------------------------- standing permission
+
+# Echo, not alpha or bravo: the hold below needs those as they are. Its turn
+# has ended with a monitor running.
+session echo idle 0 "" Background:1
+epane=$(claude_pane echo)
+echo_seen() { out=$(voice show echo 2>&1) && grep -q '^NOTE idle, one background task running$' <<<"$out"; }
+until_ok echo_seen || fail "echo is idle with a task running" "$out"
+handle=$(field "$out" HANDLE)
+res=$(voice say "${handle% *}" "${handle#* }" "Keep watching" 2>&1) || fail "say to echo" "$res"
+[ "$res" = SENT ] || fail "say to echo says SENT" "$res"
+echo_shows() { grep -qF "❯ $1" <<<"$(t capture-pane -p -t "$epane")"; }
+until_ok echo_shows "Keep watching" || fail "echo got the message" "$(t capture-pane -p -t "$epane")"
+ok "say to a session with only a background task running: $res"
+
+propose allow echo 2h
+echo "--- voice propose allow echo 2h"
+printf '%s\n' "$out"
+refused no_yes run "$id"
+[ "$(voice allowed)" = "NOTHING ALLOWED" ] || fail "nothing is allowed before his yes" "$(voice allowed)"
+say_so 0 "yes, until then"
+res=$(voice run "$id" 2>&1) || fail "allow echo" "$res"
+grep -q '^ALLOWED: echo until ' <<<"$res" || fail "allow echo says ALLOWED" "$res"
+grep -q '^ALLOWED echo (echo) until ' <<<"$(voice allowed)" || fail "allowed lists echo" "$(voice allowed)"
+for text in "first of two" "second of two"; do
+	propose tmux send-keys -t "$epane" "$text" Enter
+	grep -q '^STANDING ' <<<"$out" || fail "the permission covers a message to echo" "$out"
+	res=$(voice run "$id" 2>&1) || fail "run under the permission" "$res"
+	[ "$res" = DONE ] || fail "run under the permission says DONE" "$res"
+	until_ok echo_shows "$text" || fail "echo got \"$text\"" "$(t capture-pane -p -t "$epane")"
+done
+ok "propose allow: only after his yes; then two messages to echo with no new yes"
+dpane=$(claude_pane delta)
+propose tmux send-keys -t "$dpane" "not for you" Enter
+refused no_yes run "$id"
+propose tmux send-keys -t "$epane" /exit Enter
+grep -q '^ASK ' <<<"$out" || fail "the proposal says it is not covered" "$out"
+refused no_yes run "$id"
+propose tmux kill-session -t echo
+refused no_yes run "$id"
+propose tmux send-keys -t "$epane" "one more" Enter
+res=$(voice revoke echo 2>&1) || fail "revoke" "$res"
+[ "$res" = WITHDRAWN ] || fail "revoke says WITHDRAWN" "$res"
+refused expired run "$id"
+propose tmux send-keys -t "$epane" "one more" Enter
+refused no_yes run "$id"
+t has-session -t "=echo" || fail "echo is still there"
+ok "it does not cover another session, /exit or kill-session, and is gone once revoked"
+
 # ---------------------------------------------------------------- the hold
 
 while [ $((SECONDS - held_at)) -lt 5 ]; do sleep 0.25; done
