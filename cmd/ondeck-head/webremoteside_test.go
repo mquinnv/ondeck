@@ -2034,7 +2034,7 @@ func TestWebRemoteTicks(t *testing.T) {
 	// The send waits, as in the page, until it is let go or taken back.
 	src = strings.Replace(src, "const sendWithUndo = (name, label, fn) => fn({}), doKey = () => {},", `let held1 = null;
 const sendWithUndo = (name, label, fn, text, pick, ticks, undone) => { held1 = { label, text, pick, go: () => fn({}), undone }; };
-const doKey = async (...a) => { calls.push(['key', a[2], a[6]]); return landed; },`, 1)
+const doKey = async (...a) => { calls.push(['key', a[2], a[6]]); if (!landed) a[7](); return landed; },`, 1)
 	src = strings.Replace(src, "const renderDetail = () => {},", "let redraw = () => {};\nconst renderDetail = () => redraw(),", 1)
 	got := runPageHarness(t, src+`
 let turn = 't1';
@@ -2071,6 +2071,12 @@ const A = 't:add tests', B = 't:fix the docs\nand README';
   box('t:/done'); out.command = ticked(); press('Add a note'); noteOf().node.value = 'keep\nthe branch'; press('Send'); out.commandText = held1.text; held1.undone();
   clearTicks(); plain(); out.cleared = [ticked().length, noteOf().open, clearTicks()];
   box('t:!ls'); plain(); out.shell = bar(); clearTicks();
+  // A note open when the pick changes to one isn't sent with it, and isn't lost.
+  box(A); openNote(); noteOf().node.value = 'then push'; pick('t:!ls').onclick(); out.shellNote = [ticked(), bar()];
+  press('Send'); out.shellText = held1.text; await held1.go(); sent.length = 0; out.shellKept = noteOf().node.value; shutOther(noteOf()); plain();
+  // While a click ticks, the cards say so to a screen reader.
+  const said1 = () => [pick(A), pick(B)].map(b => (b.attrs || {})['aria-pressed'] ?? '-').join();
+  const quiet = said1(); box(A); out.pressed = [quiet, said1()]; clearTicks(); out.pressed.push(said1());
   // The next turn's answers start clean, and the old ones are dropped.
   box(A); turn = 't2'; plain(); out.nextTurn = [ticked().length, TICKS.size];
   turn = 't1';
@@ -2078,7 +2084,10 @@ const A = 't:add tests', B = 't:fix the docs\nand README';
   const permit = { kind: 'permit', text: 'Run it?', options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] };
   const perm = () => (redraw = () => show(asking, {}, permit, 'Run it?'))();
   perm(); toggleTick('k:1'); toggleTick('k:2'); perm(); out.oneKey = [ticked(), bar()];
-  press('Add a note'); noteOf().node.value = 'use staging'; press('Send'); await held1.go(); out.key = calls.splice(0); 
+  press('Add a note'); noteOf().node.value = 'use staging';
+  // No answer from the lobby: it may have gone, and the note must say so later.
+  landed = false; press('Send'); await held1.go(); out.unsure = [noteOf().unsure, noteOf().node.value]; landed = true; calls.length = 0;
+  press('Send'); await held1.go(); out.key = calls.splice(0);
   // A question: the choice and the note are the answer in words.
   const ask = { kind: 'ask', text: 'Which?', options: [{ n: 1, label: 'Postgres' }, { n: 2, label: 'Type something.', free: true }] };
   (redraw = () => show(asking, {}, ask, 'Which?'))(); toggleTick('k:1'); openNote(); noteOf().node.value = 'v16'; press('Send'); await held1.go();
@@ -2102,6 +2111,8 @@ const A = 't:add tests', B = 't:fix the docs\nand README';
 		"redraft": []any{[]any{b}, "Send"}, "returned": 2.0,
 		"command": []any{"t:/done"}, "commandText": "/done keep the branch",
 		"cleared": []any{0.0, false, false}, "shell": []any{"Send", "Edit text", "Clear"},
+		"shellNote": []any{[]any{"t:!ls"}, []any{"Send", "Edit text", "Clear"}}, "shellText": "!ls", "shellKept": "then push",
+		"pressed": []any{"-,-", "true,false", "-,-"}, "unsure": []any{true, "use staging"},
 		"nextTurn": []any{0.0, 0.0},
 		"oneKey":   []any{[]any{"k:2"}, []any{"Send", "Add a note", "Clear"}},
 		"key":      []any{[]any{"key", "2", "use staging"}},

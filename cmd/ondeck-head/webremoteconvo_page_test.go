@@ -53,6 +53,7 @@ class N {
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener() {}
   focus() {}
+  removeAttribute(k) { if (this.attrs) delete this.attrs[k]; }
   contains(x) { for (; x; x = x.parentNode) if (x === this) return true; return false; }
   replaceWith(x) { this.parentNode.insertBefore(x, this); this.remove(); }
   isEqualNode(x) { const own = n => JSON.stringify([n.tag, n.className, n.own, n.title, n.href, n.hidden, n.attrs]);

@@ -434,6 +434,53 @@ console.log(JSON.stringify(out));
 	})
 }
 
+// With answers to tick: Shift and a digit ticks, by the key's place; Enter sends
+// what is ticked, but not from a button or while typing; e opens the note; and
+// Escape clears before it does anything else.
+func TestWebTickKeys(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := boardSource(t)
+	for _, f := range []string{"svEsc", "digitButton", "tickDigit"} {
+		if !strings.Contains(src, "function "+f+"(") {
+			src += jsWhole(t, page, f) + "\n"
+		}
+	}
+	got := runPageHarness(t, src+sessionHarness+`
+closePalette(); board(); S.view = 'remix-3'; document.activeElement = document.body;
+for (const id of ['1', '2']) {
+  const b = el('button', 'opt'); b.dataset.key = id; b.dataset.pick = 't:' + id; $('main').append(b);
+}
+$('main').querySelector = sel => $('main').all(n => sel.includes('"' + n.dataset.key + '"'))[0] || null;
+DEC = { node: $('main'), bar: el('div'), on: ['remix-3'], for: '["remix-3"]', can: new Map([['t:1', { text: 'one' }], ['t:2', { text: 'two' }]]) };
+const did = []; sendTicked = () => did.push('send'); openNote = () => { did.push('note'); }; drawTicks = () => {}; renderDetail = () => {};
+press('Enter'); out.nothing = did.splice(0);
+press('!', { code: 'Digit1', shiftKey: true }); press('@', { code: 'Digit2', shiftKey: true }); out.ticked = ticked();
+press('e'); press('Enter'); out.sent = did.splice(0);
+const b = el('button'); b.closest = () => b; document.activeElement = b; press('Enter'); out.onButton = did.splice(0);
+$('input').focus(); press('Enter'); press('e'); press('!', { code: 'Digit1', shiftKey: true }); out.typing = [did.splice(0), ticked().length];
+document.activeElement = document.body; press('Escape'); out.esc = [ticked().length, S.view];
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"nothing": []any{}, "ticked": []any{"t:1", "t:2"}, "sent": []any{"note", "send"},
+		"onButton": []any{}, "typing": []any{[]any{}, 2.0}, "esc": []any{0.0, "remix-3"},
+	})
+}
+
+// The phone's Wrap up asks first, and a note goes as the command's argument.
+func TestWebWrapUpNote(t *testing.T) {
+	page := string(webRemoteHTML)
+	got := runPageHarness(t, `
+const S = { doneCommand: '/done', current: 'a' }, s = { name: 'a', episode: 'e', waiting: true }, byName = () => s, out = {}, sent = [], asked = [];
+const sendWithUndo = (name, label, fn, text) => sent.push(text), sendErr = () => {}, pollQueue = () => {};
+const confirmSheet = (t, b, go, fn) => { asked.push('confirm'); fn(); }, reasonSheet = (o, pre, fn) => { asked.push(o.goLabel); fn('keep the branch\nfor now'); };
+`+jsLine(t, page, "WRAP_NOTE_MAX")+"\n"+jsWhole(t, page, "sendDone")+`
+sendDone(true); sendDone(false); S.doneCommand = '!wrap'; sendDone(true);
+console.log(JSON.stringify({ sent, asked }));
+`)
+	wantHarness(t, got, map[string]any{"sent": []any{"/done keep the branch for now", "/done", "!wrap"}, "asked": []any{"Send /done", "confirm"}})
+}
+
 // The switchboard's help is its movement keys and then every action the
 // selected row has, by the letter that finds it.
 func TestWebSwitchboardHelp(t *testing.T) {

@@ -2270,7 +2270,7 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // Enter, Esc) skip the check.
 // note is a message to follow the choice. The lobby keeps it until no prompt is
 // open, so that it can't land in the next one.
-async function doKey(name, episode, key, advance, okMsg, offer, note) {
+async function doKey(name, episode, key, advance, okMsg, offer, note, unsure) {
   try {
     const done = await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question : undefined, note: note || undefined });
     if (note) sideCame(name, done);
@@ -2279,7 +2279,7 @@ async function doKey(name, episode, key, advance, okMsg, offer, note) {
     pollDetail();
     return true;
   } catch (e) {
-    if (e.code === 'unconfirmed') { sendErr(name, e.message); pollDetail(); return; }
+    if (e.code === 'unconfirmed') { if (unsure) unsure(); sendErr(name, e.message); pollDetail(); return; }
     // An Esc or Enter the lobby would not send: on the account dialog Esc
     // exits Claude Code and Enter confirms the selected row. Re-read the
     // queue and the detail, which show the blocked card once the session
@@ -3709,9 +3709,14 @@ function renderDecision(ds, d) {
   const key = asked ? JSON.stringify([ds.name, ds.episode, fc.kind, fc.kind === 'ask' && fc.text ? fc.text : block.replace(/[❯☐☒✔]/g, ' ')]) : '';
   if (!DEC.node) {
     DEC.node = el('div'); DEC.ask = el('div', 'sv-ask'); DEC.bar = el('div', 'tick-bar');
-    // A click leaves the focus where it was: Enter is then for what is ticked,
-    // not for the box or card clicked last.
-    DEC.node.addEventListener('mousedown', e => { if (e.target.closest('.tick, [data-pick]')) e.preventDefault(); });
+    // A click doesn't take the focus: Enter is then for what is ticked, not for
+    // the box or card clicked last, and on a phone the bar stays while its note
+    // has the keyboard. With a mouse, the message box gives the focus up.
+    DEC.node.addEventListener('mousedown', e => {
+      if (!e.target.closest('.tick, [data-pick], .tick-bar button')) return;
+      e.preventDefault();
+      if (WIDE.matches && document.activeElement === $('input')) $('input').blur();
+    });
   }
   const res = { node: DEC.node, ask: wide && asked ? DEC.ask : null, holds: !!plan || !!asked && fc.kind === 'ask', asks: key !== '' && key !== DEC.asked };
   DEC.key = key;
@@ -3794,7 +3799,7 @@ function answerNodes(ds, d, fc, term, can) {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        const press = note => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }, note);
+        const press = (note, unsure) => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }, note, unsure);
         const now = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => press(), '', b.dataset.pick, tickBox(o.label));
         // With a note, a question's choice goes in as the answer in your own
         // words, so that both arrive as one; an approval's is pressed, and the
@@ -3802,7 +3807,7 @@ function answerNodes(ds, d, fc, term, can) {
         const asks = fc.kind === 'ask';
         if (tickBox(o.label) || !(asks ? own : fc.kind === 'permit' || fc.kind === 'plan')) { b.onclick = now; opts.append(b); return; }
         DEC.can.set(b.dataset.pick, { key: k, label: o.label,
-          send: (note, unsure) => note && asks ? sendOther(ds.name, ds.episode, fc.text, o.label.replace(/[.\s]+$/, '') + '. ' + note, unsure) : press(note) });
+          send: (note, unsure) => note && asks ? sendOther(ds.name, ds.episode, fc.text, o.label.replace(/[.\s]+$/, '') + '. ' + note, unsure) : press(note, unsure) });
         b.onclick = () => answerWith(b.dataset.pick, now);
         const wrap = el('div', 'noted');
         wrap.append(b, noteButton(b.dataset.pick, o.label));
@@ -4100,6 +4105,7 @@ function ticksGone(at, ds, d) {
 // A command is sent alone, its note on its line. Nothing may follow a shell
 // command or a memory.
 const isCommand = text => /^[/!#]/.test(text), takesNote = text => !/^[!#]/.test(text);
+function canNote() { return ticked().every(id => DEC.can.get(id).key || takesNote(DEC.can.get(id).text)); }
 // answerWith is a click on an answer: it goes at once (now), unless some are being
 // ticked, when it is ticked with them.
 function answerWith(id, now) { if (ticking()) toggleTick(id); else now(); }
@@ -4119,7 +4125,7 @@ function noteButton(id, label) {
 }
 function openNote() {
   if (!ticked().length) return false;
-  if (!ticked().every(id => DEC.can.get(id).key || takesNote(DEC.can.get(id).text))) return false;
+  if (!canNote()) return false;
   const o = noteOf(true);
   if (o.busy) return;
   o.open = true; o.go = sendTicked;
@@ -4146,9 +4152,10 @@ function ticksText(texts, note) {
 function sendTicked() {
   const ids = ticked(), picks = ids.map(id => DEC.can.get(id)), o = noteOf(true), at = DEC.for, [name, episode] = JSON.parse(at);
   if (!picks.length || o.busy) return;
-  const note = o.open ? o.node.value.trim() : '', one = picks[0];
+  const note = o.open && canNote() ? o.node.value.trim() : '', one = picks[0];
   const free = () => { o.busy = o.node.readOnly = false; };
-  const landed = () => { ungive(o); shutOther(o); TICKS.delete(at); renderDetail(); };
+  // A note that wasn't sent stays, and is given back once its question goes.
+  const landed = () => { if (note || !o.node.value.trim()) { ungive(o); shutOther(o); } TICKS.delete(at); renderDetail(); };
   const unsure = () => { o.unsure = !!note; };
   const text = one.key ? '' : ticksText(picks.map(p => p.text), note);
   const go = one.key
@@ -4162,9 +4169,13 @@ function sendTicked() {
 // drawTicks marks what is ticked and draws the bar that sends it, again after
 // each redraw of the answers.
 function drawTicks() {
-  const ids = ticked(), o = noteOf(), open = !!(o && o.open), busy = !!(o && o.busy);
-  DEC.node.classList.toggle('ticking', ids.length > 0 || open);
-  DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('ticked', ids.includes(b.dataset.pick)));
+  const ids = ticked(), o = noteOf(), open = !!(o && o.open) && canNote(), busy = !!(o && o.busy), on = ticking();
+  DEC.node.querySelectorAll('[data-pick]').forEach(b => {
+    const is = ids.includes(b.dataset.pick);
+    b.classList.toggle('ticked', is);
+    // Only while a click ticks is it a button to press in and out.
+    if (on && DEC.can.has(b.dataset.pick)) b.setAttribute('aria-pressed', String(is)); else b.removeAttribute('aria-pressed');
+  });
   DEC.node.querySelectorAll('[data-tick]').forEach(b => {
     const on = ids.includes(b.dataset.tick);
     b.textContent = on ? '☑' : '☐';
@@ -4182,11 +4193,11 @@ function drawTicks() {
   const act = (cls, label, fn, off) => { const b = el('button', cls, label); b.onclick = fn; b.disabled = !!off; acts.append(b); };
   act('other-go', busy ? 'Sending…' : !ids.length ? 'Pick one to send' : (ids.length > 1 ? 'Send ' + ids.length : 'Send') + (open ? ' with note' : ''), sendTicked, busy || !ids.length);
   if (!busy) {
-    if (!open && picks.every(p => p.key || takesNote(p.text))) act('tick-act', 'Add a note', openNote);
+    if (!open && canNote()) act('tick-act', 'Add a note', openNote);
     if (ids.length && !picks[0].key) act('tick-act', 'Edit text', () => {
-      const text = ticksText(picks.map(p => p.text), o && o.open ? o.node.value.trim() : '');
+      const text = ticksText(picks.map(p => p.text), open ? o.node.value.trim() : '');
       TICKS.delete(DEC.for);
-      if (o) shutOther(o);
+      if (open) shutOther(o);
       editAnswer(text);
     });
     act('tick-act', 'Clear', clearTicks);
