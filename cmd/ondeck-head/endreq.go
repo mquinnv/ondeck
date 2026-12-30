@@ -241,7 +241,9 @@ func endRequestClearArgs(pane, raw string) ([]string, bool) {
 
 // endRequestRawSafe reports whether v (the request value, or the pane id)
 // can be spliced into endRequestClearArgs' format and command string as is:
-// non-empty, and only ASCII letters, digits, spaces and '%' (a pane id).
+// non-empty, and only ASCII letters, digits, spaces, '%' (a pane id), and the
+// '-', '?' and '!' of an endSeen, which mean something in a format only right
+// after a "#{" and nothing to the command parser.
 // That excludes the format's '#', ',', '{' and '}', and the command parser's
 // quotes, ';', '\', '$' and '~'.
 func endRequestRawSafe(v string) bool {
@@ -250,7 +252,8 @@ func endRequestRawSafe(v string) bool {
 	}
 	for _, r := range v {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '%':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '%',
+			r == '-', r == '?', r == '!': // the third field, see endSeen
 		default:
 			return false
 		}

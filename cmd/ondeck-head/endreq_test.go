@@ -240,6 +240,20 @@ func TestEndRequestClearArgsAgainstRealTmux(t *testing.T) {
 		t.Errorf("after clearing the value it holds: %s = %q, want unset", endRequestOption, got)
 	}
 	clear(newer) // already gone: still no error
+	for _, seen := range []endSeen{{known: true, prompt: endSeenEmpty}, {known: true, prompt: endSeenUnread}, {known: true, prompt: endSeenHash("x"), dialog: true}, {known: true, prompt: endSeenUnread, dialog: true}} {
+		args, _ := endRequestSeenArgs(pane, endVerbEndClean, time.Unix(1754700002, 0), seen)
+		old := args[len(args)-1]
+		newer := endRequestValue(endVerbForce, time.Unix(1754700003, 0)) + " " + seen.String()
+		must("set-option", "-t", pane, endRequestOption, newer)
+		clear(old)
+		if got := show(); got != newer {
+			t.Errorf("after clearing %q: %q, want the newer %q kept", old, got, newer)
+		}
+		clear(newer)
+		if got := show(); got != "" {
+			t.Errorf("after clearing the value it holds, %q: %q", newer, got)
+		}
+	}
 	must("set-option", "-t", pane, endRequestOption, "kill#{1}")
 	clear("kill#{1}")
 	if got := show(); got != "" {
