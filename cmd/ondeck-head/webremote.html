@@ -3418,7 +3418,9 @@ function makeConvoCard() {
   CV.jump = el('button', 'cv-new');
   CV.jump.hidden = true;
   CV.jump.onclick = () => {
-    const at = answersStart(), b = at.querySelector('button') || DEC.node.querySelector('button');
+    const at = answersStart(), all = [...DEC.node.querySelectorAll('button')];
+    // The question may have a button of its own, before the answers.
+    const b = all.find(x => !DEC.box.some(q => q.contains(x)));
     convoScrolled(); CV.scroll.scrollTop = Math.max(0, at.offsetTop - 8); convoTook();
     // Its own button goes: the focus moves on to the answers.
     if (b) b.focus({ preventScroll: true });
