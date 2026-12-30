@@ -211,7 +211,7 @@ main {
    they all fade. The rest stay live: a second pick replaces the first. */
 [data-pick] { cursor: pointer; transition: opacity .25s ease; }
 .picking [data-pick]:not(.picked), .picking .sugg:not(:has(.picked)) .sugg-edit { opacity: .3; }
-.opt.picked, .fixed.picked, .key.picked, .sugg:has(.picked) { background: color-mix(in srgb, var(--accent) 24%, var(--chip)); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.opt.picked, .fixed.picked, .key.picked, .sugg:has(.sugg-send.picked) { background: color-mix(in srgb, var(--accent) 24%, var(--chip)); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .pick-gone > :not(.ask, .ask-note) { opacity: 0; pointer-events: none; transition: opacity .45s ease; }
 @media (prefers-reduced-motion: reduce) { [data-pick], .pick-gone > * { transition: none !important; } }
 .opt-desc { display: block; font-weight: 400; font-size: 13px; color: var(--dim); margin-top: 2px; }
@@ -1031,7 +1031,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   }
   body.sv .opt, body.sv .sugg-send { padding: 9px 1.25ch; gap: 1.25ch; align-items: baseline; cursor: pointer; }
   body.sv .opt:hover, body.sv .sugg:has(.sugg-send:hover), body.sv .fixed:hover, body.sv .key:hover { background: var(--sw-sel-bg); border-color: var(--sw-faint); }
-  body.sv .opt.picked, body.sv .fixed.picked, body.sv .key.picked, body.sv .sugg:has(.picked) {
+  body.sv .opt.picked, body.sv .fixed.picked, body.sv .key.picked, body.sv .sugg:has(.sugg-send.picked) {
     background: color-mix(in srgb, var(--sw-wait) 22%, var(--sw-bg)); border-color: var(--sw-wait); box-shadow: inset 0 0 0 1px var(--sw-wait); color: var(--sw-fg);
   }
   body.sv .opt { font-weight: 700; }
@@ -1939,7 +1939,8 @@ let pendingSend = null;
 // is in the conversation from the tap, with its Undo; fn gets its entry, for
 // doSend's pend. A key press has no message: it is noted by the composer. pick
 // is the data-pick of the answer chosen, if it was one (setPick).
-function sendWithUndo(name, label, fn, text, pick) {
+// ticks says that answer only ticks a box, so its question stays open.
+function sendWithUndo(name, label, fn, text, pick, ticks) {
   // A second tap inside the window replaces the pending send; say so, so
   // the first one is never dropped silently.
   let was = '';
@@ -1962,12 +1963,15 @@ function sendWithUndo(name, label, fn, text, pick) {
     if (PICK === mine.pick) pickDone(ok === true);
   }, 1800);
   pendingSend = mine;
-  if (pick) setPick(mine.pick = { name, at: DEC.for, id: pick, gone: false });
+  if (pick) setPick(mine.pick = { name, at: DEC.for, id: pick, gone: false, ticks });
   if (p) { p.undo = mine.undo; clearNote(name); drawSends(name); if (was) note(name, was); }
   else note(name, (was ? was + ' ' : '') + label, false, mine.undo);
 }
 
-// PICK is the answer just chosen: { name, at, id, gone }. It is marked at once
+// tickBox reports an option of a question that takes several: "[ ] Ham".
+function tickBox(label) { return /^\[.?\] /.test(label); }
+
+// PICK is the answer just chosen: { name, at, id, gone, ticks }. It is marked at once
 // and, once it has landed (gone), the answers fade, since they are used up. at
 // is what they answered (DEC.for): answers to anything else are not marked,
 // except a Still open card's, which go by its id (markPick).
@@ -1977,7 +1981,7 @@ const PICK_GONE_MS = 10000;
 let PICK = null;
 function setPick(p) { PICK = p; markPick(); }
 function pickDone(ok) {
-  if (!ok) { setPick(null); return; }
+  if (!ok || PICK.ticks) { setPick(null); return; }
   const p = PICK;
   p.gone = true; markPick();
   setTimeout(() => { if (PICK === p) setPick(null); }, PICK_GONE_MS);
@@ -3601,7 +3605,7 @@ function answerNodes(ds, d, fc, term, can) {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }), '', b.dataset.pick);
+        b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }), '', b.dataset.pick, tickBox(o.label));
         opts.append(b);
       });
       const own = fc.options.find(o => o.free && /^(\[.?\] )?Type something/.test(o.label));
@@ -4186,7 +4190,7 @@ function suggestionChip(s, it, fc, question, turn) {
   if (it.key) {
     send.dataset.key = it.key; send.dataset.pick = 'k:' + it.key;
     send.append(el('span', 'keynum', it.key), el('span', 'sugg-label', it.label));
-    send.onclick = () => sendWithUndo(s.name, 'Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true, undefined, offer), '', send.dataset.pick);
+    send.onclick = () => sendWithUndo(s.name, 'Choosing ' + it.key + ' · ' + it.label, () => doKey(s.name, s.episode, it.key, true, undefined, offer), '', send.dataset.pick, !!offer && tickBox(offer.label));
     wrap.append(send);
   } else {
     send.dataset.pick = 't:' + it.text;

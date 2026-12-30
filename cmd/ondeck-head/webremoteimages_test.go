@@ -218,7 +218,7 @@ const shown = () => CV.pending.map(p => [p.shown, p.state]);
 		src += jsLine(t, page, l) + "\n"
 	}
 	for _, f := range []string{"imagesOf", "outgoing", "composerDraft", "noImages", "addImages", "startImage", "dropImages", "renderThumbs", "takeInput", "giveBack",
-		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo", "setPick", "pickDone", "markPick", "sideCame"} {
+		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo", "tickBox", "setPick", "pickDone", "markPick", "sideCame"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsFunction(t, page, "sendTyped") + "\n" + pageSlice(t, page, "async function doSend(", "// After \"Dismiss and send\"") + "\nconst pageError = e => { throw e; };\n"
@@ -313,6 +313,8 @@ const later = () => new Promise(r => setTimeout(r, 20));
   answer = undefined; pick(); await later(); out.pickRefused = look();
   answer = true; pick(); await later(); out.pickLanded = [DEC.node.className, PICK.gone];
   DEC.for = 'q2'; markPick(); out.nextQuestion = look();
+  // A box ticked leaves its question open, so the answers stay.
+  sendWithUndo('a', 'Pressing 2', async () => true, '', 'k:2', tickBox('[ ] Olives')); out.ticking = look(); await later(); out.ticked = look();
   console.log(JSON.stringify(out));
 })();
 `)
@@ -339,6 +341,7 @@ const later = () => new Promise(r => setTimeout(r, 20));
 		"picked":     []any{"picking", []any{"opt", "opt picked"}}, "redrawn": []any{"picking", []any{"opt", "opt picked"}},
 		"unpicked": []any{"", []any{"opt", "opt"}}, "pickRefused": []any{"", []any{"opt", "opt"}},
 		"pickLanded": []any{"picking pick-gone", true}, "nextQuestion": []any{"", []any{"opt", "opt"}},
+		"ticking": []any{"picking", []any{"opt", "opt picked"}}, "ticked": []any{"", []any{"opt", "opt"}},
 	})
 }
 
