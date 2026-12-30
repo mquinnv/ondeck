@@ -6458,6 +6458,7 @@ const HOLD_CUT = 'The microphone was cut off, so nothing was sent. Hold to say i
 const HOLD_ALLOWED = 'The microphone is allowed now. Hold to talk.';
 const HOLD_FAILED = 'The microphone could not be started. Hold the button to try again.';
 const HOLD_CHECK = 'Check the words, then tap Send.';
+const HOLD_LONG = 'The 60 seconds ran out. ';
 const HOLD_TEXT = { idle: 'Hold to talk', asking: 'Starting the microphone…', listening: 'Listening. Let go to send', sending: 'Turning it into words…' };
 const HD = {
   state: 'idle',      // WebTalk.hold
@@ -6467,7 +6468,7 @@ const HD = {
   why: '',            // what became of the last press, if it failed
   denied: '',         // why the browser gives no microphone, until he has been away
   allowed: false,     // the browser has granted it since the page loaded
-  slow: false,        // one of its grants took so long that he may have been asked
+  slow: false,        // a later grant took so long that he may have been asked, and was stopped for it
   leave: null,        // the browser's own word on that, kept up to date by it; null if it has none
   warmed: false, warms: 0,
   warn: '',           // why the lobby could not get ready
@@ -6510,7 +6511,7 @@ function holdPress() {
   // known: the browser needs no answer from him. Read now, for his answer changes it.
   // The words answer the reply he sees now, not one that comes while he speaks.
   talkSee();
-  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), known: !!HD.leave && HD.leave.state === 'granted', granted: 0, heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false };
+  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), known: !!HD.leave && HD.leave.state === 'granted', granted: 0, heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false, long: false };
   HD.why = '';
   sayStop();
   holdWarm();
@@ -6523,10 +6524,12 @@ async function holdListen(h) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
     // To answer the browser's question he lifts his finger, and iOS may not
     // tell the page. So a grant that he may have been asked for starts nothing.
-    // Only once for being slow, for a headset can take that long every time.
-    const slow = Date.now() - h.at >= HOLD_ASK_MS;
-    const asked = !h.known && (!HD.allowed || slow && !HD.slow);
-    HD.allowed = true; HD.slow = HD.slow || slow;
+    // Only once for being slow, for a headset can take that long every time. The
+    // page's first grant is stopped anyway, so it does not use that up.
+    const slow = HD.allowed && !HD.slow && Date.now() - h.at >= HOLD_ASK_MS;
+    const asked = !h.known && (!HD.allowed || slow);
+    HD.allowed = true;
+    if (asked && slow && !h.off) HD.slow = true;
     if (h.off || asked) {
       stream.getTracks().forEach(t => t.stop());
       if (!h.off) holdDrop('hidden', HOLD_ALLOWED);
@@ -6615,6 +6618,7 @@ function holdEnd(event) {
   if (Date.now() - h.at < HOLD_TAP_MS) { holdDrop('slideOff', 'Hold to talk: keep your finger on the button while you speak.'); return; }
   if (!h.heard) { holdDrop(event, 'The microphone was not on yet. Speak once it says Listening.'); return; }
   holdMute(h);
+  h.long = event === 'limit';
   HD.state = WebTalk.hold(HD.state, event);
   holdDraw();
   holdSend(h);
@@ -6653,16 +6657,17 @@ function holdAnswers() {
 // holdWords sends the words of a press, with the usual time to undo it, and
 // says whether it did. They wait in the box instead when they can't go now,
 // when he has a draft there, and when they could be a yes: that has to be
-// his, not a mistake of the transcriber's.
+// his, not a mistake of the transcriber's. So do those of the longest hold: he
+// may have let go long before, unseen, and they were said near the phone.
 function holdWords(h, words) {
   if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, 'What you said is kept in the conductor’s box.'); return false; }
   const draft = input.value.trim(), why = document.hidden ? 'The page was hidden.' : TK.out ? 'Your last message is still on its way.' : talkWhyNot(h.mine);
-  if (!why && !draft && WebTalk.mayGo(words, holdAnswers())) { talkGo(words, h.mine); return true; }
+  if (!why && !draft && !h.long && WebTalk.mayGo(words, holdAnswers())) { talkGo(words, h.mine); return true; }
   input.value = draft ? input.value.trimEnd() + ' ' + words : words;
   if (!draft || TK.mine === h.mine) TK.mine = h.mine; else TK.mine = NOWHERE;
   TK.asked = 0;
   autosize();
-  note(h.name, why ? 'Not sent. ' + why : (draft ? 'Added to your text. ' : '') + HOLD_CHECK, !!why);
+  note(h.name, why ? 'Not sent. ' + why : (draft ? 'Added to your text. ' : '') + (h.long ? HOLD_LONG : '') + HOLD_CHECK, !!why);
   renderTalkBar();
   return false;
 }

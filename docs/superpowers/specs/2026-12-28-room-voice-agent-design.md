@@ -343,15 +343,21 @@ Hands-free is left out. So are notifications, and anything while the page is clo
 - **A spoken yes waits for a tap.** The transcriber wrote "Yeah." for "No." in 2 of 216 test presses, and more
   often in long ones. The lobby takes anything he says after a proposal for his answer, and the conductor judges
   the meaning, so spoken words go out by the Undo timer only when all of these are true:
+  - he let go himself. When the 60 seconds ran out he may have lifted his finger long before without the page
+    being told, so the words wait, with a line that says so;
   - they are over four words, or a question, or start with a refusal ("no", "stop", "don't", "cancel", "wait");
   - they hold no word that agrees or chooses, from a wide list: "yes", "okay", "go", "please", "send", "merge",
     any number, "first", "last", "both", "all" and their like;
   - no text of the conductor's since his last message asks to go ahead ("Shall I?", "Want me to?", "Is that right?", "yes?"),
-    says how to agree ("Say go", "y/n", "waiting for your answer"), or asks any question but a plain open one ("Which session?";
+    says how to agree ("Say go", "Reply 'yes' to merge", "y/n", or a sentence that starts "Waiting for your"; not "Alpha is
+    waiting for your answer"), or asks any question but a plain open one ("Which session?", "What should I tell it?";
     not "What next: merge it?" or "Why not merge it?"). While one is asked, everything waits, refusals too, since
     "No." and "Go." sound alike.
 
   Everything else goes in the box with "Check the words, then tap Send". When the page can't tell, it waits.
+- **A standing permission works the same from the phone** (`2026-12-29-voice-standing-permission-design.md`).
+  Granting one takes a read-back and his yes, which waits for a tap on Send when he speaks it. What it covers
+  then runs with no new yes. "Stop" withdraws it.
 - **The conductor knows it came from the phone.** The lobby puts `[phone]` before the text. The skill
   then treats it like speech, which may be misheard. It also means that nothing sent from this
   screen can start a slash, `!` or `#` command.
@@ -366,7 +372,7 @@ What changes from the rules above:
 | Rule for the room | On the phone |
 |---|---|
 | No audio leaves the Mac | Sound travels from the iPhone to the Mac, encrypted by Tailscale and HTTPS. It goes nowhere else |
-| The microphone is on while `earshot` runs | Only while the button is held. The page turns it off at release, and shows when it is on. Longest hold: 60 seconds |
+| The microphone is on while `earshot` runs | Only while the button is held. The page turns it off at release, and shows when it is on. Longest hold: 60 seconds; what was said in one that long waits for a tap on Send |
 | Only enrolled voices get through | Whatever is said while the button is held is turned into words, whoever says it |
 
 - **No sound is stored,** on the phone or the Mac, not even for a moment on disk. It is held in memory, turned into

@@ -303,16 +303,32 @@ const WebTalk = (() => {
   // question does but a plain open one ("Which session?"). null is a reply not known whole.
   const ASK = ['shall i', 'shall we', 'should i', 'should we', 'want me to', 'like me to', 'may i', 'can i', 'could i', 'ok to', 'okay to', 'ok if', 'okay if', 'how about', 'what about', 'what if', 'why dont i', 'why dont we',
     'does that sound', 'sound good', 'is that right', 'is this right', 'is that correct', 'is this correct', 'yes or no', 'say yes', 'a yes', 'your yes', 'go ahead', 'your ok', 'your okay', 'your word', 'say the word', 'just say',
-    'let me know', 'do i', 'do we', 'yes to', 'say go', 'waiting for your', 'waiting on your', 'your answer', 'y n', 'yes no', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
+    'let me know', 'do i', 'do we', 'yes to', 'say go', 'your answer', 'y n', 'yes no', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
   // "Why not merge it?" and "What next: merge it?" are not open ones.
   const OPEN = /^ (what|whats|which|who|whos|whose|where|wheres|when|why(?! not )|how) /;
   const MORE = /[,;:()–—]|\s-|-\s|\s(or|and|but|then|if)\s/i;
+  // "What should I tell it?" asks for words, and "When should I merge?" for a yes.
+  const WORDS = /^ (what|which|who|where|how) /;
+  // "Waiting for your answer." and "I'm waiting ..." are said to him, and "Alpha is
+  // waiting for your answer" of a session. As plain writes them: "stil" is still.
+  const WAITS = /(^| (im|i am|were|we are)) ((stil|now|just) )*waiting (for|on) your /;
+  const REPLY = / (reply|say|type|answer) ((with|just|back|either|a|the|word) )*(yes|go) ((and|to) |$)/;
   function asks(reply) {
     if (typeof reply !== 'string') return true;
-    if (has(plain(reply), ASK)) return true;
-    // The mark in a pattern or an address asks nothing.
-    const ends = reply.normalize('NFKC').replace(/`[^`\n]*`/g, 'code').match(/[^.!?。\n]*\?+(?=[^\p{L}\p{N}=&/]|$)/gu) || [];
-    return ends.some((q) => !OPEN.test(plain(q)) || MORE.test(q.replace(/^[^\p{L}\p{N}]+/u, '')));
+    const text = reply.normalize('NFKC').replace(/`[^`\n]*`/g, (code) => code.replace(/[^\p{L}\p{N}]+/gu, ' ')); // its marks end and ask nothing
+    // One pass over the ends of sentences: a pattern that looks for each start would take minutes on a long text.
+    const rest = [], END = /[.!?。\n]|$/g;
+    for (let from = 0; from <= text.length;) {
+      END.lastIndex = from;
+      const at = END.exec(text).index, q = text.slice(from, at), said = plain(q);
+      if (WAITS.test(said) || REPLY.test(said)) return true;
+      // The mark in an address asks nothing, and of several in a row the first counts.
+      const mark = text[at] === '?' && !/^[\p{L}\p{N}=&/]/u.test(text.slice(at + 1, at + 3)) && !(at === from && text[at - 1] === '?');
+      if (mark && (!OPEN.test(said) || MORE.test(q.replace(/^[^\p{L}\p{N}]+/u, '')))) return true;
+      rest.push(mark && WORDS.test(said) ? said.replace(/ should (i|we) /, ' ') : said);
+      from = at + 1;
+    }
+    return has(plain(rest.join(' ')).replace(/ waiting (for|on) your answer(?= )/g, ' waiting'), ASK);
   }
 
   // mayGo: whether spoken words may go to the conductor without a tap on Send.
