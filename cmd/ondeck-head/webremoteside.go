@@ -317,6 +317,22 @@ func (d *remoteSide) dropLocked(st *sideState, gone func(a heldAsk, question str
 	return dropped
 }
 
+// counts is how many questions are held for s, and how many messages wait here
+// to go to it.
+func (d *remoteSide) counts(s swSession) (questions, waiting int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st := d.at(s)
+	if st.Created != s.Created {
+		return 0, 0
+	}
+	d.claudeLocked(st, s, remoteClaudeID(s))
+	for _, a := range st.Asks {
+		questions += len(a.Questions)
+	}
+	return questions, len(st.Waiting)
+}
+
 // open is the questions held for s, oldest first, without those /clear ended.
 func (d *remoteSide) open(s swSession) []heldAsk {
 	d.mu.Lock()

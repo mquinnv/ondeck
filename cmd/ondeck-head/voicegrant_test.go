@@ -25,8 +25,10 @@ type grantHub struct {
 	now   time.Time
 	// web's prompt shows what is typed into it, unless deaf.
 	typed, synced string
-	deaf          bool
-	onType        func()
+	// phase is what web's head publishes now.
+	phase  string
+	deaf   bool
+	onType func()
 }
 
 func newGrantHub(t *testing.T) *grantHub {
@@ -42,6 +44,9 @@ func newGrantHub(t *testing.T) *grantHub {
 	g.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
 		if args[0] == "display-message" && args[len(args)-1] == "#{pane_synchronized}" {
 			return voiceTmuxOut{Out: g.synced + "\n"}, nil
+		}
+		if args[0] == "show-options" && args[len(args)-1] == closingOption {
+			return voiceTmuxOut{Out: g.phase + "\n"}, nil
 		}
 		if args[0] == "send-keys" && !g.deaf && g.fr.captureE["%3"] != "" && strings.HasSuffix(args[2], "%3") {
 			if args[len(args)-1] == "Enter" {
@@ -240,9 +245,16 @@ func TestVoiceStandingNeverCovers(t *testing.T) {
 		g := newGrantHub(t)
 		g.allow(t, "web", "2h")
 		g.box(t, "%3", "half a thought")
-		args := map[string][]string{"clear": {"web"}, "allow": {"web", "1h"}, "remember": {"preference", "short answers", "", ""}}[kind]
+		head := g.ft.panes[1] // web's, which end, sleep and transfer look up
+		head.pane, head.program = "%3h", "ondeck-head"
+		g.ft.panes = append(g.ft.panes, head)
+		args := map[string][]string{"clear": {"web"}, "allow": {"web", "1h"}, "remember": {"preference", "short answers", "", ""},
+			"end": {"web", "--force"}, "sleep": {"web"}, "transfer": {"web", "codex"}}[kind]
 		if args == nil {
-			continue // needs a project; standing is nil unless a kind sets it
+			if kind != "new" { // needs a project; standing is nil unless a kind sets it
+				t.Errorf("%s: no arguments to try it with", kind)
+			}
+			continue
 		}
 		if id, _ := proposeID(t, g.h, kind, args...); id != "" {
 			if _, r := runVoiceID(g.h, id); r.Result != "no_yes" {
@@ -571,6 +583,73 @@ func TestVoiceTmuxWarnsOfTextReadAsAKey(t *testing.T) {
 		_, lines := proposeID(t, g.h, "tmux", "send-keys", "-t", "%3", text, "Enter")
 		if got := strings.Contains(strings.Join(lines, "\n"), "read that text as a key"); got != want {
 			t.Errorf("%q: %q", text, lines)
+		}
+	}
+}
+
+// A wrap-up's own question is always his to answer, so no permission covers
+// anything typed while the session closes, whichever phase that is in.
+func TestVoiceStandingNeverAnswersAWrapUp(t *testing.T) {
+	send := []string{"send-keys", "-t", "%3", "yes, delete them", "Enter"}
+	show := func(g *grantHub, closing string) {
+		voice := idleSess("voice", "%4", remoteT0)
+		voice.VoiceConductor = true
+		web := idleSess("web", "%3", remoteT0)
+		web.Closing = closing
+		g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{web, voice}}, RateLimits{}, false, nil, remoteT0)
+	}
+	for _, phase := range []string{"wrapup", "blocked", "ready", "exiting", "direct"} {
+		// The lobby's list has it, or only the head does yet.
+		for from, start := range map[string]func(*grantHub){
+			"list": func(g *grantHub) { show(g, phase) },
+			"head": func(g *grantHub) { g.phase = phase },
+		} {
+			g := newGrantHub(t)
+			g.allow(t, "web", "2h")
+			start(g)
+			if res, line := g.tryRun(t, send...); res != "no_yes" || !strings.HasPrefix(line, "ASK ") {
+				t.Errorf("%s in the %s: %s %q", phase, from, res, line)
+			}
+			g = newGrantHub(t)
+			g.allow(t, "web", "2h")
+			id, _ := proposeID(t, g.h, "tmux", send...)
+			start(g)
+			if _, r := runVoiceID(g.h, id); r.Result != "changed" || len(g.ft.ran()) != 0 {
+				t.Errorf("%s in the %s since: %+v, ran %q", phase, from, r, g.ft.ran())
+			}
+		}
+	}
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{idleSess("api-2", "%2", remoteT0)}}, RateLimits{}, false, nil, remoteT0)
+	if why := g.voiceClosingWhy(context.Background(), "web"); why == "" {
+		t.Error("a session that is not listed is covered")
+	}
+}
+
+// The list has only what still works.
+func TestVoiceAllowedLeavesOutWhatIsOver(t *testing.T) {
+	for name, tc := range map[string]struct {
+		do    func(*grantHub)
+		stays bool // the permission itself
+	}{
+		"as it was":       {nil, true},
+		"another process": {func(g *grantHub) { g.ft.panes[1].pid = "999" }, false},
+		"off the list": {func(g *grantHub) {
+			g.fleet.publish(swSnapshot{Lobby: "deck"}, RateLimits{}, false, nil, remoteT0)
+		}, true},
+	} {
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		if tc.do != nil {
+			tc.do(g)
+		}
+		body := serve(g.h, remoteReq("GET", "/remote/voice/allowed", "", remoteTestToken)).Body.String()
+		if listed := strings.Contains(body, `"web"`); listed != (tc.do == nil) {
+			t.Errorf("%s: %s", name, body)
+		}
+		if _, ok := g.grants.live("web", g.now); ok != tc.stays {
+			t.Errorf("%s: stands %v", name, ok)
 		}
 	}
 }

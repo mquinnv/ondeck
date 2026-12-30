@@ -1386,17 +1386,24 @@ Beyond the queue, the conductor can do these things when you ask:
   working at that point, a release can take you to the next waiting one at once.
 - **Wrap a session up** (`voice wrap NAME`). Its status pane types the wrap-up
   command (`/done`), as `x` does, and the conductor relays what it asks. It is
-  refused while the prompt holds unsent text. Outside a worktree the wrap-up
-  counts as finished only with a clean, pushed tree.
+  refused while the prompt holds unsent text or the session is in a turn.
+  Outside a worktree the wrap-up counts as finished only with a clean, pushed
+  tree. On a wrap-up that has finished it types nothing and has the work checked
+  again.
 - **End a session** (`voice propose end NAME`), once its wrap-up has finished
-  clean. `--force` ends it without that. The conductor first reads out what may
-  be lost: uncommitted or unpushed work, an open pull request, unsent text, a
-  question that may still be open. Codex sessions are ended at the desk.
+  clean. Its status pane looks at the work once more before it ends anything:
+  the checkout or the worktree it sits in, a worktree it drives from the main
+  checkout, and wherever it went on working after the wrap-up. `--force` ends it
+  without that. The conductor first reads out what may be lost: uncommitted or
+  unpushed work, an open pull request, unsent text, a question that may still be
+  open, and questions set aside or messages waiting in the phone remote. Codex
+  sessions are ended at the desk.
 - **Put a session to sleep, or move it to another account or to Codex**
   (`voice propose sleep NAME ['REASON']`, `voice propose transfer NAME ACCOUNT`).
 - **Wake, defer or prioritise a session** (`voice wake`, `voice defer NAME
   ['REASON']`, `voice undefer`, `voice priority NAME [--off]`). A reason of
-  `until 3pm` brings a deferred session back then.
+  `until 3pm` brings a deferred session back then. The conductor says which time
+  was understood, or that none was.
 - **Start a session and hand it work** (`voice propose new PROJECT 'BRIEF'`).
   PROJECT is an exact name from the New picker, in any case, and a git checkout
   gets a worktree. The lobby adds "Stop and ask before any merge, deploy or
@@ -1446,17 +1453,19 @@ without Enter, also while it works.
 
 The lobby enforces what it covers, by a list of what is allowed rather than of
 what isn't. It never covers another session or pane, a permission prompt, a
-question or a plan, slash, `!` and `#` commands, any key but Enter, a prompt that
+question or a plan, anything typed while the session wraps up or closes (so not
+the answer to "Delete the worktree and branch?"), slash, `!` and `#` commands, any key but Enter, a prompt that
 holds unsent text of yours, text that names a migration, deploy, merge, push to
 main, `tmux` or `ondeck-head`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
 Enter is pressed only once the prompt shows just that message. What it can't tell
-is what a message in plain words would set off, so asking a session to merge,
+is what a message in plain words would set off, so asking a session to push, merge,
 deploy, delete, write to people, act on another session or wrap up still gets a read-back, as a rule in
 the skill.
 
 Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`)
 in any shell; `ondeck-head voice allowed` lists what stands. It also ends at its
-time, when the lobby restarts, and when the session is replaced.
+time, when the lobby restarts, and when the session is ended, put to sleep,
+transferred or replaced.
 
 Reading needs no yes: `voice look` runs the listing commands, `show-options` and
 `capture-pane -p`, with a fixed set of flags.

@@ -94,7 +94,7 @@ func (h *remoteHub) voiceWrap(ctx context.Context, name string) voiceRunResult {
 	defer h.beginVoiceAct()()
 	wait, stop := context.WithTimeout(ctx, voiceWrapWait)
 	defer stop()
-	stamp, err := h.requestEnd(wait, sess.HeadPane, endVerbWrapClean)
+	stamp, err := h.requestEnd(wait, sess.HeadPane, endVerbWrapClean, endSeen{})
 	if err != nil {
 		teardownLogf("remote: voice wrap %s: asking its head: %v", name, err)
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -131,18 +131,19 @@ func (h *remoteHub) voiceWrap(ctx context.Context, name string) voiceRunResult {
 // that it took a wrapclean. It takes one only with nothing under way or from an
 // open gate, so a wrap-up that was running already and moves on is no answer.
 func voiceWrapTaken(was, now string) bool {
-	if was != "" && was != "ready" || now == was {
+	if from, _ := parseClosing(was); from != "" && from != "ready" || now == was {
 		return false
 	}
+	now, _ = parseClosing(now)
 	return now == "wrapup" || now == "blocked" || now == "ready"
 }
 
-// requestEnd writes one end request for the head in headPane, and returns the
-// stamp its verdict will carry. A context error means that it may have been
-// written all the same.
-func (h *remoteHub) requestEnd(ctx context.Context, headPane string, verb endVerb) (stamp string, err error) {
+// requestEnd writes one end request for the head in headPane, with what was read
+// out before it, and returns the stamp its verdict will carry. A context error
+// means that it may have been written all the same.
+func (h *remoteHub) requestEnd(ctx context.Context, headPane string, verb endVerb, seen endSeen) (stamp string, err error) {
 	now := time.Now()
-	args, ok := endRequestArgs(headPane, verb, now)
+	args, ok := endRequestSeenArgs(headPane, verb, now, seen)
 	if !ok {
 		return "", errors.New("no head pane")
 	}
@@ -184,7 +185,7 @@ func (h *remoteHub) headOption(ctx context.Context, headPane, option string) (st
 	return strings.TrimSpace(out.Out), nil
 }
 
-// voiceClosingText says a head's published phase (closingPublishValue) to
+// voiceClosingText says a head's published phase (closingPublished) to
 // someone who is not at the desk, "" when nothing is closing. state is the
 // session's published state, question whether its last message may hold one.
 func voiceClosingText(closing, state string, question bool) string {
@@ -207,6 +208,8 @@ func voiceClosingText(closing, state string, question bool) string {
 		return "its wrap-up stopped before it was clean; show says why"
 	case "ready":
 		return "wrap-up finished, ready to end"
+	case closingUnchecked:
+		return "its wrap-up ended without a check that its work is safe; wrap it up to check"
 	case "exiting":
 		return "ending"
 	case "direct":

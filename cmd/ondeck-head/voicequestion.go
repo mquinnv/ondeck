@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -18,8 +19,9 @@ const voiceQuestionLines = 10
 var (
 	codeFence  = regexp.MustCompile("^(?:`{3,}|~{3,})[\\w-]*$")
 	inlineCode = regexp.MustCompile("`[^`]*`")
-	// questionMark is one that ends a word, not one inside an address.
-	questionMark = regexp.MustCompile(`\?(?:[\s"'”’»)\]}>*_~]|$)`)
+	// questionMark is one that ends a word, with any punctuation after it, not
+	// one inside an address. The full-width one is in none.
+	questionMark = regexp.MustCompile(`？|\?[!?.,;:…]*(?:[\s"'”’»)\]}>*_~—–…]|$)`)
 )
 
 // mayAsk reports whether a message has a question near its end, which may still
@@ -51,15 +53,37 @@ func (h *remoteHub) voiceLastText(s swSession) string {
 	return strings.TrimSpace(h.texts.get(path))
 }
 
-// questionWarnings says that s may be asking something in plain text.
+// questionWarnings says that s may be asking something in plain text, and what
+// the phone remote holds for it.
 func (h *remoteHub) questionWarnings(s swSession) []string {
+	side := h.sideWarnings(s)
 	switch text := h.voiceLastText(s); {
 	case text == "":
-		return []string{"Whether it is asking something couldn't be checked."}
+		return append([]string{"Whether it is asking something couldn't be checked."}, side...)
 	case mayAsk(text):
-		return []string{"Its last message has a question in it, which may still be open."}
+		return append([]string{"Its last message has a question in it, which may still be open."}, side...)
 	}
-	return nil
+	return side
+}
+
+// sideWarnings says what the phone remote holds for s, and drops with it: the
+// questions he set aside there, and messages that wait for a dialog to close.
+func (h *remoteHub) sideWarnings(s swSession) (warns []string) {
+	if h.sideFn == nil {
+		return nil
+	}
+	questions, waiting := h.sideFn(s)
+	count := func(n int, one, more string) {
+		switch {
+		case n == 1:
+			warns = append(warns, one)
+		case n > 1:
+			warns = append(warns, fmt.Sprintf(more, n))
+		}
+	}
+	count(questions, "A question it asked is set aside on the phone, still open.", "%d questions it asked are set aside on the phone, still open.")
+	count(waiting, "A message from the phone is still waiting to go to it, and will be lost.", "%d messages from the phone are still waiting to go to it, and will be lost.")
+	return warns
 }
 
 // voiceClosing is voiceClosingText for s. It reads the last message only of a
@@ -67,5 +91,9 @@ func (h *remoteHub) questionWarnings(s swSession) []string {
 // the one that was just answered.
 func (h *remoteHub) voiceClosing(s swSession) string {
 	resting := (s.Closing == "ready" || s.Closing == "blocked") && !voiceInTurn(s.State)
-	return voiceClosingText(s.Closing, s.State, resting && mayAsk(h.voiceLastText(s)))
+	closing := s.Closing
+	if s.ClosingUnchecked {
+		closing = closingUnchecked
+	}
+	return voiceClosingText(closing, s.State, resting && mayAsk(h.voiceLastText(s)))
 }

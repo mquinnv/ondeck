@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,7 +51,14 @@ func TestMayAsk(t *testing.T) {
 		{"answered, but near the end", "Was it merged? Yes, on Monday.", true},
 		{"after inline code", "Run `git push`?", true},
 		{"curly quotes", "It asks \u201cRun it?\u201d now.", true},
+		{"with a cry", "Really delete it?! The branch goes too.", true},
+		{"with a full stop", "Delete it?. It is merged.", true},
+		{"with a comma", "Delete it?, or keep it for now.", true},
+		{"trailing off", "Delete it?\u2026 or keep it.", true},
+		{"a dash after it", "Delete it?\u2014or keep it.", true},
+		{"full width", "\u5220\u9664\u5b83\uff1f\u8bf7\u56de\u7b54\u3002", true},
 		{"in an address", "See https://example.com/pr?id=3 for it.", false},
+		{"an empty query", "See https://example.com/pr?.x=3 and /a?,b=1 for it.", false},
 		{"in inline code", "It now matches `a ? b` and `c?`.", false},
 		{"early in a long message", "What was wrong?\n\n" + strings.Repeat("The cache was stale.\n\n", 30) + "It is fixed.", false},
 	} {
@@ -282,5 +290,79 @@ func TestVoiceEndDoesNotTrustAnOldRecord(t *testing.T) {
 		if _, lines := proposeID(t, h, "end", "web", "--force"); !slices.Equal(voiceWarns(lines), c.want) {
 			t.Errorf("%s: %q, want %q", c.name, voiceWarns(lines), c.want)
 		}
+	}
+}
+
+// What the phone holds for a session goes with it: it is read out, and more of
+// it since stops the run.
+func TestVoiceWarnsOfWhatThePhoneHolds(t *testing.T) {
+	const one, two, message = "A question it asked is set aside on the phone, still open.",
+		"2 questions it asked are set aside on the phone, still open.",
+		"A message from the phone is still waiting to go to it, and will be lost."
+	for _, args := range [][]string{{"end", "web"}, {"end", "web", "--force"}, {"transfer", "web", "work"}} {
+		for _, c := range []struct {
+			name      string
+			was, then [2]int
+			warn      []string
+			changed   bool
+		}{
+			{"none", [2]int{}, [2]int{}, nil, false},
+			{"both", [2]int{1, 1}, [2]int{1, 1}, []string{one, message}, false},
+			{"another question", [2]int{1, 0}, [2]int{2, 0}, []string{one}, true},
+			{"a message since", [2]int{2, 0}, [2]int{2, 1}, []string{two}, true},
+			{"answered since", [2]int{1, 0}, [2]int{}, []string{one}, false},
+		} {
+			hub, h, e, _, m := manageHub(t)
+			showWrap(hub, endSess())
+			held := c.was
+			hub.sideFn = func(s swSession) (int, int) {
+				if s.Name != "web" {
+					t.Errorf("asked about %s", s.Name)
+				}
+				return held[0], held[1]
+			}
+			id, lines := proposeID(t, h, args[0], args[1:]...)
+			got := slices.DeleteFunc(voiceWarns(lines), func(w string) bool { return w == warnUnchecked })
+			if !slices.Equal(got, c.warn) {
+				t.Errorf("%q, %s: warned %q, want %q", args, c.name, got, c.warn)
+			}
+			held = c.then
+			_, r := runVoiceID(h, id)
+			if acted := len(e.writes)+len(m.got()) > 0; (r.Result == "changed") != c.changed || acted == c.changed {
+				t.Errorf("%q, %s: %+v, acted %v", args, c.name, r, acted)
+			}
+		}
+	}
+}
+
+func TestSideCounts(t *testing.T) {
+	r, _, _, s := sideRemote(t, "Idle", "")
+	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Which colour?"}}})
+	r.side.wait(*s, "one more thing", nil)
+	if q, w := r.side.counts(*s); q != 2 || w != 1 {
+		t.Errorf("%d questions, %d messages", q, w)
+	}
+	other := *s
+	other.Created = 8
+	writeSidePane(t, "sid-2")
+	if q, w := r.side.counts(other); q != 0 || w != 0 {
+		t.Errorf("a later session of that name: %d questions, %d messages", q, w)
+	}
+}
+
+// The voice routes ask the phone remote that runs beside them.
+func TestVoiceKnowsThePhone(t *testing.T) {
+	var cfg Config
+	cfg.Web.Listen, cfg.Web.Control, cfg.Remote.Enabled = "127.0.0.1:0", true, true
+	t.Setenv("ONDECK_REMOTE_TOKEN", strings.Repeat("k", 40))
+	w, err := startSwitchboardWeb(cfg, func() (string, error) { return "", errors.New("none") }, func() (webAllow, error) { return webAllow{}, nil })
+	if err != nil || w == nil {
+		t.Fatalf("%v %v", w, err)
+	}
+	defer w.stop()
+	s := swSession{Name: "a", Created: 7}
+	w.phone.side.wait(s, "hello", nil)
+	if got := w.remote.sideWarnings(s); len(got) != 1 {
+		t.Errorf("%q", got)
 	}
 }

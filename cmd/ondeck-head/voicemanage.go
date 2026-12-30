@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,6 +24,16 @@ var voiceTransferWait = 80 * time.Second
 // which would lose its outcome and voice's claim on the session: longer than
 // swTransferRun lets one take.
 const voiceTransferActLimit = swTransferTimeout + 30*time.Second
+
+// voiceSleepWait is how long a run waits for the lobby's answer to a sleep, and
+// voiceSleepActLimit how long the session is held for one that comes later.
+// Variables for the tests.
+var (
+	voiceSleepWait     = remoteDeferTimeout
+	voiceSleepActLimit = 2 * time.Minute
+)
+
+const voiceSleepLate = "the lobby did not answer in time; check the list before retrying"
 
 // voicePrioritySettle is how long the lobby's list may still be without a
 // priority mark that was just set: a poll or two, with room to spare.
@@ -84,13 +95,33 @@ func (h *remoteHub) proposeSleep(ctx context.Context, args []string) (voiceDraft
 		return voiceDraft{}, refused
 	}
 	lines := []string{voiceTargetLine(s), voiceSleepLine}
+	now := h.nowFn()
+	reason, when, timed := voiceUntil(reason, now)
 	if reason != "" {
 		lines = append(lines, "REASON "+stripControls(reason))
 	}
+	var warns []string
+	if when != "" && !timed {
+		warns = []string{"Its reason has " + when + "."}
+	}
 	prompt := h.readVoicePrompt(ctx, s)
-	return voiceDraft{lines: voiceWarnLines(lines, prompt.warnings()), run: func(ctx context.Context) voiceRunResult {
+	return voiceDraft{lines: voiceWarnLines(lines, append(warns, prompt.warnings()...)), run: func(ctx context.Context) voiceRunResult {
 		return h.runVoiceSleep(ctx, s, sid, reason, prompt)
 	}}, ""
+}
+
+// voiceUntil reads a blocker for a time it waits for. With one, the time comes
+// back in it with its date, so that it stays what was said whenever the blocker
+// is read again, and when says it. A blocker that starts with "until" and has
+// none is only text, and when says that.
+func voiceUntil(reason string, now time.Time) (dated, when string, timed bool) {
+	if at, why, ok := untilInText(reason, now); ok {
+		return joinUntil(at.Format("Mon Jan 2 3:04 PM"), why), "until " + untilClock(at, now) + ", " + untilIn(at, now), true
+	}
+	if _, _, ok := cutUntil(reason); ok {
+		return reason, "no time that could be read, so it won't end by itself", false
+	}
+	return reason, "", false
 }
 
 // voiceSleepRefusal is why s may not sleep now, "" when it may. The lobby
@@ -111,7 +142,13 @@ func (h *remoteHub) runVoiceSleep(ctx context.Context, was swSession, sid, reaso
 	if !h.claimPane(was) {
 		return voiceRunResult{Result: "busy"}
 	}
-	defer h.releaseAnswer(was)
+	release := sync.OnceFunc(func() { h.releaseAnswer(was) })
+	held := false // for longer than the run
+	defer func() {
+		if !held {
+			release()
+		}
+	}()
 	h.mu.Lock()
 	sleep := h.sleepSessionFn
 	h.mu.Unlock()
@@ -127,8 +164,29 @@ func (h *remoteHub) runVoiceSleep(ctx context.Context, was swSession, sid, reaso
 		// would wipe it.
 		reason = sanitizeDeferReason(now.DeferReason)
 	}
-	if err := sleep(was.Name, reason, false); err != nil {
-		return voiceLobbyFailure(err)
+	// A lobby that is late still carries it out. Until it has answered, voice
+	// must not type into the session or close it.
+	done := make(chan error, 1)
+	acted := h.beginVoiceActFor(voiceSleepActLimit)
+	limit := time.AfterFunc(voiceSleepActLimit, release)
+	held = true
+	go func() {
+		err := sleep(was.Name, reason, false)
+		limit.Stop()
+		release()
+		acted()
+		if err == nil {
+			h.grants.revoke(was.Name, h.nowFn())
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			return voiceLobbyFailure(err)
+		}
+	case <-time.After(voiceSleepWait):
+		return voiceRunResult{Result: "not confirmed", Note: voiceSleepLate}
 	}
 	// The lobby does not report a kill that failed.
 	look, cancel := context.WithTimeout(ctx, tmuxCallTimeout)
@@ -181,9 +239,10 @@ func (h *remoteHub) proposeTransfer(ctx context.Context, args []string) (voiceDr
 	}
 	lines := []string{voiceTargetLine(s), fmt.Sprintf(voiceTransferLine, args[1])}
 	prompt := h.readVoicePrompt(ctx, s)
-	warns := append(voiceStateWarnings(s), prompt.warnings()...)
+	side := h.sideWarnings(s)
+	warns := slices.Concat(voiceStateWarnings(s), prompt.warnings(), side)
 	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
-		return h.runVoiceTransfer(ctx, s, sid, args[1], prompt)
+		return h.runVoiceTransfer(ctx, s, sid, args[1], prompt, side)
 	}}, ""
 }
 
@@ -214,7 +273,7 @@ func (h *remoteHub) voiceTransferChoice(s swSession, account string) (choice str
 // runVoiceTransfer transfers was, if it is still what was read out, and waits
 // for it as long as a run may. The transfer itself has no part in ctx: it goes
 // on whatever becomes of the run.
-func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, account string, prompt voicePrompt) voiceRunResult {
+func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, account string, prompt voicePrompt, side []string) voiceRunResult {
 	ctx, stop := context.WithTimeout(ctx, voiceTransferWait)
 	defer stop()
 	if !h.claimPane(was) {
@@ -225,7 +284,7 @@ func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, ac
 	if refused == "" {
 		choice, _ = h.voiceTransferChoice(now, account)
 		// It is on that account by now, or doing what he was not told of.
-		if choice == "" || voiceStateNews(was, now) {
+		if choice == "" || voiceStateNews(was, now) || voiceUnwarned(side, h.sideWarnings(now)) {
 			refused = "changed"
 		}
 	}
@@ -245,6 +304,9 @@ func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, ac
 	go func() {
 		line, err := h.transferFn(was.Name, choice, codex, "")
 		res := voiceTransferResult(line, err)
+		if res.Result == "transferred" {
+			h.grants.revoke(was.Name, h.nowFn())
+		}
 		teardownLogf("remote: voice transfer of %s to %s: %s %s", was.Name, account, res.Result, res.Note)
 		h.releaseAnswer(was)
 		acted()
@@ -387,21 +449,23 @@ func (h *remoteHub) serveVoiceDefer(w http.ResponseWriter, r *http.Request) {
 		writeVoiceRun(w, voiceRunResult{Result: refused})
 		return
 	}
-	target := swDeferTarget(s)
+	target, now := swDeferTarget(s), h.nowFn()
+	_, when, _ := voiceUntil(reason, now)
 	var args []string
 	switch {
 	case reason != "":
-		args = remoteDeferArgs(target, true, reason, time.Now())
+		args = remoteDeferArgs(target, true, reason, now)
 	case s.Deferred:
 		// Only the mark, as it is: the lobby's list may be a poll old, and
 		// the defer gone since.
 		value, _ := sleepEditMark(s)
 		args = []string{"set-option", "-t", target, deferOption, value}
 	default:
-		args = remoteDeferArgs(target, true, voiceDeferReason, time.Now())
+		args = remoteDeferArgs(target, true, voiceDeferReason, now)
 	}
 	res := h.voiceMark(r.Context(), s, "deferred", args)
 	if res.Result == "deferred" {
+		res.Note = when
 		h.mu.Lock()
 		h.voice.release(s.Name)
 		h.mu.Unlock()

@@ -122,6 +122,15 @@ func (gs *voiceGrants) revoke(session string, now time.Time) bool {
 	return had
 }
 
+// drop forgets g, if it still stands, and not one granted since.
+func (gs *voiceGrants) drop(g voiceGrant) {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	if cur, ok := gs.by[g.session]; ok && cur.at.Equal(g.at) {
+		delete(gs.by, g.session)
+	}
+}
+
 // noteTyped records what a covered run typed, if g still stands.
 func (gs *voiceGrants) noteTyped(g voiceGrant, text string) {
 	gs.mu.Lock()
@@ -309,6 +318,9 @@ func (h *remoteHub) voiceStanding(ctx context.Context, c voiceTmuxCmd, targets [
 	if refused != "" || now.sid != g.sid || now.pane != g.pane || now.pid != g.pid {
 		return g, "that is not the session he allowed any more", true
 	}
+	if why := h.voiceClosingWhy(ctx, g.session); why != "" {
+		return g, why, true
+	}
 	// With synchronize-panes on, tmux types into every pane of the window.
 	sync, err := h.tmuxFn(ctx, "display-message", "-p", "-t", now.pin, "#{pane_synchronized}")
 	if err != nil || sync.Exit != 0 || strings.TrimSpace(sync.Out) != "0" {
@@ -324,6 +336,31 @@ func (h *remoteHub) voiceStanding(ctx context.Context, c voiceTmuxCmd, targets [
 		return g, "its prompt already holds unsent text", true
 	}
 	return g, "", true
+}
+
+// voiceClosingWhy is why a permission does not cover the session name while it
+// closes, "" when nothing says that it does. A wrap-up asks before it deletes
+// the worktree and the branch, and that answer is always his. The lobby's list
+// is as old as its last poll, so the head's own word counts too.
+func (h *remoteHub) voiceClosingWhy(ctx context.Context, name string) string {
+	const closing = "the session is wrapping up or closing, and he answers that himself"
+	s, ok := h.lookup(name)
+	switch {
+	case !ok:
+		return "that session is not in the list any more"
+	case s.Closing != "":
+		return closing
+	case s.HeadPane == "":
+		return ""
+	}
+	phase, err := h.headOption(ctx, s.HeadPane, closingOption)
+	switch {
+	case err != nil:
+		return "whether the session is wrapping up couldn't be checked"
+	case phase != "":
+		return closing
+	}
+	return ""
 }
 
 // How long a covered text gets to show in the prompt before Enter.
@@ -463,9 +500,20 @@ type voiceAllowed struct {
 	Until   time.Time `json:"until"`
 }
 
-func (h *remoteHub) serveVoiceAllowed(w http.ResponseWriter, _ *http.Request) {
+// serveVoiceAllowed lists the permissions that cover something now. One whose
+// Claude has been replaced never will again, and is dropped.
+func (h *remoteHub) serveVoiceAllowed(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), voiceProposeBudget)
+	defer cancel()
 	v := voiceAllowedView{Allowed: []voiceAllowed{}}
 	for _, g := range h.grants.list(h.nowFn()) {
+		switch t, refused := h.voiceGrantTarget(ctx, g.session); {
+		case refused == "gone" || refused == "asleep":
+			continue
+		case refused == "" && (t.sid != g.sid || t.pane != g.pane || t.pid != g.pid):
+			h.grants.drop(g)
+			continue
+		}
 		v.Allowed = append(v.Allowed, voiceAllowed{g.session, g.until})
 	}
 	writeRemoteJSON(w, http.StatusOK, v)

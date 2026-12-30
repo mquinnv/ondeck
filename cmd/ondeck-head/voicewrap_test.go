@@ -48,8 +48,7 @@ func (w *wrapTmux) call(args []string) (voiceTmuxOut, error) {
 	}
 	delete(w.options, endResultOption)
 	if w.answer != nil {
-		_, stamp, _ := strings.Cut(args[len(args)-1], " ")
-		w.answer(w, stamp)
+		w.answer(w, strings.Fields(args[len(args)-1])[1])
 	}
 	return voiceTmuxOut{}, nil
 }
@@ -163,6 +162,7 @@ func TestVoiceWrapAnswers(t *testing.T) {
 		{name: "wrapup", answer: set(closingOption, "wrapup"), result: "wrapping up"},
 		{name: "blocked", answer: set(closingOption, "blocked"), result: "wrapping up"},
 		{name: "ready", answer: set(closingOption, "ready"), result: "wrapping up"},
+		{name: "back from a gate that proved nothing", before: closingUnchecked, answer: set(closingOption, "wrapup"), result: "wrapping up"},
 		{name: "back from ready", before: "ready", answer: set(closingOption, "wrapup"), result: "wrapping up"},
 		{name: "later", onRead: func(w *wrapTmux) {
 			if w.reads == 7 {
@@ -367,7 +367,7 @@ func TestVoiceEndRequestAgainstRealTmux(t *testing.T) {
 		t.Errorf("set: %q %v", v, err)
 	}
 	must("set-option", "-t", pane, endResultOption, "1754700000000000000 refused not ready")
-	stamp, err := hub.requestEnd(ctx, pane, endVerbWrapClean)
+	stamp, err := hub.requestEnd(ctx, pane, endVerbWrapClean, endSeen{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,10 +384,10 @@ func TestVoiceEndRequestAgainstRealTmux(t *testing.T) {
 	if _, _, ok := hub.endVerdictFor(ctx, pane, "1754700000000000001"); ok {
 		t.Error("took another request's verdict")
 	}
-	if _, err := hub.requestEnd(ctx, "%99", endVerbWrapClean); err == nil {
+	if _, err := hub.requestEnd(ctx, "%99", endVerbWrapClean, endSeen{}); err == nil {
 		t.Error("a request to a pane that is gone went through")
 	}
-	if _, err := hub.requestEnd(ctx, "", endVerbWrapClean); err == nil {
+	if _, err := hub.requestEnd(ctx, "", endVerbWrapClean, endSeen{}); err == nil {
 		t.Error("a request to no pane went through")
 	}
 }

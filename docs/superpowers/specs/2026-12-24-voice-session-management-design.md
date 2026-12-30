@@ -55,12 +55,46 @@ which `/done` only does to a clean one. So:
 - `wrap` sends a new verb, `wrapclean`: the first `x`, held to the stricter bar.
 - `propose end` sends a new verb, `endclean`: `end`, refused unless the gate was
   opened by that bar or by a worktree being gone.
-- `wrapclean` on a session whose gate a plain `x` had opened outside a worktree
-  types nothing: it goes back to watching under the stricter bar.
+- `wrapclean` on an open gate types nothing: it goes back to watching under the
+  stricter bar, for a fresh look.
+- `wrapclean` in the middle of a turn is refused. The command would wait behind
+  the turn, and could run long after the head had given up on it.
 
-The published phase does not say which bar opened a gate, so a gate that a plain
-`x` opened also shows as ready to end. The head then refuses `endclean` at the
-run, and says to wrap up first.
+A gate that a plain `x` opened outside a worktree is published as `ready
+unchecked`, as is one whose session works where the head can't tell. Voice does
+not call that ready to end, and `propose end` refuses it as `not_ready`. The desk
+and the phone treat it as any open gate.
+
+#### Which places are checked
+
+The gate's target is where the session was when the wrap-up began. That is not
+all of its work, so the gate also checks, each to be gone or clean and pushed:
+
+- a worktree that the session drives from the main checkout by its path (the one
+  that most of its last commands name). Once seen during a wrap-up it stays on
+  the list. If its path isn't known, the gate stays shut;
+- a worktree that the session enters during the wrap-up;
+- after the gate had opened and the session went on: where the session is then,
+  as the target, and the earlier places too. If its worktree is gone, the main
+  checkout has to be clean and pushed.
+
+The main checkout is not checked while a first wrap-up removes the worktree.
+`/done` leaves the session there, and a stray file in it is no work of this
+session's.
+
+These other places hold a gate shut under the strict bar (a `/done` typed by
+hand, `wrapclean`). A plain `x` opens as it always did, and is then published as
+unchecked if one of them is not clean.
+
+#### How long the evidence holds
+
+- An open gate closes on a new prompt, and on any turn: a task notification
+  starts one with no prompt, and a prompt can have the same words as the last.
+- While open, a gate that proves something is checked again every five seconds. A
+  strict one closes on what it finds, a plain `x` one is published as unchecked.
+- `endclean` takes one more reading, made for the request, and only then commits.
+  It is refused with the reason if that fails, or if the session went on
+  meanwhile.
 
 A head from before this change drops both verbs unread. The lobby then says that
 it got no answer, or that the session is still there. Nothing happens.
@@ -76,6 +110,12 @@ prompt holds a draft, or can't be read; the head looks again before it types.
 `propose end`, `sleep` and `transfer` warn about a draft. Their run reads the
 prompt again, and is refused as `changed` if it holds other text by then.
 
+The lobby reads the prompt some seconds before the head clears it. So an end
+request carries what was read out: that the prompt was empty or unreadable, or a
+hash of its text, and whether a question was showing. The head refuses if there
+is other text by then, or a question that was not there. A head from before this
+drops such a request, forced or not.
+
 ### Questions in plain text
 
 `/done` usually asks in plain text, and such a session is as idle as one that has
@@ -86,6 +126,12 @@ question answered there counts too, and only a request without a question mark
 
 - `propose end`, with or without `--force`, warns that one may be open, or that it couldn't be
   checked. The run is refused as `changed` if that warning is new.
+- Questions set aside in the phone remote, and messages waiting there, go with
+  the session. `propose end` and `transfer` count them, and a new one is
+  `changed`.
+- A standing permission never covers what is typed while a session is closing, in
+  any phase, so the answer to `/done` always needs his yes. The lobby's list is a
+  poll old, so it asks for the phase again at the head.
 - A wrap-up at rest on one says that it may be asking something. `list` reads the
   last message only of sessions that are closing.
 - `show` and `next` give the last 400 characters of a message. When there was
@@ -102,7 +148,9 @@ The run checks all of it again, and is refused as `changed` if there is somethin
 to warn of that was not read out.
 
 The work is looked at in the directory that the head's own gate judges, which its
-heartbeat records (`work_dir`). The lobby uses it only when the session's
+heartbeat records (`work_dir`), and in the other places above (`work_also`), each
+warned of by name. If the path of one isn't known, the record leaves out both, and
+the work is unknown. The lobby uses `work_dir` only when the session's
 transcript is filed under that directory or one above it. The transcript's folder
 alone can't tell: a session that enters a worktree can leave its transcript with
 the main checkout, which may be clean while the worktree is not.
@@ -114,7 +162,10 @@ wrap-up is at work, which can move to a worktree, and stops once it is ready.
 
 ### Sleep and transfer
 
-Sleep takes only an idle session. Transfer takes one in any state and warns of it.
+Sleep takes only an idle session. A time in its reason is settled at the proposal
+and read out with its day, so that a yes a minute later means the same time. If
+the lobby is late with it, the session stays held until it has answered, or for
+two minutes. Transfer takes one in any state and warns of it.
 Thinking, running a tool and compacting count as one state, a turn in progress;
 any other new state but idle is `changed`. A transfer still going after 80
 seconds carries on by itself, and the run says `STARTED, NOT FINISHED`.
@@ -145,5 +196,7 @@ turn. ondeck reads a trailing user record as a turn about to start.
 - Such a record means the session is at rest: Idle since its timestamp.
 - One record can name several tasks. All of them are retired, not only the
   first, or the rest would count as running and then as doubtful.
+- A restart does not lift a usage limit: with the notice after a limit's message,
+  the session stays Limited until the limit resets.
 - The harness's `queueTranscriptOnly` flag is not used: it is also on some 5,000
   ordinary completions, where the next record does start a turn.

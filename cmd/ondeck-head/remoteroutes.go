@@ -117,6 +117,10 @@ type remoteHub struct {
 	// are, is set before serving.
 	claude     ClaudeConfig
 	transferFn func(name, account string, codex bool, client string) (string, error)
+	// sideFn counts the open questions and the waiting messages that the phone
+	// remote holds for a session (remoteSide.counts), nil without one. Set
+	// before serving; it takes a lock of its own, and none of the hub's.
+	sideFn func(swSession) (questions, waiting int)
 }
 
 // newRemoteHub builds a hub wired to the live pane, transcript and model.

@@ -32,6 +32,10 @@ var (
 const (
 	voiceEndClean  = "END its wrap-up finished clean; this closes the session"
 	voiceEndForced = "END NOW without a finished wrap-up; this closes the session"
+	// Forced though its wrap-up has finished: it is at work on something, or
+	// the wrap-up proved nothing.
+	voiceEndBusy      = "END NOW its wrap-up has finished; this closes the session and stops anything it still runs"
+	voiceEndUnchecked = "END NOW its wrap-up ended without a check that its work is safe; this closes the session"
 
 	voiceStillThere = "it is still there; check with list"
 	voiceEndSilent  = briefTmuxSilent + "; check with list"
@@ -59,7 +63,7 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 	}
 	lines := []string{voiceTargetLine(s), voiceEndClean}
 	if force {
-		lines[1] = voiceEndForced
+		lines[1] = voiceForceLine(s)
 	}
 	// A wrap-up that finished clean has settled all but the prompt, and what
 	// it may be asking in plain text: outside a worktree the gate opens on a
@@ -75,6 +79,17 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
 		return h.runVoiceEnd(ctx, s, sid, prompt, warns, force)
 	}}, ""
+}
+
+// voiceForceLine is what a forced end of s does.
+func voiceForceLine(s swSession) string {
+	switch {
+	case s.Closing != "ready":
+		return voiceEndForced
+	case s.ClosingUnchecked:
+		return voiceEndUnchecked
+	}
+	return voiceEndBusy
 }
 
 // voiceTargetLine names the session a proposal would close.
@@ -123,7 +138,7 @@ func voiceEndRefusal(s swSession, force bool) string {
 		return "desk"
 	case force && (s.Closing == "exiting" || !known || !remoteForceAllowed(kind)):
 		return "busy"
-	case !force && (s.Closing != "ready" || !known || !remoteEndAllowed(kind)):
+	case !force && (s.Closing != "ready" || s.ClosingUnchecked || !known || !remoteEndAllowed(kind)):
 		return "not_ready"
 	}
 	return ""
@@ -138,8 +153,11 @@ func (h *remoteHub) endWarnings(ctx context.Context, s swSession, prompt voicePr
 // endStateWarnings says what s is in the middle of.
 func endStateWarnings(s swSession) []string {
 	warns := voiceStateWarnings(s)
-	if s.Closing != "ready" {
+	switch {
+	case s.Closing != "ready":
 		warns = append(warns, "Its wrap-up has not finished.")
+	case s.ClosingUnchecked:
+		warns = append(warns, "Its wrap-up did not check that its work is safe.")
 	}
 	return warns
 }
@@ -183,6 +201,20 @@ func (h *remoteHub) readVoicePrompt(ctx context.Context, s swSession) voicePromp
 	return voicePrompt{text: text}
 }
 
+// seen is p for the head, which looks once more before it clears the prompt. was
+// is the session as it was read out.
+func (p voicePrompt) seen(was swSession) endSeen {
+	kind, _ := publishedStateKind(was.State)
+	seen := endSeen{known: true, prompt: endSeenEmpty, dialog: teardownAwaitingAnswer(kind)}
+	switch {
+	case p.unread:
+		seen.prompt = endSeenUnread
+	case p.text != "":
+		seen.prompt = endSeenHash(p.text)
+	}
+	return seen
+}
+
 // warnings says what closing the session would do to unsent text in its
 // prompt, nothing when the prompt is empty.
 func (p voicePrompt) warnings() []string {
@@ -198,75 +230,118 @@ func (p voicePrompt) warnings() []string {
 // voiceWorkWarnings says what is not committed and pushed where s works,
 // nothing when all of it is.
 func (h *remoteHub) voiceWorkWarnings(ctx context.Context, s swSession) []string {
-	dir := h.voiceWorkDir(s)
+	dir, also := h.voiceWorkDir(s)
 	if dir == "" {
 		return []string{voiceWorkUnknown}
 	}
+	warns := voicePlaceWarnings(ctx, dir, voiceItself)
+	for _, dir := range also {
+		// A worktree that is gone has nothing left to lose.
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			continue
+		}
+		name := stripControls(filepath.Base(dir))
+		p := voicePlace{has: "The other checkout it works in, " + name + ", has", branch: "The branch of " + name + ", which it also works in,", work: "the work in " + name}
+		if voiceNoCheckout(dir) {
+			warns = append(warns, p.workUnknown())
+			continue
+		}
+		warns = append(warns, voicePlaceWarnings(ctx, dir, p)...)
+	}
+	return warns
+}
+
+// voicePlace is how a directory where a session works is spoken of.
+type voicePlace struct{ has, branch, work string }
+
+// voiceItself is the one the session sits in.
+var voiceItself = voicePlace{has: "It has", branch: "Its branch", work: "its work"}
+
+func (p voicePlace) workUnknown() string {
+	return "Whether " + p.work + " is committed and pushed couldn't be checked."
+}
+
+func (p voicePlace) pushUnknown() string {
+	if p == voiceItself {
+		return voicePushUnknown
+	}
+	return "Whether " + p.work + " is pushed couldn't be checked."
+}
+
+// voicePlaceWarnings says what is not committed and pushed in the checkout dir.
+func voicePlaceWarnings(ctx context.Context, dir string, p voicePlace) []string {
 	reason := gitCleanReason(ctx, dir)
 	if reason != "dirty tree" {
-		return voicePushWarnings(ctx, reason, voiceWorkUnknown)
+		return voicePushWarnings(ctx, reason, p.workUnknown(), p)
 	}
 	// It stops at the first reason, and there may be commits to lose as well.
-	return append([]string{"It has uncommitted changes."},
-		voicePushWarnings(ctx, gitPushReason(ctx, dir), voicePushUnknown)...)
+	return append([]string{p.has + " uncommitted changes."},
+		voicePushWarnings(ctx, gitPushReason(ctx, dir), p.pushUnknown(), p)...)
 }
 
 // voicePushWarnings is a reason of gitPushReason's in words, unknown for any
 // that is no answer.
-func voicePushWarnings(ctx context.Context, reason, unknown string) []string {
+func voicePushWarnings(ctx context.Context, reason, unknown string, p voicePlace) []string {
 	switch {
 	case reason == "":
 		return nil
 	case reason == "unpushed":
-		return []string{"It has commits that aren't pushed."}
+		return []string{p.has + " commits that aren't pushed."}
 	// Out of time, git fails in the way that is taken for no upstream.
 	case reason == "no upstream" && ctx.Err() == nil:
-		return []string{"Its branch has no upstream, so whether its commits are pushed is unknown."}
+		return []string{p.branch + " has no upstream, so whether its commits are pushed is unknown."}
 	}
 	return []string{unknown}
 }
 
 // voiceWorkDir is the directory s works in, by its head's heartbeat, "" when
 // that can't be told or is not a checkout any more. One that is gone altogether
-// is left to git, which fails there.
+// is left to git, which fails there. also are the others it works in.
 //
 // The session can have moved since: into a worktree from a main checkout that is
 // clean. So an old record says nothing, and the directory must be the one that
 // the transcript is filed under, or one inside it, since a session that enters a
 // worktree can leave its transcript with the main checkout.
-func (h *remoteHub) voiceWorkDir(s swSession) string {
-	dir, stale := "", time.Now().Add(-sessionRecordStale).Unix()
+func (h *remoteHub) voiceWorkDir(s swSession) (dir string, also []string) {
+	stale := time.Now().Add(-sessionRecordStale).Unix()
 	for _, r := range readSessionRecords(heartbeatDirFn()) {
 		// A record outlives a session that was killed, and may be of an
 		// earlier one of this name.
 		if r.Rec.SessionName == s.Name && r.Rec.LastSeen >= s.Created {
 			if r.Rec.LastSeen < stale {
-				return ""
+				return "", nil
 			}
 			// "" from an older head, whose ClaudeCwd can be the main checkout
 			// of a worktree session with nothing to tell.
-			dir = r.Rec.WorkDir
+			dir, also = r.Rec.WorkDir, r.Rec.WorkAlso
 			break
 		}
 	}
 	if dir == "" || s.ClaudePane == "" {
-		return ""
+		return "", nil
 	}
 	path, ok := h.transcriptFn(s.ClaudePane)
 	filed := filepath.Base(filepath.Dir(path))
 	if !ok || !slices.ContainsFunc(ancestors(dir), func(d string) bool { return claudeProjectDirName(d) == filed }) {
-		return ""
+		return "", nil
 	}
-	// A removed worktree can leave its directory behind, and git would then
-	// answer for the main checkout around it.
+	if voiceNoCheckout(dir) {
+		return "", nil
+	}
+	return dir, also
+}
+
+// voiceNoCheckout reports whether dir is in a worktree that was removed. That
+// can leave its directory behind, and git would then answer for the main
+// checkout around it.
+func voiceNoCheckout(dir string) bool {
 	const worktrees = "/.claude/worktrees/"
 	if repo, rest, ok := strings.Cut(dir, worktrees); ok {
 		name, _, _ := strings.Cut(rest, "/")
-		if _, err := os.Stat(filepath.Join(repo+worktrees+name, ".git")); err != nil {
-			return ""
-		}
+		_, err := os.Stat(filepath.Join(repo+worktrees+name, ".git"))
+		return err != nil
 	}
-	return dir
+	return false
 }
 
 // findSession is the tmux ID ("$3") of the session with exactly this name. The
@@ -342,7 +417,7 @@ func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, 
 	}
 	wait, stop := context.WithTimeout(ctx, voiceEndWait)
 	defer stop()
-	stamp, err := h.requestEnd(wait, was.HeadPane, verb)
+	stamp, err := h.requestEnd(wait, was.HeadPane, verb, prompt.seen(was))
 	if err != nil {
 		teardownLogf("remote: voice end %s: asking its head: %v", was.Name, err)
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -358,6 +433,7 @@ func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, 
 		gone, known := h.sessionGone(wait, sid)
 		switch {
 		case gone:
+			h.grants.revoke(was.Name, h.nowFn())
 			return voiceRunResult{Result: "ended"}
 		case known:
 			note = voiceStillThere

@@ -18,6 +18,8 @@ const (
 	endTarget = "TARGET web (web)"
 	endClean  = "END its wrap-up finished clean; this closes the session"
 	endForced = "END NOW without a finished wrap-up; this closes the session"
+	endBusy   = "END NOW its wrap-up has finished; this closes the session and stops anything it still runs"
+	endLax    = "END NOW its wrap-up ended without a check that its work is safe; this closes the session"
 
 	warnUnchecked = "Whether its work is committed and pushed couldn't be checked."
 	warnNotReady  = "Its wrap-up has not finished."
@@ -120,6 +122,7 @@ func TestVoiceEndRefusals(t *testing.T) {
 		{"codex", endSessWith(func(s *swSession) { s.Codex = true }), "desk", "desk"},
 		{"no head", endSessWith(func(s *swSession) { s.HeadPane = "" }), "desk", "desk"},
 		{"a head in another session", endSessWith(func(s *swSession) { s.HeadPane = "%2" }), "changed", "changed"},
+		{"ready, but unchecked", endSessWith(func(s *swSession) { s.ClosingUnchecked = true }), "not_ready", ""},
 		{"nothing closing", closing(""), "not_ready", ""},
 		{"wrapping up", closing("wrapup"), "not_ready", ""},
 		{"blocked wrap-up", closing("blocked"), "not_ready", ""},
@@ -242,6 +245,8 @@ func TestVoiceEndLines(t *testing.T) {
 			pr("OPEN", true)(s)
 			s.Closing, s.State = "blocked", "Asking"
 		}, forced: []string{"It is asking a question.", warnNotReady, "It has uncommitted changes.", "Its pull request 1306 is still open.", warnDraft}},
+		{name: "finished unchecked", dir: clean, sess: func(s *swSession) { s.ClosingUnchecked = true },
+			forced: []string{"Its wrap-up did not check that its work is safe."}},
 		{name: "background tasks", dir: clean, sess: func(s *swSession) { s.State = "Background:2" },
 			forced: []string{"It is idle, two background tasks running."}},
 	} {
@@ -269,7 +274,13 @@ func TestVoiceEndLines(t *testing.T) {
 			if c.clean != nil {
 				check(endClean, c.clean, "web")
 			}
-			check(endForced, c.forced, "web", "--force")
+			head := endForced
+			if s.ClosingUnchecked {
+				head = endLax
+			} else if s.Closing == "ready" {
+				head = endBusy
+			}
+			check(head, c.forced, "web", "--force")
 			if len(e.writes) != 0 || len(b.keys) != 0 {
 				t.Errorf("proposing wrote %q, pressed %q", e.writes, b.keys)
 			}
@@ -538,7 +549,7 @@ func TestVoiceEndPushOutOfTime(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	const unknown = "Whether its commits are pushed couldn't be checked."
-	if got := voicePushWarnings(ctx, "no upstream", voicePushUnknown); !slices.Equal(got, []string{unknown}) {
+	if got := voicePushWarnings(ctx, "no upstream", voicePushUnknown, voiceItself); !slices.Equal(got, []string{unknown}) {
 		t.Errorf("%q", got)
 	}
 }
@@ -646,4 +657,63 @@ func TestVoiceSessionGoneAgainstRealTmux(t *testing.T) {
 	is("killed", true, true)
 	tm("kill-server")
 	is("no server", false, false)
+}
+
+// A worktree that the session drives from elsewhere is part of its work.
+func TestVoiceEndLooksAtTheOtherCheckouts(t *testing.T) {
+	main, tree := gateRepo(t)
+	soil(t, tree)
+	runGitTest(t, tree, "commit", "-q", "--allow-empty", "-m", "local")
+	left := filepath.Join(main, ".claude", "worktrees", "left") // of one removed
+	if err := os.MkdirAll(left, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hub, h, e, _ := endHub(t)
+	e.says(t, main, "All done.")
+	if err := writeSessionRecord(heartbeatDirFn(), sessionRecord{SessionName: "web", SessionID: "abc", ClaudeCwd: main,
+		WorkDir: main, WorkAlso: []string{filepath.Join(main, ".claude", "worktrees", "gone"), tree, left}, LastSeen: time.Now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	showWrap(hub, endSess())
+	_, lines := proposeID(t, h, "end", "web", "--force")
+	if got, want := voiceWarns(lines), []string{
+		"The other checkout it works in, w, has uncommitted changes.",
+		"The other checkout it works in, w, has commits that aren't pushed.",
+		"Whether the work in left is committed and pushed couldn't be checked.",
+	}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// The head gets what was read out, to compare with what is there when it types.
+func TestVoiceEndSaysWhatWasReadOut(t *testing.T) {
+	for _, c := range []struct {
+		name, rows, screen, state string
+		force                     bool
+		want                      endSeen
+	}{
+		{name: "nothing", want: endSeen{known: true, prompt: "-"}},
+		{name: "a draft", rows: "half a thought", want: endSeen{known: true, prompt: endSeenHash("half a thought")}},
+		{name: "unread", screen: "$ ", want: endSeen{known: true, prompt: "?"}},
+		{name: "asking", state: "Asking", force: true, want: endSeen{known: true, prompt: "-", dialog: true}},
+	} {
+		hub, h, e, b := endHub(t)
+		b.rows, b.screen = []string{c.rows}, c.screen
+		args := []string{"web"}
+		if c.force {
+			args = append(args, "--force")
+		}
+		if c.state != "" {
+			showWrap(hub, endSessWith(func(s *swSession) { s.State = c.state }))
+		}
+		id, _ := proposeID(t, h, "end", args...)
+		runVoiceID(h, id)
+		if len(e.writes) != 1 {
+			t.Fatalf("%s: wrote %q", c.name, e.writes)
+		}
+		raw := e.writes[0][len(e.writes[0])-1]
+		if _, _, ok := parseEndRequest(raw); !ok || endRequestSeen(raw) != c.want {
+			t.Errorf("%s: %q", c.name, raw)
+		}
+	}
 }
