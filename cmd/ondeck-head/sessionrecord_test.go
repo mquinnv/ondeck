@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +21,7 @@ func TestSessionRecordRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readSessionRecords(dir)
-	if len(got) != 1 || got[0].Rec != r {
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Rec, r) {
 		t.Fatalf("got %+v, want one record %+v", got, r)
 	}
 	if got[0].Path != sessionRecordFile(dir, "remix-2") {

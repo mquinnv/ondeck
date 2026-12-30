@@ -728,7 +728,20 @@ type teardownProbeMsg struct {
 	worktreeGone bool
 	cleanReason  string
 	checkedClean bool
-	gen          int
+	// alsoReason is what the first of the other places (model.teardownAlso)
+	// not clean and pushed has against it, and alsoDir that place.
+	alsoReason, alsoDir string
+	// places is how many of those it looked at. The session can go to one more
+	// while it runs, and it then says too little.
+	places int
+	gen    int
+}
+
+// endCleanProbeMsg is the probe an endclean request, stamped at, asked for:
+// what it says decides whether the session is ended.
+type endCleanProbeMsg struct {
+	teardownProbeMsg
+	at time.Time
 }
 
 // claudeGoneMsg reports whether the pane /exit was typed into has exited.
@@ -1188,16 +1201,38 @@ func teardownSend(selfPane, paneDir, text string, kind teardownSendKind, cancell
 // directory when the session's cwd is unknown or has left the launch repo (see
 // captureTeardownTarget).
 // checkClean selects the auto/non-worktree evidence (git cleanliness) instead
-// of worktree-goneness; both run under the same deadline.
-func teardownProbeCmd(workDir, mainCheckout string, checkClean bool) tea.Cmd {
+// of worktree-goneness; both run under the same deadline. also are the other
+// places the session works in (model.teardownAlso).
+func teardownProbeCmd(workDir, mainCheckout string, checkClean bool, also ...string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 		defer cancel()
+		msg := teardownProbeMsg{places: len(also)}
 		if checkClean {
-			return teardownProbeMsg{cleanReason: gitCleanReason(ctx, workDir), checkedClean: true}
+			msg.cleanReason, msg.checkedClean = gitCleanReason(ctx, workDir), true
+		} else {
+			msg.worktreeGone = worktreeIsGone(ctx, workDir, mainCheckout)
 		}
-		return teardownProbeMsg{worktreeGone: worktreeIsGone(ctx, workDir, mainCheckout)}
+		for _, dir := range also {
+			if msg.alsoReason = placeReason(dir, mainCheckout); msg.alsoReason != "" {
+				msg.alsoDir = dir
+				break
+			}
+		}
+		return msg
 	}
+}
+
+// placeReason is why the work in dir could be lost, "" when dir is a worktree
+// that is gone or a checkout that is clean and pushed. It has a deadline of its
+// own.
+func placeReason(dir, mainCheckout string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+	defer cancel()
+	if worktreeIsGone(ctx, dir, mainCheckout) {
+		return ""
+	}
+	return gitCleanReason(ctx, dir)
 }
 
 // paneExited reports whether pane has left a listPanes listing — the one

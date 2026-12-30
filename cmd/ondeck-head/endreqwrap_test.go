@@ -54,8 +54,8 @@ func TestHandleEndRequestWrap(t *testing.T) {
 }
 
 // wrapclean is wrap held to a clean, pushed tree: the same refusals, the
-// strict bar once armed, and from a gate a plain `x` opened outside a worktree
-// a watch under that bar instead of a second wrap-up.
+// strict bar once armed, and from an open gate a watch under that bar instead of
+// a second wrap-up. A turn in progress would leave the command waiting.
 func TestHandleEndRequestWrapClean(t *testing.T) {
 	start := time.Unix(1754700000, 0)
 	now := start.Add(10 * time.Minute)
@@ -71,14 +71,15 @@ func TestHandleEndRequestWrapClean(t *testing.T) {
 		refused    string
 	}{
 		{"idle arms", teardownIdle, State{Kind: StateIdle}, true, false, teardownSent, ""},
-		{"busy arms, as x does", teardownIdle, State{Kind: StateThinking}, true, false, teardownSent, ""},
+		{"busy", teardownIdle, State{Kind: StateThinking}, true, false, teardownIdle, "claude is busy"},
+		{"in a tool", teardownIdle, State{Kind: StateTool}, true, false, teardownIdle, "claude is busy"},
 		{"already wrapping", teardownSent, State{Kind: StateThinking}, false, false, teardownSent, underWay},
 		{"direct", teardownDirect, State{Kind: StateIdle}, false, false, teardownDirect, underWay},
 		{"exiting", teardownExiting, State{Kind: StateIdle}, false, false, teardownExiting, "already exiting"},
 		{"starting", teardownIdle, State{Kind: StateWaiting}, true, false, teardownIdle, "claude is still starting"},
 		{"blocked", teardownIdle, State{Kind: StateBlocked, ToolName: blockedAccount}, true, false, teardownIdle, remoteExitAccountNote},
-		{"ready, in a worktree", teardownReady, State{Kind: StateIdle}, true, false, teardownReady, underWay},
-		{"ready, already strict", teardownReady, State{Kind: StateIdle}, false, true, teardownReady, underWay},
+		{"ready, in a worktree", teardownReady, State{Kind: StateIdle}, true, false, teardownSent, ""},
+		{"ready, already strict", teardownReady, State{Kind: StateIdle}, false, true, teardownSent, ""},
 		{"ready but blocked", teardownReady, State{Kind: StateBlocked, ToolName: blockedAccount}, false, false, teardownReady, remoteExitAccountNote},
 		{"ready on a plain x", teardownReady, State{Kind: StateIdle}, false, false, teardownSent, ""},
 	} {
@@ -103,7 +104,7 @@ func TestHandleEndRequestWrapClean(t *testing.T) {
 			if c.refused == "" && got.teardownGen == m.teardownGen {
 				t.Error("a probe of the earlier arm could still open the gate")
 			}
-			// Only the plain-x gate counts as submitted: nothing is typed there,
+			// Only an open gate counts as submitted: nothing is typed there,
 			// while from idle the command is still on its way.
 			if c.refused == "" && got.teardownSubmitted != (c.phase == teardownReady) {
 				t.Errorf("teardownSubmitted = %v", got.teardownSubmitted)
@@ -239,6 +240,8 @@ func TestHandleEndRequestEndClean(t *testing.T) {
 		m.startedAt = start
 		m.teardown, m.state, m.teardownInWorktree, m.teardownAuto = phase, st, inWorktree, auto
 		got, _ := m.handleEndRequest(endRequestValue(verb, now), now)
+		// The probe it waits for finds nothing wrong.
+		got, _ = got.endAfterProbe(endCleanProbeMsg{teardownProbeMsg{worktreeGone: true, checkedClean: true, gen: m.teardownGen}, now}, now)
 		return got
 	}
 	idle := State{Kind: StateIdle}

@@ -155,7 +155,7 @@ func TestHeadGitRunsNothingFromRepoConfig(t *testing.T) {
 		t.Errorf("repoOwnerOf placement = %v, want repoOwned", p)
 	}
 	_ = worktreeIsGone(ctx, filepath.Join(dir, "elsewhere"), dir)
-	_ = resolveLinkedWorktreeRoots(dir)
+	_, _ = resolveLinkedWorktreeRoots(dir)
 	_ = resolveGitWorktreeName(dir)
 	if o, err := gitOrigin(ctx, dir); err != nil || !strings.Contains(o, "example.invalid") {
 		t.Errorf("gitOrigin = %q, %v", o, err)
@@ -311,7 +311,7 @@ func TestHeadGitNeverLazyFetches(t *testing.T) {
 	_ = mainCheckoutFor(dir)
 	_, _ = repoOwnerOf(dir)
 	_ = worktreeIsGone(ctx, filepath.Join(dir, "elsewhere"), dir)
-	_ = resolveLinkedWorktreeRoots(dir)
+	_, _ = resolveLinkedWorktreeRoots(dir)
 	_ = resolveGitWorktreeName(dir)
 	_, _ = gitOrigin(ctx, dir)
 	if got := ranFromRepo(t, marks); len(got) > 0 {

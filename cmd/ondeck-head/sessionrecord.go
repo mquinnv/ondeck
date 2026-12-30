@@ -37,10 +37,13 @@ type sessionRecord struct {
 	// teardown gate judges it (teardownTarget). Unlike ClaudeCwd, which says
 	// where to resume, it follows a session into a worktree. "" when the head
 	// did not know it.
-	WorkDir  string `json:"work_dir,omitempty"`
-	State    string `json:"state"`
-	Topic    string `json:"topic,omitempty"`
-	LastSeen int64  `json:"last_seen"`
+	WorkDir string `json:"work_dir,omitempty"`
+	// WorkAlso are the other places it works in: a worktree it drives from the
+	// main checkout, and what a wrap-up at work has to check (teardownAlso).
+	WorkAlso []string `json:"work_also,omitempty"`
+	State    string   `json:"state"`
+	Topic    string   `json:"topic,omitempty"`
+	LastSeen int64    `json:"last_seen"`
 	// Deferred and DeferReason carry the session's defer mark and blocker
 	// (deferpub.go). Those live as tmux session options, which die with the
 	// tmux server, so the record is the only copy a reboot leaves behind —

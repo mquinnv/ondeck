@@ -93,6 +93,9 @@ type swSession struct {
 	// the client here, since a closing session that waits is waiting on the
 	// human.
 	Closing string
+	// ClosingUnchecked: Closing is ready, but the work was not shown to be
+	// safe (closingUnchecked).
+	ClosingUnchecked bool
 	// EndResult mirrors @claudemux_end_result: the head's raw verdict on a
 	// remote end request it did not carry through (see endResultOption), ""
 	// when none or the listing predates the field. Only the web remote reads
@@ -374,7 +377,7 @@ func buildSwSnapshot(sessOut, paneOut, clientOut, selfPane string) swSnapshot {
 			sess.Description = f[12]
 		}
 		if len(f) >= 14 {
-			sess.Closing = f[13]
+			sess.Closing, sess.ClosingUnchecked = parseClosing(f[13])
 		}
 		if len(f) >= 18 {
 			if repo, num, ok := parsePROption(f[17]); ok {

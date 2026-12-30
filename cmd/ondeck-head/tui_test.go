@@ -2514,6 +2514,13 @@ func pollPrompt(m model, prompt string, now time.Time) (model, tea.Cmd) {
 	return next.(model), cmd
 }
 
+// pollReply delivers claude's last words of a turn.
+func pollReply(m model, text string, now time.Time) (model, tea.Cmd) {
+	next, cmd := m.Update(dataMsg{time: now, rateLimitErr: errors.New("no rate limits in this test"),
+		newEvents: []Event{{Type: "assistant", UserText: text, Timestamp: now.Format(time.RFC3339)}}})
+	return next.(model), cmd
+}
+
 // pollSkill delivers one assistant turn calling the Skill tool, as the
 // transcript records Claude running a skill.
 func pollSkill(m model, id, skill string, sidechain bool, now time.Time) (model, tea.Cmd) {
@@ -2829,6 +2836,13 @@ func TestTeardownAutoArmIgnoredWhenAlreadyArmed(t *testing.T) {
 		armedAt := time.Now().Add(-3 * time.Second)
 		m.teardownAt = armedAt
 		got, _ := pollPrompt(m, "/ameriglide-core:done", time.Now())
+		// An open gate goes back to watching, as for any turn.
+		if phase == teardownReady {
+			if got.teardown != teardownSent || got.teardownAuto {
+				t.Errorf("ready: phase %v, auto %v", got.teardown, got.teardownAuto)
+			}
+			continue
+		}
 		if got.teardown != phase {
 			t.Errorf("phase = %v, want %v (unchanged)", got.teardown, phase)
 		}
@@ -3267,9 +3281,8 @@ func TestTeardownProbeMsgIgnoresWrongMode(t *testing.T) {
 // A ready gate is evidence gathered at the moment it opened, not a standing
 // guarantee. type /done at noon -> ready latches; keep working; press x at
 // 5pm -> without this check it sends /exit immediately on stale evidence. A
-// new prompt landing while ready -- unless it is the wrap-up command itself,
-// which is a legitimate re-arm -- closes the gate, which must be re-earned
-// from a fresh probe (see reopenTeardownGate).
+// turn seen while ready, the wrap-up command's own included, closes the gate,
+// which must be re-earned from a fresh probe (see reopenTeardownGate).
 func TestTeardownReadyClosesOnResumedWork(t *testing.T) {
 	// Seed a first prompt so there is a real lastTyped value to edge away
 	// from, then arm to teardownReady the way other tests do: set the phase
@@ -3292,7 +3305,7 @@ func TestTeardownReadyClosesOnResumedWork(t *testing.T) {
 	})
 
 	t.Run("no new prompt does not abort", func(t *testing.T) {
-		m := base
+		m, _ := pollReply(base, "Done.", time.Now())
 		m.teardown = teardownReady
 		got, _ := pollPrompt(m, "", time.Now())
 		if got.teardown != teardownReady {
@@ -3300,12 +3313,12 @@ func TestTeardownReadyClosesOnResumedWork(t *testing.T) {
 		}
 	})
 
-	t.Run("the edge landing on the wrap-up command itself does not abort", func(t *testing.T) {
-		m := base
+	t.Run("the wrap-up command again is watched again", func(t *testing.T) {
+		m, _ := pollReply(base, "Done.", time.Now())
 		m.teardown = teardownReady
 		got, _ := pollPrompt(m, "/done", time.Now())
-		if got.teardown != teardownReady {
-			t.Errorf("phase = %v, want teardownReady; re-typing the wrap-up command is not resumed work", got.teardown)
+		if got.teardown != teardownSent || !got.teardownSubmitted {
+			t.Errorf("phase = %v, submitted %v; want a watch on the wrap-up that is running", got.teardown, got.teardownSubmitted)
 		}
 	})
 }

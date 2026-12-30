@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,47 @@ type recordRetryMsg struct{}
 var recordWriteHealth struct {
 	mu      sync.Mutex
 	failing string // the failing condition, "" while writes succeed
+}
+
+// recordOrder keeps this process's record writes in order. Each finds out some
+// things first, which can take longer than the next one does.
+type recordOrder struct {
+	mu   sync.Mutex
+	last map[string]time.Time // by path, what the last write or removal was as of
+}
+
+var recordWrites recordOrder
+
+// write writes r as of at, unless a later one has been written or the record
+// has been removed since.
+func (o *recordOrder) write(dir string, r sessionRecord, at time.Time) (written bool, err error) {
+	path := sessionRecordFile(dir, r.SessionName)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if at.Before(o.last[path]) {
+		return false, nil
+	}
+	if err := writeSessionRecord(dir, r); err != nil {
+		return false, err
+	}
+	o.noteLocked(path, at)
+	return true, nil
+}
+
+func (o *recordOrder) noteLocked(path string, at time.Time) {
+	if o.last == nil {
+		o.last = map[string]time.Time{}
+	}
+	o.last[path] = at
+}
+
+// remove runs do, which takes the record of the session name away, and lets no
+// earlier write bring it back.
+func (o *recordOrder) remove(dir, name string, at time.Time, do func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.noteLocked(sessionRecordFile(dir, name), at)
+	do()
 }
 
 // recordWriteFailed logs one failed record write: to the warning log when
@@ -162,6 +204,15 @@ func (m model) heartbeatCmd(dir string, now time.Time) tea.Cmd {
 	r, selfPane := m.sessionRecordFor(now), m.selfPane
 	cwd, workDir, mainCheckout, inWorktree := m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree
 	jsonlPath := m.jsonlPath
+	var also []string
+	if m.teardown == teardownSent {
+		also = m.teardownAlso
+	}
+	if m.drivesWorktree() && !slices.Contains(also, m.cmdWorktreePath) {
+		also = append(slices.Clone(also), m.cmdWorktreePath)
+	}
+	// A place that has no name can't be looked at, so neither can the work.
+	known := !slices.Contains(also, "")
 	return func() tea.Msg {
 		// A head that restarted after the worktree went has only the record
 		// it is about to replace to tell it where the session ran.
@@ -173,8 +224,8 @@ func (m model) heartbeatCmd(dir string, now time.Time) tea.Cmd {
 				}
 			}
 		}
-		if wd, _, guess := teardownTarget(cwd, workDir, mainCheckout, inWorktree); !guess {
-			r.WorkDir = wd
+		if wd, _, guess := teardownTarget(cwd, workDir, mainCheckout, inWorktree); !guess && known {
+			r.WorkDir, r.WorkAlso = wd, also
 		}
 		return writeRecordCmd(selfPane, dir, r, now)()
 	}
@@ -293,7 +344,9 @@ func writeRecordCmd(selfPane, dir string, r sessionRecord, at time.Time) tea.Cmd
 			recordWriteFailed("unusable lookup", "record write: unusable tmux lookup pane=%s out=%q", selfPane, out)
 			return nil
 		}
-		if err := writeSessionRecord(dir, r); err != nil {
+		if written, err := recordWrites.write(dir, r, at); err == nil && !written {
+			return nil
+		} else if err != nil {
 			recordWriteFailed("write", "record write failed session=%s err=%v", r.SessionName, err)
 			return nil
 		}

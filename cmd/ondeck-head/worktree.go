@@ -88,19 +88,23 @@ func linkedWorktreeRoots(cwd string, now time.Time) []worktreeRoot {
 			return e.roots
 		}
 	}
-	roots := resolveLinkedWorktreeRoots(cwd)
+	roots, ok := resolveLinkedWorktreeRoots(cwd)
+	if v, was := worktreeListCache.Load(cwd); !ok && was {
+		roots = v.(worktreeListEntry).roots // git failing says nothing about them
+	}
 	worktreeListCache.Store(cwd, worktreeListEntry{roots: roots, at: now})
 	return roots
 }
 
-func resolveLinkedWorktreeRoots(cwd string) []worktreeRoot {
+// resolveLinkedWorktreeRoots asks git. ok is false when it did not answer.
+func resolveLinkedWorktreeRoots(cwd string) (roots []worktreeRoot, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	gitRevParseCalls.Add(1)
 	out, err := gitCmd(ctx, cwd,
 		"worktree", "list", "--porcelain").Output()
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	// Porcelain lists the main worktree first, then each linked one, each as a
 	// block beginning "worktree <abs-path>". Drop the first (main); the rest are
@@ -112,13 +116,33 @@ func resolveLinkedWorktreeRoots(cwd string) []worktreeRoot {
 		}
 	}
 	if len(paths) <= 1 {
-		return nil
+		return nil, true
 	}
-	roots := make([]worktreeRoot, 0, len(paths)-1)
+	roots = make([]worktreeRoot, 0, len(paths)-1)
 	for _, p := range paths[1:] {
 		roots = append(roots, worktreeRoot{path: p, name: filepath.Base(p)})
 	}
-	return roots
+	return roots, true
+}
+
+// worktreeRootFor is the root of the linked worktree that dir is in, dir itself
+// when that can't be told.
+func worktreeRootFor(dir string, now time.Time) string {
+	const native = "/.claude/worktrees/"
+	if repo, rest, ok := strings.Cut(dir, native); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		return repo + native + name
+	}
+	root := ""
+	for _, r := range linkedWorktreeRoots(dir, now) {
+		if len(r.path) > len(root) && (dir == r.path || strings.HasPrefix(dir, r.path+"/")) {
+			root = r.path
+		}
+	}
+	if root == "" {
+		return dir
+	}
+	return root
 }
 
 // dominantWorktree attributes each command in the window to at most one linked
@@ -128,34 +152,39 @@ func resolveLinkedWorktreeRoots(cwd string) []worktreeRoot {
 // than twice any rival — a lone stray `git -C other` is ignored, and a genuine
 // tie clears rather than flicker.
 func dominantWorktree(commands []string, roots []worktreeRoot) string {
+	return dominantWorktreeRoot(commands, roots).name
+}
+
+// dominantWorktreeRoot is dominantWorktree with its path.
+func dominantWorktreeRoot(commands []string, roots []worktreeRoot) worktreeRoot {
 	if len(roots) == 0 {
-		return ""
+		return worktreeRoot{}
 	}
-	counts := map[string]int{}
+	counts := map[worktreeRoot]int{}
 	for _, c := range commands {
-		best := ""
+		var best worktreeRoot
 		bestLen := 0
 		for _, r := range roots {
 			if len(r.path) > bestLen && strings.Contains(c, r.path) {
-				best, bestLen = r.name, len(r.path)
+				best, bestLen = r, len(r.path)
 			}
 		}
-		if best != "" {
+		if best.path != "" {
 			counts[best]++
 		}
 	}
-	topName, topCount, secondCount := "", 0, 0
-	for name, n := range counts {
+	top, topCount, secondCount := worktreeRoot{}, 0, 0
+	for root, n := range counts {
 		if n > topCount {
-			topName, secondCount, topCount = name, topCount, n
+			top, secondCount, topCount = root, topCount, n
 		} else if n > secondCount {
 			secondCount = n
 		}
 	}
 	if topCount >= minWorktreeRefs && topCount > 2*secondCount {
-		return topName
+		return top
 	}
-	return ""
+	return worktreeRoot{}
 }
 
 const minWorktreeRefs = 3
@@ -166,14 +195,19 @@ const minWorktreeRefs = 3
 // tool_use inputs) against the repo's known worktree roots. "" when the session
 // isn't focused on any one worktree.
 func commandWorktree(sessionCwd string, events []Event, now time.Time) string {
+	return commandWorktreeRoot(sessionCwd, events, now).name
+}
+
+// commandWorktreeRoot is commandWorktree with its path.
+func commandWorktreeRoot(sessionCwd string, events []Event, now time.Time) worktreeRoot {
 	if sessionCwd == "" {
-		return ""
+		return worktreeRoot{}
 	}
 	roots := linkedWorktreeRoots(sessionCwd, now)
 	if len(roots) == 0 {
-		return ""
+		return worktreeRoot{}
 	}
-	return dominantWorktree(recentCommandStrings(events, worktreeCmdWindow), roots)
+	return dominantWorktreeRoot(recentCommandStrings(events, worktreeCmdWindow), roots)
 }
 
 const worktreeCmdWindow = 30

@@ -248,6 +248,8 @@ type model struct {
 	// worktree dominates. Only consulted when sessionCwd itself isn't a
 	// worktree (see worktreeChip).
 	cmdWorktree string
+	// cmdWorktreePath is that worktree's root.
+	cmdWorktreePath string
 
 	// worktreeTab is the tab label derived from the worktree this session
 	// created for itself — its name with dashes turned back into spaces. Set
@@ -514,7 +516,9 @@ type model struct {
 	// worktree blocks, whose reason is always the same (the
 	// worktree still exists).
 	teardownBlockReason string
-	teardownProbing     bool
+	// teardownBlockDir is the directory that reason is about.
+	teardownBlockDir string
+	teardownProbing  bool
 	// teardownKillEscAt stamps the last esc pressed while the kill was in
 	// flight, which it cannot stop: for teardownNoteTTL the Exiting chip says
 	// so (teardownChipText) rather than leaving the key unanswered.
@@ -601,6 +605,28 @@ type model struct {
 	// has left the launch repo altogether — see captureTeardownTarget.
 	teardownWorkDir    string
 	teardownInWorktree bool
+	// teardownGuess: that target is only the launch directory, as where the
+	// session works can't be told (teardownTarget).
+	teardownGuess bool
+	// teardownCwd is the session's cwd that was last taken into account.
+	teardownCwd string
+	// teardownAlso are the other places where the session has work, each of
+	// which has to be gone, or clean and pushed: a worktree it drives from the
+	// main checkout, and wherever it went after the target was captured
+	// (trackTeardownPlaces).
+	teardownAlso []string
+	// teardownReopened: the gate had opened, and the session went on. What it
+	// did since is not covered by its worktree being gone.
+	teardownReopened bool
+	// teardownGone is the last probe's word on that worktree.
+	teardownGone bool
+	// teardownProved: the open gate shows that the session's work is safe,
+	// and not only that its turn has ended. Voice ends nothing without it.
+	teardownProved bool
+	// endCleanAt is the stamp of the endclean request whose probe is out, zero
+	// when none is, and endCleanSeen what it said was read out.
+	endCleanAt   time.Time
+	endCleanSeen endSeen
 	// teardownNote is the reason the last teardown aborted, shown for
 	// teardownNoteTTL and then dropped.
 	teardownNote   string
@@ -995,7 +1021,8 @@ func (m *model) recomputeFromEvents(now time.Time) {
 	m.sessionCwd = lastMainCwd(m.allEvents, m.sessionCwd)
 	m.noteResumableCwd(claudeCwdFor(m.sessionCwd, m.workDir, m.jsonlPath))
 	m.sessionBranch = lastGitBranch(m.allEvents, m.sessionBranch)
-	m.cmdWorktree = commandWorktree(m.sessionCwd, m.allEvents, now)
+	driven := commandWorktreeRoot(m.sessionCwd, m.allEvents, now)
+	m.cmdWorktree, m.cmdWorktreePath = driven.name, driven.path
 	m.observeWorktreeTransition()
 }
 
@@ -2335,8 +2362,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !m.teardownProbing && m.teardownProbeDue(now) {
 				m.teardownProbing = true
 				m.teardownProbeAt = now
-				cmds = append(cmds, tagTeardownProbe(m.teardownGen, teardownProbeCmd(m.teardownWorkDir, m.mainCheckout,
-					m.teardownAuto && !m.teardownInWorktree)))
+				cmds = append(cmds, m.readyProbeCmd())
+			}
+		case teardownReady:
+			// Others can change the tree with no turn of this session's. A
+			// gate that proved nothing has nothing to go stale.
+			if (m.teardownAuto || m.teardownInWorktree) && !m.teardownProbing && now.Sub(m.teardownProbeAt) >= teardownBlockedProbeInterval {
+				m.teardownProbing = true
+				m.teardownProbeAt = now
+				cmds = append(cmds, m.readyProbeCmd())
 			}
 		case teardownExiting:
 			if m.killing() {
@@ -2503,16 +2537,27 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		allPub := tea.Batch(append(infoCmds, pubCmd, deferCmd, armCmd, startCreditRefresh(m.rateOK, m.rateLimits, m.modelWindows, &m.creditsLoading, m.creditCheckedAt, msg.time, m.claudeConfigDir))...)
 		m.lastUpdate = msg.time
 		m.autoArmTeardown(prevTyped, prevSkill, msg.time)
+		if m.teardown == teardownSent || m.teardown == teardownReady {
+			m.trackTeardownPlaces(msg.time)
+		}
 		// A ready gate is evidence gathered at the moment it opened, not a
 		// standing guarantee: if the session keeps going after that (a new
 		// prompt lands that is not the wrap-up itself), the evidence may be
 		// stale by the time `x` is pressed — the clean/pushed tree a probe
 		// saw at noon says nothing about unpushed work made since. So the
 		// gate closes and must be re-earned from a fresh probe — see
-		// reopenTeardownGate for why that is back to watching, not idle.
+		// reopenTeardownGate for why that is back to watching, not idle. A
+		// turn closes it too: a notification starts one with no prompt, and a
+		// prompt can be the same as the last.
 		switch m.teardown {
+		case teardownSent:
+			// The worktree went and the next prompt came before the turn was
+			// ever seen to end.
+			if m.teardownGone && m.teardownSubmitted && m.lastTyped != prevTyped && !m.typedTeardownCommand() {
+				return m.reopenTeardownGate(msg.time), allPub
+			}
 		case teardownReady:
-			if m.lastTyped != prevTyped && !m.typedTeardownCommand() {
+			if m.lastTyped != prevTyped && !m.typedTeardownCommand() || !teardownTurnEnded(m.state.Kind) {
 				return m.reopenTeardownGate(msg.time), allPub
 			}
 		case teardownDirect:
@@ -2850,7 +2895,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case endCleanProbeMsg:
+		return m.endAfterProbe(msg, time.Now())
+
 	case teardownProbeMsg:
+		if m.teardown == teardownReady && msg.gen == m.teardownGen {
+			m.teardownProbing = false
+			if msg.places == len(m.teardownAlso) {
+				m = m.recheckReadyGate(msg)
+			}
+			return m, nil
+		}
 		if m.teardown != teardownSent {
 			// A late ready-gate probe: teardownProbing now belongs to
 			// whatever this phase has in flight (the exit wait's claudeGone
@@ -2879,16 +2934,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !msg.checkedClean {
 				return m, nil
 			}
-			if m.teardownSubmitted && teardownAutoGateOpen(m.state.Kind, false, false, msg.cleanReason) {
-				m.teardown = teardownReady
-				m.teardownAt = time.Now()
-				m.teardownBlocked = false
-				m.teardownBlockReason = ""
+			if msg.places != len(m.teardownAlso) {
 				return m, nil
 			}
-			m.teardownBlocked = m.teardownSubmitted && teardownTurnEnded(m.state.Kind) && msg.cleanReason != ""
+			reason, dir := m.gateReason(msg)
+			if m.teardownSubmitted && teardownAutoGateOpen(m.state.Kind, false, false, reason) {
+				return m.openTeardownGate(msg), nil
+			}
+			m.teardownBlocked = m.teardownSubmitted && teardownTurnEnded(m.state.Kind) && reason != ""
 			if m.teardownBlocked {
-				m.teardownBlockReason = msg.cleanReason
+				m.teardownBlockReason, m.teardownBlockDir = reason, dir
 			}
 			return m, nil
 		}
@@ -2908,12 +2963,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// wrap-up had barely started. It cannot deadlock: an empty
 		// teardown.command sets teardownSubmitted at arm time, and a wrap-up
 		// that never submits aborts at teardownSubmitTimeout.
-		if m.teardownSubmitted && teardownGateOpen(m.state.Kind, m.teardownInWorktree, msg.worktreeGone) {
-			m.teardown = teardownReady
-			m.teardownAt = time.Now()
-			m.teardownBlocked = false
-			m.teardownBlockReason = ""
+		if msg.places != len(m.teardownAlso) {
 			return m, nil
+		}
+		m.teardownGone = m.teardownInWorktree && msg.worktreeGone
+		// Nobody presses the key on a gate that opens by itself, or asked for
+		// it unseen, so the other places count there too.
+		if m.teardownSubmitted && teardownGateOpen(m.state.Kind, m.teardownInWorktree, msg.worktreeGone) &&
+			(!m.teardownAuto || msg.alsoReason == "") {
+			return m.openTeardownGate(msg), nil
 		}
 		// The turn is over and the worktree is still there: the wrap-up
 		// bailed. Say so and keep polling — the user may still be answering.
@@ -2923,6 +2981,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// (teardownProbeDue).
 		m.teardownBlocked = m.teardownSubmitted &&
 			m.teardownInWorktree && teardownTurnEnded(m.state.Kind)
+		m.teardownBlockReason, m.teardownBlockDir = "", ""
+		if msg.worktreeGone {
+			m.teardownBlockReason, m.teardownBlockDir = msg.alsoReason, msg.alsoDir
+		}
 
 	case recordWrittenMsg:
 		// A tmux session renamed since the last heartbeat now has a record
@@ -2930,7 +2992,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// stale one so a reboot within lostClusterWindow of the rename
 		// doesn't offer to resume the same session_id twice.
 		if m.recordName != "" && msg.name != m.recordName {
-			removeSessionRecord(sessionRecordDir(), m.recordName)
+			dir, was := sessionRecordDir(), m.recordName
+			recordWrites.remove(dir, was, msg.at, func() { removeSessionRecord(dir, was) })
 		}
 		m.recordName = msg.name
 		m.noteResumableCwd(msg.claudeCwd)
@@ -2976,9 +3039,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// reboot restore. Moved before the kill, since a kill that lands
 		// takes the head with it; a failed kill writes the heartbeat record
 		// back and drops the closed copy (abortKillFailed, killFailedMsg).
-		if err := closeSessionRecord(heartbeatDirFn(), closedDirFn(), m.recordName, time.Now()); err != nil {
-			warnLogf("couldn't keep closed session record name=%s err=%v", m.recordName, err)
-		}
+		dir, closed := heartbeatDirFn(), time.Now()
+		recordWrites.remove(dir, m.recordName, closed, func() {
+			if err := closeSessionRecord(dir, closedDirFn(), m.recordName, closed); err != nil {
+				warnLogf("couldn't keep closed session record name=%s err=%v", m.recordName, err)
+			}
+		})
 		kill := tagKillFailed(m.teardownGen, killSessionCmd(m.selfPane))
 		if kill != nil {
 			// The deadline's start, only for a kill actually issued.
@@ -3306,10 +3372,11 @@ func truncateRunes(s string, max int) string {
 // nothing to show.
 //
 // A cleanliness block names the directory it was read from — the basename of
-// the gate target, which is a subdirectory's own name when the session sits
-// below its checkout's root, and nothing when no target is known: the gate may be
-// judging a directory other than the one the user is looking at, and "dirty
-// tree" alone sends them to check the wrong one.
+// the gate target or of another place the session works in, which is a
+// subdirectory's own name when the session sits below its checkout's root, and
+// nothing when no target is known: the gate may be judging a directory other
+// than the one the user is looking at, and "dirty tree" alone sends them to
+// check the wrong one.
 func (m model) teardownChipText(now time.Time) string {
 	if m.teardown == teardownExiting && m.killing() &&
 		!m.teardownKillEscAt.IsZero() && now.Sub(m.teardownKillEscAt) < teardownNoteTTL {
@@ -3318,10 +3385,11 @@ func (m model) teardownChipText(now time.Time) string {
 	if m.teardown == teardownExiting && m.teardownLate && !m.killing() {
 		return "⏻ " + stillClosingNote + teardownEscHint
 	}
-	reason := m.teardownBlockReason
-	if reason != "" && m.teardownWorkDir != "" {
-		reason += " in " + filepath.Base(m.teardownWorkDir)
+	dir := m.teardownBlockDir
+	if dir == "" {
+		dir = m.teardownWorkDir
 	}
+	reason := reasonIn(m.teardownBlockReason, dir)
 	return teardownChip(m.teardown, m.teardownBlocked, m.teardownAuto && !m.teardownAsked, reason, m.teardownNote, m.teardownNoteAt, now)
 }
 
@@ -4762,7 +4830,112 @@ func (m model) typedTeardownCommand() bool {
 // captureTeardownTarget records the directory the ready gate will watch, and
 // whether it is a linked worktree, for the teardown being armed right now.
 func (m *model) captureTeardownTarget() {
-	m.teardownWorkDir, m.teardownInWorktree, _ = teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
+	m.teardownWorkDir, m.teardownInWorktree, m.teardownGuess = teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
+	m.teardownCwd = m.sessionCwd
+	m.teardownAlso, m.teardownReopened = nil, false
+	m.teardownGone, m.teardownProved = false, false
+	if m.drivesWorktree() {
+		m.addTeardownPlace(m.cmdWorktreePath)
+	}
+}
+
+// drivesWorktree reports whether the session works in a worktree by its path,
+// from outside any (cmdWorktree).
+func (m model) drivesWorktree() bool {
+	return m.cmdWorktree != "" && worktreeNameForCwd(m.sessionCwd) == ""
+}
+
+// addTeardownPlace adds dir to what the gate checks besides its target. ""
+// stands for a place that is not known, and holds the gate shut.
+func (m *model) addTeardownPlace(dir string) {
+	if slices.Contains(m.teardownAlso, dir) || dir != "" && dir == m.teardownWorkDir {
+		return
+	}
+	m.teardownAlso = append(slices.Clone(m.teardownAlso), dir)
+}
+
+// trackTeardownPlaces adds the places the session has gone to work in since the
+// target was captured. The main checkout is not one while a wrap-up removes the
+// worktree, since that is where it leaves the session.
+func (m *model) trackTeardownPlaces(now time.Time) {
+	target := worktreeRootFor(m.teardownWorkDir, now)
+	if m.drivesWorktree() && m.cmdWorktreePath != target {
+		m.addTeardownPlace(m.cmdWorktreePath)
+	}
+	if m.sessionCwd == m.teardownCwd {
+		return
+	}
+	m.teardownCwd = m.sessionCwd
+	wd, inWorktree, guess := teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
+	m.teardownGuess = guess
+	if guess {
+		return
+	}
+	if inWorktree {
+		wd = worktreeRootFor(wd, now)
+	}
+	if wd != target && (inWorktree || m.teardownInWorktree && m.teardownReopened) {
+		m.addTeardownPlace(wd)
+	}
+}
+
+// readyProbeCmd takes a reading of the gate as it is armed now.
+func (m model) readyProbeCmd() tea.Cmd {
+	return tagTeardownProbe(m.teardownGen, teardownProbeCmd(m.teardownWorkDir, m.mainCheckout,
+		m.teardownAuto && !m.teardownInWorktree, m.teardownAlso...))
+}
+
+// gateReason is what msg has against the session's work being safe, and where,
+// "" when it is.
+func (m model) gateReason(msg teardownProbeMsg) (reason, dir string) {
+	switch {
+	case m.teardownInWorktree && !msg.worktreeGone:
+		return "worktree still present", m.teardownWorkDir
+	case !m.teardownInWorktree && !msg.checkedClean:
+		return "not checked", m.teardownWorkDir
+	case !m.teardownInWorktree && msg.cleanReason != "":
+		return msg.cleanReason, m.teardownWorkDir
+	}
+	return msg.alsoReason, msg.alsoDir
+}
+
+// reasonIn is reason with the name of the directory it is about.
+func reasonIn(reason, dir string) string {
+	if reason == "" || dir == "" {
+		return reason
+	}
+	return reason + " in " + filepath.Base(dir)
+}
+
+// openTeardownGate opens the gate on the reading msg.
+func (m model) openTeardownGate(msg teardownProbeMsg) model {
+	reason, _ := m.gateReason(msg)
+	m.teardown = teardownReady
+	m.teardownAt = time.Now()
+	m.teardownBlocked = false
+	m.teardownBlockReason = ""
+	m.teardownProved = reason == "" && !m.teardownGuess
+	return m
+}
+
+// recheckReadyGate takes a later reading of an open gate. One that the key at
+// the desk opened stays open, but may no longer count as proof.
+func (m model) recheckReadyGate(msg teardownProbeMsg) model {
+	reason, dir := m.gateReason(msg)
+	if reason == "" || !m.teardownAuto {
+		m.teardownProved = reason == "" && !m.teardownGuess
+		return m
+	}
+	return m.shutTeardownGate(reason, dir, m.teardownProbeAt)
+}
+
+// shutTeardownGate closes an open gate on a reading that has something against
+// it, and goes on watching.
+func (m model) shutTeardownGate(reason, dir string, now time.Time) model {
+	m = m.rewatchTeardownGate(now)
+	m.teardownBlocked, m.teardownProbeAt = true, now
+	m.teardownBlockReason, m.teardownBlockDir = reason, dir
+	return m
 }
 
 // teardownTarget is the directory a teardown of the session is judged by, and
@@ -4891,7 +5064,31 @@ func (m model) teardownProbeDue(now time.Time) bool {
 // Resumed unrelated work lands here too and costs nothing: the gate reopens
 // only on the same evidence it demanded the first time, after that work's turn
 // ends, and esc still cancels.
+//
+// The target is captured anew, from where the session is now. What it was
+// before has to be gone or clean as well. A session whose worktree is gone can
+// only be at work in another checkout, so until it is seen there the main one
+// has to be clean and pushed.
 func (m model) reopenTeardownGate(now time.Time) model {
+	was, inWorktree, also := worktreeRootFor(m.teardownWorkDir, now), m.teardownInWorktree, m.teardownAlso
+	m.captureTeardownTarget()
+	m.teardownReopened = true
+	for _, dir := range also {
+		m.addTeardownPlace(dir)
+	}
+	target := worktreeRootFor(m.teardownWorkDir, now)
+	if target != was {
+		m.addTeardownPlace(was)
+	}
+	if _, err := os.Stat(target); inWorktree && (target == was || os.IsNotExist(err)) {
+		m.addTeardownPlace(m.mainCheckout)
+	}
+	return m.rewatchTeardownGate(now)
+}
+
+// rewatchTeardownGate goes back to watching the same places, for a fresh
+// reading of them.
+func (m model) rewatchTeardownGate(now time.Time) model {
 	// The length alone: the prompt is his.
 	teardownLogf("reopen gate prompt_len=%d jsonl=%s", len([]rune(m.lastTyped)), m.jsonlPath)
 	m.teardown = teardownSent
@@ -4904,6 +5101,7 @@ func (m model) reopenTeardownGate(now time.Time) model {
 	m.teardownBlockReason = ""
 	m.teardownProbing = false
 	m.teardownProbeAt = time.Time{}
+	m.teardownProved = false
 	return m
 }
 

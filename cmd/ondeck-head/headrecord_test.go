@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -287,7 +288,7 @@ func TestSessionRecordFor(t *testing.T) {
 	r := m.sessionRecordFor(now)
 	want := sessionRecord{SessionID: "abc", ClaudeCwd: "/p/x/.claude/worktrees/w",
 		State: "Tool:Bash", Topic: "Fix it", LastSeen: now.Unix()}
-	if r != want {
+	if !reflect.DeepEqual(r, want) {
 		t.Errorf("got %+v, want %+v", r, want)
 	}
 	m.sessionCwd = ""
@@ -772,5 +773,34 @@ func TestSessionRecordCarriesEvent(t *testing.T) {
 	b2.deferMark.Event.Name = "b"
 	if a.recordDeferKey() == b2.recordDeferKey() {
 		t.Error("recordDeferKey ignores the event name")
+	}
+}
+
+// A write that took longer than the next one does not undo it, nor bring back
+// the record of a session that was closed meanwhile.
+func TestRecordWritesKeepTheirOrder(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	r := func(topic string) sessionRecord {
+		return sessionRecord{SessionName: "web", SessionID: "abc", Topic: topic, LastSeen: now.Unix()}
+	}
+	write := func(topic string, at time.Time) {
+		t.Helper()
+		if _, err := recordWrites.write(dir, r(topic), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("new", now)
+	write("old", now.Add(-time.Second))
+	if recs := readSessionRecords(dir); len(recs) != 1 || recs[0].Rec.Topic != "new" {
+		t.Errorf("%+v", recs)
+	}
+	recordWrites.remove(dir, "web", now.Add(time.Second), func() { removeSessionRecord(dir, "web") })
+	write("late", now)
+	if recs := readSessionRecords(dir); len(recs) != 0 {
+		t.Errorf("closed, and back: %+v", recs)
+	}
+	write("reopened", now.Add(2*time.Second))
+	if recs := readSessionRecords(dir); len(recs) != 1 {
+		t.Errorf("%+v", recs)
 	}
 }
