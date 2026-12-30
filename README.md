@@ -1656,12 +1656,12 @@ voice conductor), Sign in with Cloudflare and the colour scheme). It starts
 folded, and remembers your choice in that browser. Under it are the rows of the
 terminal's head: gauges, topic, now and last prompt, or else the project's
 description, each cut with an ellipsis when it is too long. With the rest open, or
-the keyboard up, only the first of those lines stays. When the lobby
+the keyboard up, only the topic (or else the first of the rows after it) stays. When the lobby
 can't be reached, the first line says "offline" in place of the waiting count.
 Error banners and the next-waiting bar stay in view.
 
 **With the keyboard up** on a phone, the session fills the part of the window
-that is left: the header folds to its two lines, the action buttons, suggestions
+that is left: the header folds to two lines, the action buttons, suggestions
 and quick replies hide, and the conversation shrinks to sit above the message box.
 An open question shrinks to one line, "Still open: …", to tap to go back to its
 answers, and Esc (or Interrupt) moves beside Send. While you type an answer of your

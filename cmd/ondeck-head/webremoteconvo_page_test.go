@@ -53,6 +53,7 @@ class N {
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener() {}
   focus() {}
+  contains(x) { for (; x; x = x.parentNode) if (x === this) return true; return false; }
   replaceWith(x) { this.parentNode.insertBefore(x, this); this.remove(); }
   isEqualNode(x) { const own = n => JSON.stringify([n.tag, n.className, n.own, n.title, n.href, n.hidden, n.attrs]);
     return own(this) === own(x) && this.childNodes.length === x.childNodes.length && this.childNodes.every((c, i) => c.isEqualNode(x.childNodes[i])); }
@@ -858,6 +859,11 @@ start(); load(); poll(); read(0); poll(permit(4)); out.asked = look();
 start(); load(); poll(); poll(permit(30)); convoJump(); out.long = [askAt(), look()[0]];
 let focused = 0; DEC.node.all(n => n.tag === 'button').forEach(b => { b.focus = () => { focused++; }; });
 CV.jump.onclick(); const opts = classed(main, 'opts')[0]; out.longWent = [look()[0], opts.offsetTop >= top() && opts.offsetTop < top() + ROOM, focused];
+// A button in the question itself, "See it in the terminal", isn't an answer.
+start(); load(); poll(); poll(permit(30)); convoJump();
+const cut = el('button', 'cut'), got = []; DEC.box[DEC.box.length - 1].append(cut);
+DEC.node.all(n => n.tag === 'button').forEach(b => { b.focus = () => got.push(b.className.split(' ')[0]); });
+CV.jump.onclick(); out.pastCut = got;
 WIDE.matches = true; poll(permit(4)); convoJump(); out.wide = look();
 console.log(JSON.stringify(out));
 `)
@@ -865,6 +871,6 @@ console.log(JSON.stringify(out));
 	wantHarness(t, got, map[string]any{
 		"nothing": none, "atEnd": none, "three": []any{"✦ 3 suggestions ↓", true}, "went": []any{"", true},
 		"one": []any{"✦ 1 suggestion ↓", true}, "withNew": []any{"✦ 1 suggestion ↓", false}, "keyboard": none,
-		"asked": []any{"Answer ↓", true}, "long": []any{0.0, "Answer ↓"}, "longWent": []any{"", true, 1.0}, "wide": none,
+		"asked": []any{"Answer ↓", true}, "long": []any{0.0, "Answer ↓"}, "longWent": []any{"", true, 1.0}, "pastCut": []any{"opt"}, "wide": none,
 	})
 }
