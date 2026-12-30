@@ -2552,7 +2552,7 @@ func probingTickModel(t *testing.T, gen int) model {
 	m.teardownGen = gen
 	m.teardownSubmitted = true
 	m.teardownAt = time.Now()
-	m.teardownWorkDir = filepath.Join(t.TempDir(), "gone")
+	m.teardownWorkDir = filepath.Join(t.TempDir(), ".claude", "worktrees", "gone")
 	m.publishedClosing = closingPublishValue(m.teardown, false)
 	return m
 }
@@ -4044,5 +4044,62 @@ func TestKillFailedDropsClosedRecord(t *testing.T) {
 		if got := readSessionRecords(closed); len(got) != 0 {
 			t.Errorf("late=%v: closed records after failed kill = %+v", late, got)
 		}
+	}
+}
+
+// Nothing that came up in the prompt since it was read out is erased.
+func TestRemoteExitKeepsNewText(t *testing.T) {
+	empty, held := "-", endSeenHash("half a thought")
+	draft := strings.Replace(boxScreen("❯\u00a0half a thought"), "-- INSERT --", "", 1)
+	for _, c := range []struct {
+		name, screen string
+		seen         endSeen
+		note         string
+	}{
+		{"still empty", readFixture(t, "prompt_empty.txt"), endSeen{known: true, prompt: empty}, ""},
+		{"typed since", draft, endSeen{known: true, prompt: empty}, "there is new unsent text in its prompt"},
+		{"the draft he heard of", draft, endSeen{known: true, prompt: held}, ""},
+		{"another draft", draft, endSeen{known: true, prompt: endSeenHash("wait")}, "there is new unsent text in its prompt"},
+		{"said to be lost, whatever it is", draft, endSeen{known: true, prompt: endSeenUnread}, ""},
+		{"nothing read out, as from the phone", draft, endSeen{}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			log := fakeEndTmux(t, c.screen)
+			pinRemoteExitVimMode(t, false, false)
+			msg := remoteExitSeenCmd("%0", t.TempDir(), "/tmp/s.jsonl", StateIdle, c.seen, new(atomic.Bool))()
+			got, ok := msg.(teardownSentMsg)
+			if !ok || got.note != c.note {
+				t.Errorf("%#v, want the note %q", msg, c.note)
+			}
+			if typed := strings.Contains(strings.Join(tmuxCalls(t, log), "\n"), "send-keys"); typed != (c.note == "") {
+				t.Errorf("typed %v", typed)
+			}
+		})
+	}
+}
+
+// Force closes a question, so not one that he has not heard of.
+func TestForceRefusesANewQuestion(t *testing.T) {
+	for _, dialog := range []bool{false, true} {
+		m := endReqTestModel(teardownIdle, StateAsking)
+		now := m.startedAt.Add(10 * time.Minute)
+		raw := endRequestValue(endVerbForce, now) + " " + endSeen{known: true, prompt: endSeenUnread, dialog: dialog}.String()
+		m, _ = m.handleEndRequest(raw, now)
+		if ends := m.teardown == teardownExiting; ends != dialog {
+			t.Errorf("heard of it %v: phase %v, verdicts %q", dialog, m.teardown, m.endResults)
+		}
+	}
+}
+
+func TestEndSeenRoundTrip(t *testing.T) {
+	at := time.Unix(1754700000, 0)
+	for _, s := range []endSeen{{known: true, prompt: "-"}, {known: true, prompt: "?", dialog: true}, {known: true, prompt: endSeenHash("a b"), dialog: true}} {
+		raw := endRequestValue(endVerbForce, at) + " " + s.String()
+		if verb, got, ok := parseEndRequest(raw); !ok || verb != endVerbForce || !got.Equal(at) || endRequestSeen(raw) != s {
+			t.Errorf("%q: %q %v %v, %+v", raw, verb, got, ok, endRequestSeen(raw))
+		}
+	}
+	if endSeenHash("a b\nc") != endSeenHash("a bc") {
+		t.Error("a wrapped line reads as other text")
 	}
 }

@@ -934,8 +934,10 @@ func (m swModel) webSnapshot() swSnapshot {
 // first launch, so a re-exec mid-restore would drop the rest of the queue
 // silently (the rescan finds nothing left to offer, and no failure is ever
 // shown); picking is held too, so a rebuild mid-decision doesn't discard the
-// user's checklist. So is a failure nobody has read yet (runErrUnread), and a
-// voice run or brief in flight, which would lose the approved brief.
+// user's checklist. So is a failure nobody has read yet (runErrUnread), a
+// voice run or brief in flight, which would lose the approved brief, and a woken
+// session whose defer is still to be cleared (pendingWake), which is dropped
+// after pendingWakeMaxAge at the latest.
 //
 // The conductor's own state no longer does. It used to: this waited for
 // swParked with no live snoozes, because discarding conductor.snoozed would
@@ -950,7 +952,7 @@ func (m swModel) webSnapshot() swSnapshot {
 func (m *swModel) shouldAutoRestart(now time.Time) bool {
 	restoring := m.restore != nil && (m.restore.busy || m.restore.picking)
 	return !m.creating && m.reopen == nil && m.transfer == nil && !m.pal.active() && !m.createBusy && !m.deferring && !m.fleetRestarting && !restoring && !m.runErrUnread &&
-		(m.voiceActing == nil || !m.voiceActing()) &&
+		(m.voiceActing == nil || !m.voiceActing()) && len(m.pendingWake) == 0 &&
 		m.launchBinOK && swBinChanged(m.launchBin, now)
 }
 
@@ -2986,11 +2988,11 @@ func runSwitchboard(stderr io.Writer) int {
 	p := tea.NewProgram(m, statusProgramOptions()...)
 	// A defer from the glasses goes through Update like the lobby's own key;
 	// answers do not (they run in the request goroutine, see serveAnswer).
-	// The phone's sleep and wake go through Update the same way.
+	// Sleep and wake, from the phone or by voice, go through Update the same way.
 	if web != nil {
 		web.remote.setDeferFn(remoteDeferVia(p.Send, remoteDeferTimeout))
 		web.remote.setScreenFn(voiceScreenVia(p.Send, remoteDeferTimeout))
-		web.phone.setLobbyFns(remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout))
+		web.setSleepWake(p.Send)
 		web.phone.setVoiceFn(remoteVoiceVia(p.Send, remoteVoiceTimeout))
 	}
 	final, runErr := p.Run()
@@ -3178,13 +3180,14 @@ func (m swModel) undeferHeld(now time.Time) bool {
 // "claudemux" resolved to the lobby's own window and the toggle landed on the switchboard session instead —
 // the only session in the fleet it could happen to, and the one it did. A
 // pane id is unambiguous; the head's own d key already targets one. The
-// fallback is the explicit "name:" session form for a row that has no head
-// pane recorded, which tmux resolves as a session and nothing else.
+// fallback is the explicit "=name:" session form for a row that has no head
+// pane recorded, which tmux resolves as a session and nothing else. The "="
+// keeps it to that name: without it, once "web" has closed, "web:" is "web-2".
 func swDeferTarget(sess swSession) string {
 	if sess.HeadPane != "" {
 		return sess.HeadPane
 	}
-	return sess.Name + ":"
+	return "=" + sess.Name + ":"
 }
 
 // swSwitchTarget is the tmux target the lobby switches a client to. The

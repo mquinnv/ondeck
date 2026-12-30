@@ -154,8 +154,8 @@ func TestHeadGitRunsNothingFromRepoConfig(t *testing.T) {
 	if _, p := repoOwnerOf(dir); p != repoOwned {
 		t.Errorf("repoOwnerOf placement = %v, want repoOwned", p)
 	}
-	_ = worktreeIsGone(ctx, filepath.Join(dir, "elsewhere"), dir)
-	_ = resolveLinkedWorktreeRoots(dir)
+	_ = worktreeIsGone(ctx, unlistedWorktree(t, dir))
+	_, _ = resolveLinkedWorktreeRoots(dir)
 	_ = resolveGitWorktreeName(dir)
 	if o, err := gitOrigin(ctx, dir); err != nil || !strings.Contains(o, "example.invalid") {
 		t.Errorf("gitOrigin = %q, %v", o, err)
@@ -310,8 +310,8 @@ func TestHeadGitNeverLazyFetches(t *testing.T) {
 	_ = gitCleanReason(ctx, dir)
 	_ = mainCheckoutFor(dir)
 	_, _ = repoOwnerOf(dir)
-	_ = worktreeIsGone(ctx, filepath.Join(dir, "elsewhere"), dir)
-	_ = resolveLinkedWorktreeRoots(dir)
+	_ = worktreeIsGone(ctx, unlistedWorktree(t, dir))
+	_, _ = resolveLinkedWorktreeRoots(dir)
 	_ = resolveGitWorktreeName(dir)
 	_, _ = gitOrigin(ctx, dir)
 	if got := ranFromRepo(t, marks); len(got) > 0 {
@@ -393,4 +393,15 @@ func TestHeadGitStatusRefusesRepoLFSExtensionsInAnyCase(t *testing.T) {
 	if _, err := gitStatusCmd(ctx, dir); err == nil {
 		t.Error("gitStatusCmd ran with lfs.Extension.x defined by the repository")
 	}
+}
+
+// unlistedWorktree is a directory where dir's repository would keep a worktree,
+// so that telling whether it is one takes asking git there.
+func unlistedWorktree(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, ".claude", "worktrees", "elsewhere")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
