@@ -41,6 +41,8 @@ type fakeRemoteTmux struct {
 	failKeys map[string]bool
 	// onPaste, when set, gives the screen after a pasteText of text.
 	onPaste func(text string) string
+	// onKeys, when set, is told each key pressed, to change the screen.
+	onKeys func(pane, key string)
 	// failRun makes run (the defer toggle) fail.
 	failRun bool
 	// runErr, when set, is what run answers (a timeout, say).
@@ -158,6 +160,9 @@ func (f *fakeRemoteTmux) keys(pane string, keys ...string) error {
 	}
 	f.calls = append(f.calls, "keys "+pane+" "+strings.Join(keys, " "))
 	f.events = append(f.events, "keys "+pane+" "+strings.Join(keys, " "))
+	if f.onKeys != nil && len(keys) == 1 {
+		f.onKeys(pane, keys[0])
+	}
 	// An Esc closes a dialog: the fake shows the empty prompt behind it.
 	if len(keys) == 1 && keys[0] == "Escape" {
 		f.screens[pane] = idleScreen("")
@@ -411,7 +416,7 @@ func idleSession() swSession {
 	return swSession{Name: "a", State: "Idle", Since: rt0, ClaudePane: "%1", HeadPane: "%0", Context: -1}
 }
 
-// remoteRoute is one API call with a body that would succeed if authorized.
+// remoteRoute is one API call with a well-formed body.
 type remoteRoute struct {
 	method, path string
 	body         any
@@ -427,6 +432,10 @@ func remoteRoutes(s swSession) []remoteRoute {
 		{"POST", "/api/remote/key", remoteKeyReq{Name: "a", Episode: ep, Key: "1"}},
 		{"POST", "/api/remote/defer", remoteDeferReq{Name: "a", On: true, Reason: "x"}},
 		{"POST", "/api/remote/end", remoteEndReq{Name: "a", Force: true}},
+		{"POST", "/api/remote/other", remoteOtherReq{Name: "a", Episode: ep, Question: "Which size?", Text: "both"}},
+		{"POST", "/api/remote/late", remoteLateReq{Name: "a", ID: "h1", Answers: []string{"Large"}}},
+		{"POST", "/api/remote/waiting", remoteWaitingReq{Name: "a", ID: "w1"}},
+		{"POST", "/api/remote/voice", struct{}{}},
 	}
 }
 
@@ -1637,7 +1646,7 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 	warnDir := t.TempDir()
 	t.Setenv(warnLogDirEnv, warnDir)
 	s := idleSession()
-	_, ft, h := newTestRemote(t, testFleet(s), nil)
+	r, ft, h := newTestRemote(t, testFleet(s), nil)
 	ft.screens["%1"] = idleScreen("")
 	typing, release := make(chan string, 2), make(chan struct{})
 	ft.set(func(f *fakeRemoteTmux) { f.typing, f.release = typing, release })
@@ -1650,6 +1659,9 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 	if got := <-typing; got != "first" {
 		t.Fatalf("typing %q, want first", got)
 	}
+	// Kept only now, so that the first send says nothing of them.
+	r.side.hold(s, "", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}}})
+	late, waiting := r.side.open(s)[0].ID, r.side.wait(s, "held back", nil)
 
 	// The requests start with a LIVE context and queue behind the lock; the
 	// phone gives up only once they are parked there.
@@ -1663,6 +1675,9 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 		// Idle with a head pane: force-eligible, so only the gone client
 		// stops the end request being written.
 		{"POST", "/api/remote/end", remoteEndReq{Name: "a", Force: true}},
+		{"POST", "/api/remote/other", remoteOtherReq{Name: "a", Episode: webRemoteEpisode(s), Question: "Which size?", Text: "both"}},
+		{"POST", "/api/remote/late", remoteLateReq{Name: "a", ID: late, Answers: []string{"Large"}}},
+		{"POST", "/api/remote/waiting", remoteWaitingReq{Name: "a", ID: waiting}},
 	}
 	recs := make([]*httptest.ResponseRecorder, len(routes))
 	var wg sync.WaitGroup
@@ -1683,6 +1698,9 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 	waitWriteMuWaiters(t, "handleKey", 2)
 	waitWriteMuWaiters(t, "handleDefer", 1)
 	waitWriteMuWaiters(t, "handleEnd", 1)
+	waitWriteMuWaiters(t, "handleOther", 1)
+	waitWriteMuWaiters(t, "handleLate", 1)
+	waitWriteMuWaiters(t, "handleWaiting", 1)
 	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 first"}) {
 		t.Fatalf("queued requests wrote before the lock was free: %q", got)
 	}
@@ -1706,6 +1724,9 @@ func TestRemoteWritesDroppedWhenClientGone(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls = %q, want only the first send's", got)
+	}
+	if ok, _ := r.side.isWaiting(s, waiting); !ok {
+		t.Error("a waiting message was taken back for a gone client")
 	}
 	// The dropped end request is the one that reaches the warning log.
 	w, _ := os.ReadFile(filepath.Join(warnDir, warnLogName))
@@ -2896,11 +2917,17 @@ func TestRemoteAPIHeaders(t *testing.T) {
 	s := idleSession()
 	for _, rt := range remoteRoutes(s) {
 		what := rt.method + " " + rt.path
-		_, ft, h := newTestRemote(t, testFleet(s), nil)
+		r, ft, h := newTestRemote(t, testFleet(s), nil)
+		r.setVoiceFn(func() error { return nil })
 		ft.screens["%1"] = idleScreen("")
 		rec := remoteDoRaw(t, h, rt.method, rt.path, "Bearer "+testRemoteToken, routeBody(t, rt))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: got %d %s, want 200", what, rec.Code, rec.Body)
+		want := http.StatusOK
+		switch rt.path {
+		case "/api/remote/other", "/api/remote/late", "/api/remote/waiting":
+			want = http.StatusConflict // nothing is asked or waiting here
+		}
+		if rec.Code != want {
+			t.Fatalf("%s: got %d %s, want %d", what, rec.Code, rec.Body, want)
 		}
 		check(what, rec)
 		rec = remoteDoRaw(t, h, rt.method, rt.path, "Bearer wrong", routeBody(t, rt))

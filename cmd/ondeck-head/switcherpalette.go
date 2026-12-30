@@ -249,9 +249,10 @@ const (
 	// Enter (the old X X).
 	swActForget
 	// The reboot restore strip's choices, offered while it shows: its old
-	// r, s and x.
+	// r, s and x (r retries what a finished one left).
 	swActRestoreAll
 	swActRestorePick
+	swActRestoreRetry
 	swActRestoreDismiss
 	// swActVoice starts the voice conductor (swvoicestart.go).
 	swActVoice

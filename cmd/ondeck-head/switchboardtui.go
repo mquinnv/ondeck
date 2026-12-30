@@ -589,8 +589,8 @@ type swModel struct {
 	sleeping map[string]bool
 	// autoWaking names the wakes in flight that the blocker watch started.
 	// autoWakeFailed is each sleeper whose auto-wake failed to launch, keyed
-	// to the record's SleptAt: the watch leaves it alone until a manual wake
-	// or a new record of that name.
+	// to the record's SleptAt: the watch leaves it alone until a manual wake,
+	// an edit to another event or time, or a new record of that name.
 	autoWaking     map[string]bool
 	autoWakeFailed map[string]int64
 	// wakeSwitching names the wakes in flight that end in a switch of the
@@ -1223,9 +1223,10 @@ func runLauncher(ctx context.Context, args []string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// A child of the launcher that inherited the pipes must not keep Run
-	// blocked: after the launcher exits, or is killed at the deadline
-	// (SIGKILL reaches only the launcher), Run waits at most WaitDelay for
-	// the pipes to close.
+	// blocked: after the launcher exits, or is stopped at the deadline (the
+	// signal reaches only the launcher), Run waits at most WaitDelay for the
+	// pipes to close. That is also the time a stopped launcher has to clean up.
+	stopLauncherGently(cmd)
 	cmd.WaitDelay = swLaunchWaitDelay
 	err := cmd.Run()
 	// The launcher exited 0 (a child may still hold its pipes): the session
@@ -1446,6 +1447,9 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case remoteWakeMsg:
 		cmd := m.remoteWake(msg)
 		return m, cmd
+	case remoteVoiceMsg:
+		cmd := m.remoteVoice(msg)
+		return m, cmd
 	case swTickMsg:
 		// Re-resolved every tick while the lobby is still on abtop's file, for
 		// the reason the head does it — see refreshedRateLimitsPath.
@@ -1656,38 +1660,23 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.palReselect() // its choices are rows
 		}
 		return m, nil
+	case swRestoreCheckMsg:
+		if o := m.restore; o != nil && o.busy {
+			o.queue, o.held = msg.ready, msg.held
+			cmd := m.nextRestore()
+			return m, cmd
+		}
+		return m, nil
 	case swRestoreStepMsg:
-		o := m.restore
-		if o == nil || !o.busy {
-			return m, nil
+		if m.restore != nil && m.restore.busy {
+			cmd := m.restoreStepped(msg)
+			return m, cmd
 		}
-		if msg.err != nil {
-			o.failed = append(o.failed, msg.name+": "+msg.err.Error())
-		}
-		if msg.err == nil || msg.live {
-			for _, l := range o.lost {
-				if l.Rec.SessionName == msg.name {
-					o.restored = append(o.restored, l)
-					break
-				}
-			}
-		}
-		o.done++
-		if len(o.queue) > 0 {
-			next := o.queue[0]
-			o.queue = o.queue[1:]
-			return m, swRestoreOneCmd(next, m.claude)
-		}
-		o.busy = false
-		restored := o.restored
-		if len(o.failed) == 0 {
-			m.restore = nil
-		}
-		if m.pal.active() {
-			m.palReselect()
-		}
-		if len(restored) > 0 {
-			return m, swRelinkCmd(restored)
+		return m, nil
+	case swRestoreConfirmMsg:
+		if m.restore != nil && m.restore.busy {
+			cmd := m.restoreConfirmed(msg.missing)
+			return m, cmd
 		}
 		return m, nil
 	case creditMsg:
@@ -1873,7 +1862,8 @@ func (m swModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case " ", "space":
 					o.toggle()
 				case "enter":
-					return m, m.startRestore()
+					cmd := m.startRestore()
+					return m, cmd
 				case "ctrl+c":
 					return m, tea.Quit
 				}
@@ -3003,6 +2993,7 @@ func runSwitchboard(stderr io.Writer) int {
 		sleep, wake := remoteSleepVia(p.Send, remoteDeferTimeout), remoteWakeVia(p.Send, remoteWakeTimeout)
 		web.remote.setSleepWakeFns(sleep, wake)
 		web.phone.setLobbyFns(sleep, wake)
+		web.phone.setVoiceFn(remoteVoiceVia(p.Send, remoteVoiceTimeout))
 	}
 	final, runErr := p.Run()
 	if runErr != nil {

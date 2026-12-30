@@ -163,6 +163,12 @@ func TestHolderIn(t *testing.T) {
 	if got := holderIn(listing, f.panes, f.records, "mine", ""); got != "me" {
 		t.Errorf("holder of mine for the launcher = %q, want me", got)
 	}
+	// Without a record dir (paneMapHolderFn), only the pane maps speak.
+	for id, want := range map[string]string{"by-map": "other", "by-record": ""} {
+		if got := holderIn(listing, f.panes, "", id, ""); got != want {
+			t.Errorf("mapped holder of %s = %q, want %q", id, got, want)
+		}
+	}
 }
 
 // `c` does not resume a conversation another live session holds.

@@ -89,6 +89,10 @@ type remoteHub struct {
 	voiceDeskFn func(swSession, bool) error
 
 	proposals voiceProposals // voicepropose.go; has its own lock
+	grants    voiceGrants    // voicegrant.go; has its own lock
+	// voiceBgSent is voice's last message to each session that had only
+	// background work running (voicebackground.go).
+	voiceBgSent map[string]voiceBackgroundSent
 	// spokeFn reports whether the user said anything on the call, or typed
 	// anything to the conductor, after a time (voiceyes.go).
 	spokeFn func(after time.Time) (bool, error)
@@ -133,6 +137,7 @@ func newRemoteHubWith(fleet *webFleet, cfg RemoteConfig, secret *remoteSecret, s
 		pending:     map[string]bool{},
 		answered:    map[string]time.Time{},
 		askedFirst:  map[string]time.Time{},
+		voiceBgSent: map[string]voiceBackgroundSent{},
 		voice:       voiceCursor{desk: map[string]voiceDeskEntry{}},
 		texts:       remoteTextCache{read: lastAssistantText},
 		rio:         liveRemoteIO,
@@ -284,6 +289,8 @@ func remoteHandler(h *remoteHub) http.Handler {
 	mux.HandleFunc("POST /remote/voice/propose", h.serveVoicePropose)
 	mux.HandleFunc("POST /remote/voice/run", h.serveVoiceRun)
 	mux.HandleFunc("POST /remote/voice/cancel", h.serveVoiceCancel)
+	mux.HandleFunc("POST /remote/voice/revoke", h.serveVoiceRevoke)
+	mux.HandleFunc("GET /remote/voice/allowed", h.serveVoiceAllowed)
 	mux.HandleFunc("POST /remote/voice/brief", h.serveVoiceBrief)
 	mux.HandleFunc("POST /remote/voice/look", h.serveVoiceLook)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

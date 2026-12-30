@@ -158,7 +158,7 @@ func (m swModel) palViewActions() []switcherAction {
 
 // palRestoreActions are the reboot restore strip's choices while it shows
 // and waits for one: restore all (r), pick (s), dismiss (x). A finished
-// restore that failed somewhere offers only the dismiss.
+// restore that left something offers a retry (r) and the dismiss.
 func (m swModel) palRestoreActions() []switcherAction {
 	o := m.restore
 	if o == nil || o.busy || o.picking {
@@ -166,7 +166,13 @@ func (m swModel) palRestoreActions() []switcherAction {
 	}
 	dismiss := switcherAction{kind: swActRestoreDismiss, label: "Dismiss restore", keys: "x", match: []string{"Dismiss restore", "dismiss"}}
 	if o.total > 0 {
-		return []switcherAction{dismiss}
+		if len(o.left()) == 0 {
+			return []switcherAction{dismiss}
+		}
+		return []switcherAction{
+			{kind: swActRestoreRetry, label: "Retry restore", keys: "r", match: []string{"Retry restore", "retry", "restore"}},
+			dismiss,
+		}
 	}
 	return []switcherAction{
 		{kind: swActRestoreAll, label: "Restore all", keys: "r", match: []string{"Restore all", "restore"}},

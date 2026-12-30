@@ -36,8 +36,9 @@ const (
 	// voiceErrWrapNoAnswer is the same for a wrap-up.
 	voiceErrWrapNoAnswer = "ondeck voice: the lobby didn't answer; the wrap-up may have started, so check with list"
 	// voiceErrActNoAnswer is the same for the rest.
-	voiceErrActNoAnswer = "ondeck voice: the lobby didn't answer; it may have been done, so check before trying again"
-	voiceErrBadReply    = "ondeck voice: the lobby sent something unreadable"
+	voiceErrActNoAnswer    = "ondeck voice: the lobby didn't answer; it may have been done, so check before trying again"
+	voiceErrRevokeNoAnswer = "ondeck voice: the lobby didn't answer; the permission may still stand, so check with voice allowed"
+	voiceErrBadReply       = "ondeck voice: the lobby sent something unreadable"
 
 	voiceRunPath      = "/remote/voice/run"
 	voiceBriefPath    = "/remote/voice/brief"
@@ -49,6 +50,7 @@ const (
 	voiceDeferPath    = "/remote/voice/defer"
 	voiceUndeferPath  = "/remote/voice/undefer"
 	voicePriorityPath = "/remote/voice/priority"
+	voiceRevokePath   = "/remote/voice/revoke"
 )
 
 // voiceLostReply is what to say when a request may have been carried out but
@@ -64,6 +66,7 @@ var voiceLostReply = map[string]string{
 	voiceDeferPath:    voiceErrActNoAnswer,
 	voiceUndeferPath:  voiceErrActNoAnswer,
 	voicePriorityPath: voiceErrActNoAnswer,
+	voiceRevokePath:   voiceErrRevokeNoAnswer,
 }
 
 // voiceClient talks to the lobby. base is e.g. "http://100.1.2.3:7474".
@@ -183,7 +186,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME ['REASON'] | undefer NAME | wake NAME | priority NAME [--off] | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose end NAME [--force] | propose sleep NAME ['REASON'] | propose transfer NAME ACCOUNT | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME ['REASON'] | undefer NAME | wake NAME | priority NAME [--off] | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose end NAME [--force] | propose sleep NAME ['REASON'] | propose transfer NAME ACCOUNT | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose allow NAME UNTIL | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | revoke NAME | revoke --all | allowed | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -214,7 +217,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		}
 		return runVoiceMemory(all, stdout, stderr)
 	}
-	need := map[string]int{"done": 1, "drop": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "undefer": 1, "wake": 1, "wrap": 1, "answer": 3, "release": 0, "run": 1, "cancel": 0, "brief": 1}
+	need := map[string]int{"done": 1, "drop": 1, "forget": 1, "next": 0, "list": 0, "watch": 0, "show": 1, "skip": 1, "undefer": 1, "wake": 1, "wrap": 1, "answer": 3, "release": 0, "run": 1, "cancel": 0, "brief": 1, "revoke": 1, "allowed": 0}
 	if n, ok := need[verb]; ok && len(rest) != n {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
@@ -224,7 +227,7 @@ func runVoice(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
-	if verb == "propose" && (rest[0] == "clear" && len(rest) != 2 || rest[0] == "new" && len(rest) != 3) {
+	if verb == "propose" && (rest[0] == "clear" && len(rest) != 2 || rest[0] == "new" && len(rest) != 3 || rest[0] == "allow" && len(rest) < 3) {
 		fmt.Fprintln(stderr, voiceUsage)
 		return 2
 	}
@@ -362,6 +365,17 @@ func (c *voiceClient) run(ctx context.Context, verb string, a []string, stdout, 
 		err = c.act(ctx, stdout, voiceForgetPath, map[string]string{"id": a[0]})
 	case "run":
 		return c.runProposal(ctx, stdout, stderr, voiceRunPath, a[0])
+	case "revoke":
+		body := map[string]any{"session": a[0]}
+		if a[0] == "--all" {
+			body = map[string]any{"all": true}
+		}
+		err = c.act(ctx, stdout, voiceRevokePath, body)
+	case "allowed":
+		var v voiceAllowedView
+		if err = c.get(ctx, "/remote/voice/allowed", &v); err == nil {
+			fmt.Fprint(stdout, renderAllowed(v, time.Now()))
+		}
 	case "cancel":
 		err = c.act(ctx, stdout, "/remote/voice/cancel", nil)
 	case "brief":

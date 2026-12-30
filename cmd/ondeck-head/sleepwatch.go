@@ -59,7 +59,8 @@ func sleepRecordMark(r sleepRecord) deferMark {
 // skipped. A wake of the watch's own that fails to launch leaves the record,
 // and would fail the same way every grace (a launch dir gone stays gone), so
 // that sleep is backed off (autoWakeFailed): the watch holds it until a
-// manual wake or a new record of the name.
+// manual wake, an edit to another event or time (rewriteSleeper), or a new
+// record of the name.
 func (m *swModel) watchSleepers(now time.Time, recs []sleepRecord) tea.Cmd {
 	if m.sleepWatch == nil {
 		m.sleepWatch = map[string]*deferWatch{}

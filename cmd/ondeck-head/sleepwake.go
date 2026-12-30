@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -71,21 +72,12 @@ var (
 	swSetDeferCmd     = setDeferCmd
 	swSleepSessionCmd = sleepSessionCmd
 	wakeDirExists     = dirExists
-	// wakeLaunch runs the launcher with swRestoreOneCmd's 30 s timeout, the
-	// error being its last stderr line.
+	// wakeLaunch is launchQuietly with swLaunchTimeout. swRestoreOneCmd uses
+	// it and the tmux calls below too.
 	wakeLaunch = func(args []string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), swLaunchTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, launcherCommand(), args...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			if detail := swLastLine(stderr.String()); detail != "" {
-				return errors.New(detail)
-			}
-			return err
-		}
-		return nil
+		return launchQuietly(ctx, args)
 	}
 	wakeTmuxOut = func(args ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
@@ -112,6 +104,42 @@ var (
 		return parseDeferMark(out)
 	}
 )
+
+// launchQuietWaitDelay is how long a launcher out of time gets to end the
+// session it had half built.
+const launchQuietWaitDelay = 5 * time.Second
+
+// launchQuietly runs the launcher for its exit alone, the error being its last
+// stderr line.
+func launchQuietly(ctx context.Context, args []string) error {
+	cmd := exec.CommandContext(ctx, launcherCommand(), args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stopLauncherGently(cmd)
+	cmd.WaitDelay = launchQuietWaitDelay
+	err := cmd.Run()
+	// Exited 0 with a child still holding stderr: launched, as in runLauncher.
+	if err == nil || cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		return nil
+	}
+	detail := swLastLine(stderr.String())
+	switch {
+	case ctx.Err() != nil && detail != "":
+		return fmt.Errorf("the launcher timed out (%s)", detail)
+	case ctx.Err() != nil:
+		return errors.New("the launcher timed out")
+	case detail != "":
+		return errors.New(detail)
+	}
+	return err
+}
+
+// stopLauncherGently makes cmd's context stop it with SIGTERM: on SIGKILL the
+// launcher's EXIT trap would not run, and the session it had half built would
+// keep the name. WaitDelay still kills one that does not go.
+func stopLauncherGently(cmd *exec.Cmd) {
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+}
 
 // wakeFleetFields is how many fields of a wakeListFormat row fleetFormat takes.
 const wakeFleetFields = 5

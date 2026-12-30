@@ -40,6 +40,10 @@ const ids = { input: el('textarea'), palInput: el('input') }, $ = id => ids[id] 
 $('newSheet').className = $('sheet').className = $('palette').className = 'hidden';
 $('palette').append($('palInput'), $('palList'));
 $('input').value = '';
+// An empty storage, for a test that brings none of its own (node's own warns).
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } });
+const listButtons = [el('button'), el('button')];
+document.querySelectorAll = sel => sel === '.listmode' ? listButtons : [];
 LIVE = document.body; document.body.append($('main'), $('input'), $('newSheet'), $('palette'), $('confirmHost'));
 const WIDE = { matches: true }; let inside = true;
 const KEYS = { restart: null };
@@ -55,13 +59,14 @@ const openConvo = () => {}, restoreDraft = () => {}, pollDetail = () => {}, poll
 const window = { scrollTo() {}, open: (...a) => note('window.open', ...a) }, location = { reload: () => note('reload') };
 const swRenderPreview = () => {}, PV = { name: '' };
 const pollPreview = () => { PV.name = swPreviewed(); };
-const deferSession = (n, o) => note('defer', n, o && o.ask ? 'ask' : ''), editBlocker = n => note('blocker', n), sleepSession = (n, b) => note('sleep', n, b);
+const deferSession = (n, o) => note('defer', n, o && o.ask ? 'ask' : o && o.pick ? 'pick' : ''), editBlocker = (n, o) => note('blocker', n, ...(o && o.pick ? ['pick'] : [])), sleepSession = (n, b, o) => note('sleep', n, b, ...(o && o.pick ? ['pick'] : []));
 const undeferSleeper = n => note('wake', n), editSleeperBlocker = n => note('sleepBlocker', n), togglePriority = n => note('priority', n);
 const onEndTap = s => note('close', s.name), sendDone = c => note('wrap', S.current, c), toggleView = () => note('view');
 const restartGo = fresh => { note('restart', KEYS.restart.name, KEYS.restart.episode, fresh ? 'fresh' : 'resume'); KEYS.restart = null; };
 const openNewSheet = o => note('new', o && o.accounts ? 'accounts' : ''), cycleTheme = () => note('theme');
 const wakeSleeper = async n => { note('waking', n); return true; };
 let wakingNow = false, api = async (path, body) => note(path, JSON.stringify(body));
+const startVoice = () => note('voice');
 const handleWriteFailure = () => false, closeNewSheet = () => {};
 // A MutationObserver hears of a change once the event that made it is over: settle
 // is that moment. What had the focus and left the page has lost it by then.
@@ -143,6 +148,7 @@ func boardSource(t *testing.T) string {
 	for _, b := range []string{"const SW_FOOTER_ACTS = {"} {
 		src += jsBlock(t, page, b)
 	}
+	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\n"
 	for _, c := range []string{"SESSION_KEYS", "SWITCHBOARD_HELP", "CHORD_HELP"} {
 		src += webKeyMapBody(t, page, c) + "\n];\n"
 	}
@@ -152,7 +158,7 @@ func boardSource(t *testing.T) string {
 	src += page[i:i+strings.Index(page[i:], "};\n")+3] + "\n"
 	for _, f := range []string{"swShown", "swDividerAt", "swSleepAge", "swThreshold", "swCtxBar", "swCell", "stateWord", "swRowState", "swCloseLook", "swRow",
 		"swActRow", "swItem", "swIdent", "swPrCell", "swPrWidth", "swStateCell", "swBuild", "swMarkSel", "swShowSel", "swPickSel", "swMode", "swPreviewed", "swSelect", "swBack", "swKey", "renderSwitchboard", "fillKept",
-		"palItems", "palKey", "palAt", "palStep", "palQuery", "palRestOfClick", "palMove", "palRun", "palDo", "palHolds", "stepOf", "typeInto", "focusConfirm", "heldEnter", "paletteActions", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
+		"palItems", "palKey", "palAt", "palStep", "palQuery", "palRestOfClick", "palMove", "palRun", "palDo", "palHolds", "stepOf", "typeInto", "focusConfirm", "heldEnter", "paletteActions", "voiceListed", "overlayOpen", "onShortcut", "showHelp", "conductTick", "goView", "openSession",
 		"draftHolds", "backToQueue", "skipSession", "toggleConduct", "setConduct", "confirmSheet", "forgetSleeper", "endMode",
 		"imagesOf", "outgoing", "composerDraft", "renderThumbs"} {
 		src += jsWhole(t, page, f) + "\n"
@@ -190,10 +196,16 @@ S.sessions = [cases.awake]; out.noParent = idsOf(cases.awake, 'session').include
 const does = (s, where) => { S.sessions = [row('api'), s]; S.view = where === 'session' ? s.name : WebConductor.LOBBY; const view = S.view;
   return Object.fromEntries(paletteActions(s, where).map(a => { calls.length = 0; S.view = view; $('confirmHost').textContent = ''; a.run(); return [a.id, [a.label, a.keys, took().join('|')].join(' / ')]; })); };
 const some = (o, ...ks) => ks.map(k => o[k]);
-out.awake = some(does(cases.awake, 'session'), 'defer', 'sleep', 'view', 'wrap', 'close', 'restart', 'restart-fresh', 'pr', 'new', 'new-account', 'theme');
-out.deferred = some(does(cases.deferred, 'board'), 'defer', 'blocker', 'sleep-blocker', 'priority', 'reload');
+out.awake = some(does(cases.awake, 'session'), 'defer', 'defer-until', 'sleep', 'sleep-until', 'view', 'wrap', 'close', 'restart', 'restart-fresh', 'pr', 'new', 'new-account', 'theme');
+out.deferred = some(does(cases.deferred, 'board'), 'defer', 'blocker', 'defer-until', 'sleep-blocker', 'sleep-until', 'priority', 'reload');
 out.sleeping = some(does(cases.sleeping, 'board'), 'wake', 'blocker', 'forget');
 const act = (id, s, where) => paletteActions(s, where).find(a => a.id === id);
+// Defer until goes by the session as it is when run, not as it was when listed:
+// deferring a deferred session would undefer it.
+out.until = [[false, true], [true, false]].map(([listed, then]) => {
+  S.view = WebConductor.LOBBY; S.sessions = [row('remix-3', { deferred: listed })]; const a = act('defer-until', S.sessions[0], 'board');
+  S.sessions = [row('remix-3', { deferred: then })]; took(); a.run(); return took().join('|');
+});
 out.prioritized = act('priority', { ...cases.awake, priority: true }, 'board').label;
 S.view = 'remix-3'; CV.view = { view: 'term' }; out.inTerm = act('view', cases.awake, 'session').label; CV.view = { view: 'chat' };
 const conductLabel = on => { S.conduct = on; return act('conduct', null, 'board').label; };
@@ -219,33 +231,36 @@ took(); S.view = 'remix-3'; const late = act('wrap', cases.awake, 'session'); S.
   console.log(JSON.stringify(out));
 })();
 `)
-	const boardAny, sessionAny = " new new-account conduct theme help preview reload", " new new-account conduct theme help"
+	const boardAny, sessionAny = " new new-account voice conduct theme help preview compact reload", " new new-account voice conduct theme help"
 	wantHarness(t, got, map[string]any{
 		"board": map[string]any{
-			"awake":    "defer sleep priority" + boardAny,
-			"deferred": "defer blocker sleep sleep-blocker priority" + boardAny,
+			"awake":    "defer defer-until sleep sleep-until priority" + boardAny,
+			"deferred": "defer blocker defer-until sleep sleep-blocker sleep-until priority" + boardAny,
 			"sleeping": "wake blocker forget" + boardAny,
 			"none":     strings.TrimSpace(boardAny),
-			"busy":     "defer sleep priority" + boardAny,
-			"asking":   "defer sleep priority" + boardAny,
-			"closing":  "defer sleep priority" + boardAny,
+			"busy":     "defer defer-until sleep sleep-until priority" + boardAny,
+			"asking":   "defer defer-until sleep sleep-until priority" + boardAny,
+			"closing":  "defer defer-until sleep sleep-until priority" + boardAny,
 		},
 		"session": map[string]any{
-			"awake":    "defer sleep view leave wrap close restart restart-fresh parent pr" + sessionAny,
-			"deferred": "defer blocker sleep sleep-blocker view leave wrap close restart restart-fresh parent pr" + sessionAny,
+			"awake":    "defer defer-until sleep sleep-until view leave wrap close restart restart-fresh parent pr" + sessionAny,
+			"deferred": "defer blocker defer-until sleep sleep-blocker sleep-until view leave wrap close restart restart-fresh parent pr" + sessionAny,
 			"sleeping": "wake blocker forget leave" + sessionAny,
 			"none":     strings.TrimSpace(sessionAny),
-			"busy":     "defer sleep view leave restart restart-fresh" + sessionAny,
-			"asking":   "defer sleep view leave close restart restart-fresh" + sessionAny,
-			"closing":  "defer sleep view leave close restart restart-fresh" + sessionAny,
+			"busy":     "defer defer-until sleep sleep-until view leave restart restart-fresh" + sessionAny,
+			"asking":   "defer defer-until sleep sleep-until view leave close restart restart-fresh" + sessionAny,
+			"closing":  "defer defer-until sleep sleep-until view leave close restart restart-fresh" + sessionAny,
 		},
 		"twice": []any{"restart+restart-fresh"}, "noWrap": false, "noView": false, "noParent": false,
-		"awake": []any{"Defer remix-3… / d / defer remix-3 ask", "Sleep remix-3… / s / sleep remix-3 false", "Terminal / v / view", "Wrap up remix-3 / x / wrap remix-3 false",
+		"awake": []any{"Defer remix-3… / d / defer remix-3 ask", "Defer remix-3 until a date and time… /  / defer remix-3 pick",
+			"Sleep remix-3… / s / sleep remix-3 false", "Sleep remix-3 until a date and time… /  / sleep remix-3 true pick", "Terminal / v / view", "Wrap up remix-3 / x / wrap remix-3 false",
 			"Close remix-3… / X / close remix-3", "Restart Claude: resume / c / restart remix-3 e-remix-3 resume", "Restart Claude: fresh / c / restart remix-3 e-remix-3 fresh",
 			"Open pull request #7 / o / window.open https://example.com/7 _blank noopener", "New session / n / new ", "New session, choose account / N / new accounts", "Colour scheme: auto, light, dark / T / theme"},
-		"deferred": []any{"Undefer remix-3… / d / defer remix-3 ask", "Edit remix-3’s blocker… / D / blocker remix-3", "Sleep remix-3, edit blocker… / S / sleep remix-3 true",
+		"deferred": []any{"Undefer remix-3… / d / defer remix-3 ask", "Edit remix-3’s blocker… / D / blocker remix-3", "Defer remix-3 until a date and time… /  / blocker remix-3 pick",
+			"Sleep remix-3, edit blocker… / S / sleep remix-3 true", "Sleep remix-3 until a date and time… /  / sleep remix-3 true pick",
 			"remix-3: first in the queue / p / priority remix-3", "Reload the page / R / reload"},
 		"sleeping":    []any{"Wake and undefer remix-3… / s / wake remix-3", "Edit remix-3’s blocker… / S / sleepBlocker remix-3", "Forget remix-3… / X / "},
+		"until":       []any{"blocker remix-3 pick", "defer remix-3 pick"},
 		"prioritized": "remix-3: back in line", "inTerm": "Conversation", "conduct": []any{"Pause conducting", "Resume conducting"},
 		"skip": "Skip remix-3", "back": "Back to switchboard", "held": []any{"remix-3", 2.0, 0.0}, "left": []any{boardView, true}, "parent": "api",
 		"late":  []any{"toast remix-3 is no longer open"},
@@ -605,11 +620,11 @@ console.log(JSON.stringify(out));
 	back := []any{false, "remix-3", "a draft", true}
 	wantHarness(t, got, map[string]any{
 		"chords": []any{chord, chord, chord}, "esc": append([]any{true}, back...), "escHeld": back, "fromPage": []any{true, none, "remix-3"},
-		"items": []any{"a:defer", "a:sleep", "a:view", "a:leave", "a:wrap", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:conduct", "a:theme", "a:help",
+		"items": []any{"a:defer", "a:defer-until", "a:sleep", "a:sleep-until", "a:view", "a:leave", "a:wrap", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:voice", "a:conduct", "a:theme", "a:help",
 			"s:api", "s:docs-pass", "s:old", "s:zed"},
 		"lit": []any{"a:defer"}, "kbd": []any{"d"}, "aria": []any{true, "true", "false", "option"},
 		"found": []any{[]any{"s:docs-pass"}, []any{"s:docs-pass"}}, "none": []any{none, "no matches", ""}, "noneRun": []any{true, none}, "self": none,
-		"moved": []any{"a:defer", "a:view", "a:defer", "", "remix-3"}, "round": true, "fresh": []any{"", "", "a:defer"},
+		"moved": []any{"a:defer", "a:sleep", "a:defer", "", "remix-3"}, "round": true, "fresh": []any{"", "", "a:defer"},
 		"text": []any{"jd1X? ", none, "api", true}, "escorted": "api", "after": "docs-pass",
 		"sheet": false, "dialog": false, "outside": false, "narrow": false,
 		"narrowed": back, "left": []any{false, true}, "late": []any{false, true}, "newChord": []any{false, []any{"new "}}, "armed": nil,
@@ -754,9 +769,9 @@ func TestWebPaletteDialogGivesFocusBack(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := newSheetSource(t)
 	for stub, with := range map[string]string{
-		"const deferSession = (n, o) => note('defer', n, o && o.ask ? 'ask' : ''), ": "const deferSession = n => reasonSheet({ title: 't', body: 'b', goLabel: 'g' }, '', async v => { note('defer', n, v); return true; }), ",
-		"const onEndTap = s => note('close', s.name), ":                              "const onEndTap = s => confirmSheet('t', 'b', 'g', () => note('close', s.name)), ",
-		", closeNewSheet = () => {};":                                                ";",
+		"const deferSession = (n, o) => note('defer', n, o && o.ask ? 'ask' : o && o.pick ? 'pick' : ''), ": "const deferSession = n => reasonSheet({ title: 't', body: 'b', goLabel: 'g' }, '', async v => { note('defer', n, v); return true; }), ",
+		"const onEndTap = s => note('close', s.name), ":                                                     "const onEndTap = s => confirmSheet('t', 'b', 'g', () => note('close', s.name)), ",
+		", closeNewSheet = () => {};":                                                                       ";",
 	} {
 		if !strings.Contains(src, stub) {
 			t.Fatalf("the harness no longer stubs %q", stub)
@@ -819,6 +834,65 @@ const wrapKey = () => note('wrap key'), svEsc = () => note('esc key');
 		"lost": []any{}, "focused": "elsewhere", "moved": "page", "forgotten": "page", "narrowed": "page",
 		"second": "page", "thenBack": "draft", "plain": "page",
 		"held": []any{"draft", false}, "heldEsc": false, "heldInBox": true,
+	})
+}
+
+// Start voice conductor is found by its words while no conductor is listed. It
+// asks the lobby once, and opens the session when it is listed, unless the
+// reader went elsewhere; a refusal is the lobby's own words.
+func TestWebPaletteStartsVoice(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := boardSource(t)
+	stub := "const startVoice = () => note('voice');\n"
+	if !strings.Contains(src, stub) {
+		t.Fatal("boardHarness no longer stubs startVoice")
+	}
+	src = strings.Replace(src, stub, "let voiceStarting = false;\n", 1) + jsLine(t, page, "NEW_TIMEOUT_MS") + "\n" +
+		jsFunction(t, page, "startVoice") + "\n" + jsWhole(t, page, "sleepFailure") + "\n" + jsWhole(t, page, "awaitNewTick") + "\n" + jsWhole(t, page, "parkDraft") + "\nconst autosize = () => {};\n"
+	got := runPageHarness(t, src+sessionHarness+`
+(async () => {
+  const best = q => { board(); type(q); return PAL.key; };
+  out.found = ['voice', 'conductor', 'call', 'conduct'].map(best);
+  open(); type('voice'); out.over = SPAL.key; closePalette();
+  const conductor = () => row('voice', { voice: true });
+  board(); S.sessions.push(conductor()); type('voice'); out.listed = [PAL.key, actsOf().includes('a:voice')];
+  open(); S.sessions.push(conductor()); type('voice'); out.listedOver = items(); closePalette();
+
+  // answer ends the request; list is a poll that has the session.
+  let answer;
+  api = (path, body) => { note(path, JSON.stringify(body)); return new Promise((ok, no) => { answer = e => { e ? no(e) : ok({ name: 'voice' }); }; }); };
+  const done = async e => { answer(e); for (let i = 0; i < 5; i++) await null; };
+  const list = () => { S.sessions.push(conductor()); awaitNewTick(); };
+  board(); type('voice'); press('Enter'); out.asked = took();
+  type('voice'); press('Enter'); out.second = took();
+  await done(); out.up = [took(), S.view]; list(); out.opened = [took(), S.view];
+  // Over a session, its draft stays with it.
+  open('a draft'); type('voice'); press('Enter'); took(); await done(); took(); list();
+  out.draft = [took(), S.view, S.drafts.get('remix-3')]; S.drafts.clear();
+  // A session opened by hand meanwhile stays; one the conductor opened does not.
+  const meanwhile = async byConductor => { board(); type('voice'); press('Enter'); goView('api', { byConductor }); took(); await done(); const said = took(); list(); return [said, S.view]; };
+  out.elsewhere = await meanwhile(false); out.conducted = (await meanwhile(true))[1];
+  // Refused, and then asked again.
+  out.failed = [];
+  for (const [code, message] of [['launch', 'voice conductor: why'], ['busy', 'a launch is in flight'], ['unconfirmed', 'Couldn’t confirm that reached the session']]) {
+    board(); type('voice'); press('Enter'); took(); await done({ code, message }); out.failed.push(took()); out.wait = S.awaitNew;
+  }
+  console.log(JSON.stringify(out));
+})();
+`)
+	const hint = "Type /voice call in the voice session to start the call"
+	wantHarness(t, got, map[string]any{
+		"found": []any{"a:voice", "a:voice", "a:voice", "a:conduct"}, "over": "a:voice",
+		"listed": []any{"s:voice", false}, "listedOver": []any{"s:voice"},
+		"asked":     []any{"toast Starting the voice conductor…", "/api/remote/voice {}"},
+		"second":    []any{"toast Already starting the voice conductor…"},
+		"up":        []any{[]any{"toast Voice conductor started; opening it…"}, boardView},
+		"opened":    []any{[]any{"toast " + hint}, "voice"},
+		"draft":     []any{[]any{"toast Your draft is kept with remix-3. " + hint}, "voice", "a draft"},
+		"elsewhere": []any{[]any{"toast Voice conductor started. " + hint}, "api"}, "conducted": "voice",
+		"failed": []any{[]any{"toast voice conductor: why"}, []any{"toast a launch is in flight"},
+			[]any{"toast Couldn’t confirm the voice conductor started; check the session list before trying again"}},
+		"wait": nil,
 	})
 }
 

@@ -176,6 +176,18 @@ var liveHolderFn = liveHolder
 // tmux did not answer and nothing can be said; a server that is not running
 // has no sessions, so nothing is held.
 func liveHolder(sessionID, selfPane string) (string, error) {
+	return liveHolderFrom(heartbeatDirFn(), sessionID, selfPane)
+}
+
+// paneMapHolderFn is liveHolder on the pane maps alone. A session's record
+// says which conversation it is for, not that its claude is running it, so it
+// cannot answer whether a session whose claude pane died is up after all. A
+// variable so tests can answer for tmux.
+var paneMapHolderFn = func(sessionID string) (string, error) {
+	return liveHolderFrom("", sessionID, "")
+}
+
+func liveHolderFrom(recordDir, sessionID, selfPane string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxCallTimeout)
 	defer cancel()
 	// LC_ALL=C pins the language of the stderr read below. -u, because a tmux
@@ -193,7 +205,7 @@ func liveHolder(sessionID, selfPane string) (string, error) {
 		}
 		return "", err
 	}
-	return holderIn(string(out), paneMapDir(), heartbeatDirFn(), sessionID, selfPane), nil
+	return holderIn(string(out), paneMapDir(), recordDir, sessionID, selfPane), nil
 }
 
 // runSessionHeld is `ondeck-head session held <session-id>`: the launcher

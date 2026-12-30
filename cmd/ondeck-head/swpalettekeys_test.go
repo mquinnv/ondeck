@@ -563,7 +563,11 @@ func TestPaletteRestoreActions(t *testing.T) {
 	if got := palSelected(m); got != "Dismiss restore" {
 		t.Fatalf("x selects %q", got)
 	}
-	m, _ = palPress(m, palEnter)
+	m, cmd = palPress(m, palEnter)
+	if cmd == nil {
+		t.Fatal("x and Enter archived nothing")
+	}
+	cmd() // the archiving
 	if m.restore != nil || !archived {
 		t.Errorf("x and Enter: restore %v archived %v, want dismissed and archived", m.restore, archived)
 	}
@@ -572,7 +576,19 @@ func TestPaletteRestoreActions(t *testing.T) {
 	if got := palSelected(palType(offer(), "dismiss")); got != "Dismiss restore" {
 		t.Errorf("dismiss selects %q", got)
 	}
-	// A finished restore with failures offers only Dismiss.
+	// A finished restore with something left offers Retry and Dismiss.
+	m = offer()
+	m.restore.total, m.restore.failed = 1, []string{"a: boom"}
+	if got := palSelected(palType(m, "x")); got != "Dismiss restore" {
+		t.Errorf("finished: x selects %q", got)
+	}
+	retry := palType(m, "r")
+	if got := palSelected(retry); got != "Retry restore" {
+		t.Errorf("finished: r selects %q", got)
+	}
+	if retry, cmd = palPress(retry, palEnter); !retry.restore.busy || cmd == nil {
+		t.Error("r and Enter did not retry")
+	}
 	m = offer()
 	m.restore.total, m.restore.failed = 1, []string{"a: boom"}
 	m = palType(m, "restore")

@@ -96,13 +96,9 @@ func TestArchiveRestoreOfferArchivesCluster(t *testing.T) {
 	_ = writeSessionRecord(dir, sessionRecord{SessionName: "dup-old-name", SessionID: "3"})
 
 	o := &swRestoreOffer{
-		lost: []lostSession{lostRec("lost-one", "1", "/p", "", 1, false)},
-		cluster: []string{
-			sessionRecordFile(dir, "lost-one"),
-			sessionRecordFile(dir, "already-live"),
-			sessionRecordFile(dir, "dup-old-name"),
-		},
-		cutoff: 77,
+		lost:    []lostSession{lostRec("lost-one", "1", "/p", "", 1, false)},
+		cluster: readSessionRecords(dir),
+		cutoff:  77,
 	}
 	archiveRestoreOffer(o)
 
@@ -310,6 +306,21 @@ func TestDeferRelinkArgsBlockerNotRestored(t *testing.T) {
 	}
 }
 
+// A child closed since it was restored is not stamped: tmux would resolve its
+// name to another session that starts with it.
+func TestRelinkSkipsAClosedChild(t *testing.T) {
+	child := deferredRec("a", "b", true)
+	child.Rec.Parent = "b"
+	restored := []lostSession{child, lostRec("b", "2", "/p", "", 1, false)}
+	created := map[string]int64{"a-2": 400, "b": 500}
+	if got := relinkArgs(restored, created); len(got) != 0 {
+		t.Errorf("relinkArgs = %v, want none", got)
+	}
+	if got := deferRelinkArgs(restored, created, nil); len(got) != 0 {
+		t.Errorf("deferRelinkArgs = %v, want none", got)
+	}
+}
+
 func TestDeferRelinkArgsNotDeferred(t *testing.T) {
 	restored := []lostSession{deferredRec("phenix-1", "phenix-2", false),
 		lostRec("phenix-2", "2", "/p", "", 1, false)}
@@ -326,6 +337,10 @@ func TestRestoreStartsRelinkAfterLastStep(t *testing.T) {
 	mm, _ := m.Update(swRestoreStepMsg{name: "a"})
 	sm := mm.(swModel)
 	mm, cmd := sm.Update(swRestoreStepMsg{name: "b"})
+	if sm = mm.(swModel); cmd == nil || sm.restore == nil || !sm.restore.busy {
+		t.Fatalf("no confirm after the last step: %+v", sm.restore)
+	}
+	mm, cmd = sm.Update(swRestoreConfirmMsg{})
 	sm = mm.(swModel)
 	if cmd == nil {
 		t.Fatal("no relink cmd after the last step")
@@ -358,7 +373,8 @@ func TestRestoreStartsRelinkAfterLastStep(t *testing.T) {
 	if len(sm.restore.failed) != 1 {
 		t.Errorf("failed = %v, want the defer error reported", sm.restore.failed)
 	}
-	mm, cmd = sm.Update(swRestoreStepMsg{name: "b"})
+	mm, _ = sm.Update(swRestoreStepMsg{name: "b"})
+	mm, cmd = mm.(swModel).Update(swRestoreConfirmMsg{})
 	sm = mm.(swModel)
 	if cmd == nil || len(sm.restore.restored) != 2 {
 		t.Errorf("relink cmd=%v restored=%v, want a relink of both", cmd != nil, sm.restore.restored)
