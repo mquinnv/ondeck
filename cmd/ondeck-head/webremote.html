@@ -3713,7 +3713,7 @@ function renderDecision(ds, d) {
     // the box or card clicked last, and on a phone the bar stays while its note
     // has the keyboard. With a mouse, the message box gives the focus up.
     DEC.node.addEventListener('mousedown', e => {
-      if (!e.target.closest('.tick, [data-pick], .tick-bar button')) return;
+      if (!e.target.closest('.tick, [data-pick], .sugg-edit, .tick-bar button')) return;
       e.preventDefault();
       if (WIDE.matches && document.activeElement === $('input')) $('input').blur();
     });
@@ -4155,7 +4155,7 @@ function sendTicked() {
   const note = o.open && canNote() ? o.node.value.trim() : '', one = picks[0];
   const free = () => { o.busy = o.node.readOnly = false; };
   // A note that wasn't sent stays, and is given back once its question goes.
-  const landed = () => { if (note || !o.node.value.trim()) { ungive(o); shutOther(o); } TICKS.delete(at); renderDetail(); };
+  const landed = () => { if (note) ungive(o); if (note || !o.node.value.trim()) shutOther(o); TICKS.delete(at); renderDetail(); };
   const unsure = () => { o.unsure = !!note; };
   const text = one.key ? '' : ticksText(picks.map(p => p.text), note);
   const go = one.key

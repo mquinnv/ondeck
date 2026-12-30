@@ -2074,6 +2074,9 @@ const A = 't:add tests', B = 't:fix the docs\nand README';
   // A note open when the pick changes to one isn't sent with it, and isn't lost.
   box(A); openNote(); noteOf().node.value = 'then push'; pick('t:!ls').onclick(); out.shellNote = [ticked(), bar()];
   press('Send'); out.shellText = held1.text; await held1.go(); sent.length = 0; out.shellKept = noteOf().node.value; shutOther(noteOf()); plain();
+  // Nor when it was given back to the message box on the way: it stays there.
+  const wasUngive = ungive; let took = 0; ungive = o => { took++; wasUngive(o); };
+  box('t:!ls'); noteOf(true).gave = 'then push'; press('Send'); await held1.go(); sent.length = 0; out.shellGiven = took; ungive = wasUngive; plain();
   // While a click ticks, the cards say so to a screen reader.
   const said1 = () => [pick(A), pick(B)].map(b => (b.attrs || {})['aria-pressed'] ?? '-').join();
   const quiet = said1(); box(A); out.pressed = [quiet, said1()]; clearTicks(); out.pressed.push(said1());
@@ -2111,7 +2114,7 @@ const A = 't:add tests', B = 't:fix the docs\nand README';
 		"redraft": []any{[]any{b}, "Send"}, "returned": 2.0,
 		"command": []any{"t:/done"}, "commandText": "/done keep the branch",
 		"cleared": []any{0.0, false, false}, "shell": []any{"Send", "Edit text", "Clear"},
-		"shellNote": []any{[]any{"t:!ls"}, []any{"Send", "Edit text", "Clear"}}, "shellText": "!ls", "shellKept": "then push",
+		"shellNote": []any{[]any{"t:!ls"}, []any{"Send", "Edit text", "Clear"}}, "shellText": "!ls", "shellKept": "then push", "shellGiven": 0.0,
 		"pressed": []any{"-,-", "true,false", "-,-"}, "unsure": []any{true, "use staging"},
 		"nextTurn": []any{0.0, 0.0},
 		"oneKey":   []any{[]any{"k:2"}, []any{"Send", "Add a note", "Clear"}},
