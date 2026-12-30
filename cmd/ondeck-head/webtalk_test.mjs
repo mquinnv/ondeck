@@ -449,16 +449,18 @@ test('mayGo: what goes by itself, with nothing asked', () => {
   }
   for (const w of ['Go.', 'One.', "Let's go", 'Goahead', 'Yeap', 'Mm', 'Uhhuh', 'Roger', 'Please', 'Cool', 'You bet', 'Granted', 'Be my guest', 'Option 1', 'Number one', 'The first one',
     'Both', 'All of them', 'Merge it', 'Delete it', 'Send', 'Yeah.', 'Go?', 'Send?', 'No. Go.', 'Wait, yes.', 'What is waiting', 'Kill alpha', 'Restart alpha now please', 'Tell alpha yes, run the tests again.',
-    'Alpha', 'The tests failed again', '', undefined]) assert.equal(mayGo(w, plain), false, String(w));
+    'Alpha', 'The tests failed again', 'No doubt about it.', 'No reason not to.', 'No question.', 'No problem.', 'No doubt.', 'Knock yourself out, my friend.', 'That is what I want.', '', undefined]) assert.equal(mayGo(w, plain), false, String(w));
 });
 
 test('mayGo: while he is asked to go ahead, everything waits', () => {
-  const said = ['No.', 'Stop.', 'What does it do?', 'Tell alpha to run the tests again.'];
+  const said = ['No.', 'Stop.', 'What does it do?', 'Tell alpha to run the tests again.', 'That is what I want.', 'Knock yourself out, my friend.', 'No doubt about it.', 'No reason not to.'];
   for (const reply of [READBACK, 'I would delete x.\nShall I?', 'Shall I? It takes a minute.', 'SHALL  I?', 'Should I go on?', 'Do you want me to stop alpha?', 'Want me to merge?', 'May I?', 'Can I go ahead', 'OK to run it?', 'Okay to run it.',
-    'You mean alpha. Is that right?', 'Delete it, yes?', 'Ready?', 'Merge it?', 'Would you like me to try?', 'How about I restart it?', 'Say yes and I will run it.', 'I need your go-ahead.', 'It is alpha, right?', 'Which one, and shall I merge it?', undefined, null]) {
+    'You mean alpha. Is that right?', 'Delete it, yes?', 'Ready?', 'Merge it?', 'Would you like me to try?', 'How about I restart it?', 'Say yes and I will run it.', 'I need your go-ahead.', 'It is alpha, right?', 'Which one, and shall I merge it?', undefined, null,
+    'Reply yes to run it.', 'Say go.', 'Do I run it.', 'Waiting for your answer.', 'Merge it (y/n)', 'Merge it？', 'When you\'re ready, do I run it?', 'Why not merge it now?', 'What next: merge it?',
+    'Which is it, alpha?', 'Which one: alpha?', 'Which one - alpha?', 'What now — merge it?', 'Which one, alpha or beta?', 'Which one or neither?', 'When it is done and pushed?', 'What now； merge it？']) {
     for (const w of said) assert.equal(mayGo(w, reply), false, w + ' to ' + reply);
   }
-  for (const reply of ['What would you like next?', 'Which session do you mean?', 'Nothing is waiting.', 'Alpha is at `ls?`, it says.', 'See https://example.com/a?b=c for it.']) {
+  for (const reply of ['What would you like next?', 'Which session do you mean?', 'Which session？', 'Alpha is done. What is next?', 'Why did it stop?', 'Nothing is waiting.', 'Alpha is at `ls?`, it says.', 'See https://example.com/a?b=c for it.']) {
     assert.equal(mayGo('Tell alpha to run the tests again.', reply), true, reply);
   }
 });

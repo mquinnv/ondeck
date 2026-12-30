@@ -822,8 +822,16 @@ finish(async () => {
   // The first grant came through a question, however fast; no finger is seen to lift.
   down(); await settle(); await advance(300); ask().ok(); await settle(); out.first = look(); if (mic.nodes.length) mic.sound(500); await advance(3000); out.firstLater = look(); up();
   await clear(); await listen(); out.second = HD.state; hb.on.touchcancel(at(100, 720));
-  // A later one that took a second was asked for again.
-  await clear(); down(); await settle(); await advance(1100); ask().ok(); await settle(); out.slow = look(); up();
+  // Every grant takes over a second. The first of them may have been a question; the next is taken for the device's own delay.
+  const slow = async () => { await clear(); down(); await settle(); await advance(1100); ask().ok(); await settle(); if (HD.state !== 'idle') { mic.sound(500); await settle(); } const l = [HD.state, live(), why()]; hb.on.touchcancel(at(100, 720)); return l; };
+  const load = leave => { HD.allowed = false; HD.slow = false; HD.leave = leave; };
+  out.slow = await slow(); out.slowAgain = await slow();
+  load({ state: 'prompt' }); out.slowPrompt = [await slow(), await slow(), await slow()];
+  load({ state: 'granted' }); out.slowGranted = [await slow(), await slow()];
+  // His answer turns the browser's word to granted before the page gets the microphone.
+  load({ state: 'prompt' }); await clear(); down(); await settle(); await advance(300); HD.leave.state = 'granted'; ask().ok(); await settle(); out.answered = look(); up();
+  // A slow grant that comes after he let go starts nothing, now or ever.
+  load(null); HD.allowed = HD.slow = true; await clear(); down(); await settle(); await advance(1100); up(); ask().ok(); await settle(); out.slowOff = look().slice(0, 3); HD.slow = false;
   // The browser says that it need not ask.
   HD.allowed = false; HD.leave = { state: 'granted' }; await clear(); await listen(); out.known = HD.state; hb.on.touchcancel(at(100, 720)); HD.leave = null;
   // Granted, and silent for good.
@@ -835,9 +843,11 @@ finish(async () => {
 });
 `)
 	allowed := []any{"idle", 0.0, 0.0, "The microphone is allowed now. Hold to talk."}
+	gone, on := []any{"idle", 0.0, "The microphone is allowed now. Hold to talk."}, []any{"listening", 1.0, ""}
 	wantHarness(t, got, map[string]any{
-		"first": allowed, "firstLater": allowed, "second": "listening", "slow": allowed, "known": "listening", "waiting": []any{"asking", 1.0},
-		"silent":     []any{"idle", 0.0, 0.0, "The microphone could not be started. Hold the button to try again."},
+		"first": allowed, "firstLater": allowed, "second": "listening", "slow": gone, "known": "listening", "waiting": []any{"asking", 1.0},
+		"silent":    []any{"idle", 0.0, 0.0, "The microphone could not be started. Hold the button to try again."},
+		"slowAgain": on, "slowPrompt": []any{gone, on, on}, "slowGranted": []any{on, on}, "answered": allowed, "slowOff": []any{"idle", 0.0, 0.0},
 		"unanswered": "asking", "unansweredEnd": []any{"idle", 0.0, 0.0}, "unansweredLate": 0.0,
 		"near": []any{"listening", 1.0}, "end": []any{"sending", 0.0}, "sent": 1.0,
 	})

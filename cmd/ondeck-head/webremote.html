@@ -5782,7 +5782,7 @@ const HOLD_WORKLET = '/remote/talk-worklet.js';
 const HOLD_TAP_MS = 300;         // a shorter press was a tap
 const HOLD_MAX_MS = 60000;       // from the press, whatever was heard
 const HOLD_SOUND_MS = 4000;      // for sound to come once the microphone is granted
-const HOLD_ASK_MS = 1000;        // a grant that took this long was asked of him
+const HOLD_ASK_MS = 1000;        // a grant that took this long may have been asked of him
 const HOLD_WATCH_MS = 250;
 const HOLD_TAIL_MS = 60;         // for sound caught before he let go, still on its way from the worklet
 const HOLD_LEAST = 4800, HOLD_MOST = 960000; // samples the lobby takes: 0.3 s to 60 s
@@ -5801,6 +5801,7 @@ const HD = {
   why: '',            // what became of the last press, if it failed
   denied: '',         // why the browser gives no microphone, until he has been away
   allowed: false,     // the browser has granted it since the page loaded
+  slow: false,        // one of its grants took so long that he may have been asked
   leave: null,        // the browser's own word on that, kept up to date by it; null if it has none
   warmed: false, warms: 0,
   warn: '',           // why the lobby could not get ready
@@ -5840,9 +5841,10 @@ function holdPress() {
   if (HD.state === 'sending') { HD.why = 'Still working on what you said before.'; holdDraw(); return; }
   if (HD.state !== 'idle' || holdOff()) return;
   HD.state = WebTalk.hold(HD.state, 'press');
+  // known: the browser needs no answer from him. Read now, for his answer changes it.
   // The words answer the reply he sees now, not one that comes while he speaks.
   talkSee();
-  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), granted: 0, heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false };
+  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), known: !!HD.leave && HD.leave.state === 'granted', granted: 0, heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false };
   HD.why = '';
   sayStop();
   holdWarm();
@@ -5855,8 +5857,10 @@ async function holdListen(h) {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
     // To answer the browser's question he lifts his finger, and iOS may not
     // tell the page. So a grant that he may have been asked for starts nothing.
-    const asked = !HD.allowed && !(HD.leave && HD.leave.state === 'granted') || Date.now() - h.at >= HOLD_ASK_MS;
-    HD.allowed = true;
+    // Only once for being slow, for a headset can take that long every time.
+    const slow = Date.now() - h.at >= HOLD_ASK_MS;
+    const asked = !h.known && (!HD.allowed || slow && !HD.slow);
+    HD.allowed = true; HD.slow = HD.slow || slow;
     if (h.off || asked) {
       stream.getTracks().forEach(t => t.stop());
       if (!h.off) holdDrop('hidden', HOLD_ALLOWED);

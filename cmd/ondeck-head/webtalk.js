@@ -289,7 +289,7 @@ const WebTalk = (() => {
     'correct', 'true', 'good', 'great', 'fine', 'cool', 'perfect', 'exactly', 'totally', 'absolutely', 'definitely', 'certainly', 'affirmative', 'indeed', 'of course', 'by all means', 'roger', 'copy that',
     'agree', 'agreed', 'accept', 'accepted', 'approve', 'approved', 'approval', 'confirm', 'confirmed', 'proceed', 'permission', 'allow', 'allowed', 'grant', 'granted', 'you bet', 'be my guest',
     'go', 'goahead', 'lets', 'please', 'carry on', 'continue', 'do it', 'do that', 'do so', 'do both', 'do them', 'do this', 'run it', 'run that', 'send', 'ship it', 'merge', 'delete',
-    'make it so', 'you can', 'you may', 'that works', 'works for me', 'why not', 'no problem', 'no worries', 'no objection', 'no objections', 'uh huh', 'uhhuh', 'mm', 'hm', 'mhm', 'mmhmm',
+    'make it so', 'you can', 'you may', 'that works', 'works for me', 'why not', 'no problem', 'no worries', 'no objection', 'no objections', 'no doubt', 'no reason not', 'no question', 'knock yourself out', 'what i want', 'uh huh', 'uhhuh', 'mm', 'hm', 'mhm', 'mmhmm',
     'si', 'sí', 'oui', 'ja', 'da', 'sim', 'claro',
     'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'first', 'second', 'third', 'fourth', 'fifth', 'last', 'both', 'all', 'option', 'number'].map(plain);
   function agrees(text) {
@@ -300,17 +300,19 @@ const WebTalk = (() => {
   }
 
   // asks: whether the conductor's words ask him to agree to something. Any
-  // question does but an open one ("Which session?"). null is a reply not known whole.
+  // question does but a plain open one ("Which session?"). null is a reply not known whole.
   const ASK = ['shall i', 'shall we', 'should i', 'should we', 'want me to', 'like me to', 'may i', 'can i', 'could i', 'ok to', 'okay to', 'ok if', 'okay if', 'how about', 'what about', 'what if', 'why dont i', 'why dont we',
     'does that sound', 'sound good', 'is that right', 'is this right', 'is that correct', 'is this correct', 'yes or no', 'say yes', 'a yes', 'your yes', 'go ahead', 'your ok', 'your okay', 'your word', 'say the word', 'just say',
-    'let me know', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
-  const OPEN = / (what|whats|which|who|whos|whose|where|wheres|when|why|how) /;
+    'let me know', 'do i', 'do we', 'yes to', 'say go', 'waiting for your', 'waiting on your', 'your answer', 'y n', 'yes no', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
+  // "Why not merge it?" and "What next: merge it?" are not open ones.
+  const OPEN = /^ (what|whats|which|who|whos|whose|where|wheres|when|why(?! not )|how) /;
+  const MORE = /[,;:()–—]|\s-|-\s|\s(or|and|but|then|if)\s/i;
   function asks(reply) {
     if (typeof reply !== 'string') return true;
     if (has(plain(reply), ASK)) return true;
     // The mark in a pattern or an address asks nothing.
-    const ends = reply.replace(/`[^`\n]*`/g, 'code').match(/[^.!?\n]*\?+(?=[^\p{L}\p{N}=&/]|$)/gu) || [];
-    return ends.some((q) => !OPEN.test(plain(q).split(' ').slice(0, 2).join(' ') + ' '));
+    const ends = reply.normalize('NFKC').replace(/`[^`\n]*`/g, 'code').match(/[^.!?。\n]*\?+(?=[^\p{L}\p{N}=&/]|$)/gu) || [];
+    return ends.some((q) => !OPEN.test(plain(q)) || MORE.test(q.replace(/^[^\p{L}\p{N}]+/u, '')));
   }
 
   // mayGo: whether spoken words may go to the conductor without a tap on Send.

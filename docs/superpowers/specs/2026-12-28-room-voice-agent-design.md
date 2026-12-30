@@ -347,7 +347,8 @@ Hands-free is left out. So are notifications, and anything while the page is clo
   - they hold no word that agrees or chooses, from a wide list: "yes", "okay", "go", "please", "send", "merge",
     any number, "first", "last", "both", "all" and their like;
   - no text of the conductor's since his last message asks to go ahead ("Shall I?", "Want me to?", "Is that right?", "yes?"),
-    or asks any question but an open one ("Which session?"). While one is asked, everything waits, refusals too, since
+    says how to agree ("Say go", "y/n", "waiting for your answer"), or asks any question but a plain open one ("Which session?";
+    not "What next: merge it?" or "Why not merge it?"). While one is asked, everything waits, refusals too, since
     "No." and "Go." sound alike.
 
   Everything else goes in the box with "Check the words, then tap Send". When the page can't tell, it waits.
