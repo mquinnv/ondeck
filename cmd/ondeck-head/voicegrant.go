@@ -338,7 +338,7 @@ const (
 func (h *remoteHub) runVoiceStanding(ctx context.Context, c voiceTmuxCmd, was []voiceTarget, g voiceGrant) voiceRunResult {
 	text, why := voiceTyped(c)
 	if why != "" || len(was) != 1 {
-		return voiceRunResult{Result: "no_yes"} // never: voiceStanding covered it
+		return voiceRunResult{Result: "changed"} // never: voiceStanding covered it
 	}
 	sess := swSession{Name: g.session}
 	if !h.claimPane(sess) {
@@ -349,7 +349,7 @@ func (h *remoteHub) runVoiceStanding(ctx context.Context, c voiceTmuxCmd, was []
 		return voiceRunResult{Result: refused}
 	}
 	if !h.grants.stands(g, h.nowFn()) {
-		return voiceRunResult{Result: "no_yes"}
+		return voiceRunResult{Result: "changed"}
 	}
 	send := func(args []string) *voiceRunResult {
 		ctx, cancel := context.WithTimeout(ctx, voiceTmuxTimeout)
@@ -413,19 +413,19 @@ func (h *remoteHub) hasVoiceConductor() bool {
 }
 
 // voiceStandingLine is what a proposal says of the permission that stands for
-// its session, "" when none does.
-func voiceStandingLine(ctx context.Context, standing voiceStandingFn, now time.Time) string {
+// its session, "" when none does, and whether that covers it.
+func voiceStandingLine(ctx context.Context, standing voiceStandingFn, now time.Time) (line string, covered bool) {
 	if standing == nil {
-		return ""
+		return "", false
 	}
 	g, why, ok := standing(ctx)
 	switch {
 	case !ok:
-		return ""
+		return "", false
 	case why != "":
-		return "ASK his standing permission doesn't cover this: " + why
+		return "ASK his standing permission doesn't cover this: " + why, false
 	}
-	return fmt.Sprintf("STANDING no new yes needed: he allowed %s until %s", stripControls(g.session), untilClock(g.until, now))
+	return fmt.Sprintf("STANDING no new yes needed: he allowed %s until %s", stripControls(g.session), untilClock(g.until, now)), true
 }
 
 // serveVoiceRevoke withdraws a standing permission, or all of them. It only

@@ -287,7 +287,9 @@ func TestVoiceStandingReadsThePrompt(t *testing.T) {
 		g.allow(t, "web", "2h")
 		id, _ := proposeID(t, g.h, "tmux", send...)
 		show(g)
-		if _, r := runVoiceID(g.h, id); r.Result != "no_yes" {
+		// He was not asked, so what he says meanwhile is no yes to it.
+		g.spoke = true
+		if _, r := runVoiceID(g.h, id); r.Result != "changed" {
 			t.Errorf("%s, up after the proposal: %+v", name, r)
 		}
 		if ran := g.ft.ran(); len(ran) != 0 {
@@ -322,9 +324,14 @@ func TestVoiceStandingEnds(t *testing.T) {
 	g.allow(t, "web", "2h")
 	id, _ := proposeID(t, g.h, "tmux", send...)
 	g.now = grantT0.Add(2 * time.Hour)
-	if _, r := runVoiceID(g.h, id); r.Result != "no_yes" {
-		t.Errorf("at its end: %+v", r)
+	g.spoke = true
+	if _, r := runVoiceID(g.h, id); r.Result != "changed" || len(g.ft.ran()) != 0 {
+		t.Errorf("at its end: %+v, ran %q", r, g.ft.ran())
 	}
+	if _, r := runVoiceID(g.h, id); r.Result != "expired" {
+		t.Errorf("the same again: %+v", r)
+	}
+	g.spoke = false
 	g.now = grantT0
 	if res, _ := g.tryRun(t, send...); res != "no_yes" {
 		t.Errorf("an ended one came back with the clock: %s", res)
@@ -507,9 +514,10 @@ func TestVoiceStandingTypesInPieces(t *testing.T) {
 func TestVoiceStandingNeedsAConductor(t *testing.T) {
 	g := newGrantHub(t)
 	g.allow(t, "web", "2h")
+	id, _ := proposeID(t, g.h, "tmux", "send-keys", "-t", "%3", "go on then", "Enter")
 	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{idleSess("web", "%3", remoteT0)}}, RateLimits{}, false, nil, remoteT0)
-	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "go on then", "Enter"); res != "no_yes" {
-		t.Error(res)
+	if _, r := runVoiceID(g.h, id); r.Result != "changed" || len(g.ft.ran()) != 0 {
+		t.Errorf("%+v, ran %q", r, g.ft.ran())
 	}
 }
 

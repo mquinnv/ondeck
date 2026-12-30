@@ -49,6 +49,8 @@ type voiceProposal struct {
 	standing voiceStandingFn
 	// runStanding is run under that permission.
 	runStanding func(ctx context.Context, g voiceGrant) voiceRunResult
+	// unasked: it was said to be covered, so he was never asked.
+	unasked bool
 }
 
 // voiceDraft is what a kind makes of its arguments: the lines to read back
@@ -60,6 +62,7 @@ type voiceDraft struct {
 	// Nil, as for every kind that does not set it, means it never can.
 	standing    voiceStandingFn
 	runStanding func(ctx context.Context, g voiceGrant) voiceRunResult
+	unasked     bool
 }
 
 // voiceProposalKinds maps `propose KIND` to what builds it. A kind changes
@@ -94,7 +97,7 @@ func (ps *voiceProposals) putDraft(kind string, d voiceDraft, now time.Time) voi
 	}
 	// Round drops the monotonic clock, which stops while the Mac sleeps: ten
 	// minutes are ten minutes on the wall.
-	p := voiceProposal{ID: id, Kind: kind, At: now.Round(0), Lines: d.lines, run: d.run, standing: d.standing, runStanding: d.runStanding}
+	p := voiceProposal{ID: id, Kind: kind, At: now.Round(0), Lines: d.lines, run: d.run, standing: d.standing, runStanding: d.runStanding, unasked: d.unasked}
 	ps.cur = &p
 	return p
 }
@@ -224,8 +227,9 @@ func (h *remoteHub) serveVoicePropose(w http.ResponseWriter, r *http.Request) {
 		}{refused, d.lines})
 		return
 	}
-	if l := voiceStandingLine(ctx, d.standing, h.nowFn()); l != "" {
+	if l, covered := voiceStandingLine(ctx, d.standing, h.nowFn()); l != "" {
 		d.lines = append(d.lines, l)
+		d.unasked = covered
 	}
 	// Timed once everything is resolved: words said before the proposal
 	// existed cannot be a yes to it.
@@ -301,7 +305,7 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 		covered = covered && why == ""
 		cancel()
 	}
-	if err != nil || !spoke && !covered {
+	if err != nil || !spoke && !covered && !p.unasked {
 		writeVoiceRun(w, voiceRunResult{Result: "no_yes"})
 		return
 	}
@@ -309,6 +313,11 @@ func (h *remoteHub) serveVoiceRun(w http.ResponseWriter, r *http.Request) {
 	p, refused := h.proposals.take(req.ID, time.Now())
 	if refused != "" {
 		writeVoiceRun(w, voiceRunResult{Result: refused})
+		return
+	}
+	if p.unasked && !covered {
+		// It was not read back to him, so nothing he said since is a yes to it.
+		writeVoiceRun(w, voiceRunResult{Result: "changed"})
 		return
 	}
 	allowVoiceTime(w, voiceRunClientTimeout)
