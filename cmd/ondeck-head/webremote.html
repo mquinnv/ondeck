@@ -96,8 +96,20 @@ header {
   content: ''; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
 }
 .head-more[aria-expanded="true"]::before { transform: translateY(2px) rotate(-135deg); }
-/* Never folded: 27px with its padding, which body.chat's --room counts. */
-.head-about { padding: 0 14px 8px; font-size: 13px; line-height: 19px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The terminal head's rows (headRows), under the name: gauges, then the topic,
+   what it is doing now and your last prompt. */
+.head-about { padding: 0 14px 8px; font-size: 13px; line-height: 18px; color: var(--dim); }
+.head-about > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Open, the header has the rest itself, and one line of these is what
+   body.chat's --room counts. */
+.head-about:has(~ .head-extra:not([hidden])) > :not(.ha-first) { display: none; }
+.head-about .ha-lab { color: var(--faint); }
+.head-about .ha-first { color: var(--text); font-weight: 600; }
+.head-about .ha-meters { display: flex; gap: 12px; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.head-about .ha-meters .m-bar { height: 5px; }
+/* With no room to spare, only what it is about. */
+body.kb-open .head-about > :not(.ha-first) { display: none; }
+@media (max-height: 430px) { .head-about > :not(.ha-first) { display: none; } }
 .head-extra {
   max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
   padding: 10px 14px 14px; border-top: 1px solid var(--line);
@@ -319,6 +331,10 @@ main {
   padding: 8px 16px; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
   font: 650 14px/1.3 -apple-system, system-ui, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.3);
 }
+/* The box for your own words is one more card. */
+.suggestions + .suggestions { margin-top: 8px; }
+/* The answers are the end of the conversation, so one button is enough. */
+.jumps > .cv-new:not(:last-child) { display: none; }
 .cv-why { color: var(--dim); font-size: 13px; margin: 0 2px 8px; }
 /* What an open prompt asks, over its answer buttons. */
 .ask { border: 1px solid color-mix(in srgb, var(--wait) 50%, var(--line)); border-radius: 12px; padding: 12px 14px; color: var(--text); overflow-wrap: anywhere; }
@@ -614,7 +630,7 @@ body.chat > * { flex: none; }
    has what is left, if anything. */
 body.chat .head-extra {
   --room: calc(var(--vvh, 100vh) - var(--safe-t) - var(--composer-h, 140px));
-  max-height: max(min(60vh, var(--room) - 207px), min(220px, var(--room) - 91px));
+  max-height: max(min(60vh, var(--room) - 207px), min(220px, var(--room) - 98px));
 }
 body.chat main {
   flex: 1 1 0; min-height: 0; width: 100%; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain;
@@ -691,7 +707,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
 .ar-more { flex: none; margin-left: 3ch; opacity: .55; white-space: nowrap; }
 .ar-dim { opacity: .55; }
 
-@media (min-width: 1200px) {
+@media (min-width: 1200px), (min-width: 760px) and (hover: hover) and (pointer: fine) {
   :root {
     /* The card sidebar is gone in wide mode: the switchboard view lists
        the fleet, so the center column has the whole width. */
@@ -837,6 +853,9 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   .sw-row { cursor: default; user-select: none; }
   .sw-row.sel { background: var(--sw-sel-bg); }
   .sw-line { display: grid; grid-template-columns: var(--sw-cols); column-gap: 1ch; padding-left: 1ch; }
+  /* A window too narrow for every column keeps the badges, which say what waits
+     for you, and gives up the context and the model. */
+  @media (max-width: 1060px) { .sw { --sw-ctx-w: 0px; --sw-model-w: 0px; --sw-name-w: 21ch; --sw-topic-min: 4ch; } }
   .sw-line > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .sw-line2 > .sw-detail { grid-column: 2 / -1; }
   .sw-line > .sw-prc { overflow: visible; }
@@ -879,7 +898,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
   .sw-cbar > i { position: absolute; inset: 0 auto 0 0; display: block; }
   .sw-preview {
-    flex: 1 1 0; min-height: 10em; margin: 1.5em 0 0; padding: 0 1ch;
+    flex: 1 1 0; min-width: 0; min-height: 10em; margin: 1.5em 0 0; padding: 0 1ch;
     border: 1px solid var(--sw-border); display: flex; flex-direction: column; overflow: hidden;
   }
   .sw-preview legend { color: var(--sw-unknown); padding: 0 1ch; }
@@ -933,7 +952,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   body.sv main {
     display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
     height: 100vh; height: 100dvh; min-height: 0;
-    padding-right: calc(var(--rail-w) + 16px);
+    padding-right: calc(var(--rail-w) + 16px); padding-bottom: calc(var(--composer-h, 140px) + var(--kb));
   }
   body.sv main > * { flex: none; }
   body.sv main > .screen-card { flex: 1 1 0; min-height: 160px; display: flex; flex-direction: column; }
@@ -946,10 +965,18 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
      wrapped tables into a mess). main, the composer and the toasts all end
      where the rail begins. */
   body.sv {
-    --rail-w: clamp(340px, 28vw, 440px);
+    --rail-w: 0px;
     --center-w: calc(100vw - var(--rail-w) - 32px);
     --center-free: 0px; --center-l: 0px; --center-r: var(--rail-w);
   }
+  body.sv.railed { --rail-w: clamp(340px, 28vw, 440px); }
+  /* The answers under the conversation, over the message box: as many columns of
+     them as fit, and no more of the window than leaves the conversation its
+     own. */
+  body.sv main > .sv-answers { flex: 0 1 auto; min-height: 5em; max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; margin-top: .5em; padding-bottom: 2px; }
+  body.sv main > .sv-answers .suggestions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+  body.sv main > .sv-answers .opts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+  body.sv main > .sv-answers .section-label { margin-top: .5em; }
   /* The rail scrolls by itself, under the pinned head (makeSvTop measures it). */
   body.sv #svRail {
     display: block; position: fixed; top: var(--sv-top-h, 0px); right: 0; bottom: 0; width: var(--rail-w);
@@ -957,8 +984,6 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     border-left: 1px solid var(--sw-border); background: var(--sw-bg);
     font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
-  #railAnswers:not(:empty) { margin-bottom: 1em; padding-bottom: 1em; border-bottom: 1px solid var(--sw-border); }
-  #railFacts { padding: 0 1ch; }
   body.sv .sv-answers > .section-label:first-child { margin-top: 0; }
   /* Out of the flow, or it would push the head down past the rail's top. */
   body.sv .signedout { position: fixed; left: 0; right: var(--rail-w); bottom: var(--composer-h, 0px); z-index: 7; }
@@ -978,11 +1003,9 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   body.sv .sv-top .next-bar { position: static; }
   .sv-head { white-space: pre; padding: 0 1ch .5em; border-bottom: 1px solid var(--sw-border); }
   .sv-head[style*="--proj"] { background: color-mix(in srgb, var(--proj) 38%, var(--sw-bg)); border-bottom: 2px solid var(--proj); padding-top: .4em; }
-  /* One line: the topic gives way before anything else in it does, down to
-     the least svHead gives it. */
-  .sv-line { display: flex; align-items: baseline; overflow: hidden; }
-  .sv-line > * { flex: none; }
-  .sv-line > .sv-topic { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+  /* It wraps: a narrow window must not cut off a link or a warning. */
+  .sv-line { display: flex; align-items: baseline; flex-wrap: wrap; }
+  .sv-line > * { flex: none; max-width: 100%; }
   .sv-line .sw-dim { color: var(--sw-faint); }
   .sv-name { font-weight: 700; }
   .sv-st.wait { color: var(--sw-wait); }
@@ -995,20 +1018,30 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   .sv-link { font: inherit; color: var(--sw-faint); background: none; border: 0; padding: 0; cursor: pointer; }
   .sv-link:hover { color: var(--sw-fg); text-decoration: underline; }
   .sv-head .prchip { font-size: inherit; }
-  /* The facts wrap: only a very long one is cut, with the whole in its title. */
-  .sv-row { display: flex; margin-bottom: .25em; }
+  /* One line each, as in the terminal, with the whole of it in the title. */
+  .sv-row { display: flex; }
   .sv-row .sv-lab { color: var(--sw-faint); flex: none; white-space: pre; }
-  .sv-row .sv-txt {
-    min-width: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--sw-fg);
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8;
-  }
+  .sv-row .sv-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--sw-fg) 80%, var(--sw-bg)); }
+  .sv-row .sv-topic { color: var(--sw-fg); font-weight: 700; }
   .sv-row .sv-defer { color: var(--sw-defer); }
   .sv-row .sv-close { color: var(--sw-close); }
-  /* One gauge a line, their bars in a column. */
-  .sv-meters { margin-top: 1em; white-space: pre; }
-  .sv-meters > .sw-meter { padding-left: 0; }
-  .sv-meters .sw-meter > :first-child:not(:only-child) { min-width: 7ch; }
-  .sv-meters .sw-meter .sw-pct { min-width: 12ch; }
+  /* One line of gauges; a narrower window takes whole ones to the next. */
+  .sv-meters { display: flex; flex-wrap: wrap; column-gap: 2ch; white-space: pre; }
+  .sv-meters > .sw-meter { padding-left: 0; flex: 1 1 17ch; }
+  .sv-meters .sw-bar { min-width: 4ch; }
+  .sv-meters > .sw-meter.sv-acct { flex: none; }
+  .sv-meters .sw-meter .sw-pct { min-width: 0; }
+  /* A window too short for them all loses rows from the bottom, as the
+     terminal's pane does, and the key footer. */
+  @media (max-height: 640px) {
+    .sv-row.last:not(:has(.sv-topic)), body.sv .composer .sv-footer { display: none; }
+    body.sv main > :is(.cv-card, .screen-card):is(.cv-card, .screen-card) { min-height: 80px; }
+  }
+  @media (max-height: 520px) { .sv-row.now:not(:has(.sv-topic)) { display: none; } }
+  /* Where even that is too much, all of it scrolls under the head, so that no
+     answer stays behind the message box. */
+  @media (max-height: 760px) { body.sv main { overflow-y: auto; } }
+  @media (max-width: 999px) { .sv-hand { display: none; } }
   /* The live screen: the preview box's frame, as the main body. */
   body.sv .screen-card { margin: 0; border: 1px solid var(--sw-border); border-radius: 0; background: var(--sw-bg); }
   body.sv .screen-bar { border: 0; padding: 0 1ch; font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sw-unknown); }
@@ -1068,7 +1101,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   }
   body.sv .suggestions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 1ch; }
   body.sv .sugg { min-width: 0; }
-  body.sv .sugg-send { min-height: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 1ch; }
+  body.sv .sugg-send { min-height: 0; display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 0 1ch; }
   body.sv .sugg-send > .keynum { grid-row: span 2; align-self: start; }
   body.sv .sugg-send > :not(.keynum) { grid-column: 2; }
   body.sv .sugg-label { font-weight: 700; }
@@ -1189,9 +1222,8 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
 
 <main id="main"></main>
 
-<aside id="svRail" class="hidden" aria-label="Answers and session facts">
+<aside id="svRail" class="hidden" aria-label="Answers">
   <div id="railAnswers"></div>
-  <div id="railFacts"></div>
 </aside>
 
 <div class="composer hidden" id="composer">
@@ -1318,7 +1350,9 @@ let token = hashToken || store.get(TOKEN_KEY) || '';
 let inside = !!token, checking = !token;
 
 // Wide (desktop) layout: sidebar | center | screen. See the @media block.
-const WIDE = window.matchMedia('(min-width: 1200px)');
+const WIDE = window.matchMedia('(min-width: 1200px), (min-width: 760px) and (hover: hover) and (pointer: fine)');
+// ROOMY has the width for the answers in a column of their own (answersAside).
+const ROOMY = window.matchMedia('(min-width: 1200px)');
 
 // ---------- state ----------
 const S = {
@@ -2303,8 +2337,8 @@ function render() {
 // ---------- the header that folds ----------
 // On a phone the page's header is one line, and #headExtra under it holds the
 // rest: the session's facts, the meters and the page's own buttons, shown and
-// hidden by #headMore. A wide screen's session head (svTop) does not fold: the
-// rail has the rest. The one terminal switch, #viewBtn, is moved to its place
+// hidden by #headMore. A wide screen's session head (svTop) does not fold: it
+// has all of it. The one terminal switch, #viewBtn, is moved to its place
 // when the layout changes, and is otherwise left where it is, as is everything
 // here that a poll does not change.
 const HEAD_KEY = 'ondeck.remote.head.phone';
@@ -2313,7 +2347,7 @@ function storedHead() { return store.get(HEAD_KEY) === 'open'; }
 const HEAD = {
   open: storedHead(),
   more: $('headMore'),
-  top: null, over: null, head: null, line: null, // svTop's nodes
+  top: null, over: null, head: null, line: null, rest: null, // svTop's nodes
 };
 // headOpen is the one answer to whether the header is open now. The keyboard
 // folds it, whatever was chosen.
@@ -2372,6 +2406,39 @@ function aboutLine(s) {
   return '';
 }
 
+// headRows is the terminal head's rows for s (tui.go contextRows), as [label,
+// text], without those that have nothing to say: its topic, what it is doing
+// now and your last prompt, else the project's description.
+function headRows(s) {
+  const rows = [['topic', s.topic], ['now', s.summary], ['last', s.prompt]].map(([l, t]) => [l, (t || '').replace(/\s+/g, ' ').trim()]).filter(r => r[1]);
+  const about = rows.length ? '' : aboutLine(s);
+  return about ? [['about', about]] : rows;
+}
+// budgetFor is the budget s draws on: its account's, else the default one's.
+function budgetFor(s) {
+  const own = s.account && (S.accounts || []).find(a => a.name === s.account && a.five_hour);
+  return own || (S.budget && S.budget.five_hour ? S.budget : null);
+}
+// headAbout is a phone's lines under the name: s's gauges and its rows. A
+// sleeping session's card has the rest of them.
+function headAbout(s) {
+  const out = [];
+  if (!s.sleeping) {
+    const m = el('div', 'ha-meters'), b = budgetFor(s), pct = s.context_pct;
+    if (pct != null) m.append(meterNode('ctx', { used_pct: pct, color: pct >= 85 ? 'var(--bad)' : pct >= 70 ? 'var(--wait)' : 'var(--ok)' }));
+    if (b) m.append(meterNode('5h', b.five_hour), meterNode('wk', b.weekly));
+    if (m.firstChild) out.push(m);
+  }
+  headRows(s).slice(0, s.sleeping ? 1 : 3).forEach(([label, text], i) => {
+    const n = el('div', i ? '' : 'ha-first');
+    n.title = text;
+    if (label === 'now' || label === 'last') n.append(el('span', 'ha-lab', label + ' ❯ '));
+    n.append(text);
+    out.push(n);
+  });
+  return out;
+}
+
 // renderHead brings the header up to date with s, the session on screen, or
 // null for none.
 function renderHead(s) {
@@ -2393,10 +2460,10 @@ function renderHead(s) {
   c.title = says;
   c.classList.toggle('hot', S.online && n > 0);
 
-  // A phone's second line. The wide session head has the topic on its own.
-  const sub = $('headSub'), about = ds && !wide ? aboutLine(ds) : '';
-  sub.hidden = !about;
-  if (sub.textContent !== about) sub.textContent = sub.title = about;
+  // The wide session head has its own (svHead).
+  const sub = $('headSub'), about = ds && !wide ? headAbout(ds) : [];
+  sub.hidden = !about.length;
+  fillKept(sub, about);
 
   if (wide) {
     if (view.parentNode !== $('actions')) $('actions').insertBefore(view, $('actions').firstChild);
@@ -2852,7 +2919,7 @@ function renderSleeper(s) {
   Array.from(main.childNodes).forEach(n => { if (n !== top) n.remove(); });
   if (top && top.parentNode !== main) main.append(top);
   main.append(m);
-  if (wide) renderRail(s, null);
+  if (wide) hideRail();
   $('composer').classList.add('hidden');
   setComposerHeight();
 }
@@ -2918,21 +2985,29 @@ function renderDetail() {
   // Swap: drop everything but the kept card, what is under it and a wide
   // screen's pinned top, put the new content around them, then hold the window
   // where it was. On a wide screen the question sits under the card and the
-  // answers in the rail; on a phone both are under the terminal, or are the
-  // conversation's last row (renderConvo).
+  // answers under that, or in the rail (answersAside); on a phone both are under
+  // the terminal, or are the conversation's last row (renderConvo).
+  const side = wide && answersAside();
+  const back = keepOther();
   if (wide) {
     // With nothing to answer the node is empty: take it out of wherever a
     // phone's layout had it.
     if (!dec.node.firstChild) dec.node.remove();
-    renderRail(ds, dec.node.firstChild ? dec.node : null);
+    renderRail(side && dec.node.firstChild ? dec.node : null);
   }
   const keep = hasCard && card.parentNode === main ? card : null;
-  const under = wide ? dec.ask : !chat ? dec.node : null;
-  Array.from(main.childNodes).forEach(n => { if (n !== keep && n !== under && n !== top) n.remove(); });
+  const under = wide ? [dec.ask, !side && dec.node.firstChild ? dec.node : null].filter(Boolean) : !chat ? [dec.node] : [];
+  Array.from(main.childNodes).forEach(n => { if (n !== keep && !under.includes(n) && n !== top) n.remove(); });
   if (top && top.parentNode !== main) main.insertBefore(top, main.firstChild);
   if (hasCard && !keep) m.append(card);
-  main.insertBefore(m, keep || (under && under.parentNode === main ? under : null));
-  if (under && under.parentNode !== main) main.append(under);
+  main.insertBefore(m, keep || under.find(n => n.parentNode === main) || null);
+  // One already in its place is not moved, which would lose its scroll position.
+  under.reverse().forEach((n, i) => {
+    const next = i ? under[i - 1] : null;
+    if (n.parentNode !== main || n.nextSibling !== next) main.insertBefore(n, next);
+  });
+  back();
+  if (wide && !side && dec.node.firstChild) answersTop(dec.node);
   if (chat) {
     // Out of the page, the scroller lost its place.
     if (!live) CV.scroll.scrollTop = CV.top;
@@ -3312,13 +3387,42 @@ function makeConvoCard() {
   CV.fresh.onclick = () => { CV.stick = true; CV.asked = ''; CV.size = ''; convoRest(); };
   CV.col.append(CV.more, CV.state, CV.tail);
   CV.scroll.append(CV.col);
-  CV.card.append(CV.scroll, CV.fresh);
-  CV.scroll.addEventListener('scroll', convoScrolled, { passive: true });
+  CV.jump = el('button', 'cv-new');
+  CV.jump.hidden = true;
+  CV.jump.onclick = () => {
+    const at = answersStart(), all = [...DEC.node.querySelectorAll('button')];
+    // The question may have a button of its own, before the answers.
+    const b = all.find(x => !DEC.box.some(q => q.contains(x)));
+    convoScrolled(); CV.scroll.scrollTop = Math.max(0, at.offsetTop - 8); convoTook();
+    // Its own button goes: the focus moves on to the answers.
+    if (b) b.focus({ preventScroll: true });
+    convoJump();
+  };
+  CV.card.append(CV.scroll, CV.fresh, CV.jump);
+  CV.scroll.addEventListener('scroll', () => { convoScrolled(); convoJump(); }, { passive: true });
   // The room or the text changes size without a scroll (the answers grow, the
   // composer does, the window turns): keep in view what was.
   const card = CV.card;
   CV.ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) { convoScrolled(); convoRest(); } });
   CV.ro.observe(CV.scroll); CV.ro.observe(CV.col);
+}
+// answersStart is where a phone's answers begin, after the question if one is
+// drawn with them: that alone may fill the screen.
+function answersStart() {
+  const last = DEC.box[DEC.box.length - 1];
+  return last && last.parentNode === DEC.node ? last.nextSibling : DEC.node;
+}
+// convoJump offers a phone's reader the answers while they are under what is in
+// view: how many suggestions there are, or that there is something to answer. It
+// goes before "New messages", since the answers come after those.
+function convoJump() {
+  const n = DEC.node, sc = CV.scroll, at = answersStart(), has = c => n.querySelectorAll(c).length;
+  const below = !!at && n.parentNode === CV.col && !typing() && at.offsetTop > sc.scrollTop + sc.clientHeight - CONVO_NEAR_PX;
+  const drafts = below ? has('.sugg') : 0;
+  const says = !below ? '' : drafts ? '✦ ' + drafts + (drafts > 1 ? ' suggestions ↓' : ' suggestion ↓') : ['.opt', '.key', '.fixed', '.other-box'].some(has) ? 'Answer ↓' : '';
+  if (CV.jump.textContent !== says) { CV.jump.textContent = says; CV.jump.setAttribute('aria-label', 'Go to ' + (drafts ? drafts + ' suggestions' : 'the answers')); }
+  CV.jump.hidden = !says;
+  CV.card.classList.toggle('jumps', !!says);
 }
 const CONVO_NEAR_PX = 40;
 function convoAtEnd() { return CV.scroll.scrollHeight - CV.scroll.scrollTop - CV.scroll.clientHeight <= CONVO_NEAR_PX; }
@@ -3379,10 +3483,11 @@ function convoRest() {
   CV.top = sc.scrollTop;
   CV.size = size;
   // The same goes for what the keyboard hides.
-  if (gone && (CV.dialog || typing())) return;
+  if (gone && (CV.dialog || typing())) { convoJump(); return; }
   // With no question to return, the end is where they are now.
   if (gone) CV.stick = convoAtEnd();
   convoMark();
+  convoJump();
   // With no room to have anything in view (a header open in a short window),
   // what was is still their place.
   if (!CV.stick && !CV.marks.length && kept) CV.marks = [kept];
@@ -4318,11 +4423,11 @@ function renderComposer(s) {
 // ---------- the wide session view ----------
 // renderSessionView draws an open session on a wide screen as the
 // terminal's session head: svTop's line, the conversation (or the terminal),
-// what is asked, the composer with its action key chips, and the key footer;
-// and beside them the rail (renderRail). renderDetail
+// what is asked and its answers (or those in the rail beside it), the composer
+// with its action key chips, and the key footer. renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
 // hold replays, and they branch on WIDE for the head and the chips.
-const SV_FOOTER = '⌘K palette · ? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
+const SV_FOOTER = '⌘K palette · ? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · i answers beside · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
 function renderSessionView() {
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
@@ -4347,10 +4452,10 @@ function svFooter(node) {
   return node;
 }
 // svHead is the session head (tui.go View) for ds. It returns { line, rest }:
-// the head line's nodes (name, state + elapsed, what it is about, model, the
-// conducting slot, parent, PR, children), and what the rail shows under the
-// answers: the now, last, close and defer rows, then the meters (account,
-// context, its 5h/burn/wk gauges). The API has no branch, so none is drawn.
+// the head line's nodes (name, state + elapsed, model, the conducting slot,
+// parent, PR, children), and what is under it: the meters (account, context, its
+// 5h/burn/wk gauges), then the topic, now, last, close and defer rows. The API
+// has no branch, so none is drawn.
 function svHead(ds) {
   const now = Date.now();
   const rest = [];
@@ -4362,8 +4467,6 @@ function svHead(ds) {
   const [emo, st, cls] = swRowState(ds, snoozed, now);
   const elapsed = !ds.sleeping && ds.since_unix ? ' ' + swDuration(now / 1000 - ds.since_unix) : '';
   l1.append(el('span', 'sv-st ' + cls, (emo ? emo + ' ' : '') + st + elapsed));
-  const about = aboutLine(ds);
-  if (about) { const t = el('span', 'sv-topic', about); t.title = about; t.style.minWidth = Math.min(about.length, 12) + 'ch'; l1.append(sep(), t); }
   if (ds.model) l1.append(sep(), el('span', 'sv-model', ds.model));
   l1.append(el('span', 'sv-conducting', S.conduct && S.viewByConductor ? 'CONDUCTING → ' + ds.name : ''));
   if (ds.parent) {
@@ -4385,41 +4488,39 @@ function svHead(ds) {
     l1.append(sep(), b);
   });
   if (ds.queue) l1.append(sep(), el('span', 'sw-dim', ds.queue + '/' + S.queue.length + ' in queue'));
-  if (!S.viewByConductor) l1.append(sep(), el('span', 'sw-dim', 'opened by hand'));
+  if (!S.viewByConductor) { const by = el('span', 'sv-hand'); by.append(sep(), el('span', 'sw-dim', 'opened by hand')); l1.append(by); }
   // The head's c prompt (tui.go), until c, n or Esc.
   if (KEYS.restart && KEYS.restart.name === ds.name) l1.append(sep(), el('span', 'sv-prompt', 'restart Claude: c resume · n fresh · esc cancel'));
   if (!S.online) l1.append(sep(), el('span', 'sv-warn', 'offline: lobby not reachable, retrying…'));
-  const row = (label, text, cls) => {
-    const r = el('div', 'sv-row'), t = el('span', 'sv-txt' + (cls ? ' ' + cls : ''), text);
-    t.title = text;
-    r.append(el('span', 'sv-lab', label + ' ❯ '), t);
-    rest.push(r);
-  };
-  if (ds.summary) row('now  ', ds.summary);
-  if (ds.prompt) row('last ', ds.prompt);
-  if (ds.closing) row('close', ds.closing, 'sv-close');
-  if (ds.deferred || ds.sleeping) row('defer', ds.defer_reason || 'nothing recorded', 'sv-defer');
-
-  // Meters, one a line: the account, its context, then that account's gauges.
+  // One line of gauges: the account, its context, then that account's.
   const meters = el('div', 'sv-meters');
-  const line = (...nodes) => { const l = el('div', 'sw-meter'); l.append(...nodes); meters.append(l); return l; };
+  const group = (...nodes) => { const l = el('div', 'sw-meter'); l.append(...nodes); meters.append(l); return l; };
   const acct = ds.account || '';
-  if (acct) { const a = el('span', null, ds.account_label || acct); const c = swAccountColor(acct); if (c) a.style.color = c; else a.className = 'sw-dim'; line(a); }
+  if (acct) { const a = el('span', null, ds.account_label || acct); const c = swAccountColor(acct); if (c) a.style.color = c; else a.className = 'sw-dim'; group(a).className = 'sw-meter sv-acct'; }
   const pct = ds.context_pct;
-  let at = line(el('span', null, 'ctx'), swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) }),
+  let at = group(el('span', null, 'ctx'), swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) }),
     el('span', 'sw-pct', pct == null ? '—' : pct + '%'));
-  const b = acct ? (S.accounts || []).find(a => a.name === acct && a.five_hour) : null;
-  const budget = b || (S.budget && S.budget.five_hour ? S.budget : null);
-  // The switchboard's row of gauges, broken where it has its separators, the
+  // The switchboard's row of gauges, parted where it has its separators, the
   // first of them empty.
+  const budget = budgetFor(ds);
   if (budget) Array.from(swMeterRow('', '', 0, budget, 'collapse').childNodes).forEach((n, i) => {
-    if (!i || n.textContent === ' · ') at = line(); else at.append(n);
+    if (!i || n.textContent === ' · ') at = group(); else at.append(n);
   });
   rest.push(meters);
+
+  const row = (label, text, cls) => {
+    const r = el('div', 'sv-row ' + label), t = el('span', 'sv-txt' + (cls ? ' ' + cls : ''), text);
+    t.title = text;
+    r.append(el('span', 'sv-lab', label.padEnd(5) + ' ❯ '), t);
+    rest.push(r);
+  };
+  headRows(ds).forEach(([label, text], i) => row(label, text, i ? '' : 'sv-topic'));
+  if (ds.closing) row('close', ds.closing, 'sv-close');
+  if (ds.deferred || ds.sleeping) row('defer', ds.defer_reason || 'nothing recorded', 'sv-defer');
   return { line: Array.from(l1.childNodes), rest };
 }
 // svTop is what stays pinned to the top of a wide session view: over (the
-// banners and the next-waiting bar), then the session's head line. The nodes
+// banners and the next-waiting bar), then the session's head. The nodes
 // stay from poll to poll, filled in place, so that the links in them keep the
 // focus and a click.
 function svTop(ds, over) {
@@ -4428,7 +4529,9 @@ function svTop(ds, over) {
   // The project color, as on the session's terminal tab.
   if (/^#[0-9a-fA-F]{6}$/.test(ds.color || '')) HEAD.head.style.setProperty('--proj', ds.color);
   else HEAD.head.style.removeProperty('--proj');
-  fillKept(HEAD.line, svHead(ds).line);
+  const h = svHead(ds);
+  fillKept(HEAD.line, h.line);
+  fillKept(HEAD.rest, h.rest);
   return HEAD.top;
 }
 function makeSvTop() {
@@ -4436,27 +4539,44 @@ function makeSvTop() {
   HEAD.over = el('div');
   HEAD.head = el('div', 'sv-head');
   HEAD.line = el('div', 'sv-line');
-  HEAD.head.append(HEAD.line);
+  HEAD.rest = el('div', 'sv-rest');
+  HEAD.head.append(HEAD.line, HEAD.rest);
   HEAD.top.append(HEAD.over, HEAD.head);
   // The rail begins under it, whatever height the banners give it.
   new ResizeObserver(() => document.documentElement.style.setProperty('--sv-top-h', HEAD.top.offsetHeight + 'px')).observe(HEAD.top);
 }
-// renderRail fills the rail beside a wide session view: answers, the node
-// with what there is to choose from (null for nothing), then ds's facts and
-// meters. A poll leaves its scroll position alone; another session, or
-// something else to answer (DEC.on), starts at the top, where the answers are.
-function renderRail(ds, answers) {
+// The answers of a wide session view are under its conversation or, where there
+// is room and the reader has said so, in the rail beside it.
+const ASIDE_KEY = 'ondeck.remote.answers';
+let aside = store.get(ASIDE_KEY) === 'side';
+function answersAside() { return aside && ROOMY.matches; }
+function toggleAside() {
+  if (!ROOMY.matches) { toast('No room for a column in a window this narrow', { duration: 3000 }); return; }
+  aside = !aside;
+  store.set(ASIDE_KEY, aside ? 'side' : 'under');
+  if (!DEC.node || !DEC.node.firstChild) toast('Answers will show ' + (aside ? 'on the right' : 'under the conversation'), { duration: 3000 });
+  render();
+}
+// renderRail shows the rail with answers in it, or puts it away for null.
+function renderRail(answers) {
+  if (!answers) { hideRail(); return; }
   const rail = $('svRail'), host = $('railAnswers');
-  if (host.firstChild !== answers) host.replaceChildren(...(answers ? [answers] : []));
-  fillKept($('railFacts'), svHead(ds).rest);
+  if (host.firstChild !== answers) host.replaceChildren(answers);
   rail.classList.remove('hidden');
+  document.body.classList.add('railed');
+  answersTop(rail);
+}
+// answersTop has what scrolls the answers start at its top for another session,
+// or something else to answer (DEC.on). A poll leaves its scroll position alone.
+function answersTop(box) {
   const of = JSON.stringify([S.current, DEC.on]);
-  if (rail.dataset.of !== of) { rail.dataset.of = of; rail.scrollTop = 0; }
+  if (box.dataset.of !== of) { box.dataset.of = of; box.scrollTop = 0; }
 }
 // hideRail puts the rail away, and the answers in it out of reach of the keys.
 function hideRail() {
   $('svRail').classList.add('hidden');
   $('railAnswers').replaceChildren();
+  document.body.classList.remove('railed');
 }
 // markKeyChip marks the option row, or bare key, in root that presses the
 // digit of a key suggestion: ✦, its label as a second line and title. It
@@ -5147,9 +5267,9 @@ function renderSwitchboard() {
   S.sessions.forEach(s => {
     if (s.account) acctW = Math.max(acctW, (s.account_label || s.account).length);
   });
-  const cols = ['1ch', (SW_NAME_COL_W + 3) + 'ch', prW && prW + 'ch', acctW && acctW + 'ch',
-    'minmax(12ch, ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', SW_CTX_COL_W + 'ch',
-    SW_MODEL_COL_W + 'ch', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
+  const cols = ['1ch', 'var(--sw-name-w, ' + (SW_NAME_COL_W + 3) + 'ch)', prW && prW + 'ch', acctW && acctW + 'ch',
+    'minmax(var(--sw-topic-min, 12ch), ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', 'var(--sw-ctx-w, ' + SW_CTX_COL_W + 'ch)',
+    'var(--sw-model-w, ' + SW_MODEL_COL_W + 'ch)', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
   const y = SW.list.scrollTop;
   const f = document.createDocumentFragment();
   if (!rows.length && !acts.length) f.append(el('div', 'sw-empty', PAL.q ? 'no matches' : S.online ? 'no ondeck sessions' : ''));
@@ -6897,6 +7017,7 @@ function paletteActions(s, where) {
       if (!s.sleeping) on('priority', 'p', name + (s.priority ? ': back in line' : ': first in the queue'), ['first in the queue', 'back in line', 'priority'], () => togglePriority(name));
     } else {
       if (!s.sleeping && CV.view) on('view', 'v', CV.view.view === 'term' ? 'Conversation' : 'Terminal', ['view', 'screen', 'chat'], () => toggleView());
+      if (!s.sleeping && ROOMY.matches) on('aside', 'i', aside ? 'Answers under the conversation' : 'Answers in a column on the right', ['suggestions', 'inline', 'rail', 'layout'], () => toggleAside());
       on('leave', '', S.viewByConductor && s.waiting ? 'Skip ' + name : 'Back to switchboard', ['skip', 'back', 'lobby'], skipSession);
       // Where the Wrap up button shows (renderDetail).
       if (S.doneCommand && s.waiting && !s.closing && !s.dialog && !s.blocked) on('wrap', 'x', 'Wrap up ' + name, ['done', 'finish'], () => sendDone(false));
@@ -6944,6 +7065,7 @@ const SESSION_KEYS = [
   }],
   [['v'], 'Conversation / terminal', () => toggleView()],
   [['1-9'], 'Choose an option or a suggestion', k => chooseDigit(k)],
+  [['i'], 'Answers under the conversation / in a column on the right', () => toggleAside()],
   [['j'], 'Open the next session (switchboard order)', () => svStep(1)],
   [['k'], 'Open the previous session', () => svStep(-1)],
   [['d'], 'Defer and say why / undefer and say what unblocked it', () => {
@@ -7129,12 +7251,12 @@ document.addEventListener('keydown', onShortcut);
 function measureHead() {
   document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
 }
-WIDE.addEventListener('change', () => {
+[WIDE, ROOMY].forEach(m => m.addEventListener('change', () => {
   measureHead();
-  closeSheet();
+  if (m === WIDE) closeSheet();
   render();
   setComposerHeight();
-});
+}));
 window.addEventListener('resize', measureHead);
 measureHead();
 

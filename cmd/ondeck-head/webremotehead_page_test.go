@@ -22,6 +22,7 @@ const row = { name: 'a', emoji: '📞', state: 'Awaiting', state_emoji: '🙋', 
 let rows = { a: row, kid: { name: 'kid' } };
 const byName = n => rows[n] || null, openSession = () => {};
 const KEYS = {}, swRowState = () => ['', 'waiting', 'wait'], swDuration = () => '5s', swAccountColor = () => '', swThreshold = () => '';
+const meterNode = (l, w) => el('span', 'meter', l + w.used_pct + '%');
 const swMeterBar = () => el('span'), swMeterRow = () => el('div');
 const WebConductor = { isSnoozed: () => false };
 $('headInfo').append($('headSwatch'), $('headAbout'));
@@ -40,7 +41,7 @@ func headSource(t *testing.T) string {
 	t.Helper()
 	page := string(webRemoteHTML)
 	src := fakeDOM + headHarness
-	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "closeHead", "foldHead", "voiceListed", "aboutLine", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
+	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "closeHead", "foldHead", "voiceListed", "aboutLine", "headRows", "headAbout", "budgetFor", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
 		"familyLine", "prChip", "stateWord", "stateText", "voiceIdle", "stateClass", "swatch", "ago", "blockerGlyph"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
@@ -128,32 +129,29 @@ console.log(JSON.stringify(out));
 	})
 }
 
-// The phone's second line says what the open session is about: the first of
-// its topic, activity, last prompt and project that says anything, folded or
-// not, keyboard up or not.
+// Under the phone's name line are the terminal head's rows: the gauges, then
+// topic, now and last without any that says nothing, else the project. They stay
+// with the header open or the keyboard up (where CSS leaves the first).
 func TestWebRemoteHeadAbout(t *testing.T) {
 	got := runPageHarness(t, headSource(t)+`
 const sub = $('headSub');
-const look = s => { renderHead(s); return shown(sub) ? sub.textContent : null; };
+const look = s => { renderHead(s); return shown(sub) ? sub.children.map(n => (n.className === 'ha-first' ? '*' : '') + n.textContent) : null; };
 load();
-out.topic = [look(row), sub.title];
-const noTopic = { ...row, topic: '' }, noWork = { ...noTopic, summary: '' }, noPrompt = { ...noWork, prompt: '' };
+out.all = look(row); out.titles = sub.children.slice(1).map(n => n.title);
+const bare = { ...row, context_pct: null }, noTopic = { ...bare, topic: '  \n' }, noWork = { ...noTopic, summary: '' }, noPrompt = { ...noWork, prompt: '' };
 out.order = [noTopic, noWork, noPrompt, { ...noPrompt, description: '' }].map(look);
-out.blank = look({ ...row, topic: '  \n' });
 out.folded = look({ ...noWork, prompt: ' a\n\nb ' });
+S.budget = { five_hour: { used_pct: 38 }, weekly: { used_pct: 61 } }; out.gauges = look(row)[0];
+S.accounts = [{ name: 'work', five_hour: { used_pct: 9 }, weekly: { used_pct: 8 } }]; out.account = look({ ...row, account: 'work' })[0];
+S.budget = null;
 // The newest detail answer is what is shown.
-S.detail = { session: { ...row, topic: 'a newer topic' } }; out.newer = look(row); S.detail = null;
+S.detail = { session: { ...bare, topic: 'a newer topic' } }; out.newer = look(bare)[0]; S.detail = null;
 // A poll with the same words leaves them alone.
-look(row);
-let writes = 0;
-const at = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sub), 'textContent');
-Object.defineProperty(sub, 'textContent', { get: at.get, set(v) { writes++; at.set.call(this, v); } });
-look(row); look({ ...row, context_pct: 43 }); out.same = writes;
-look(noTopic); out.changed = writes;
-// The keyboard folds an opened header, and the line stays.
-setHeadOpen(true); out.opened = [look(row), shown($('headExtra'))];
+look(bare); const was = sub.children; look(bare); out.same = was.every((n, i) => n === sub.children[i]);
+look({ ...bare, summary: 'more work' }); out.changed = was.map((n, i) => n === sub.children[i]);
+setHeadOpen(true); out.opened = [look(bare).length, shown($('headExtra'))];
 FIT.chat = FIT.kb = true;
-out.keyboard = [look(row), shown($('headExtra'))];
+out.keyboard = [look(bare).length, shown($('headExtra'))];
 FIT.chat = FIT.kb = false; setHeadOpen(false);
 out.none = look(null);
 out.sleeping = look({ ...row, sleeping: true, slept_at: row.since });
@@ -161,9 +159,11 @@ WIDE.matches = true; out.wide = look(row);
 console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{
-		"topic": []any{"the topic", "the topic"}, "order": []any{"the work", "the prompt", "the project", nil},
-		"blank": "the work", "folded": "a b", "newer": "a newer topic", "same": 0.0, "changed": 1.0,
-		"opened": []any{"the topic", true}, "keyboard": []any{"the topic", false}, "none": nil, "sleeping": "the topic", "wide": nil,
+		"all": []any{"ctx42%", "*the topic", "now ❯ the work", "last ❯ the prompt"}, "titles": []any{"the topic", "the work", "the prompt"},
+		"order":  []any{[]any{"*now ❯ the work", "last ❯ the prompt"}, []any{"*last ❯ the prompt"}, []any{"*the project"}, nil},
+		"folded": []any{"*last ❯ a b"}, "gauges": "ctx42%5h38%wk61%", "account": "ctx42%5h9%wk8%", "newer": "*a newer topic",
+		"same": true, "changed": []any{true, false, true},
+		"opened": []any{3.0, true}, "keyboard": []any{3.0, false}, "none": nil, "sleeping": []any{"*the topic"}, "wide": nil,
 	})
 }
 

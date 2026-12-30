@@ -148,7 +148,7 @@ func boardSource(t *testing.T) string {
 	for _, b := range []string{"const SW_FOOTER_ACTS = {"} {
 		src += jsBlock(t, page, b)
 	}
-	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\n"
+	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\nconst ROOMY = { matches: false }; let DEC = { node: null };" + pageSlice(t, page, "\nconst ASIDE_KEY", "\n// renderRail shows") + "\n"
 	for _, c := range []string{"SESSION_KEYS", "SWITCHBOARD_HELP", "CHORD_HELP"} {
 		src += webKeyMapBody(t, page, c) + "\n];\n"
 	}
@@ -410,6 +410,28 @@ type('do'); conductTick(); press('Escape'); out.before = S.view; conductTick(); 
 console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{"searching": boardView, "phone": "api", "before": boardView, "cleared": "api"})
+}
+
+// A window with room for the answers beside the conversation has an action that
+// moves them there and back, by letter or search, and it is remembered. A
+// narrower one says why not, and keeps the choice for when there is room.
+func TestWebAnswersAside(t *testing.T) {
+	got := runPageHarness(t, "const stored = {}, localStorage = { getItem: k => k in stored ? stored[k] : null, setItem(k, v) { stored[k] = String(v); }, removeItem(k) { delete stored[k]; } };\n"+boardSource(t)+sessionHarness+`
+const offered = () => { open(); const n = items().includes('a:aside'); type('inline'); const found = items(); closePalette(); return [n, found]; };
+const kept = () => store.get(ASIDE_KEY);
+const at = () => { closePalette(); board(); S.view = 'remix-3'; document.activeElement = document.body; };
+out.narrow = offered(); at(); press('i'); out.refused = [answersAside(), kept() || ''];
+ROOMY.matches = true; out.roomy = offered();
+at(); press('i'); out.side = [answersAside(), kept()];
+ROOMY.matches = false; out.shrunk = [answersAside(), kept()]; ROOMY.matches = true; out.grown = answersAside();
+open(); type('inline'); press('Enter'); out.under = [answersAside(), kept(), paletteOpen()];
+at(); $('input').focus(); press('i'); out.typed = [answersAside(), $('input').value];
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"narrow": []any{false, []any{}}, "refused": []any{false, ""}, "roomy": []any{true, []any{"a:aside"}},
+		"side": []any{true, "side"}, "shrunk": []any{false, "side"}, "grown": true, "under": []any{false, "under", false}, "typed": []any{false, "i"},
+	})
 }
 
 // The switchboard's help is its movement keys and then every action the

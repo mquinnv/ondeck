@@ -204,7 +204,7 @@ conversation, directory and account.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-desktop-light.png">
-  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: an open session, with the conversation on the left and suggested replies, session facts and usage meters in a rail on the right">
+  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: an open session, with its meters, topic, now and last prompt in the head, then the conversation, the suggested replies and the message box">
 </picture>
 
 <picture>
@@ -1568,8 +1568,7 @@ For each waiting session it shows:
   or a new reason to show the terminal comes up.
 - **An open prompt** is not in the conversation, so it is read from the screen
   and shown at the end of the conversation with its whole text (the command,
-  the file, the question) above its answer buttons (on a wide screen the
-  buttons are in the rail on the right). On a phone, a long question
+  the file, the question) above its answer buttons. On a phone, a long question
   opens with its top in view. A prompt whose top may be cut off says so, with a
   link to the terminal. The answer Enter would pick is marked. While the
   conversation is showing, there are no answer buttons for a prompt that can't
@@ -1678,20 +1677,20 @@ For each waiting session it shows:
   for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
   carries on) and 503 `nolobby` before the lobby is up.
 
-**The header.** On a phone, two pinned lines replace the top bar and the session
+**The header.** On a phone, a few pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
 waiting, the list button, `>_` and a ⌄ that opens the rest (topic, activity,
 related sessions, PR, facts, usage meters, and Conduct, New, Voice (starts the
 voice conductor), Sign in with Cloudflare and the colour scheme). It starts
-folded, and remembers your choice in that browser. The second says what the
-session is about: its topic, or else what it is doing now, or else your last
-prompt, or else the project's description. It is cut with an ellipsis when it is
-too long, and it isn't there when the session has none of the four. When the lobby
+folded, and remembers your choice in that browser. Under it are the rows of the
+terminal's head: gauges, topic, now and last prompt, or else the project's
+description, each cut with an ellipsis when it is too long. With the rest open, or
+the keyboard up, only the topic (or else the first of the rows after it) stays. When the lobby
 can't be reached, the first line says "offline" in place of the waiting count.
 Error banners and the next-waiting bar stay in view.
 
 **With the keyboard up** on a phone, the session fills the part of the window
-that is left: the header folds to its two lines, the action buttons, suggestions
+that is left: the header folds to two lines, the action buttons, suggestions
 and quick replies hide, and the conversation shrinks to sit above the message box.
 An open question shrinks to one line, "Still open: …", to tap to go back to its
 answers, and Esc (or Interrupt) moves beside Send. While you type an answer of your
@@ -1705,15 +1704,22 @@ each move. The conductor waits while a search has text or the palette is open, w
 the session on screen has a question under **Still open**, and while you type an
 **Other…** answer.
 
-**A session on a wide screen** has one pinned line across the window, with its
-name, state, topic and links, and two columns under it. The left one has the
-conversation or the terminal, the open question or plan, the action buttons, the
-message box and the key footer. The rail on the right scrolls by itself. It has
-what you can answer with first (a prompt's choices and keys, or suggested and
-quick replies), then what the session is doing now, your last prompt and its
-close or defer note, then its account, context and usage meters. A busy or
-sleeping session has the rail too. Prose stops at about 110 characters a line;
-code, tables and the terminal use the column's whole width.
+**A session's head** is the terminal head's, on every screen: its name, state and
+links, then the context and usage meters, then `topic`, `now` and `last`, one
+line each (hover for the whole text), then, on a wide screen, its close or defer note. A session
+with none of those three shows what its project is. A phone shows the context,
+5-hour and weekly meters, and only the topic while the keyboard is up; a short
+window leaves out `last`, then `now`.
+
+**A session on a wide screen** (from 760px with a mouse or trackpad, from 1200px
+without) has everything in one column under that head: the conversation or the
+terminal, the open question or plan, what you can answer with (a prompt's choices
+and keys, or suggested and quick replies), the action buttons, the message box
+and the key footer. The answers take up to 45% of the window, then scroll. From
+1200px, `i` moves them to a column on the right, and back; the browser remembers
+which. On a phone they are at the end of the conversation, and a button over the
+message box goes to them while they are out of view. Prose stops at about 110
+characters a line; code, tables and the terminal use the column's whole width.
 
 **Searching the switchboard.** The web switchboard works like the lobby's
 [palette](#the-palette): every printable key is search text. Sessions match by
@@ -1753,7 +1759,8 @@ Both list only what the web can already do, and leave out what doesn't apply:
   compact list or full list (`c`) and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
   wrap up (`x`), close (`X`), restart Claude, resuming or fresh (`c`), parent
-  session (`p`) and open the pull request (`o`).
+  session (`p`), open the pull request (`o`) and, from 1200px, where the answers
+  are shown (`i`).
 
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
@@ -1769,7 +1776,8 @@ in flight), 502 `launch`, 504 `timeout` (it may still be starting) and 503
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,
 `1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc`
-dismisses an open dialog or else skips, `j`/`k` step through the sessions, `d`
+dismisses an open dialog or else skips, `i` moves the answers beside the
+conversation or under it, `j`/`k` step through the sessions, `d`
 defers or undefers, `D` edits the blocker, `s`/`S` sleep, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice
 closes directly, and `c` restarts Claude. `?` lists the keys; on the switchboard
