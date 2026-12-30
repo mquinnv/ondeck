@@ -140,6 +140,8 @@ func TestVoiceClosingSaysItAsks(t *testing.T) {
 		{"ready", "Idle", "", closingReady},
 		{"blocked", "Idle", donePlan, closingAsks},
 		{"blocked", "Background:1", donePlan, closingAsks},
+		{closingUnchecked, "Idle", donePlan, "its wrap-up may be asking something, and its work was not checked; show says what"},
+		{closingUnchecked, "Idle", "All done.", "its wrap-up ended without a check that its work is safe; wrap it up to check"},
 		{"blocked", "Idle", "It has unpushed commits.", closingNotClean},
 		{"blocked", "Idle", "", closingNotClean},
 		// Answered, and at work on it: the question is still its last text.
@@ -151,7 +153,7 @@ func TestVoiceClosingSaysItAsks(t *testing.T) {
 		if e.says(t, "/p", c.text); c.text == "" {
 			e.transcript = ""
 		}
-		showWrap(hub, endSessWith(func(s *swSession) { s.Closing, s.State = c.closing, c.state }))
+		showWrap(hub, endSessWith(func(s *swSession) { s.Closing, s.ClosingUnchecked = parseClosing(c.closing); s.State = c.state }))
 		if v := getVoice(t, h, "/remote/voice/show?session=web"); v.Closing != c.want {
 			t.Errorf("show, %s %s %q: %q, want %q", c.closing, c.state, c.text, v.Closing, c.want)
 		}
@@ -299,27 +301,36 @@ func TestVoiceWarnsOfWhatThePhoneHolds(t *testing.T) {
 	const one, two, message = "A question it asked is set aside on the phone, still open.",
 		"2 questions it asked are set aside on the phone, still open.",
 		"A message from the phone is still waiting to go to it, and will be lost."
-	for _, args := range [][]string{{"end", "web"}, {"end", "web", "--force"}, {"transfer", "web", "work"}} {
+	side := func(questions, messages string) voiceSide {
+		return voiceSide{strings.Fields(questions), strings.Fields(messages)}
+	}
+	for _, args := range [][]string{{"end", "web"}, {"end", "web", "--force"}, {"transfer", "web", "codex"}, {"transfer", "web", "work"}} {
 		for _, c := range []struct {
 			name      string
-			was, then [2]int
+			was, then voiceSide
 			warn      []string
 			changed   bool
 		}{
-			{"none", [2]int{}, [2]int{}, nil, false},
-			{"both", [2]int{1, 1}, [2]int{1, 1}, []string{one, message}, false},
-			{"another question", [2]int{1, 0}, [2]int{2, 0}, []string{one}, true},
-			{"a message since", [2]int{2, 0}, [2]int{2, 1}, []string{two}, true},
-			{"answered since", [2]int{1, 0}, [2]int{}, []string{one}, false},
+			{"none", side("", ""), side("", ""), nil, false},
+			{"both", side("a", "m"), side("a", "m"), []string{one, message}, false},
+			{"one more question", side("a", ""), side("a b", ""), []string{one}, true},
+			{"another question", side("a", ""), side("b", ""), []string{one}, true},
+			{"a message since", side("a b", ""), side("a b", "m"), []string{two}, true},
+			{"another message", side("", "m"), side("", "n"), []string{message}, true},
+			{"answered since", side("a", ""), side("", ""), []string{one}, false},
+			{"one of two answered since", side("a b", "m"), side("b", "m"), []string{two, message}, false},
 		} {
 			hub, h, e, _, m := manageHub(t)
 			showWrap(hub, endSess())
 			held := c.was
-			hub.sideFn = func(s swSession) (int, int) {
+			hub.sideFn = func(s swSession) voiceSide {
 				if s.Name != "web" {
 					t.Errorf("asked about %s", s.Name)
 				}
-				return held[0], held[1]
+				return held
+			}
+			if args[len(args)-1] == "work" { // the same Claude session goes on there
+				c.warn, c.changed = nil, false
 			}
 			id, lines := proposeID(t, h, args[0], args[1:]...)
 			got := slices.DeleteFunc(voiceWarns(lines), func(w string) bool { return w == warnUnchecked })
@@ -335,18 +346,35 @@ func TestVoiceWarnsOfWhatThePhoneHolds(t *testing.T) {
 	}
 }
 
-func TestSideCounts(t *testing.T) {
+func TestSideHeld(t *testing.T) {
 	r, _, _, s := sideRemote(t, "Idle", "")
+	writeSidePane(t, "sid-1")
 	r.side.hold(*s, "sid-1", heldAsk{Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Which colour?"}}})
 	r.side.wait(*s, "one more thing", nil)
-	if q, w := r.side.counts(*s); q != 2 || w != 1 {
-		t.Errorf("%d questions, %d messages", q, w)
+	was := r.side.held(*s)
+	if len(was.questions) != 2 || len(was.messages) != 1 {
+		t.Errorf("%+v", was)
+	}
+	r.side.closeQuestion(*s, "Which size?")
+	if now := r.side.held(*s); len(now.questions) != 1 || was.news(now) {
+		t.Errorf("one answered: %+v, was %+v", now, was)
+	}
+	r.side.wait(*s, "and another", nil)
+	if now := r.side.held(*s); !was.news(now) {
+		t.Errorf("one more message: %+v, was %+v", now, was)
+	}
+	// The same Claude session under its name, as after a transfer to another
+	// account.
+	moved := *s
+	moved.Created++
+	if now := r.side.held(moved); len(now.questions) != 1 || len(now.messages) != 2 {
+		t.Errorf("transferred: %+v", now)
 	}
 	other := *s
-	other.Created = 8
+	other.Created += 2
 	writeSidePane(t, "sid-2")
-	if q, w := r.side.counts(other); q != 0 || w != 0 {
-		t.Errorf("a later session of that name: %d questions, %d messages", q, w)
+	if now := r.side.held(other); len(now.questions)+len(now.messages) != 0 {
+		t.Errorf("a later session of that name: %+v", now)
 	}
 }
 
@@ -362,7 +390,7 @@ func TestVoiceKnowsThePhone(t *testing.T) {
 	defer w.stop()
 	s := swSession{Name: "a", Created: 7}
 	w.phone.side.wait(s, "hello", nil)
-	if got := w.remote.sideWarnings(s); len(got) != 1 {
+	if got := w.remote.voiceSide(s).warnings(); len(got) != 1 {
 		t.Errorf("%q", got)
 	}
 }

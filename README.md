@@ -1392,12 +1392,12 @@ Beyond the queue, the conductor can do these things when you ask:
   again.
 - **End a session** (`voice propose end NAME`), once its wrap-up has finished
   clean. Its status pane looks at the work once more before it ends anything:
-  the checkout or the worktree it sits in, a worktree it drives from the main
-  checkout, and wherever it went on working after the wrap-up. `--force` ends it
-  without that. The conductor first reads out what may be lost: uncommitted or
-  unpushed work, an open pull request, unsent text, a question that may still be
-  open, and questions set aside or messages waiting in the phone remote. Codex
-  sessions are ended at the desk.
+  the checkout or the worktree it sits in, a worktree of the same project it
+  drives from the main checkout or was in before, and wherever it went on
+  working after the wrap-up. `--force` ends it without that. The conductor first
+  reads out what may be lost: uncommitted or unpushed work, an open pull request,
+  unsent text, a question that may still be open, and questions set aside or
+  messages waiting in the phone remote. Codex sessions are ended at the desk.
 - **Put a session to sleep, or move it to another account or to Codex**
   (`voice propose sleep NAME ['REASON']`, `voice propose transfer NAME ACCOUNT`).
 - **Wake, defer or prioritise a session** (`voice wake`, `voice defer NAME
@@ -1453,18 +1453,22 @@ without Enter, also while it works.
 
 The lobby enforces what it covers, by a list of what is allowed rather than of
 what isn't. It never covers another session or pane, a permission prompt, a
-question or a plan, anything typed while the session wraps up or closes (so not
-the answer to "Delete the worktree and branch?"), slash, `!` and `#` commands, any key but Enter, a prompt that
-holds unsent text of yours, text that names a migration, deploy, merge, push to
-main, `tmux` or `ondeck-head`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
-Enter is pressed only once the prompt shows just that message. What it can't tell
-is what a message in plain words would set off, so asking a session to push, merge,
-deploy, delete, write to people, act on another session or wrap up still gets a read-back, as a rule in
-the skill.
+question or a plan, anything typed while the session's status pane says that it
+wraps up or closes (so not the answer to "Delete the worktree and branch?"), or
+while there is no status pane to ask, slash, `!` and `#` commands, any key but
+Enter, a prompt that holds unsent text of yours, text that names a migration,
+deploy, merge, push to main, `tmux` or `ondeck-head`, a window whose panes are
+synchronized, or ending a session. Those still need your yes each time. Enter is
+pressed only once the prompt shows just that message. What it can't tell is what
+a message in plain words would set off, or that a wrap-up is still asking once
+you pressed Esc or R at its status pane. So answering a wrap-up, or asking a
+session to push, merge, deploy, delete, write to people, act on another session
+or wrap up still gets a read-back, as a rule in the skill.
 
-Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`)
-in any shell; `ondeck-head voice allowed` lists what stands. It also ends at its
-time, when the lobby restarts, and when the session is ended, put to sleep,
+Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`) in
+any shell; `ondeck-head voice allowed` lists what stands, also when it can't be
+used at the moment, as with a session that is asleep. It also ends at its time,
+when the lobby restarts, and when the session is ended, put to sleep,
 transferred or replaced.
 
 Reading needs no yes: `voice look` runs the listing commands, `show-options` and

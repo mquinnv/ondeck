@@ -67,12 +67,23 @@ and the phone treat it as any open gate.
 
 #### Which places are checked
 
-The gate's target is where the session was when the wrap-up began. That is not
-all of its work, so the gate also checks, each to be gone or clean and pushed:
+The gate's target is the checkout the session was in when the wrap-up began: its
+root, whichever directory inside it the session sits in, and also when that
+directory was deleted. Git lists worktrees by their roots, so any other path in
+one would read as a worktree that is gone. Only the root of a known worktree can
+be gone, by its own repository's list. Anything else has to be clean and pushed,
+and what git can't answer for keeps the gate shut.
+
+That is not all of the session's work, so the gate also checks, each to be gone
+or clean and pushed:
 
 - a worktree that the session drives from the main checkout by its path (the one
   that most of its last commands name). Once seen during a wrap-up it stays on
   the list. If its path isn't known, the gate stays shut;
+- a worktree of the launch repository that the session was in and left, at any
+  time that its head has seen. `/clear` does not drop it: the work is still
+  there, and nobody else is told of it. The head keeps the last 16 that still
+  exist. After more than that, the gate counts as unchecked;
 - a worktree that the session enters during the wrap-up;
 - after the gate had opened and the session went on: where the session is then,
   as the target, and the earlier places too. If its worktree is gone, the main
@@ -80,7 +91,22 @@ all of its work, so the gate also checks, each to be gone or clean and pushed:
 
 The main checkout is not checked while a first wrap-up removes the worktree.
 `/done` leaves the session there, and a stray file in it is no work of this
-session's.
+session's. A turn that starts after the worktree went is new work, though, and
+the main checkout then has to be clean: also one that a task's notification
+starts right behind the wrap-up's.
+
+What the gate can't see, and so does not mention:
+
+- a worktree that the session left before its head started, unless the last 500
+  events of its transcript, which a new head reads, still show it there;
+- one it only drove by path, and not in its last 30 commands when the wrap-up
+  began, or by a path that goes through a symlink;
+- the worktrees of its subagents;
+- another repository that it went to and came back from. A session that only had
+  a look there would be held to work that is not its own;
+- the main checkout, when the session worked there and then entered the worktree
+  that the wrap-up removes;
+- what a notification sets off inside the wrap-up's own turn.
 
 These other places hold a gate shut under the strict bar (a `/done` typed by
 hand, `wrapclean`). A plain `x` opens as it always did, and is then published as
@@ -127,13 +153,21 @@ question answered there counts too, and only a request without a question mark
 - `propose end`, with or without `--force`, warns that one may be open, or that it couldn't be
   checked. The run is refused as `changed` if that warning is new.
 - Questions set aside in the phone remote, and messages waiting there, go with
-  the session. `propose end` and `transfer` count them, and a new one is
-  `changed`.
-- A standing permission never covers what is typed while a session is closing, in
-  any phase, so the answer to `/done` always needs his yes. The lobby's list is a
-  poll old, so it asks for the phase again at the head.
-- A wrap-up at rest on one says that it may be asking something. `list` reads the
-  last message only of sessions that are closing.
+  the session when it ends or moves to Codex. `propose end` and `transfer` to
+  Codex count them, and one that was not there is `changed`; fewer are not. On
+  another account the same Claude session goes on, and the phone keeps them for
+  it.
+- A standing permission does not cover what is typed while the head publishes a
+  closing phase, so the answer to `/done` needs his yes. The lobby's list is a
+  poll old, so it asks for the phase again at the head, at the proposal, the run
+  and right before Enter. With no head to ask, nothing is covered.
+  Once the head has stopped watching the wrap-up, the lobby can't tell its
+  question from any other: after Esc or R at the status pane, or when the session
+  has moved to a new transcript. The conductor still asks him then, as a rule in
+  the skill.
+- A wrap-up at rest on one says that it may be asking something, and also when
+  its work was not checked. `list` reads the last message only of sessions that
+  are closing.
 - `show` and `next` give the last 400 characters of a message. When there was
   more they add a `CUT` line. The conductor reads the whole message with `look`
   before it relays a wrap-up's question, so that he hears all that will be

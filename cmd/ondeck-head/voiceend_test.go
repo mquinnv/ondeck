@@ -540,7 +540,7 @@ func TestVoiceEndSlowGit(t *testing.T) {
 	was := voiceEndCheckBudget
 	voiceEndCheckBudget = 50 * time.Millisecond
 	t.Cleanup(func() { voiceEndCheckBudget = was })
-	if got := hub.checkVoiceEnd(context.Background(), endSess(), "$3", voicePrompt{}, []string{warnUnchecked}, true); got != "" {
+	if got := hub.checkVoiceEnd(context.Background(), endSess(), "$3", voicePrompt{}, []string{warnUnchecked}, voiceSide{}, true); got != "" {
 		t.Errorf("refused %q", got)
 	}
 }

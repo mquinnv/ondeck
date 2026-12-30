@@ -196,7 +196,10 @@ func voiceClosingText(closing, state string, question bool) string {
 	}
 	// On one in plain text it is blocked as well, or ready where the tree is
 	// already clean. That one is a guess (mayAsk).
-	if question {
+	switch {
+	case question && closing == closingUnchecked:
+		return "its wrap-up may be asking something, and its work was not checked; show says what"
+	case question:
 		return "its wrap-up may be asking something; show says what"
 	}
 	switch closing {

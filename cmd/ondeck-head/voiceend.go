@@ -76,8 +76,9 @@ func (h *remoteHub) proposeEnd(ctx context.Context, args []string) (voiceDraft, 
 		warns = h.endWarnings(ctx, s, prompt)
 	}
 	warns = append(warns, h.questionWarnings(s)...)
-	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
-		return h.runVoiceEnd(ctx, s, sid, prompt, warns, force)
+	side := h.voiceSide(s)
+	return voiceDraft{lines: voiceWarnLines(lines, slices.Concat(warns, side.warnings())), run: func(ctx context.Context) voiceRunResult {
+		return h.runVoiceEnd(ctx, s, sid, prompt, warns, side, force)
 	}}, ""
 }
 
@@ -400,7 +401,7 @@ func (h *remoteHub) sessionChanged(ctx context.Context, name, sid string) string
 
 // runVoiceEnd asks the head of was to end its session, if it is still the
 // session that was read out and no more would be lost, and waits for it to go.
-func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, prompt voicePrompt, warned []string, force bool) voiceRunResult {
+func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, prompt voicePrompt, warned []string, side voiceSide, force bool) voiceRunResult {
 	// Held to the end, so that no other voice or glasses command types into a
 	// prompt that is about to take /exit.
 	if !h.claimPane(was) {
@@ -408,7 +409,7 @@ func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, 
 	}
 	defer h.releaseAnswer(was)
 
-	if refused := h.checkVoiceEnd(ctx, was, sid, prompt, warned, force); refused != "" {
+	if refused := h.checkVoiceEnd(ctx, was, sid, prompt, warned, side, force); refused != "" {
 		return voiceRunResult{Result: refused}
 	}
 	verb := endVerbEndClean
@@ -456,7 +457,7 @@ func (h *remoteHub) runVoiceEnd(ctx context.Context, was swSession, sid string, 
 // when nothing has changed that he should hear first. What takes time comes
 // first: /exit clears the prompt and closes a question, so those are read last,
 // directly before the request, and on time of their own.
-func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string, prompt voicePrompt, warned []string, force bool) string {
+func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string, prompt voicePrompt, warned []string, side voiceSide, force bool) string {
 	var warns []string
 	if force {
 		now, ok := h.lookup(was.Name)
@@ -481,7 +482,7 @@ func (h *remoteHub) checkVoiceEnd(ctx context.Context, was swSession, sid string
 		warns = append(warns, endStateWarnings(now)...)
 	}
 	warns = append(warns, h.questionWarnings(now)...)
-	if voiceUnwarned(warned, warns) {
+	if voiceUnwarned(warned, warns) || side.news(h.voiceSide(now)) {
 		return "changed"
 	}
 	return ""
@@ -511,7 +512,8 @@ func (h *remoteHub) checkVoiceClose(ctx context.Context, was swSession, sid stri
 	return now, ""
 }
 
-// voiceUnwarned reports whether warns has one that was not read out.
+// voiceUnwarned reports whether warns has one that is not in warned, what was
+// read out.
 func voiceUnwarned(warned, warns []string) bool {
 	return slices.ContainsFunc(warns, func(w string) bool { return !slices.Contains(warned, w) })
 }

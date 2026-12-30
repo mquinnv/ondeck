@@ -189,7 +189,7 @@ Refusals (`ondeck voice: refused (<result>)`, exit 1) mean nothing was done:
 | `needs_yes` | `look` won't run that. Propose it if he wants it |
 | `asleep` | the session is asleep. Offer `wake` |
 | `desk` | the target is this conductor session. `propose end` also refuses a Codex session and one with no status pane: he closes those at the desk |
-| `not_ready` | its wrap-up has not finished clean, or it is not at rest: a background task is enough. Check with `list` |
+| `not_ready` | its wrap-up has not finished, or has but its work was not checked, or it is not at rest: a background task is enough. Check with `list`; for unchecked work, offer `wrap` |
 | `draft` | its prompt holds unsent text, which `wrap` won't clear. Offer `propose clear` |
 | `awake`, `not_deferred` | there is nothing to wake, or no defer to clear |
 | `which_account` | it can't go there. The `ACCOUNT` lines are where it can; ask which |
@@ -220,7 +220,8 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 |---|---|
 | `wrapping up` | wait |
 | `its wrap-up is asking something` | relay it |
-| `its wrap-up may be asking something; show says what` | `show` it. A question: relay it. Once it is settled, try `propose end`; `not_ready` means the wrap-up isn't finished |
+| `its wrap-up may be asking something; show says what` | `show` it. A question: relay it. Once it is settled, try `propose end`; `not_ready` means that the wrap-up isn't finished, or is finished but its work was not checked. `list` then says which. For the second, offer `wrap` |
+| `its wrap-up may be asking something, and its work was not checked; show says what` | the same: `show`, relay a question. Don't call it clean. Once the question is settled, offer `wrap` to have the work checked |
 | `its wrap-up stopped before it was clean; show says why` | `show` it, then see below |
 | `wrap-up finished, ready to end` | check as in step 3, then offer to end it |
 | `its wrap-up ended without a check that its work is safe; ...` | someone pressed `x` at the desk, which doesn't look at the work, or the head can't tell where the session works. Don't call it clean. Offer `wrap`: it types nothing, only has the work checked |
@@ -238,7 +239,7 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 - `it went on while its work was checked`, `claude is busy`: check `list` and start over.
 - `there is new unsent text in its prompt`, `it is asking something now`: it came up after your read-back. Tell him, and propose again if he still wants it.
 
-**Work in several places.** `the other checkout it works in` in a `WARN` is a worktree that the session changes from outside. Name it when you read it back. **On the phone:** a `WARN` can also say that questions are set aside there, or messages are waiting. Those go when the session closes.
+**Work in several places.** `the other checkout it works in` in a `WARN` is a worktree that the session changes from outside, or was in before. Name it when you read it back. **On the phone:** a `WARN` can also say that questions are set aside there, or messages are waiting. Those go when the session ends or moves to Codex; on another account they stay.
 
 **`kill-session`** only when he asks for it by name, or when `propose end --force` has failed on a stuck session. It goes through `propose tmux`.
 
@@ -259,12 +260,12 @@ He can allow you, once, to type at one session's Claude prompt until a set time,
 With it in force, propose the command as usual. If it prints `STANDING`, `run` it straight away, then say what you sent, as in rule 4. If it prints `ASK`, or neither, read it back and wait for his yes.
 
 - It covers one text, with `Enter` or without, into that session's empty Claude prompt, also while the session works: `propose tmux send-keys -t %12 'run the tests again' Enter`. Give a single word with `-l`, then `Enter` as its own command. On `TYPED, NOT SUBMITTED`, `look` first: if the prompt holds just that text, a lone `Enter` is covered. If only part of it went in, offer to clear the prompt (`propose clear`, with his yes) and send it again.
-- It never covers answering a wrap-up's question ("Delete the worktree and branch?"), or anything else typed while the session is wrapping up or closing. That prints `ASK`: relay the question as in Finishing a session, and wait for his yes.
+- It never covers answering a wrap-up's question ("Delete the worktree and branch?"), or anything else typed while the session is wrapping up or closing. That prints `ASK`: relay the question as in Finishing a session, and wait for his yes. The lobby can't always tell: after Esc or R at the status pane a wrap-up can still be asking, and its answer prints `STANDING`. Then too, relay it and wait for his yes.
 - It never covers another session, a permission prompt, a question or a plan, a slash, `!` or `#` command, any other key, his unsent text, or ending the session. Those print no `STANDING`: read them back and wait for his yes. If a `STANDING` one is refused with `changed`, the permission ended or no longer covers it: propose it again and see what it prints. Don't look for a wording or a command that gets through.
 - **What still needs his yes, whatever is printed:** a message that would approve or ask for a push, a merge, a deploy, a production write, a deletion, or anything sent to people outside the sessions; a message that asks the session to end or to wrap up, or to do anything to another session, to tmux or to ondeck; and any message where you aren't sure what he wants. The lobby can't judge those, so you must.
 - Send only what he asked you to take care of. It saves him the yes, not the say in what is sent.
 - **Withdraw it at once** when he says stop, "ask me again", or anything like it: `revoke NAME`, or `revoke --all` if he doesn't name one. That needs no read-back, and drops any proposal still waiting. Only say it is withdrawn after `WITHDRAWN`. On `NOTHING ALLOWED`, check `allowed` in case the name was wrong.
-- It ends by itself at its time, when the lobby restarts, or when the session is ended, put to sleep, transferred or replaced. A longer time is a new proposal. If you aren't sure what stands, for example after a restart of your own, run `allowed`. It prints `ALLOWED <name> (<spoken name>) until <time>` lines, or `NOTHING ALLOWED`.
+- It ends by itself at its time, when the lobby restarts, or when the session is ended, put to sleep, transferred or replaced. A longer time is a new proposal. If you aren't sure what stands, for example after a restart of your own, run `allowed`. It prints `ALLOWED <name> (<spoken name>) until <time>` lines, or `NOTHING ALLOWED`. `, not usable now: <why>` after the time means that it stands but covers nothing at the moment, for example while the session is asleep. Don't tell him it is over; he may want to withdraw it.
 - `bad_time`: not a time, already past, or over 12 hours off. `not_allowed`: this conductor, the lobby and Codex sessions can't have one.
 - If `revoke` gets no answer from the lobby, the permission may still stand: check with `allowed`.
 

@@ -465,7 +465,7 @@ func startSwitchboardWeb(cfg Config, tailscaleIP func() (string, error), statusA
 		phone.stopSweep = make(chan struct{})
 		if hub != nil {
 			hub.launchMu = &phone.launchMu
-			hub.sideFn = phone.side.counts
+			hub.sideFn = phone.side.held
 		}
 		extra = func(mux *http.ServeMux) { phone.register(mux, nil) }
 	}

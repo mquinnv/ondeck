@@ -26,9 +26,10 @@ type grantHub struct {
 	// web's prompt shows what is typed into it, unless deaf.
 	typed, synced string
 	// phase is what web's head publishes now.
-	phase  string
-	deaf   bool
-	onType func()
+	phase    string
+	headGone bool
+	deaf     bool
+	onType   func()
 }
 
 func newGrantHub(t *testing.T) *grantHub {
@@ -45,8 +46,11 @@ func newGrantHub(t *testing.T) *grantHub {
 		if args[0] == "display-message" && args[len(args)-1] == "#{pane_synchronized}" {
 			return voiceTmuxOut{Out: g.synced + "\n"}, nil
 		}
-		if args[0] == "show-options" && args[len(args)-1] == closingOption {
-			return voiceTmuxOut{Out: g.phase + "\n"}, nil
+		if args[len(args)-1] == headPhaseFormat {
+			if g.headGone {
+				return voiceTmuxOut{Out: " \n"}, nil // as tmux 3.8a says it
+			}
+			return voiceTmuxOut{Out: args[3] + " " + g.phase + "\n"}, nil
 		}
 		if args[0] == "send-keys" && !g.deaf && g.fr.captureE["%3"] != "" && strings.HasSuffix(args[2], "%3") {
 			if args[len(args)-1] == "Enter" {
@@ -156,9 +160,11 @@ func TestVoiceStandingCovers(t *testing.T) {
 	// Claude queues what is typed while it works.
 	voice := idleSess("voice", "%4", remoteT0)
 	voice.VoiceConductor = true
+	busy := working("web", "%3")
+	busy.HeadPane = "%30"
 	g := newGrantHub(t)
 	g.allow(t, "web", "2h")
-	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{working("web", "%3"), voice}}, RateLimits{}, false, nil, remoteT0)
+	g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{busy, voice}}, RateLimits{}, false, nil, remoteT0)
 	raw := "✻ Cogitating… (3s · esc to interrupt)\n" + g.fr.captureE["%3"]
 	g.fr.captureE["%3"], g.fr.capture["%3"] = raw, ansi.Strip(raw)
 	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "and the docs", "Enter"); res != "done" {
@@ -451,8 +457,8 @@ func TestVoiceCmdAllow(t *testing.T) {
 	if _, out, _ := runVoiceVerb(c, "allowed"); out != "NOTHING ALLOWED\n" {
 		t.Errorf("%q", out)
 	}
-	v := voiceAllowedView{Allowed: []voiceAllowed{{"api-2", grantT0.Add(2 * time.Hour)}}}
-	if out := renderAllowed(v, grantT0); out != "ALLOWED api-2 (api two) until 6:30 PM\n" {
+	v := voiceAllowedView{Allowed: []voiceAllowed{{"api-2", grantT0.Add(2 * time.Hour), ""}, {"web", grantT0.Add(time.Hour), "the session is asleep"}}}
+	if out := renderAllowed(v, grantT0); out != "ALLOWED api-2 (api two) until 6:30 PM\nALLOWED web (web) until 5:30 PM, not usable now: the session is asleep\n" {
 		t.Errorf("%q", out)
 	}
 }
@@ -478,6 +484,7 @@ func TestVoiceStandingPressesEnterOnlyOnItsText(t *testing.T) {
 		"he typed too":                func(g *grantHub) { g.box(t, "%3", "go on then wait") },
 		"withdrawn meanwhile":         func(g *grantHub) { g.grants.revoke("web", g.now) },
 		"its time ran out":            func(g *grantHub) { g.now = g.now.Add(3 * time.Hour) },
+		"it began to wrap up":         func(g *grantHub) { g.phase = "wrapup" },
 	} {
 		g := newGrantHub(t)
 		g.allow(t, "web", "2h")
@@ -625,19 +632,64 @@ func TestVoiceStandingNeverAnswersAWrapUp(t *testing.T) {
 	if why := g.voiceClosingWhy(context.Background(), "web"); why == "" {
 		t.Error("a session that is not listed is covered")
 	}
+
+	// Nobody to ask whether it is wrapping up.
+	for name, do := range map[string]func(*grantHub){
+		"no head": func(g *grantHub) {
+			voice, web := idleSess("voice", "%4", remoteT0), idleSess("web", "%3", remoteT0)
+			voice.VoiceConductor, web.HeadPane = true, ""
+			g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{web, voice}}, RateLimits{}, false, nil, remoteT0)
+		},
+		"its head has gone": func(g *grantHub) { g.headGone = true },
+	} {
+		g := newGrantHub(t)
+		g.allow(t, "web", "2h")
+		do(g)
+		if res, line := g.tryRun(t, send...); res != "no_yes" || !strings.Contains(line, "couldn't be checked") {
+			t.Errorf("%s: %s %q", name, res, line)
+		}
+	}
 }
 
-// The list has only what still works.
-func TestVoiceAllowedLeavesOutWhatIsOver(t *testing.T) {
+// A wrap-up that begins as a lone Enter goes in gets no answer by it.
+func TestVoiceStandingEnterWhileAWrapUpBegins(t *testing.T) {
+	g := newGrantHub(t)
+	g.allow(t, "web", "2h")
+	if res, _ := g.tryRun(t, "send-keys", "-t", "%3", "go on then"); res != "done" {
+		t.Fatal(res)
+	}
+	ran, live, asked := len(g.ft.ran()), g.tmuxFn, 0
+	id, _ := proposeID(t, g.h, "tmux", "send-keys", "-t", "%3", "Enter")
+	g.tmuxFn = func(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+		if args[len(args)-1] == headPhaseFormat {
+			if asked++; asked > 1 {
+				g.phase = "wrapup"
+			}
+		}
+		return live(ctx, args...)
+	}
+	if _, r := runVoiceID(g.h, id); r.Result != "changed" || len(g.ft.ran()) != ran {
+		t.Errorf("%+v after %d looks, ran %q", r, asked, g.ft.ran()[ran:])
+	}
+}
+
+// The list has all that stands, and says what can't be used at the moment.
+func TestVoiceAllowedListsWhatStands(t *testing.T) {
 	for name, tc := range map[string]struct {
-		do    func(*grantHub)
-		stays bool // the permission itself
+		do     func(*grantHub)
+		stands bool
+		idle   string
 	}{
-		"as it was":       {nil, true},
-		"another process": {func(g *grantHub) { g.ft.panes[1].pid = "999" }, false},
+		"as it was":       {nil, true, ""},
+		"another process": {func(g *grantHub) { g.ft.panes[1].pid = "999" }, false, ""},
 		"off the list": {func(g *grantHub) {
 			g.fleet.publish(swSnapshot{Lobby: "deck"}, RateLimits{}, false, nil, remoteT0)
-		}, true},
+		}, true, "its Claude can't be found"},
+		"asleep": {func(g *grantHub) {
+			web := idleSess("web", "%3", remoteT0)
+			web.Sleeping = true
+			g.fleet.publish(swSnapshot{Lobby: "deck", Sessions: []swSession{web}}, RateLimits{}, false, nil, remoteT0)
+		}, true, "the session is asleep"},
 	} {
 		g := newGrantHub(t)
 		g.allow(t, "web", "2h")
@@ -645,10 +697,10 @@ func TestVoiceAllowedLeavesOutWhatIsOver(t *testing.T) {
 			tc.do(g)
 		}
 		body := serve(g.h, remoteReq("GET", "/remote/voice/allowed", "", remoteTestToken)).Body.String()
-		if listed := strings.Contains(body, `"web"`); listed != (tc.do == nil) {
+		if listed := strings.Contains(body, `"web"`); listed != tc.stands || strings.Contains(body, `"idle"`) != (tc.idle != "") || !strings.Contains(body, tc.idle) {
 			t.Errorf("%s: %s", name, body)
 		}
-		if _, ok := g.grants.live("web", g.now); ok != tc.stays {
+		if _, ok := g.grants.live("web", g.now); ok != tc.stands {
 			t.Errorf("%s: stands %v", name, ok)
 		}
 	}

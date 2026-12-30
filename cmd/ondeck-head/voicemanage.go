@@ -239,8 +239,13 @@ func (h *remoteHub) proposeTransfer(ctx context.Context, args []string) (voiceDr
 	}
 	lines := []string{voiceTargetLine(s), fmt.Sprintf(voiceTransferLine, args[1])}
 	prompt := h.readVoicePrompt(ctx, s)
-	side := h.sideWarnings(s)
-	warns := slices.Concat(voiceStateWarnings(s), prompt.warnings(), side)
+	// On another account it is the same Claude session, and the phone keeps
+	// what it holds for it. Codex starts a new one.
+	var side voiceSide
+	if choice == codexChoice {
+		side = h.voiceSide(s)
+	}
+	warns := slices.Concat(voiceStateWarnings(s), prompt.warnings(), side.warnings())
 	return voiceDraft{lines: voiceWarnLines(lines, warns), run: func(ctx context.Context) voiceRunResult {
 		return h.runVoiceTransfer(ctx, s, sid, args[1], prompt, side)
 	}}, ""
@@ -273,7 +278,7 @@ func (h *remoteHub) voiceTransferChoice(s swSession, account string) (choice str
 // runVoiceTransfer transfers was, if it is still what was read out, and waits
 // for it as long as a run may. The transfer itself has no part in ctx: it goes
 // on whatever becomes of the run.
-func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, account string, prompt voicePrompt, side []string) voiceRunResult {
+func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, account string, prompt voicePrompt, side voiceSide) voiceRunResult {
 	ctx, stop := context.WithTimeout(ctx, voiceTransferWait)
 	defer stop()
 	if !h.claimPane(was) {
@@ -284,7 +289,7 @@ func (h *remoteHub) runVoiceTransfer(ctx context.Context, was swSession, sid, ac
 	if refused == "" {
 		choice, _ = h.voiceTransferChoice(now, account)
 		// It is on that account by now, or doing what he was not told of.
-		if choice == "" || voiceStateNews(was, now) || voiceUnwarned(side, h.sideWarnings(now)) {
+		if choice == "" || voiceStateNews(was, now) || choice == codexChoice && side.news(h.voiceSide(now)) {
 			refused = "changed"
 		}
 	}

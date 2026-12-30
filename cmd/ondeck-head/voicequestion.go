@@ -53,26 +53,31 @@ func (h *remoteHub) voiceLastText(s swSession) string {
 	return strings.TrimSpace(h.texts.get(path))
 }
 
-// questionWarnings says that s may be asking something in plain text, and what
-// the phone remote holds for it.
+// questionWarnings says that s may be asking something in plain text.
 func (h *remoteHub) questionWarnings(s swSession) []string {
-	side := h.sideWarnings(s)
 	switch text := h.voiceLastText(s); {
 	case text == "":
-		return append([]string{"Whether it is asking something couldn't be checked."}, side...)
+		return []string{"Whether it is asking something couldn't be checked."}
 	case mayAsk(text):
-		return append([]string{"Its last message has a question in it, which may still be open."}, side...)
+		return []string{"Its last message has a question in it, which may still be open."}
 	}
-	return side
+	return nil
 }
 
-// sideWarnings says what the phone remote holds for s, and drops with it: the
+// voiceSide is what the phone remote holds for a session, and drops with it: the
 // questions he set aside there, and messages that wait for a dialog to close.
-func (h *remoteHub) sideWarnings(s swSession) (warns []string) {
+// Each goes by a name of its own, never shown.
+type voiceSide struct{ questions, messages []string }
+
+func (h *remoteHub) voiceSide(s swSession) voiceSide {
 	if h.sideFn == nil {
-		return nil
+		return voiceSide{}
 	}
-	questions, waiting := h.sideFn(s)
+	return h.sideFn(s)
+}
+
+// warnings says what would be lost.
+func (v voiceSide) warnings() (warns []string) {
 	count := func(n int, one, more string) {
 		switch {
 		case n == 1:
@@ -81,9 +86,14 @@ func (h *remoteHub) sideWarnings(s swSession) (warns []string) {
 			warns = append(warns, fmt.Sprintf(more, n))
 		}
 	}
-	count(questions, "A question it asked is set aside on the phone, still open.", "%d questions it asked are set aside on the phone, still open.")
-	count(waiting, "A message from the phone is still waiting to go to it, and will be lost.", "%d messages from the phone are still waiting to go to it, and will be lost.")
+	count(len(v.questions), "A question it asked is set aside on the phone, still open.", "%d questions it asked are set aside on the phone, still open.")
+	count(len(v.messages), "A message from the phone is still waiting to go to it, and will be lost.", "%d messages from the phone are still waiting to go to it, and will be lost.")
 	return warns
+}
+
+// news reports whether now holds something that v, which was read out, did not.
+func (v voiceSide) news(now voiceSide) bool {
+	return voiceUnwarned(v.questions, now.questions) || voiceUnwarned(v.messages, now.messages)
 }
 
 // voiceClosing is voiceClosingText for s. It reads the last message only of a
