@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,8 +31,7 @@ func voiceStateDir() (string, error) {
 }
 
 // voiceSettings is the conductor's permission set. The guarantee is the
-// allow-list under default mode (the launcher runs the conductor with
-// ONDECK_PERMISSION_MODE=default): it may run only the voice client and use
+// allow-list under default mode, which voice.permission_mode can change: it may run only the voice client and use
 // the voice skill without asking, and anything else stops on screen. The deny
 // list is defence in depth: no network, no environment dump, no tmux or
 // scripting runtime to reach a pane another way, no reading the summary API
@@ -74,13 +74,13 @@ func voiceStart(stateDir string, stdout io.Writer, run func(name string, args ..
 		if err := checkVoiceProject(cfg.Voice.Dir, keyFile); err != nil {
 			return err
 		}
-		return launchVoice(cfg.Voice.Dir, cfg.Voice.Account, stdout, run, out)
+		return launchVoice(cfg.Voice.Dir, cfg.Voice, stdout, run, out)
 	}
-	return voiceStartWith(stateDir, keyFile, cfg.Voice.Account, stdout, run, out)
+	return voiceStartWith(stateDir, keyFile, cfg.Voice, stdout, run, out)
 }
 
 // voiceStartWith writes ondeck's own conductor folder and launches there.
-func voiceStartWith(dir, keyFile, account string, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
+func voiceStartWith(dir, keyFile string, cfg VoiceConfig, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
 	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
 		return err
 	}
@@ -94,10 +94,10 @@ func voiceStartWith(dir, keyFile, account string, stdout io.Writer, run func(nam
 	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), append(buf, '\n'), 0o644); err != nil {
 		return err
 	}
-	return launchVoice(dir, account, stdout, run, out)
+	return launchVoice(dir, cfg, stdout, run, out)
 }
 
-func launchVoice(dir, account string, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
+func launchVoice(dir string, cfg VoiceConfig, stdout io.Writer, run func(name string, args ...string) error, out func(name string, args ...string) (string, error)) error {
 	// `=` makes the match exact: a session "voice-2" is not "voice".
 	if run("tmux", "has-session", "-t", "="+voiceSessionName) == nil {
 		mark, err := out("tmux", "show-options", "-qv", "-t", "="+voiceSessionName+":", voiceConductorOption)
@@ -110,11 +110,12 @@ func launchVoice(dir, account string, stdout io.Writer, run func(name string, ar
 		fmt.Fprintf(stdout, "Conductor already running in session %q. Switch to it with: tmux switch-client -t %s\n", voiceSessionName, voiceSessionName)
 		return nil
 	}
-	// default, not the launcher's auto: the mode is recorded in the claude
-	// command on the pane, so the head's restart keeps it too.
-	args := []string{"ONDECK_PERMISSION_MODE=default", launcherCommand(), "-n", "-d", "-W", "-N", voiceSessionName}
-	if account != "" {
-		args = append(args, "-a", account)
+	// Always given, or the launcher would use its own auto. The mode is recorded
+	// in the claude command on the pane, so the head's restart keeps it too.
+	mode := cmp.Or(cfg.PermissionMode, voicePermissionDefault)
+	args := []string{"ONDECK_PERMISSION_MODE=" + mode, launcherCommand(), "-n", "-d", "-W", "-N", voiceSessionName}
+	if cfg.Account != "" {
+		args = append(args, "-a", cfg.Account)
 	}
 	if err := run("env", append(args, dir)...); err != nil {
 		return fmt.Errorf("launching the conductor session: %w", err)

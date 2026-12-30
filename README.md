@@ -1286,7 +1286,15 @@ To give the conductor a project of its own, set `voice.dir` in `config.yml`:
 voice:
   dir: ~/Projects/my-conductor
   account: work   # optional: always this claude account
+  permission_mode: default   # or auto, acceptEdits, plan
 ```
+
+`permission_mode` replaces the `default` mode described above. It works with or
+without `dir`, and applies the next time the conductor starts. In `default`, what its settings don't allow stops on screen. In
+`auto`, Claude Code's own check decides instead, so nothing waits at the desk
+while you are away, and the settings' allow list is no longer the limit; the deny
+list still holds. `acceptEdits` also lets it edit files in its folder unasked, and
+`plan` is Claude Code's plan mode, not tried with the conductor. Any other value stops ondeck from starting.
 
 `voice start` then opens it there and writes nothing: the `CLAUDE.md` and
 `.claude/settings.json` are the project's. It refuses to start if the settings
@@ -1313,7 +1321,9 @@ What voice may answer from the queue:
   offered by voice at all.
 - **A plan approval**: the rows that do not switch mode.
 - **An idle session**: a spoken reply, up to 1000 characters, typed only into an
-  empty prompt. No slash, bang or `#` commands, even after leading spaces.
+  empty prompt. No slash, bang or `#` commands, even after leading spaces. A
+  session whose turn has ended but which has a monitor or background task running
+  takes one too, though it is not in the queue: it counts as working there.
 
 What waits for the desk, unless you approve the exact key (see below):
 
@@ -1397,7 +1407,7 @@ What the lobby checks before a `run`:
 - It runs what was proposed and nothing else. An ID works once, for ten minutes,
   and a new proposal replaces it.
 - You said something on the call, or typed something to the conductor, after the
-  proposal was made. This is read from the conductor's own transcript, where text
+  proposal was made, or a standing permission covers it (see below). This is read from the conductor's own transcript, where text
   from sessions, tools and other agents does not count. Otherwise: `no_yes`.
 - The target is still the same pane, program, dialog and unsent text. Otherwise:
   `changed`. A name must match a session exactly; tmux alone would take `api` for
@@ -1407,6 +1417,28 @@ What it cannot check is what your words meant. Any speech after the proposal
 passes, so telling a yes from "hold on" is the conductor's job, by the rules in
 its skill. This guards against the conductor's mistakes. It is not a boundary
 against other programs running as you, which can use tmux anyway.
+
+**Standing permission.** To be asked less, allow one session until a set time:
+"you can type to bee swarm without asking until six thirty". The conductor reads
+back the session, the end time and what it never covers (`voice propose allow
+NAME UNTIL`), and only your yes to that grants it. UNTIL is a length (`90m`, `2h`)
+or a time (`6:30pm`, `tomorrow 7am`), at most 12 hours off. Until then `voice run`
+needs no new yes to type one message at that session's Claude prompt, with or
+without Enter, also while it works.
+
+The lobby enforces what it covers, by a list of what is allowed rather than of
+what isn't. It never covers another session or pane, a permission prompt, a
+question or a plan, slash, `!` and `#` commands, any key but Enter, a prompt that
+holds unsent text of yours, text that names a migration, deploy, merge, push to
+main, `tmux` or `ondeck-head`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
+Enter is pressed only once the prompt shows just that message. What it can't tell
+is what a message in plain words would set off, so asking a session to merge,
+deploy, delete, write to people, act on another session or wrap up still gets a read-back, as a rule in
+the skill.
+
+Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`)
+in any shell; `ondeck-head voice allowed` lists what stands. It also ends at its
+time, when the lobby restarts, and when the session is replaced.
 
 Reading needs no yes: `voice look` runs the listing commands, `show-options` and
 `capture-pane -p`, with a fixed set of flags.
