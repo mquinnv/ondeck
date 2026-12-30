@@ -99,7 +99,10 @@ private func reply(to sound: [UInt8], engines: PressEngines, voices: @Sendable (
         guard samples.count >= shortestPress else { return Reply(text: "") }
         let likelihoods = try await engines.likelihoods(samples)
         guard likelihoods.contains(where: { $0 >= surelySpeech }) else { return Reply(text: "") }
-        let press = withoutLongPauses(samples, likelihoods: likelihoods, chunkSize: engines.chunkSize)
+        let missing = missingQuiet(samples: samples.count, likelihoods: likelihoods, chunkSize: engines.chunkSize)
+        let press = [Float](repeating: 0, count: missing.before)
+            + withoutLongPauses(samples, likelihoods: likelihoods, chunkSize: engines.chunkSize)
+            + [Float](repeating: 0, count: missing.after)
         // Parakeet sometimes writes nothing at all for a "yes" or "no" with a
         // pause on each side. A second of quiet in front mends nearly all of them.
         for quiet in [0, sampleRate] {
@@ -119,17 +122,15 @@ private let surelySpeech: Float = 0.85
 /// Under this there is none. Room noise alone stays below it nearly always. What
 /// is between the two may be a word said quietly, and is kept.
 private let surelyQuiet: Float = 0.1
-/// The most the transcriber takes in at once.
-private let longestWindow = sampleRate * 15
 private let longestPause = sampleRate * 3
-/// What stays of a long pause beside the speech, so that no word is cut.
+/// What stays of a long pause beside the speech, so that no word is cut, and what
+/// is added at the ends of a press that has less.
 private let pauseMargin = sampleRate
 
 /// `samples` with every long pause cut down to a second on each side of the
-/// speech. The transcriber hears more than 15 s in parts of that length, and in
-/// a part that is mostly quiet it often loses a short word or hears another.
+/// speech. In a sound that is mostly quiet, or a part of a long one that is, the
+/// transcriber often loses a short word or hears another.
 func withoutLongPauses(_ samples: [Float], likelihoods: [Float], chunkSize: Int) -> [Float] {
-    guard samples.count > longestWindow else { return samples }
     var kept: [Float] = []
     /// Where the pause began, if this is one, and what is not yet in `kept`.
     var pause: Int? = 0, rest = 0
@@ -148,6 +149,14 @@ func withoutLongPauses(_ samples: [Float], likelihoods: [Float], chunkSize: Int)
     }
     let end = pause.map { samples.count - $0 > longestPause ? $0 + pauseMargin : samples.count } ?? samples.count
     return kept + samples[rest..<end]
+}
+
+/// How many samples of quiet a press lacks to have a second of it on each side of
+/// the speech. A word at the very edge of a press is misheard more often.
+func missingQuiet(samples: Int, likelihoods: [Float], chunkSize: Int) -> (before: Int, after: Int) {
+    let first = likelihoods.firstIndex { $0 >= surelyQuiet } ?? 0
+    let last = likelihoods.lastIndex { $0 >= surelyQuiet } ?? 0
+    return (max(0, pauseMargin - first * chunkSize), max(0, pauseMargin - max(0, samples - (last + 1) * chunkSize)))
 }
 
 /// `count` bytes, or nil if the input ends before that.

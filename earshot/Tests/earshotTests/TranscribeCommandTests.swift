@@ -31,11 +31,11 @@ private final class Fakes: Sendable {
     let heard = Mutex<[[Float]]>([])
     let says: [Int16: String]
 
-    let onlyAfterQuiet: Bool
+    let onlyAfterMoreQuiet: Bool
 
-    init(_ says: [Int16: String] = [:], onlyAfterQuiet: Bool = false) {
+    init(_ says: [Int16: String] = [:], onlyAfterMoreQuiet: Bool = false) {
         self.says = says
-        self.onlyAfterQuiet = onlyAfterQuiet
+        self.onlyAfterMoreQuiet = onlyAfterMoreQuiet
     }
 
     var engines: PressEngines {
@@ -46,7 +46,7 @@ private final class Fakes: Sendable {
         } transcribe: { [self] samples in
             heard.withLock { $0.append(samples) }
             guard let text = says[Int16((samples.first { $0 != 0 } ?? 0) * 32768)] else { throw Leak() }
-            return onlyAfterQuiet && samples[0] != 0 ? "" : text
+            return onlyAfterMoreQuiet && samples.prefix(32000).contains { $0 != 0 } ? "" : text
         }
     }
 }
@@ -108,8 +108,9 @@ private let ready = #"{"ready":true}"#
         sound.replaceSubrange((sound.count - 4)..., with: [0x00, 0x80, 0xff, 0x7f])
         _ = await run([request(sound)], fakes)
         let heard = fakes.heard.withLock { $0 }
-        #expect(heard.count == 1 && heard[0].count == 4800)
-        #expect(heard[0].first == 1 / 32768 && heard[0].suffix(2) == [-1, 32767 / 32768])
+        // With a second of quiet on each side.
+        #expect(heard.count == 1 && heard[0].count == 4800 + 32000)
+        #expect(heard[0][16000] == 1 / 32768 && heard[0][20798..<20800] == [-1, 32767 / 32768])
     }
 
     @Test(arguments: [1, 9601, 1_920_002, 1_920_001, 0xffff_ffff])
@@ -126,7 +127,7 @@ private let ready = #"{"ready":true}"#
         let (lines, error) = await run([request(press(1, samples: 960_000))], fakes)
         #expect(lines == [ready, #"{"text":"a"}"#])
         #expect(error == nil)
-        #expect(fakes.heard.withLock { $0.map(\.count) } == [960_000])
+        #expect(fakes.heard.withLock { $0.map(\.count) } == [960_000 + 32000])
     }
 
     @Test(arguments: [2, 4, 5, 16003])
@@ -150,11 +151,11 @@ private let ready = #"{"ready":true}"#
     /// The transcriber sometimes writes nothing for one short word with a pause
     /// on each side. A second of quiet in front, with nothing cut, mends that.
     @Test func aWordThatIsMissedIsListenedToAgain() async {
-        let fakes = Fakes([1: "Yes."], onlyAfterQuiet: true)
+        let fakes = Fakes([1: "Yes."], onlyAfterMoreQuiet: true)
         let (lines, _) = await run([request(press(1))], fakes)
         #expect(lines == [ready, #"{"text":"Yes."}"#])
-        #expect(fakes.heard.withLock { $0.map(\.count) } == [8000, 24000])
-        #expect(fakes.heard.withLock { $0[1].suffix(8000) == $0[0][...] })
+        #expect(fakes.heard.withLock { $0.map(\.count) } == [40000, 56000])
+        #expect(fakes.heard.withLock { $0[1].suffix(40000) == $0[0][...] })
         #expect(await run([request(press(1))], Fakes([1: ""])).lines == [ready, #"{"text":""}"#])
     }
 
@@ -243,9 +244,16 @@ private let ready = #"{"ready":true}"#
         #expect(shortened(parts) == sound(parts))
     }
 
-    /// The transcriber takes 15 s at once, and loses nothing in that.
-    @Test func aPressOfFifteenSecondsIsLeft() {
-        let parts: [(value: Float, seconds: Double)] = [(1, 2), (0, 11), (1, 2)]
+    /// The transcriber takes 15 s at once, but a lone word in that much quiet is
+    /// often lost, or heard as another.
+    @Test func aShortPressIsShortenedToo() {
+        #expect(shortened([(0, 8), (1, 1), (0, 0.5)]) == sound([(0, 1), (1, 1), (0, 0.5)]))
+        #expect(shortened([(1, 1), (0, 10)]) == sound([(1, 1), (0, 1)]))
+        #expect(shortened([(1, 2), (0, 5), (1, 2)]) == sound([(1, 2), (0, 2), (1, 2)]))
+    }
+
+    @Test func aShortPressWithoutALongPauseIsLeft() {
+        let parts: [(value: Float, seconds: Double)] = [(0, 3), (1, 1), (0, 3)]
         #expect(shortened(parts) == sound(parts))
     }
 
@@ -255,13 +263,27 @@ private let ready = #"{"ready":true}"#
             == sound([(1, 5), (0, 2), (0.15, 0.25), (0, 2), (1, 5)]))
     }
 
+    /// A word at the very edge of a press is misheard more often.
+    @Test func speechAtTheEdgeGetsASecondOfQuiet() {
+        func added(_ likelihoods: [Float], samples: Int) -> [Int] {
+            let quiet = missingQuiet(samples: samples, likelihoods: likelihoods, chunkSize: 4000)
+            return [quiet.before, quiet.after]
+        }
+        #expect(added([1, 1], samples: 8000) == [16000, 16000])
+        #expect(added([0, 1, 0, 0, 0], samples: 20000) == [12000, 4000])
+        #expect(added([0, 0, 0, 0, 0, 0.2, 0, 0, 0, 0], samples: 40000) == [0, 0])
+        // The last chunk may be a part of one.
+        #expect(added([1, 0], samples: 5000) == [16000, 15000])
+        #expect(added([1, 1], samples: 5000) == [16000, 16000])
+    }
+
     @Test func aPressIsShortenedBeforeItIsTranscribed() async {
         let fakes = Fakes([1: "a", 2: "b"])
         let long = press(1, samples: 160_000) + press(5, samples: 160_000) + press(2, samples: 16000)
         #expect(await run([request(long)], fakes).lines == [ready, #"{"text":"a"}"#])
         let heard = fakes.heard.withLock { $0 }
-        #expect(heard.count == 1 && heard[0].count == 160_000 + 32000 + 16000)
-        #expect(heard[0].last == Float(2) / 32768)
+        #expect(heard.count == 1 && heard[0].count == 16000 + 160_000 + 32000 + 16000 + 16000)
+        #expect(heard[0].last { $0 != 0 } == Float(2) / 32768)
     }
 }
 
@@ -451,9 +473,19 @@ struct TranscribeEngineTests {
             print("ready after", loaded - begun, "| first answer", clock.now - loaded, "|", program.megabytes, "MB")
             #expect(try program.ask(press(0, samples: 960_000)) == #"{"text":""}"#)
             #expect(try program.ask(quiet + yes + quiet)?.lowercased().contains("ye") == true)
+            // Ten seconds of a very quiet room. In samples that are all exactly zero the
+            // transcriber may still repeat a lone word that has no quiet before it.
+            var seed: UInt32 = 1
+            let wait = (0..<160_000).reduce(into: Data()) { data, _ in
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                withUnsafeBytes(of: (Int16(seed >> 24) % 5 - 2).littleEndian) { data.append(contentsOf: $0) }
+            }
             // A short word far from the rest is where the transcriber fails by itself.
             for word in ["No", "Stop"] {
                 let short = try speech(word + ".", in: folder)
+                // Someone who holds the button and thinks first, or forgets to let go.
+                #expect(try program.ask(wait + short) == "{\"text\":\"\(word).\"}")
+                #expect(try program.ask(short + wait) == "{\"text\":\"\(word).\"}")
                 for seconds in [12, 20] {
                     let pause = press(0, samples: seconds * 16000)
                     let after = try #require(try program.ask(line + pause + short))
