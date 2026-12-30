@@ -603,8 +603,16 @@ reply() {
 	t set-option -t "=voice:" @claudemux_state_since "$(date +%s)"
 	t set-option -t "=voice:" @claudemux_state Idle
 }
+# untouched N: N messages have been typed so far, and the prompt is empty.
+untouched() {
+	local cap
+	cap=$(t capture-pane -p -t "$vpane")
+	[ "$(typed)" = "$1" ] || fail "nothing more was typed" "$(cat "$SAID")"
+	[ "$(grep '^❯' <<<"$cap" | tail -1 | sed 's/ *$//')" = "❯" ] || fail "the prompt is empty" "$cap"
+}
 # state_is STATE: the phone sees the conductor in STATE; at has its place then.
 state_is() { at; [ "${episode%%@*}" = "$1" ]; }
+# typed counts the messages that reached the conductor from the phone.
 typed() { grep -c '"content":"\[phone\] ' "$SAID" || true; }
 
 serve=(-H 'X-Forwarded-Proto: https' -H 'X-Forwarded-For: 100.64.0.9' -H 'Tailscale-User-Login: somebody@example.com')
@@ -622,32 +630,33 @@ for host in other-mac fleet.example.com 100.64.0.8; do
 done
 api GET / "" -H 'Host: my-mac.tailnet.example' -H 'Tailscale-Funnel-Request: ?1'
 [ "$code" = 403 ] || fail "Funnel is refused" "$code $res"
-ok "behind tailscale serve on loopback: the node's names and addresses pass, others and Funnel don't, and the token is still needed"
+ok "behind tailscale serve on loopback: this node's names and addresses pass; another short name, a public name, another address and Funnel don't; the token is still needed"
 
 reply "Nothing is waiting."
 until_ok state_is Idle || fail "the conductor is at its prompt" "$res"
 [ -n "$turn" ] || fail "the phone knows which reply it shows" "$res"
 early=$turn
-phone "start a session called phone-test" "$episode" "$turn"
+phone "write a line to the test file" "$episode" "$turn"
 [ "$code" = 200 ] || fail "a phone message is sent" "$code $res"
 in_prompt() { grep -qF "❯ [phone] $1" <<<"$(t capture-pane -p -t "$vpane")"; }
-until_ok in_prompt "start a session called phone-test" || fail "the conductor's prompt got it, marked" "$(t capture-pane -p -t "$vpane")"
+until_ok in_prompt "write a line to the test file" || fail "the conductor's prompt got it, marked" "$(t capture-pane -p -t "$vpane")"
 ok "a phone message reaches the conductor's prompt, marked [phone]"
 
 until_ok state_is Thinking || fail "the conductor works" "$res"
 phone "yes" "$episode" "$turn"
 moved "a message while it works is refused" "still working"
-[ "$(typed)" = 1 ] || fail "nothing more was typed" "$(cat "$SAID")"
+untouched 1
 ok "a message while it works: refused, nothing typed"
 
-propose tmux new-session -d -s phone-test "echo ran >>$ROOT/ran; exec /bin/sh"
+# An action that would show a second run: each one adds a line.
+propose tmux run-shell "echo ran >>$ROOT/ran"
 refused no_yes run "$id"
-reply "That makes a session called phone-test. Shall I?"
+reply "That adds a line to the test file. Shall I?"
 until_ok state_is Idle || fail "the read-back is there" "$res"
 [ "$turn" != "$early" ] || fail "the read-back is a new turn" "$turn"
 phone "yes" "$episode" "$early"
 moved "a yes to the reply before the read-back is refused" "newer reply"
-[ "$(typed)" = 1 ] || fail "nothing more was typed" "$(cat "$SAID")"
+untouched 1
 refused no_yes run "$id"
 [ ! -e "$ROOT/ran" ] || fail "nothing ran yet"
 ok "a yes to the reply before the read-back: refused, and nothing may run"
@@ -662,7 +671,8 @@ ran() { [ -s "$ROOT/ran" ]; }
 until_ok ran || fail "the action ran"
 sleep 1
 [ "$(cat "$ROOT/ran")" = ran ] || fail "the action ran once" "$(cat "$ROOT/ran")"
-t has-session -t "=phone-test" || fail "phone-test is there"
-ok "a yes to the read-back: sent, and the action ran exactly once"
+untouched 2
+[ "$(grep -c '"promptSource":"typed"' "$SAID")" = 2 ] || fail "two messages were typed in all" "$(cat "$SAID")"
+ok "a yes to the read-back: sent, the action ran exactly once, and two messages were typed in all"
 
 echo "voice-e2e: $pass checks passed in ${SECONDS}s"

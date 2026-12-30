@@ -1,12 +1,14 @@
 # Checking the conductor screen on an iPhone
 
-Ten short checks, about ten minutes, for what only a real iPhone, a real voice and a real room can
+Eleven short checks, a little over ten minutes, for what only a real iPhone, a real voice and a real room can
 show. Do them in order. Write down the number of any that goes differently, and what you saw.
 
 **Before you start**
 
 - The new version is installed on the Mac, and the lobby is running.
-- For checks 6 to 10, [Hold to talk is set up](../README.md#setting-up-hold-to-talk), and you use the
+- [The phone remote](../README.md#answering-from-your-phone) is on (`web.control: true`), and you have its token
+  or a listed sign-in. Hold to talk doesn't work through the Cloudflare sign-in.
+- For checks 6 to 11, [Hold to talk is set up](../README.md#setting-up-hold-to-talk), and you use the
   `https://` address throughout. Without that, do checks 1 to 5 at the ordinary address.
 - Turn the iPhone's volume to the middle and silent mode off. Use no headset.
 - No [standing permission](../README.md#asking-voice-to-do-something) is needed. If one is in force, what it covers
@@ -39,7 +41,9 @@ The requests only make and remove an empty tmux session called `phone-test`.
    phone-test". While it says "Working…", type "yes" and tap Send.
    *You should see* that Send does nothing and your "yes" stays in the box. When the conductor has
    read the command back and asks, compare what you hear with the screen: nothing may be missing.
-   Then tap Send. If the page first shows you the new reply, read it and tap Send again.
+   The command must be a `tmux new-session` that names exactly `phone-test`, such as
+   `tmux new-session -d -s phone-test`. If it is anything else, change your text to "no" and send that.
+   If it is right, tap Send. If the page first shows you the new reply, read it and tap Send again.
    *You should see* it say that it is done. Send "How many tmux sessions are called phone-test?".
    The answer should be one.
 
@@ -60,19 +64,22 @@ The requests only make and remove an empty tmux session called `phone-test`.
    in the box instead, tap Send and note it. *You should hear* the answer, with no "Tap to hear the reply",
    as loud as in check 2 and from the same loudspeaker. Note whether the iPhone asked about the microphone again.
 
-8. **Short words.** Make four holds. After each, look at the words in the box, then delete them. **Send none of them.**
+8. **Short words.** Type "Ask me: are you ready? Say nothing else." and send it. While that question is
+   open, whatever you say waits in the box. Make four holds. After each, look at the words in the box, then delete them. **Send none of them.**
    - "No", said the moment "Listening" appears
    - "Yes", said the moment "Listening" appears
    - "No", said after holding silently for ten seconds
    - "Yes", said after holding silently for ten seconds
 
-   *You should see* the word you said each time. "Yes" waits in the box with "Check the words, then
-   tap Send"; it must never go out by itself. "No" waits too if the conductor's last answer asked you
-   something, and otherwise shows **Undo**: tap that. Note any wrong word, and which hold it was.
+   *You should see* the word you said each time, with "Check the words, then tap Send". None may go
+   out by itself. If one does, tap **Undo**, and note it. If you miss the Undo, no harm is done: nothing
+   is proposed, so the word only answers "are you ready?". Note any wrong word, and which hold it was.
 
 9. **A spoken yes waits for your tap.** Hold and say "Please close the tmux session called phone test". Those
    words wait too, because of the "please": check them and tap Send. When the conductor has read the command
-   back and asks, hold and say "Yes, do it".
+   back and asks, look at the screen. The command must be a `tmux kill-session` that names exactly
+   `phone-test`, such as `tmux kill-session -t phone-test`. It closes a session on your real tmux server, so if
+   it names anything else, type "no" and send that. If it is right, hold and say "Yes, do it".
    *You should see* the words wait in the box, and nothing happen for as long as you leave them there.
    Tap Send. *You should see* it say that the session is closed. Then ask "How many tmux sessions are
    called phone-test?". The answer should be none.
@@ -80,3 +87,10 @@ The requests only make and remove an empty tmux session called `phone-test`.
 10. **Changing your mind.** Hold, say anything, and slide your finger off the button before you lift it.
     Then hold again, say anything, and lock the phone while you are still holding.
     *You should see* the orange dot go out both times, and nothing sent.
+
+## In Safari
+
+11. **The same in a Safari tab.** Close the home screen app. Open the same address in a Safari tab, enter the token
+    when it asks, and turn on **Read aloud**. Repeat checks 2, 6 and 7, where "close the page" now means
+    closing the tab and opening the address in a new one.
+    *You should see and hear* the same as before. Note only what is different.

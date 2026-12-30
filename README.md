@@ -1060,7 +1060,8 @@ The lobby also refuses, with a 403, whatever address it is bound to:
 These checks look at the connection and the Host. A raw TCP forward to the port
 (`ssh -R`, `ngrok tcp`, a raw TCP funnel) arrives from loopback, and its client
 chooses the Host, so it gets past all of them. Don't forward the port that way. The one
-under [Adding HTTPS](#reaching-it-tailscale-and-what-else-works) is safe because only the tailnet can reach it.
+under [Adding HTTPS](#reaching-it-tailscale-and-what-else-works) is safe only because `tailscale serve` keeps it on the tailnet. Never use
+`tailscale funnel --tcp` in its place: that is open to the internet, and ondeck can't tell.
 
 The headline is a billable call on your key, gated the way the per-session
 summary is: it only fires when a session's state, topic, summary or blocker
@@ -1110,9 +1111,12 @@ and a second line keeps the plain address you already gave to teammates.
    tailscale status --json | grep -A1 CertDomains
    ```
 
-3. Set `web.listen: 127.0.0.1:7474` and restart the lobby (`R`) with Tailscale running.
-   The old address is down from here until step 4.
-4. Run both:
+3. HTTPS answers on port 443. If your tailnet's access rules limit who reaches port 7474 on this
+   node, limit 443 on it the same way **before you go on**. Otherwise everyone the rules let reach
+   443 can read the status page.
+4. Set `web.listen: 127.0.0.1:7474` and restart the lobby (`R`) with Tailscale running.
+   The old address is down from here until step 5.
+5. Run both:
 
    ```sh
    tailscale serve --bg 7474                                # https://<node>.<tailnet>.ts.net/
@@ -1126,8 +1130,8 @@ through a reboot. `tailscale serve status` lists them.
   it, not `--http`, which doesn't answer to the IP. The lobby's title row now shows
   `127.0.0.1:7474`, which is no use to teammates.
 - **HTTPS** works by the full name only.
-- **Who gets in** is up to the tailnet's access rules, as before, but HTTPS is on port 443: a rule
-  that opens only 7474 doesn't cover it.
+- **Who gets in** is up to the tailnet's access rules, as before, now for two ports. A rule that opens
+  only 7474 doesn't open HTTPS.
 - **The checks above and the token** work the same at both addresses. The browser keeps the
   token per address, so open the `#token=` link once at the new one. `web.control_users` still
   counts only a Cloudflare sign-in: ondeck doesn't read the user name that `tailscale serve`
@@ -2060,8 +2064,8 @@ voice:
   earshot: ~/src/ondeck/earshot/.build/release/earshot   # default: earshot on the lobby's PATH
 ```
 
-The lobby starts `earshot` when you first use the button and stops it after ten minutes without
-use. The room listener's voice enrolment isn't needed, and the phone doesn't check whose voice it
+The lobby starts `earshot` when you open the conductor screen, so that it is ready, and stops it
+after ten minutes without use. That doesn't turn the microphone on: only holding the button does. The room listener's voice enrolment isn't needed, and the phone doesn't check whose voice it
 is: anyone holding your unlocked phone counts as you, as on the rest of the remote.
 [docs/phone-checks.md](docs/phone-checks.md) is a ten-minute check of the whole screen on an iPhone.
 
