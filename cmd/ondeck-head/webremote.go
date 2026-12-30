@@ -110,9 +110,10 @@ var defaultWebReplies = []string{"yes, go ahead", "continue", "commit and push"}
 // buttons send). Digits pick a dialog option;
 // the arrows, Tab, BTab, Space and Enter move around one; Escape dismisses a
 // dialog or interrupts a turn. No key in this allowlist can signal the pane's
-// process (no C-c, no C-z). Typed text is a separate path (handleSend)
-// that refuses control characters. handleSend additionally
-// presses Escape and C-u itself.
+// process (no C-c, no C-z). Typed text is a separate path (send, and
+// handleOther for a dialog's own text row) that refuses control characters.
+// send additionally presses Escape and C-u itself, and handleOther the keys
+// that reach and submit its row.
 var remoteKeys = map[string]bool{
 	"1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true, "9": true,
 	"Enter": true, "Escape": true, "Up": true, "Down": true, "Tab": true, "BTab": true, "Space": true,
@@ -235,7 +236,8 @@ type webRemote struct {
 	fleet *webFleet
 	// imageSem bounds the uploads held in memory at once.
 	imageSem chan struct{}
-	// stopSweep, when closed, ends the clean-up of old images (sweepImages).
+	// stopSweep, when closed, ends the background loops: the clean-up of old
+	// images (sweepImages) and the waiting messages' delivery (runWaiting).
 	stopSweep chan struct{}
 	// secret is the bearer token, shared with the glasses (remotesecret.go).
 	// It may still be loading: until it arrives the API answers the setup
@@ -250,6 +252,7 @@ type webRemote struct {
 	refusals refusalLog
 	replies  []string
 	tmux     remoteTmux
+	side     remoteSide
 	suggest  *remoteSuggestions
 	vimMode  bool
 	// vimAssumed: vimMode is true only because no claude config file parsed
@@ -275,8 +278,10 @@ type webRemote struct {
 	// second send to the same episode is refused: the session has not
 	// published a new state since the first, so a second send would pile up
 	// in the prompt. Keys are not covered: a multi-question dialog keeps one
-	// episode across its questions, and a key may do nothing at all.
-	// A record lapses after remoteAnsweredHold (see answeredEpisode).
+	// episode across its questions, and a key may do nothing at all. Nor is a
+	// message sent beside an open question: the session still waits for that
+	// question's answer, which must not be refused.
+	// A record lapses after remoteAnsweredHold (see answeredHolds).
 	answered map[string]remoteAnswered
 	// projectDirs are launch.project_dirs, the roots the New picker lists
 	// (webnewsession.go). They are a startup snapshot: a lobby restart picks
@@ -407,6 +412,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		accessHost:   cfg.Web.CloudflareAccess.Hostname,
 		replies:      replies,
 		tmux:         execRemoteTmux{},
+		side:         remoteSide{path: remoteSidePath()},
 		suggest:      newRemoteSuggestions(gen),
 		vimMode:      vim,
 		vimAssumed:   assumed,
@@ -519,6 +525,9 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	api("GET /api/remote/conversation", r.handleConversation)
 	api("POST /api/remote/send", r.handleSend)
 	api("POST /api/remote/key", r.handleKey)
+	api("POST /api/remote/other", r.handleOther)
+	api("POST /api/remote/late", r.handleLate)
+	api("POST /api/remote/waiting", r.handleWaiting)
 	api("POST /api/remote/defer", r.handleDefer)
 	api("POST /api/remote/end", r.handleEnd)
 	api("POST /api/remote/priority", r.handlePriority)
@@ -688,6 +697,8 @@ type remoteSession struct {
 	// return time in its own columns (swTimedRow): Detail leaves it out.
 	ReturnsAt int64  `json:"returns_at,omitempty"`
 	Returns   string `json:"returns,omitempty"`
+	// Unsent: a message waiting for this session has stopped trying.
+	Unsent bool `json:"unsent,omitempty"`
 }
 
 // remoteDetailPart is one segment of a row's detail line (swDetailPart).
@@ -976,6 +987,7 @@ func (r *webRemote) queueView() remoteQueueView {
 		rs.Account = r.rowAccount(s)
 		rs.AccountLabel = r.rowAccountLabel(rs.Account)
 		rs.Children = kids[s.Name]
+		rs.Unsent = r.side.unsent(s)
 		v.Sessions = append(v.Sessions, rs)
 	}
 	r.suggest.prune(names)
@@ -1007,6 +1019,11 @@ type remoteSessionView struct {
 	ScreenColor string             `json:"screen_color,omitempty"`
 	PromptEmpty bool               `json:"prompt_empty"`
 	Suggestions remoteSuggestState `json:"suggestions"`
+	// Side is the questions left open by messages, and the messages waiting
+	// for a dialog, or for the message before them (webremoteside.go).
+	Side *remoteSideView `json:"side,omitempty"`
+	// Question is what the last reply asks, at a prompt (lastQuestion).
+	Question string `json:"question,omitempty"`
 	// ScreenError says why Screen is empty when the pane could not be read.
 	ScreenError string `json:"screen_error,omitempty"`
 	// Focus is what the session is asking, for the top of the page.
@@ -1255,6 +1272,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	v.Session.Account = r.rowAccount(s)
 	v.Session.AccountLabel = r.rowAccountLabel(v.Session.Account)
 	v.Session.Children = remoteChildren(all)[s.Name]
+	v.Session.Unsent = r.side.unsent(s)
 	if s.Sleeping {
 		// No pane to capture, no transcript to read and nothing to draft
 		// for: the page shows the record's facts and the wake buttons.
@@ -1265,11 +1283,12 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	captured := false
 	question := "" // dialogQuestion of the captured screen
 	lastText := "" // the newest assistant text
+	reply := convoReply{}
 	if s.ClaudePane != "" {
 		if r.convo != nil && !preview {
-			switch st, text, err := r.convo.stampErr(s.ClaudePane); {
+			switch st, last, err := r.convo.replyErr(s.ClaudePane); {
 			case err == nil:
-				v.Conversation, lastText = &st, text
+				v.Conversation, reply, lastText = &st, last, last.Text
 			case !errors.Is(err, errNoConvo):
 				v.ConversationError = convoReadError(err)
 			}
@@ -1285,6 +1304,12 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 			v.ScreenColor = remoteScreenColor(raw, v.Screen)
 			v.Focus = buildRemoteFocus(full, lastText)
 			question = dialogQuestion(full)
+		}
+	}
+	if !preview {
+		v.Side = r.sideView(s, reply)
+		if isWaiting(s.State) && !remoteDialog(s.State) || remoteResting(s.State) {
+			v.Question = r.side.question(s, reply)
 		}
 	}
 	// suggestWaiting, not isWaiting: a Blocked session is never drafted for,
@@ -1505,18 +1530,29 @@ type remoteSendReq struct {
 	Turn string `json:"turn,omitempty"`
 	// Replace sends C-u first instead of refusing to type over a draft. C-u
 	// clears the current input line, so a multi-line draft may not be fully
-	// cleared. When Escape dismissed a dialog first, Replace is not honoured
-	// in the same request: the server answers dismissed_draft, and the page
-	// re-reads the session's new episode, asks the user, and only then
-	// re-sends with replace and without escape.
+	// cleared. When Escape or Side closed a dialog first, Replace is not
+	// honoured in the same request: the server answers dismissed_draft, and the page
+	// re-reads the session's episode, asks the user, and only then re-sends
+	// with replace and without escape. Closing a dialog may end the episode,
+	// but a question closed with Esc can read as Asking until the next prompt.
 	Replace bool `json:"replace"`
 	// Escape dismisses an open dialog first, so the text goes in as a
 	// normal prompt instead. If the prompt behind the dialog holds a draft,
-	// the answer is dismissed_draft (see Replace).
+	// the answer is dismissed_draft (see Replace). It has no effect with Side,
+	// which closes a question itself and waits for any other dialog.
 	Escape bool `json:"escape"`
 	// Images are ids handleImage answered, attached ahead of the text (which
 	// may then be empty).
 	Images []string `json:"images,omitempty"`
+	// Side is a message from the message box, which never answers what the
+	// session asks: the question stays open (webremoteside.go). Answer is one
+	// from the answers at a prompt: it names the question the last reply
+	// asks, if any.
+	Side   bool `json:"side,omitempty"`
+	Answer bool `json:"answer,omitempty"`
+
+	late    *heldAsk // the held question this answers (handleLate)
+	waiting string   // the waiting message this is (deliverWaiting)
 }
 
 type remoteKeyReq struct {
@@ -1584,6 +1620,18 @@ type remoteEndResult struct {
 
 type remoteOK struct {
 	OK bool `json:"ok"`
+	// Text is the message as typed into the session, with any note added: it
+	// is what the conversation will show. Always set by send when text was
+	// typed, never by handleOther, whose text goes into a dialog.
+	// Waiting says the message waits instead, for a dialog or for the message
+	// before it. Side is what is open or waiting after it
+	// (remoteSessionView.Side).
+	Text    string          `json:"text,omitempty"`
+	Waiting bool            `json:"waiting,omitempty"`
+	Side    *remoteSideView `json:"side,omitempty"`
+	// Back is an answer taken back that its question did not get back
+	// (handleWaiting), for the page to put in the message box.
+	Back string `json:"back,omitempty"`
 }
 
 func decodeRemote(w http.ResponseWriter, req *http.Request, v any) bool {
@@ -1597,15 +1645,18 @@ func decodeRemote(w http.ResponseWriter, req *http.Request, v any) bool {
 }
 
 // target resolves the session a write is aimed at and checks it is still in
-// the episode the page saw. An empty episode skips the check. handleSend
-// always requires one; handleKey allows an empty one only for the Escape key.
-// Esc/Interrupt sends none on purpose: the user wants the session stopped or
-// the dialog closed, whichever it is now. A stale Esc can therefore interrupt
-// a turn that started after the page last polled.
+// the episode the page saw. An empty episode skips the check. handleSend and
+// handleOther always require one; handleKey allows an empty one only for the
+// Escape key. Esc/Interrupt sends none on purpose: the user wants the session
+// stopped or the dialog closed, whichever it is now. A stale Esc can therefore
+// interrupt a turn that started after the page last polled.
 //
-// When send is set (handleSend only), the write is also refused if an
-// earlier send already landed in this same episode (see webRemote.answered).
-// Keys rely on the plain episode check alone. The caller holds writeMu.
+// With send set (send only, and not for a message beside an open question) and
+// an episode given, the write is also refused if an earlier send already
+// landed in this same episode (see webRemote.answered). Late answers and
+// waiting messages carry no episode on purpose, which skips both checks: they
+// are for the session, whatever it is doing now. Keys and handleOther rely on
+// the plain episode check alone. The caller holds writeMu.
 func (r *webRemote) target(w http.ResponseWriter, name, episode string, send bool) (swSession, bool) {
 	s, ok := r.lookup(name)
 	if !ok {
@@ -1817,36 +1868,56 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if !decodeRemote(w, req, &body) {
 		return
 	}
-	text := strings.TrimRight(strings.ReplaceAll(body.Text, "\r\n", "\n"), "\n \t")
-	if strings.TrimSpace(text) == "" && len(body.Images) == 0 {
-		remoteError(w, http.StatusBadRequest, "empty", "nothing to send")
-		return
-	}
-	if len([]rune(text)) > remoteTextMaxRunes {
-		remoteError(w, http.StatusBadRequest, "long", fmt.Sprintf("message is over %d characters", remoteTextMaxRunes))
-		return
-	}
-	if hasControlRunes(text) {
-		// A raw \x03 or \x1b would reach the pane through send-keys -l, and
-		// "\x1b[201~" would end a bracketed paste early and run the rest as
-		// keystrokes.
-		remoteError(w, http.StatusBadRequest, "control", "the message contains control characters")
-		return
-	}
 	if body.Episode == "" {
 		remoteError(w, http.StatusBadRequest, "episode", "this send has no episode; reload the page")
 		return
 	}
+	r.send(w, req.Context(), body)
+}
+
+// send types a message into its session and submits it. An answer to a held
+// question (body.late) and a message that waited (body.waiting) carry no
+// episode: they are for the session, whatever it is doing now.
+func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remoteSendReq) {
+	text := remoteSendText(body.Text)
+	if status, code, msg := remoteTextComplaint(text); status != 0 && (code != "empty" || len(body.Images) == 0) {
+		remoteError(w, status, code, msg)
+		return
+	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
-	if err := req.Context().Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		// The phone gave up while another write held the lock: typing now
 		// would land a message nobody is waiting on.
 		teardownLogf("remote: send to %s dropped, client gone: %v", body.Name, err)
 		return
 	}
-	s, ok := r.target(w, body.Name, body.Episode, true)
+	// Beside an open question a message is not what the session waits for, so
+	// one answered in this spell, another of the set say, doesn't refuse it.
+	beside := false
+	if body.Side {
+		if s, ok := r.lookup(body.Name); ok {
+			beside = len(r.side.open(s)) > 0
+		}
+	}
+	s, ok := r.target(w, body.Name, body.Episode, !beside)
 	if !ok {
+		return
+	}
+	if body.waiting != "" {
+		ok, answers := r.side.isWaiting(s, body.waiting)
+		if !ok {
+			return // taken back
+		}
+		if r.side.ended(s, body.waiting) {
+			remoteError(w, http.StatusConflict, "cleared", "its question ended with /clear; take it back to use the text")
+			return
+		}
+		body.Side = !answers
+	}
+	if body.late != nil && r.side.find(s, body.late.ID) == nil {
+		// Answered while this one waited for writeMu.
+		remoteError(w, http.StatusConflict, "moved", "that question is no longer open; nothing was sent")
 		return
 	}
 	if now := r.turnNow(s); body.Turn != "" && now != "" && body.Turn != now {
@@ -1897,7 +1968,49 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		}
 		remoteError(w, http.StatusBadGateway, "partial", done+", then tmux failed: "+err.Error())
 	}
-	if remoteDialog(s.State) {
+	dialog := remoteDialog(s.State)
+	var ask *heldAsk // the dialog's question, once closed for this message
+	if dialog && (body.Side || body.late != nil || body.waiting != "") {
+		raw, err := r.tmux.capture(pane, true, remoteScreenLines)
+		plain := remoteScreenText(raw, remoteScreenLines)
+		if err == nil && paneBlank(plain) {
+			err = errPaneBlank
+		}
+		if err != nil {
+			remoteError(w, http.StatusBadGateway, "tmux", "couldn't read "+s.Name+"'s screen, so nothing was pressed or typed: "+err.Error())
+			return
+		}
+		if accountDialogUp(plain) {
+			refuseBlocked(blockedAccount, blockedAccount+", found on the pane; published "+s.State)
+			return
+		}
+		dlg := parsePaneDialog(plain)
+		held, isAsk := heldAsk{}, dlg.Kind == dialogAsk || dlg.Kind == dialogAskComplex
+		if isAsk && body.Side && body.waiting == "" { // the only one that closes it
+			held, isAsk = dialogAskOf(s, dlg)
+		}
+		_, prompt := remotePromptState(raw, r.vimMode)
+		switch {
+		case dlg.Kind == dialogNone && prompt != "unrecognized":
+			// Closed already: an Esc'd question can read as open until the
+			// next prompt.
+			dialog = false
+		case body.waiting != "":
+			remoteError(w, http.StatusConflict, "dialog", s.Name+" is still asking")
+			return
+		case body.Side && isAsk:
+			ask = &held
+		default:
+			// An approval, or a dialog the remote can't read, neither of which
+			// is to be closed; or for a late answer any question. What is sent
+			// waits until it is answered.
+			r.side.wait(s, text, body.late)
+			teardownLogf("remote: %d chars for %s wait for its dialog (kind %v)", len(text), s.Name, dlg.Kind)
+			remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})
+			return
+		}
+	}
+	if dialog && ask == nil {
 		if !body.Escape {
 			remoteError(w, http.StatusConflict, "dialog", "a question is open: pick an option, or dismiss it and send this as a prompt")
 			return
@@ -1921,11 +2034,18 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			refuseBlocked(blockedAccount, blockedAccount+", found on the pane before Escape; published "+s.State)
 			return
 		}
+	}
+	if dialog {
 		if err := r.tmux.keys(pane, "Escape"); err != nil {
 			fail("escape", err)
 			return
 		}
 		done = "dialog dismissed"
+		if ask != nil {
+			ask.Reply = r.lastReply(s).Key
+			r.side.hold(s, remoteClaudeID(s), *ask)
+			done = "question set aside"
+		}
 		r.sleep(remoteEscapeSettle)
 	}
 	raw, err := r.tmux.capture(pane, true, 0)
@@ -1972,6 +2092,20 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		raw = again
 		empty, code = remotePromptState(raw, r.vimMode)
 	}
+	if left, ok := promptBoxText(raw); ok && code == "draft" && ask != nil && left != "" && left == r.side.typed(s) {
+		// Closing the dialog put an answer typed in it (handleOther) into the
+		// prompt. It is kept with the question, and is nobody's draft.
+		if err := r.tmux.keys(pane, "C-u"); err != nil {
+			fail("clear", err)
+			return
+		}
+		r.sleep(teardownKeyDelay)
+		if raw, err = r.tmux.capture(pane, true, 0); err != nil {
+			fail("capture after clear", err)
+			return
+		}
+		empty, code = remotePromptState(raw, r.vimMode)
+	}
 	insertNote := ""
 	if code == "vim_normal" && r.vimInsertable(raw) {
 		// Known vim mode and an empty box: one "i" is harmless, so press it
@@ -1995,16 +2129,22 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	}
 	if !empty {
 		if done != "" {
-			// The dialog is gone, and with it the episode the page saw: let it
-			// refetch and decide about the draft against the new screen.
-			teardownLogf("remote: send to %s stopped: dialog dismissed, but the prompt isn't empty (%s)", s.Name, code)
+			// The dialog is gone, and maybe with it the episode the page saw (a
+			// question closed with Esc can read as Asking until the next
+			// prompt): let it refetch and decide about the draft against the
+			// new screen.
+			gone := "dialog dismissed"
+			if ask != nil {
+				gone = "the question is kept under Still open"
+			}
+			teardownLogf("remote: send to %s stopped: %s, but the prompt isn't empty (%s)", s.Name, done, code)
 			switch code {
 			case "draft":
-				remoteError(w, http.StatusConflict, "dismissed_draft", "dialog dismissed, but the prompt isn't empty")
+				remoteError(w, http.StatusConflict, "dismissed_draft", gone+", but the prompt isn't empty")
 			case "vim_normal":
-				remoteError(w, http.StatusConflict, "vim_normal", r.vimNormalMsg("dialog dismissed, but claude's prompt is in vim NORMAL mode"+insertNote+"; nothing was typed"))
+				remoteError(w, http.StatusConflict, "vim_normal", r.vimNormalMsg(gone+", but claude's prompt is in vim NORMAL mode"+insertNote+"; nothing was typed"))
 			default:
-				remoteError(w, http.StatusConflict, "unrecognized", "dialog dismissed, but the remote doesn't recognise the screen now; nothing was typed")
+				remoteError(w, http.StatusConflict, "unrecognized", gone+", but the remote doesn't recognise the screen now; nothing was typed")
 			}
 			return
 		}
@@ -2042,6 +2182,17 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	if body.Side && body.waiting == "" && len(images) == 0 && r.side.queued(s) {
+		// Not ahead of one sent earlier: deliverWaiting sends both, in order.
+		// One with images can't wait, as waitingSend keeps only text. Answers
+		// skip the queue on purpose: they are for what is asked now, and most
+		// name it. A quick reply to a reply that asks nothing, and a command,
+		// go ahead too, though they name no question.
+		r.side.wait(s, text, nil)
+		teardownLogf("remote: %d chars for %s wait for the message before them", len(text), s.Name)
+		remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})
+		return
+	}
 	if len(images) > 0 {
 		// Five slow attachments can outlast the server's write timeout, and the
 		// page must hear how it went.
@@ -2059,6 +2210,30 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		done = "images attached"
+	}
+	// What the message says of the question it leaves open, or answers.
+	var opened *heldAsk
+	answering, reply := "", convoReply{}
+	switch {
+	case body.Side:
+		held := r.side.open(s)
+		if !sideCommand(text) {
+			if opened = r.unheldAsk(s, held); opened != nil {
+				held = append(held, *opened)
+			}
+		}
+		text = sideNote(text, held)
+	case body.late != nil:
+		// The last reply may ask something else, which stays open, unsaid.
+		if a := r.unheldAsk(s, r.side.open(s)); a != nil && !body.late.asks(a.Questions[0].Question) {
+			opened = a
+		}
+	case body.Answer:
+		if !sideCommand(text) { // a command answers nothing
+			reply = r.lastReply(s)
+			answering = r.side.question(s, reply)
+			text = answerText(answering, text)
+		}
 	}
 	if text == "" {
 		// Only images: nothing to type.
@@ -2081,9 +2256,31 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusBadGateway, "partial", "typed but not submitted: "+err.Error())
 		return
 	}
-	r.markAnswered(s, turn)
+	if opened != nil {
+		r.side.hold(s, remoteClaudeID(s), *opened)
+	}
+	if body.waiting != "" {
+		r.side.waitingDone(s, body.waiting)
+	}
+	if body.late != nil {
+		r.side.close(s, body.late.ID)
+	}
+	if answering != "" {
+		// Held or not: the reply may stay the last one (an interrupted turn
+		// writes none), and its question must not be offered again.
+		r.side.answeredReply(s, reply)
+		r.side.closeQuestion(s, answering)
+	}
+	open := r.side.open(s)
+	if body.Side && len(open) > 0 && text != "" && !sideCommand(text) {
+		r.side.told(s)
+	}
+	if !body.Side || len(open) == 0 {
+		// Beside an open question, a message is not what it waits for.
+		r.markAnswered(s, turn)
+	}
 	teardownLogf("remote: sent %d chars and %d images to %s", len(text), len(images), s.Name)
-	remoteJSON(w, remoteOK{OK: true})
+	remoteJSON(w, remoteOK{OK: true, Text: text, Side: r.side.view(s)})
 }
 
 func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
@@ -2247,12 +2444,18 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
 		return
 	}
+	// Kept in case a message closes the dialog; a "[ ]" row is only a tick, so
+	// it is not recorded.
+	if body.Label != "" && body.Question != nil && *body.Question != "" && !strings.HasPrefix(body.Label, "[") {
+		r.side.answered(s, *body.Question, body.Label, false)
+	}
 	// A digit or Enter in an open dialog may have moved it on to its next
 	// question in the same episode, so the cached chips can belong to a
-	// question that is gone. An Escape in a dialog closes it, which ends the
-	// episode anyway (and an Escape that interrupts a busy turn has no
-	// chips). Arrows, Tab and Space leave the question in place, so the
-	// chips stay and no billed call starts.
+	// question that is gone. An Escape in a dialog closes it, which may end
+	// the episode (a question closed with Esc can read as Asking until the
+	// next prompt), and no next question takes its place; an Escape that
+	// interrupts a busy turn has no chips. Arrows, Tab and Space leave the
+	// question in place, so the chips stay and no billed call starts.
 	if remoteDialog(s.State) && (body.Key == "Enter" || (len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9')) {
 		r.suggest.keyPressed(s.Name)
 	}

@@ -672,30 +672,53 @@ const WebConvo = (() => {
     return p.id === cv.id ? cv.start <= Math.max(p.rev, 0) : !cv.more && cv.start === 0;
   }
 
+  // asTyped says whether text, a prompt squashed, is p's own text (want) with
+  // the words the lobby types with it (sideNote, answerText and lateAnswer in
+  // webremoteside.go). The page has them only from the send's reply, which may
+  // have been lost.
+  const STILL_OPEN = /^ \(Your (?:question ".*" is still open\. I'll answer it separately, so don't assume an answer|questions ".*" are still open\. I'll answer them separately, so don't assume answers)\.\)$/;
+  function asTyped(text, want, p) {
+    if (p.side) return text.startsWith(want) && STILL_OPEN.test(text.slice(want.length));
+    if (!p.answers || !p.answers.length) return false;
+    const said = p.answers.map((a) => '": ' + squash(a));
+    if (!(said.length > 1 ? /^Answering your earlier questions: - "/ : /^Answering your (?:earlier )?question "/).test(text)) return false;
+    let at = 0;
+    return text.endsWith(said[said.length - 1]) && said.every((a) => {
+      const i = text.indexOf(a, at);
+      at = i + a.length;
+      return i !== -1;
+    });
+  }
+
   // settlePending returns pending brought up to date with cv: the page keeps
-  // the result, and draws what shownSends picks from it. pending is
-  // [{ name, text, images, id, rev, state, at, seen, queued }]; id and rev are cv's
-  // when the text was sent, or '' and -1 when no conversation was held. state is 'held' (not sent
-  // yet: undoable, or waiting for its images), 'sending' (the POST is out), 'sent',
-  // 'seen' (its prompt is in the conversation) or 'unconfirmed'; queued is
-  // set while the message waits in Claude Code's queue.
+  // the result, and draws what shownSends picks from it. pending is [{ name,
+  // text, images, id, rev, state, at, seen, queued, side, answers }]; id and
+  // rev are cv's when the text was sent, or '' and -1 when no conversation was
+  // held. state is 'held' (not sent yet: undoable, or waiting for its images),
+  // 'sending' (the POST is out), 'sent', 'seen' (its prompt is in the
+  // conversation) or 'unconfirmed'; queued is set while the message waits in
+  // Claude Code's queue. side is set on what is sent from the message box, and
+  // answers, one a question, on one sent as an answer: the lobby may have added
+  // words to those (asTyped).
   //
   // An entry of cv's session is seen once a prompt item past that offset
   // (anywhere, in another transcript: the offset is of the one it was sent
-  // from) carries the same text, whitespace runs collapsed. seen records that
-  // prompt's { id, off }, so no other entry takes it on a later call. An entry
-  // is queued while a queued message matches it; the server lists those
-  // trimmed and cut to 500 runes, so they are compared on that basis. A queued
-  // entry still goes on to take its prompt; one that leaves the queue with no
-  // prompt for it, in its session's loaded conversation, is not queued any
-  // more, and its `at` restarts, so it has 30 s more for its prompt to turn up
-  // (Claude Code takes it out of the queue a moment before it writes the
-  // prompt). Being queued proves the send arrived, so an `unconfirmed` entry
-  // (its POST timed out) that is seen in the queue is `sent` again. With
-  // opts.keepQueued, a queued entry with no prompt for it stays
-  // as it is: for a cv that is being left, whose queue says nothing of where
-  // the entry is now. Each prompt and each queued message settles one entry,
-  // oldest first, so two identical sends settle one each.
+  // from) carries the same text, whitespace runs collapsed, or that text as the
+  // lobby typed it (asTyped). seen records that prompt's { id, off }, so no
+  // other entry takes it on a later call. An entry is queued while a queued
+  // message matches it; the server lists those trimmed and cut to 500 runes, so
+  // they are compared on that basis, and on the exact text only: one the lobby
+  // added words to, unknown here as the reply was lost, settles when its prompt
+  // appears. A queued entry still goes on to take its prompt; one that leaves
+  // the queue with no prompt for it, in its session's loaded conversation, is
+  // not queued any more, and its `at` restarts, so it has 30 s more for its
+  // prompt to turn up (Claude Code takes it out of the queue a moment before it
+  // writes the prompt). Being queued proves the send arrived, so an
+  // `unconfirmed` entry (its POST timed out) that is seen in the queue is
+  // `sent` again. With opts.keepQueued, a queued entry with no prompt for it
+  // stays as it is: for a cv that is being left, whose queue says nothing of
+  // where the entry is now. Each prompt and each queued message settles one
+  // entry, oldest first, so two identical sends settle one each.
   //
   // A `sent` entry becomes `unconfirmed` only when, 30 s after `at`, cv is its
   // own session's conversation, loaded, holding where its prompt would be
@@ -725,7 +748,8 @@ const WebConvo = (() => {
       }
       const want = p.images ? bare(p.text) : squash(p.text);
       const same = (x) => p.images ? hasImage(x.text) && bare(x.text) === want : x.text === want;
-      const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev) && same(x));
+      const hit = prompts.find((x) => !x.used && (p.id !== cv.id || x.off > p.rev)
+        && (same(x) || asTyped(p.images && hasImage(x.text) ? bare(x.text) : x.text, want, p)));
       if (hit) {
         hit.used = true;
         out.push({ ...p, state: 'seen', seen: { id: cv.id, off: hit.off } });

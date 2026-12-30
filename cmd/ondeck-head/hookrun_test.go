@@ -34,8 +34,43 @@ func TestMapHookWritesPaneMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"session_id":"s1","transcript_path":"/t/x.jsonl","cwd":"/repo"}` + "\n"; string(got) != want {
+	if want := `{"session_id":"s1","transcript_path":"/t/x.jsonl","cwd":"/repo","source":"startup"}` + "\n"; string(got) != want {
 		t.Errorf("pane map = %q, want %q", got, want)
+	}
+}
+
+// How a session started is kept with it: a prompt, whose payload doesn't say,
+// carries it over for the same session and drops another's.
+func TestMapHookKeepsTheSource(t *testing.T) {
+	home := t.TempDir()
+	payload := func(sid, source string) string {
+		p := `{"session_id":"` + sid + `","transcript_path":"/t/x.jsonl","cwd":"/r"`
+		if source != "" {
+			p += `,"source":"` + source + `"`
+		}
+		return p + "}"
+	}
+	for _, c := range []struct{ what, sid, source, want string }{
+		{"a prompt with no record", "s1", "", ""},
+		{"/clear", "s1", "clear", "clear"},
+		{"its first prompt", "s1", "", "clear"},
+		{"its second", "s1", "", "clear"},
+		{"compacted", "s1", "compact", "compact"},
+		{"another session's prompt", "s2", "", ""},
+		{"the first one's again", "s1", "", ""},
+	} {
+		runMapHook(t, home, payload(c.sid, c.source), "TMUX_PANE=%7")
+		got, err := os.ReadFile(paneMapPath(home, "7"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Without one, the same bytes as before there was a source.
+		if want := payload(c.sid, c.want) + "\n"; string(got) != want {
+			t.Errorf("%s: pane map = %q, want %q", c.what, got, want)
+		}
+		if m, ok := readPaneRecord(filepath.Dir(paneMapPath(home, "7")), "%7"); !ok || m.Source != c.want {
+			t.Errorf("%s: read back %+v, %v, want source %q", c.what, m, ok, c.want)
+		}
 	}
 }
 

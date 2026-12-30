@@ -108,7 +108,8 @@ console.log(JSON.stringify(out));
 
 // conductTick feeds the card the browser's own queue: no answered-and-held
 // session, no snoozed one, never the session arrived at. banner none shows no
-// card at all.
+// card at all. A question left open, or an answer being typed (sideHolds),
+// keeps the view where it is.
 func TestWebRemoteConductTickDeck(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + "\n" + jsFunction(t, page, "conductTick") + `
@@ -117,7 +118,8 @@ const w = (name, since) => ({ name, waiting: true, deferred: false, booting: fal
 const els = { input: { value: '' } };
 const $ = id => els[id];
 const toast = () => {}, palHolds = () => false, composerDraft = () => els.input.value.trim();
-let held = new Set();
+let held = new Set(), holding = false;
+const sideHolds = () => holding;
 const answeredHeld = s => held.has(s.name);
 const shows = [];
 const showArrival = (name, deck) => shows.push({ name, deck });
@@ -137,6 +139,8 @@ conductTick();
 out.first = shows[0];
 S = fresh('none'); conductTick(); out.noneShows = shows.length;
 S = fresh('train'); conductTick(); out.trainShows = shows.length;
+S = fresh('train'); holding = true; conductTick(); out.held = [S.view === LOBBY, shows.length];
+holding = false; conductTick(); out.released = [S.view, shows.length];
 console.log(JSON.stringify(out));
 `
 	got := runPageHarness(t, src)
@@ -145,7 +149,10 @@ console.log(JSON.stringify(out));
 	if b, _ := json.Marshal(got["first"]); string(b) != `{"deck":{"more":1,"next":"b"},"name":"a"}` {
 		t.Errorf("first card = %s, want %v", b, want)
 	}
-	wantHarness(t, got, map[string]any{"noneShows": float64(0), "trainShows": float64(1)})
+	wantHarness(t, got, map[string]any{
+		"noneShows": float64(0), "trainShows": float64(1),
+		"held": []any{true, float64(0)}, "released": []any{"a", float64(1)},
+	})
 }
 
 // The polled payload carries conductor.banner; the page reads it.

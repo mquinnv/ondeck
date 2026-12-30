@@ -17,6 +17,9 @@ type paneMap struct {
 	SessionID      string `json:"session_id"`
 	TranscriptPath string `json:"transcript_path"`
 	Cwd            string `json:"cwd"`
+	// Source is how the session started, in SessionStart's words: startup,
+	// resume, clear or compact. "" when the hook was not told.
+	Source string `json:"source,omitempty"`
 }
 
 // paneMapDir returns the directory where the Claude Code hook records

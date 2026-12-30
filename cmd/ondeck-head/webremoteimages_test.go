@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -186,18 +187,23 @@ func TestRemoteImageUploadOutlastsServerTimeouts(t *testing.T) {
 func sendingSource(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := fakeDOM + `
+document.body = el('body');
 const ids = {}, $ = id => ids[id] = ids[id] || el('div');
 const input = $('input'); input.value = '';
-const toasts = [], sent = [], toast = m => toasts.push(m), setComposerHeight = () => {}, autosize = () => {}, renderDetail = () => {}, afterAnswer = () => {}, pollQueue = () => {}, pollDetail = () => {}, handleWriteFailure = () => false;
-let sheet = null; const confirmSheet = (a, b, c, go) => { sheet = go; };
+const toasts = [], sent = [], flags = [], answered = [], toast = m => toasts.push(m), setComposerHeight = () => {}, autosize = () => {}, renderDetail = () => {}, afterAnswer = n => answered.push(n), pollQueue = () => {}, pollDetail = () => {}, handleWriteFailure = () => false;
+let sheet = null, says = []; const confirmSheet = (a, b, c, go) => { says = [a, b, c]; sheet = go; };
 const sessions = { a: { name: 'a', episode: 'e', pane: true, waiting: true }, b: { name: 'b', episode: 'f', pane: true }, cx: { name: 'cx', codex: true, pane: true }, q: { name: 'q', dialog: true, pane: true } };
 const byName = n => sessions[n];
 const S = { current: 'a', images: new Map(), drafts: new Map(), sending: false, outgoing: '' };
-const DEC = { node: null, for: 'q1' };
+const DEC = { node: null, on: ['a'], for: 'q1' };
 const CV = { cv: { name: 'a', id: '' }, view: { view: 'chat' }, pending: [], keys: 0 };
 let ups = [], posts = [];
+const calls = []; // every call as [path, body]
 const api = (path, b, t, ctl) => new Promise((ok, no) => {
-  if (path === '/api/remote/send') { sent.push([b.name, b.text, b.images || []]); posts.push({ ok, no }); return; }
+  calls.push([path, b]);
+  if (path === '/api/remote/late' || path === '/api/remote/other') { posts.push({ ok, no }); return; }
+  if (path.startsWith('/api/remote/session?')) { ok({ session: { episode: 'e2' } }); return; }
+  if (path === '/api/remote/send') { sent.push([b.name, b.text, b.images || []]); flags.push([b.side, b.answer].map(Boolean)); posts.push({ ok, no }); return; }
   ups.push({ ok, no }); ctl.signal.addEventListener('abort', () => no({ code: 'unconfirmed' }));
 });
 globalThis.FileReader = class { readAsDataURL() { this.result = 'data:x'; this.onload(); } };
@@ -208,11 +214,11 @@ const line = () => $('note').classList.contains('hidden') ? '' : $('note').child
 const press = () => $('note').childNodes[1].onclick();
 const shown = () => CV.pending.map(p => [p.shown, p.state]);
 `
-	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX", "pendingSend", "NOTE", "PICK", "PICK_GONE_MS"} {
+	for _, l := range []string{"IMAGE_TYPES", "IMAGE_MAX", "pendingSend", "queueTimer", "NOTE", "PICK", "PICK_GONE_MS"} {
 		src += jsLine(t, page, l) + "\n"
 	}
 	for _, f := range []string{"imagesOf", "outgoing", "composerDraft", "noImages", "addImages", "startImage", "dropImages", "renderThumbs", "takeInput", "giveBack",
-		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo", "setPick", "pickDone", "markPick"} {
+		"note", "sendErr", "clearNote", "renderNote", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends", "sendWithUndo", "tickBox", "setPick", "pickDone", "markPick", "sideCame"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
 	return src + jsFunction(t, page, "sendTyped") + "\n" + pageSlice(t, page, "async function doSend(", "// After \"Dismiss and send\"") + "\nconst pageError = e => { throw e; };\n"
@@ -307,6 +313,8 @@ const later = () => new Promise(r => setTimeout(r, 20));
   answer = undefined; pick(); await later(); out.pickRefused = look();
   answer = true; pick(); await later(); out.pickLanded = [DEC.node.className, PICK.gone];
   DEC.for = 'q2'; markPick(); out.nextQuestion = look();
+  // A box ticked leaves its question open, so the answers stay.
+  sendWithUndo('a', 'Pressing 2', async () => true, '', 'k:2', tickBox('[ ] Olives')); out.ticking = look(); await later(); out.ticked = look();
   console.log(JSON.stringify(out));
 })();
 `)
@@ -333,6 +341,177 @@ const later = () => new Promise(r => setTimeout(r, 20));
 		"picked":     []any{"picking", []any{"opt", "opt picked"}}, "redrawn": []any{"picking", []any{"opt", "opt picked"}},
 		"unpicked": []any{"", []any{"opt", "opt"}}, "pickRefused": []any{"", []any{"opt", "opt"}},
 		"pickLanded": []any{"picking pick-gone", true}, "nextQuestion": []any{"", []any{"opt", "opt"}},
+		"ticking": []any{"picking", []any{"opt", "opt picked"}}, "ticked": []any{"", []any{"opt", "opt"}},
+	})
+}
+
+// A typed message says it goes beside an open question, never that it answers
+// one, and still does after "Replace and send". The session counts as answered
+// only when the reply left no question open.
+func TestWebRemoteTypedGoesBeside(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
+(async () => {
+  const out = {};
+  input.value = 'one'; let p = sendTyped(); posts[0].no(err('draft', '')); await p;
+  out.refused = answered.length;
+  p = sheet(); posts[1].ok({ ok: true, side: { asks: [{ id: 'h1' }] } }); await p;
+  out.beside = answered.length;
+  input.value = 'two'; p = sendTyped(); posts[2].ok({ ok: true }); await p;
+  out.plain = answered; out.sent = sent.map(x => x[1]); out.flags = flags;
+  console.log(JSON.stringify(out));
+})();
+`)
+	side := []any{true, false} // side, answer
+	wantHarness(t, got, map[string]any{
+		"refused": 0.0, "beside": 0.0, "plain": []any{"a"},
+		"sent": []any{"one", "one", "two"}, "flags": []any{side, side, side},
+	})
+}
+
+// What the lobby answers a send with is taken in at once: the message as it was
+// typed, which is what its prompt will say, and what is left open, which a poll
+// already on its way is too old to undo. One that waits is drawn from there, and
+// not as a send too.
+func TestWebRemoteSendTakesInReply(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
+(async () => {
+  const out = {};
+  S.detail = { session: { name: 'a' }, screen: 'x' };
+  const asks = [{ id: 'h1' }], typed = 'hm (Your question "Which size?" is still open.)';
+  input.value = 'hm'; let p = sendTyped(); out.going = shown(); posts[0].ok({ ok: true, text: typed, side: { asks } }); await p;
+  out.sent = CV.pending.map(x => [x.text, x.shown, x.state]); out.side = S.detail.side; out.kept = S.detail.screen; out.seq = detailSeq;
+  CV.pending = [];
+  const waiting = [{ id: 'w', text: 'later' }];
+  input.value = 'later'; p = sendTyped(); out.waitGoing = shown(); posts[1].ok({ ok: true, waiting: true, side: { waiting } }); await p;
+  out.waits = [shown(), S.detail.side, detailSeq, input.value];
+  // Another session's detail is not touched.
+  S.detail = { session: { name: 'b' } }; input.value = 'far'; p = sendTyped(); posts[2].ok({ ok: true, side: { asks } }); await p;
+  out.other = [S.detail.side === undefined, detailSeq];
+  console.log(JSON.stringify(out));
+})();
+`)
+	const typed = `hm (Your question "Which size?" is still open.)`
+	wantHarness(t, got, map[string]any{
+		"going": []any{[]any{"hm", "sending"}}, "sent": []any{[]any{typed, typed, "sent"}},
+		"side": map[string]any{"asks": []any{map[string]any{"id": "h1"}}}, "kept": "x", "seq": 1.0,
+		"waitGoing": []any{[]any{"later", "sending"}},
+		"waits":     []any{[]any{}, map[string]any{"waiting": []any{map[string]any{"id": "w", "text": "later"}}}, 2.0, ""},
+		"other":     []any{true, 2.0},
+	})
+}
+
+// A send whose reply was lost settles on its prompt as the lobby typed it: with
+// the note about the open question after it, or as an answer after the question
+// it names, or each answer of a set after its own. A plain send is typed as it
+// is, so only its own text will do.
+func TestWebRemoteLostReplySettles(t *testing.T) {
+	ask := []heldAsk{{Questions: []heldQuestion{{Question: "Which size?"}}}}
+	two := []heldAsk{{Questions: []heldQuestion{{Question: "Which size?"}, {Question: "Which crust?"}}}}
+	late := func(ask heldAsk, answers ...string) string {
+		text, err := lateAnswer(&ask, answers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	prompts, err := json.Marshal(map[string]string{
+		"exact": "hm", "beside": sideNote("hm", ask), "besideTwo": sideNote("hm", two),
+		"answer": answerText("Which size?", "hm"), "late": late(ask[0], "hm"), "longer": "hm and more", "ends": "well hm",
+		"lateTwo": late(two[0], "hm", "thin"), "lateWrong": late(two[0], "huge", "thin"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runPageHarness(t, string(webConvoJS)+sendingSource(t)+`
+const prompts = `+string(prompts)+`;
+(async () => {
+  const out = {};
+  const not = ['longer', 'ends'];
+  const ways = [
+    ['side', { side: true }, ['exact', 'beside', 'besideTwo', ...not]], ['answer', { answer: true }, ['exact', 'answer', ...not]],
+    ['tap', { answer: true, held: true }, ['exact', 'answer', ...not]], // a quick reply, held for its Undo first
+    ['late', { late: 'h1', answers: ['hm'] }, ['exact', 'late', ...not]],
+    ['lateTwo', { late: 'h2', answers: ['hm', 'thin'] }, ['lateTwo', 'lateWrong', ...not]], ['plain', {}, Object.keys(prompts)],
+  ];
+  for (const [way, opts, tries] of ways) {
+    CV.pending = [];
+    const p = doSend('a', 'e', (opts.answers || ['hm']).join(', '), { ...opts, pend: opts.held && pendSend('a', 'hm', [], 'held') }); posts[posts.length - 1].no(err('unconfirmed', 'timed out')); await p;
+    const lost = CV.pending, at = text => WebConvo.settlePending(lost, { ...WebConvo.create('a'), id: 'c', rev: 50, items: [{ id: '20-0', kind: 'prompt', text }], queued: [] }, Date.now())[0].state;
+    out[way] = [lost.map(x => x.state), tries.filter(k => at(prompts[k]) === 'seen')];
+  }
+  console.log(JSON.stringify(out));
+})();
+`)
+	lost := []any{"unconfirmed"}
+	wantHarness(t, got, map[string]any{
+		"side":    []any{lost, []any{"exact", "beside", "besideTwo"}},
+		"answer":  []any{lost, []any{"exact", "answer"}},
+		"tap":     []any{lost, []any{"exact", "answer"}},
+		"late":    []any{lost, []any{"exact", "late"}},
+		"lateTwo": []any{lost, []any{"lateTwo"}},
+		"plain":   []any{lost, []any{"exact"}},
+	})
+}
+
+// While an Other… box has a phone's keyboard, the composer and the note in it
+// are hidden, so why an answer failed is a toast too. With the keyboard up for
+// the message box, the note is enough.
+func TestWebRemoteOtherFailureIsSeen(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+jsFunction(t, string(webRemoteHTML), "sendOther")+`
+(async () => {
+  const out = {};
+  const fail = async (...classes) => {
+    document.body.className = classes.join(' '); clearNote('a'); toasts.length = 0;
+    const p = sendOther('a', 'e', 'Which size?', 'huge'); posts[posts.length - 1].no(err('moved', 'too late')); await p;
+    return [toasts.slice(), line()];
+  };
+  out.box = await fail('kb-open', 'othering');
+  out.message = await fail('kb-open');
+  out.noKeyboard = await fail('othering');
+  console.log(JSON.stringify(out));
+})();
+`)
+	inNote := []any{[]any{}, "too late"}
+	wantHarness(t, got, map[string]any{"box": []any{[]any{"too late"}, "too late"}, "message": inNote, "noKeyboard": inNote})
+}
+
+// An answer to a question left open goes by its id, and "Replace and send" over
+// a draft sends the same answers to the same question.
+func TestWebRemoteLateAnswerSend(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+`
+(async () => {
+  const out = {};
+  let p = doSend('a', 'e', 'Large', { late: 'h1', answers: ['Large'] });
+  out.first = calls.splice(0); posts[0].no(err('draft', '')); out.refused = [await p, says[2], calls.length];
+  p = sheet(); out.second = calls.splice(0); posts[1].ok({ ok: true }); out.landed = [await p, shown()];
+  console.log(JSON.stringify(out));
+})();
+`)
+	late := func(replace bool) any {
+		return []any{[]any{"/api/remote/late", map[string]any{"name": "a", "id": "h1", "answers": []any{"Large"}, "replace": replace}}}
+	}
+	wantHarness(t, got, map[string]any{
+		"first": late(false), "refused": []any{false, "Replace and send", 0.0},
+		"second": late(true), "landed": []any{true, []any{[]any{"Large", "sent"}}},
+	})
+}
+
+// A message whose Esc found a draft behind the dialog says the question is
+// kept, and goes again to the session's new episode, still a message and with
+// no second Esc.
+func TestWebRemoteReplaceAfterDismissKeepsQuestion(t *testing.T) {
+	got := runPageHarness(t, sendingSource(t)+jsFunction(t, string(webRemoteHTML), "offerReplaceAfterDismiss")+`
+(async () => {
+  const out = {};
+  let p = doSend('a', 'e', 'hm', { side: true, escape: true }); posts[0].no(err('dismissed_draft', '')); await p;
+  out.kept = [says[1].includes('question is kept'), says[1].includes('gone')]; out.read = calls[1][0];
+  calls.length = 0; p = sheet(); out.again = calls.splice(0); posts[1].ok({ ok: true }); out.landed = await p;
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"kept": []any{true, false}, "read": "/api/remote/session?name=a", "landed": true,
+		"again": []any{[]any{"/api/remote/send", map[string]any{"name": "a", "episode": "e2", "text": "hm", "side": true, "replace": true, "escape": false}}},
 	})
 }
 
