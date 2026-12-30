@@ -243,8 +243,8 @@ took(); S.view = 'remix-3'; const late = act('wrap', cases.awake, 'session'); S.
 			"closing":  "defer defer-until sleep sleep-until priority" + boardAny,
 		},
 		"session": map[string]any{
-			"awake":    "defer defer-until sleep sleep-until view leave wrap close restart restart-fresh parent pr" + sessionAny,
-			"deferred": "defer blocker defer-until sleep sleep-blocker sleep-until view leave wrap close restart restart-fresh parent pr" + sessionAny,
+			"awake":    "defer defer-until sleep sleep-until view leave wrap wrap-note close restart restart-fresh parent pr" + sessionAny,
+			"deferred": "defer blocker defer-until sleep sleep-blocker sleep-until view leave wrap wrap-note close restart restart-fresh parent pr" + sessionAny,
 			"sleeping": "wake blocker forget leave" + sessionAny,
 			"none":     strings.TrimSpace(sessionAny),
 			"busy":     "defer defer-until sleep sleep-until view leave restart restart-fresh" + sessionAny,
@@ -642,7 +642,7 @@ console.log(JSON.stringify(out));
 	back := []any{false, "remix-3", "a draft", true}
 	wantHarness(t, got, map[string]any{
 		"chords": []any{chord, chord, chord}, "esc": append([]any{true}, back...), "escHeld": back, "fromPage": []any{true, none, "remix-3"},
-		"items": []any{"a:defer", "a:defer-until", "a:sleep", "a:sleep-until", "a:view", "a:leave", "a:wrap", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:voice", "a:conduct", "a:theme", "a:help",
+		"items": []any{"a:defer", "a:defer-until", "a:sleep", "a:sleep-until", "a:view", "a:leave", "a:wrap", "a:wrap-note", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:voice", "a:conduct", "a:theme", "a:help",
 			"s:api", "s:docs-pass", "s:old", "s:zed"},
 		"lit": []any{"a:defer"}, "kbd": []any{"d"}, "aria": []any{true, "true", "false", "option"},
 		"found": []any{[]any{"s:docs-pass"}, []any{"s:docs-pass"}}, "none": []any{none, "no matches", ""}, "noneRun": []any{true, none}, "self": none,
