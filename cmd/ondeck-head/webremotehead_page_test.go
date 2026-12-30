@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // headHarness is what the page's header functions need around them: a phone
 // with one open session, and a browser that keeps the fold in kept.
@@ -13,7 +16,7 @@ const localStorage = {
   setItem(k, v) { if (broken) throw new Error('no'); kept[k] = v; },
 };
 let inside = true;
-const S = { current: 'a', online: true, queue: ['b', 'c', 'd'], detail: null, conduct: true, viewByConductor: true, accounts: [], accessUrl: '', accessAsked: false };
+const S = { sessions: [], current: 'a', online: true, queue: ['b', 'c', 'd'], detail: null, conduct: true, viewByConductor: true, accounts: [], accessUrl: '', accessAsked: false };
 const row = { name: 'a', emoji: '📞', state: 'Awaiting', state_emoji: '🙋', waiting: true, since: new Date(Date.now() - 5000).toISOString(), topic: 'the topic', summary: 'the work',
   prompt: 'the prompt', description: 'the project', parent: 'boss', children: ['kid'], pr: '#7', pr_url: 'https://example.com/7', pr_state: 'open', model: 'opus', context_pct: 42 };
 let rows = { a: row, kid: { name: 'kid' } };
@@ -37,7 +40,7 @@ func headSource(t *testing.T) string {
 	t.Helper()
 	page := string(webRemoteHTML)
 	src := fakeDOM + headHarness
-	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "foldHead", "aboutLine", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
+	for _, f := range []string{"storedHead", "typing", "headOpen", "setHeadOpen", "closeHead", "foldHead", "voiceListed", "aboutLine", "renderHead", "sessionInfo", "fillKept", "svTop", "makeSvTop", "svHead",
 		"familyLine", "prChip", "stateWord", "stateText", "voiceIdle", "stateClass", "swatch", "ago", "blockerGlyph"} {
 		src += jsWhole(t, page, f) + "\n"
 	}
@@ -192,6 +195,52 @@ console.log(JSON.stringify(out));
 	wantHarness(t, got, map[string]any{
 		"phone": []any{true, true, 0.0, true}, "changed": []any{true, false},
 		"wideSame": []any{true, true, 0.0}, "wide": []any{1.0, 1.0},
+	})
+}
+
+// The phone's Voice button, beside New in the opened header: there while no
+// conductor is listed, as polls go. A tap folds the header, for now only, and
+// asks the lobby once; the session opens when it is listed.
+func TestWebRemoteHeadVoice(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := headSource(t)
+	for _, l := range []string{"voiceStarting", "NEW_TIMEOUT_MS"} {
+		src += jsLine(t, page, l) + "\n"
+	}
+	src += jsFunction(t, page, "startVoice") + "\n" + jsWhole(t, page, "sleepFailure") + "\n" + jsWhole(t, page, "awaitNewTick") + "\n" + jsWhole(t, page, "parkDraft") + "\n"
+	i := strings.Index(page, "\n$('voiceBtn').onclick")
+	if i < 0 {
+		t.Fatal("the Voice button does nothing")
+	}
+	line, _, _ := strings.Cut(page[i+1:], "\n")
+	got := runPageHarness(t, src+line+`
+const said = [], took = () => said.splice(0), toast = m => said.push(m);
+const pollQueue = () => {}, handleWriteFailure = () => false, palHolds = () => false, outgoing = () => false, autosize = () => {}, closeSheet = () => {};
+const goView = v => { S.view = S.current = v; };
+let answer; const api = (path, body) => { said.push(path + ' ' + JSON.stringify(body)); return new Promise((ok, no) => { answer = e => { e ? no(e) : ok({ name: 'voice' }); }; }); };
+const done = async e => { answer(e); for (let i = 0; i < 5; i++) await null; };
+const voice = { ...row, name: 'voice', voice: true }, b = $('voiceBtn');
+const poll = (...l) => { S.sessions = l; rows = Object.fromEntries(l.map(s => [s.name, s])); awaitNewTick(); renderHead(byName(S.current)); };
+(async () => {
+  Object.assign(S, { view: 'a', drafts: new Map(), awaitNew: null, viewByConductor: false });
+  load(); setHeadOpen(true);
+  out.shown = [[row], [row, voice], [row], [{ ...row, name: 'voice' }]].map(l => { poll(...l); return shown(b); });
+  goView('a'); poll(row); $('input').value = 'a draft';
+  b.onclick(); out.tap = [took(), shown($('headExtra')), { ...kept }];
+  setHeadOpen(true); b.onclick(); out.second = took();
+  await done(); poll(row); out.up = [took(), S.view];
+  poll(row, voice); out.opened = [took(), S.view, S.drafts.get('a'), $('input').value, shown(b)];
+  goView('a'); poll(row); b.onclick(); took(); await done({ code: 'launch', message: 'voice conductor: why' }); poll(row); out.failed = [took(), S.view, shown(b)];
+  console.log(JSON.stringify(out));
+})();
+`)
+	wantHarness(t, got, map[string]any{
+		"shown":  []any{true, false, true, true},
+		"tap":    []any{[]any{"Starting the voice conductor…", "/api/remote/voice {}"}, false, map[string]any{"ondeck.remote.head.phone": "open"}},
+		"second": []any{"Already starting the voice conductor…"},
+		"up":     []any{[]any{"Voice conductor started; opening it…"}, "a"},
+		"opened": []any{[]any{"Your draft is kept with a. Type /voice call in the voice session to start the call"}, "voice", "a draft", "", false},
+		"failed": []any{[]any{"voice conductor: why"}, "a", true},
 	})
 }
 

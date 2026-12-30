@@ -1263,22 +1263,24 @@ Open the conductor with:
 ondeck-head voice start
 ```
 
-or, in the lobby, type `voice` and pick **Start voice conductor**. It launches a session named `voice` in `~/.local/state/ondeck/voice` (under
-`$XDG_STATE_HOME` if set). It is marked as the conductor, so voice never offers
-it to itself; the lobby, phone and glasses still show it, so a prompt in the
-conductor itself is visible at the desk. They never conduct to it, and never
-move you off it because a turn of the call started. The lobby, the status page
-and the browser remote's switchboard view show it with a `VOICE` badge. The
-session runs in Claude Code's `default` permission mode, not the `auto` mode
-other sessions launch in (the launcher takes `ONDECK_PERMISSION_MODE`), and its
-settings allow only `ondeck-head voice` and the `ondeck-voice` skill. So
-anything else it tries stops on screen for you to approve. The settings also
-deny `curl`, `wget`, `env`, `printenv`, `tmux`, `python`, `node`, `nc`, `cat`
-and reading your `summary.api_key_file`, as a second line. The mode is part of
-the session's recorded claude command, so the head's restart keeps it; a reboot
-restore does not bring the conductor back, so start it again. If the
-conductor is already running, the command says so. Switch to the session and
-type `/voice call`. Claude Code has no way to start a call for you.
+or, in the lobby or the browser remote's palette (on a wide screen), type `voice`
+and pick **Start voice conductor**. On a phone, tap **Voice** beside New, under
+the header's ⌄. It launches a session named `voice` in
+`~/.local/state/ondeck/voice` (under `$XDG_STATE_HOME` if set). It is marked as
+the conductor, so voice never offers it to itself; the lobby, phone and glasses
+still show it, so a prompt in the conductor itself is visible at the desk. They
+never conduct to it, and never move you off it because a turn of the call started.
+The lobby, the status page and the browser remote's switchboard view show it with
+a `VOICE` badge. The session runs in Claude Code's `default` permission mode, not
+the `auto` mode other sessions launch in (the launcher takes
+`ONDECK_PERMISSION_MODE`), and its settings allow only `ondeck-head voice` and the
+`ondeck-voice` skill. So anything else it tries stops on screen for you to
+approve. The settings also deny `curl`, `wget`, `env`, `printenv`, `tmux`,
+`python`, `node`, `nc`, `cat` and reading your `summary.api_key_file`, as a second
+line. The mode is part of the session's recorded claude command, so the head's
+restart keeps it; a reboot restore does not bring the conductor back, so start it
+again. If the conductor is already running, the command says so. Switch to the
+session and type `/voice call`. Claude Code has no way to start a call for you.
 
 To give the conductor a project of its own, set `voice.dir` in `config.yml`:
 
@@ -1650,14 +1652,14 @@ For each waiting session it shows:
 **The header.** On a phone, two pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
 waiting, the list button, `>_` and a ⌄ that opens the rest (topic, activity,
-related sessions, PR, facts, usage meters, and Conduct, New, Sign in with
-Cloudflare and the colour scheme). It starts folded, and remembers your choice in
-that browser. The second says what the session is about: its topic, or else what
-it is doing now, or else your last prompt, or else the project's description. It
-is cut with an ellipsis when it is too long, and it isn't there when the session
-has none of the four. When the lobby can't be reached, the first line says
-"offline" in place of the waiting count. Error banners and the next-waiting bar
-stay in view.
+related sessions, PR, facts, usage meters, and Conduct, New, Voice (starts the
+voice conductor), Sign in with Cloudflare and the colour scheme). It starts
+folded, and remembers your choice in that browser. The second says what the
+session is about: its topic, or else what it is doing now, or else your last
+prompt, or else the project's description. It is cut with an ellipsis when it is
+too long, and it isn't there when the session has none of the four. When the lobby
+can't be reached, the first line says "offline" in place of the waiting count.
+Error banners and the next-waiting bar stay in view.
 
 **With the keyboard up** on a phone, the session fills the part of the window
 that is left: the header folds to its two lines, the action buttons, suggestions
@@ -1712,12 +1714,12 @@ switchboard `⌘K` goes to the search line instead.
 
 Both list only what the web can already do, and leave out what doesn't apply:
 
-- **Both:** new session (`n`), new session with a chosen account (`N`), pause or
-  resume conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and
-  help (`?`). An awake session also has defer until and sleep until a date and
-  time. A deferred session also has edit blocker (`D`) and sleep, edit
-  blocker (`S`). A sleeping one has wake and undefer (`s`), edit blocker (`S`)
-  and forget (`X`).
+- **Both:** new session (`n`), new session with a chosen account (`N`), start
+  voice conductor (`voice`, `conductor` or `call`; below), pause or resume
+  conducting, defer or undefer (`d`), sleep (`s`), colour scheme (`T`) and help
+  (`?`). An awake session also has defer until and sleep until a date and time. A
+  deferred session also has edit blocker (`D`) and sleep, edit blocker (`S`). A
+  sleeping one has wake and undefer (`s`), edit blocker (`S`) and forget (`X`).
 - **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`),
   compact list or full list (`c`) and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
@@ -1726,6 +1728,14 @@ Both list only what the web can already do, and leave out what doesn't apply:
 
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
+
+**Start voice conductor**, a phone's **Voice** button, is the lobby's action, run
+by the lobby without moving the desk. The page opens the session once it is listed
+and tells you to type `/voice call` there; if it can't start, the page shows the
+lobby's reason. It isn't offered while the conductor is running. It uses
+`POST /api/remote/voice {}`, which answers `{name}`, 409 `busy` (another launch is
+in flight), 502 `launch`, 504 `timeout` (it may still be starting) and 503
+`nolobby`.
 
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,

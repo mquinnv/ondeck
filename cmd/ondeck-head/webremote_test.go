@@ -435,6 +435,7 @@ func remoteRoutes(s swSession) []remoteRoute {
 		{"POST", "/api/remote/other", remoteOtherReq{Name: "a", Episode: ep, Question: "Which size?", Text: "both"}},
 		{"POST", "/api/remote/late", remoteLateReq{Name: "a", ID: "h1", Answers: []string{"Large"}}},
 		{"POST", "/api/remote/waiting", remoteWaitingReq{Name: "a", ID: "w1"}},
+		{"POST", "/api/remote/voice", struct{}{}},
 	}
 }
 
@@ -2916,7 +2917,8 @@ func TestRemoteAPIHeaders(t *testing.T) {
 	s := idleSession()
 	for _, rt := range remoteRoutes(s) {
 		what := rt.method + " " + rt.path
-		_, ft, h := newTestRemote(t, testFleet(s), nil)
+		r, ft, h := newTestRemote(t, testFleet(s), nil)
+		r.setVoiceFn(func() error { return nil })
 		ft.screens["%1"] = idleScreen("")
 		rec := remoteDoRaw(t, h, rt.method, rt.path, "Bearer "+testRemoteToken, routeBody(t, rt))
 		want := http.StatusOK

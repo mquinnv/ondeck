@@ -120,7 +120,7 @@ header {
 .hbtn { white-space: nowrap; flex: none; }
 /* Before anyone is let in there is nothing to count, conduct, start or list.
    Only the colour scheme is left, so it sits on the line with nothing to open. */
-body.no-token :is(#count, #conductBtn, #newBtn, #listBtn, .listmode) { display: none; }
+body.no-token :is(#count, #conductBtn, #newBtn, #voiceBtn, #listBtn, .listmode) { display: none; }
 body.no-token :is(#headSub, #headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }
 body.no-token header { display: flex; align-items: center; }
 body.no-token .head-line { flex: 1; }
@@ -740,8 +740,9 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
      footer and keys land. */
   #listBtn, #headMore { display: none; }
   /* The footers' space and n keys (clickable) replace Conduct and +; the
-     elements stay for the phone and the code that reads them. */
-  #conductBtn, #newBtn { display: none; }
+     elements stay for the phone and the code that reads them. The palette
+     has the voice conductor. */
+  #conductBtn, #newBtn, #voiceBtn { display: none; }
   #newSheet {
     inset: 8vh auto auto 50%; transform: translateX(-50%);
     width: min(640px, 92vw); max-height: 80vh;
@@ -1168,6 +1169,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     <div class="head-acts" id="headActs">
       <button class="hbtn on" id="conductBtn" aria-pressed="true" title="Walk the waiting queue"><span>▶</span><span class="lbl">Conduct</span></button>
       <button class="hbtn" id="newBtn" title="New session"><span>＋</span><span class="lbl">New</span></button>
+      <button class="hbtn" id="voiceBtn" aria-label="Start voice conductor" title="Start voice conductor"><span>🎙</span><span class="lbl">Voice</span></button>
       <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark"><span>◐</span><span class="lbl">Colour scheme</span></button>
       <button class="hbtn listmode"></button>
       <a class="hbtn hidden" id="cfLink" rel="noopener noreferrer" title="Open this page through Cloudflare Access">Sign in with Cloudflare</a>
@@ -1646,31 +1648,35 @@ function setConduct(on) {
 // Start, or any text for a woken sleeper), or for a palette (palHolds); Back to
 // queue or opening another session (openSession) cancels it, and it gives up
 // 30s after the launch returns (S.awaitNew.until). Opening it is a manual
-// open, as if picked from the list.
+// open, as if picked from the list. S.awaitNew.hint, if any, is what to do in
+// it, said as it opens.
 function awaitNewTick() {
   if (!S.awaitNew) return;
   const draft = $('input').value;
   const drafting = draft.trim() !== '';
   // Images stay with their session, so they don't hold the switch.
   const held = palHolds() || outgoing() || (drafting && draft !== S.awaitNew.draft);
-  const listed = byName(S.awaitNew.name);
+  const listed = byName(S.awaitNew.name), hint = S.awaitNew.hint || '';
+  const also = hint && '. ' + hint;
   // A woken sleeper (enter on its row) is listed asleep until it is up.
   if (listed && !listed.sleeping && !held) {
     const name = S.awaitNew.name;
     S.awaitNew = null;
     if (drafting && S.current && S.current !== name) {
-      toast('Your draft is kept with ' + S.current, { duration: 4000 });
+      toast('Your draft is kept with ' + S.current + also, { duration: hint ? 8000 : 4000 });
       parkDraft(S.current);
     } else if (drafting && !S.current) {
       // Its session is gone, so it follows you, as in conductTick.
-      toast('Your draft is kept; it will now go to ' + name, { err: true, duration: 5000 });
+      toast('Your draft is kept; it will now go to ' + name + also, { err: true, duration: hint ? 8000 : 5000 });
+    } else if (hint) {
+      toast(hint, { duration: 8000 });
     }
     goView(name);
     closeSheet(); // started from the Sessions sheet's +: don't leave it on top
   } else if (Date.now() > S.awaitNew.until) {
-    toast(listed
+    toast((listed
       ? S.awaitNew.name + ' is ready under ☰'
-      : S.awaitNew.name + ' started but isn’t listed yet; it will show up under ☰', { duration: 6000 });
+      : S.awaitNew.name + ' started but isn’t listed yet; it will show up under ☰') + also, { duration: 6000 });
     S.awaitNew = null;
   }
 }
@@ -2318,6 +2324,9 @@ function setHeadOpen(on) {
   store.set(HEAD_KEY, on ? 'open' : 'folded');
   renderHead(byName(S.current));
 }
+// closeHead folds it out of the way of what a button in it opens. The choice
+// kept is still the reader's.
+function closeHead() { HEAD.open = false; renderHead(byName(S.current)); }
 // foldHead shows or hides what folds, as headOpen says.
 function foldHead() {
   const open = headOpen();
@@ -2402,6 +2411,8 @@ function renderHead(s) {
   if (cf.parentNode !== home) home.append(cf);
   cf.classList.toggle('hidden', !inside || !S.accessUrl);
   if (S.accessUrl) cf.href = S.accessUrl;
+
+  $('voiceBtn').classList.toggle('hidden', voiceListed());
 
   // A sleeping session's facts are its whole view, so they stay in main.
   const info = !wide && !!ds && !ds.sleeping;
@@ -6535,7 +6546,7 @@ function editBlocker(name, opts) {
 // Sleep, Wake, Undefer and Edit blocker all go through the lobby, which
 // runs its own keys' code for them (sleepremote.go).
 
-// sleepFailure reports a sleep or wake that did not land.
+// sleepFailure reports a sleep, wake or voice start that did not land.
 function sleepFailure(e, name) {
   if (e.code === 'unconfirmed' || e.code === 'timeout') { toast(e.message, { err: true, duration: 8000 }); pollQueue(); }
   else if (!handleWriteFailure(e, name)) { toast(e.message, { err: true, duration: 6000 }); pollQueue(); }
@@ -6588,6 +6599,32 @@ async function wakeSleeper(name) {
     return false;
   } finally { wakingNow = false; }
 }
+
+// voiceListed: the conductor is running, so nothing offers to start it.
+function voiceListed() { return S.sessions.some(s => s.voice); }
+// startVoice is the lobby's Start voice conductor (voiceremote.go). The session
+// opens once it is listed, unless the reader opened another meanwhile.
+let voiceStarting = false;
+async function startVoice() {
+  if (voiceStarting) { toast('Already starting the voice conductor…', { duration: 2000 }); return; }
+  voiceStarting = true;
+  const view = S.view, draft = $('input').value;
+  const hint = 'Type /voice call in the voice session to start the call';
+  toast('Starting the voice conductor…', { duration: NEW_TIMEOUT_MS });
+  try {
+    const { name } = await api('/api/remote/voice', {}, NEW_TIMEOUT_MS);
+    if (S.view === view || S.viewByConductor) {
+      toast('Voice conductor started; opening it…');
+      S.awaitNew = { name, draft, hint, until: Date.now() + 30000 };
+    } else toast('Voice conductor started. ' + hint, { duration: 8000 });
+    pollQueue();
+  } catch (e) {
+    $('toastHost').textContent = '';
+    if (e.code === 'unconfirmed') e.message = 'Couldn’t confirm the voice conductor started; check the session list before trying again';
+    sleepFailure(e, '');
+  } finally { voiceStarting = false; }
+}
+$('voiceBtn').onclick = () => { closeHead(); startVoice(); };
 
 // Undefer: the lobby's s on a sleeper. The note is typed once the session
 // is up and its prompt is empty; a blank one just clears the defer.
@@ -6874,6 +6911,8 @@ function paletteActions(s, where) {
   }
   add('new', 'n', 'New session', ['create', 'project'], () => openNewSheet());
   add('new-account', 'N', 'New session, choose account', ['account'], () => openNewSheet({ accounts: true }));
+  // Not while it is listed: its own row is what "voice" should find then.
+  if (!voiceListed()) add('voice', '', 'Start voice conductor', ['voice', 'conductor', 'call'], () => startVoice());
   add('conduct', '', S.conduct ? 'Pause conducting' : 'Resume conducting', ['conduct', 'standby', 'pause', 'resume'], () => toggleConduct());
   add('theme', 'T', 'Colour scheme: auto, light, dark', ['theme', 'color'], () => cycleTheme());
   add('help', '?', 'Help', ['keys', 'shortcuts'], () => showHelp());
