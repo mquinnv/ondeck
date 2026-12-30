@@ -303,31 +303,54 @@ const WebTalk = (() => {
   // question does but a plain open one ("Which session?"). null is a reply not known whole.
   const ASK = ['shall i', 'shall we', 'should i', 'should we', 'want me to', 'like me to', 'may i', 'can i', 'could i', 'ok to', 'okay to', 'ok if', 'okay if', 'how about', 'what about', 'what if', 'why dont i', 'why dont we',
     'does that sound', 'sound good', 'is that right', 'is this right', 'is that correct', 'is this correct', 'yes or no', 'say yes', 'a yes', 'your yes', 'go ahead', 'your ok', 'your okay', 'your word', 'say the word', 'just say',
-    'let me know', 'do i', 'do we', 'yes to', 'say go', 'your answer', 'y n', 'yes no', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
+    'let me know', 'do i', 'do we', 'yes to', 'say go', 'your answer', 'your go', 'wait for your', 'wait on your', 'awaiting your', 'y n', 'yes no', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
   // "Why not merge it?" and "What next: merge it?" are not open ones.
   const OPEN = /^ (what|whats|which|who|whos|whose|where|wheres|when|why(?! not )|how) /;
-  const MORE = /[,;:()–—]|\s-|-\s|\s(or|and|but|then|if)\s/i;
-  // "What should I tell it?" asks for words, and "When should I merge?" for a yes.
-  const WORDS = /^ (what|which|who|where|how) /;
-  // "Waiting for your answer." and "I'm waiting ..." are said to him, and "Alpha is
-  // waiting for your answer" of a session. As plain writes them: "stil" is still.
-  const WAITS = /(^| (im|i am|were|we are)) ((stil|now|just) )*waiting (for|on) your /;
-  const REPLY = / (reply|say|type|answer) ((with|just|back|either|a|the|word) )*(yes|go) ((and|to) |$)/;
+  const MORE = /[,;:()–—/[\]|"“”]|(?<!\p{L})['‘’]|['‘’](?!\p{L})|\s-|-\s|\s(or|and|but|then|if)\s/iu;
+  // "What should I tell it?" asks for words. "What do you think should I merge?" and
+  // "When should I merge?" ask for a yes. Words here are as plain writes them, without their doubles.
+  const WORDS = /^ (what|which|who|where|how)( (?!(do|does|did|is|are|was|think|say|lok|loks|mean|means|sem|sems|fel|fels|sound|sounds|about|if) )[^ ]+){0,3} should (i|we) (?!do (?!((next|now|first|here|there) )*((with|about|for|in|on) |$)))/;
+  const REPLY = / (reply|say|type|answer) ([^ ]+ ){0,3}((yes|yep|yeah|ok|okay|sure|y) |go ((and|to|then|if|when|for|or|so) |$))/;
+
+  // waits: whether "waiting for your ..." is said to him. It always is, but for
+  // "Alpha is still waiting for your answer": a subject that is a session, not
+  // the conductor and not what it would do, and nothing else in between. Text is as in asks.
+  const WAITS = / waiting (for|on) your /g;
+  // As plain writes them: ben is been, stil is still.
+  const OTHER = / (is|are|has ben|have ben)( (stil|now|also|just|already|curently))* waiting (for|on) your (answer|decision|reply|input) /g;
+  const MINE = / (i|we|im|ive|il|id|were|weve|wel|wed) /;
+  const THING = / (and|or|but|it|this|that|which|merge|pr|push|deploy|deployment|release|migration|deletion|proposal|command|change|commit|branch)( \p{N}+)? $/u;
+  function waits(text) {
+    let left = (plain(text).match(WAITS) || []).length;
+    if (!left) return false;
+    // Lines run on, but not into a new item or past an empty line.
+    const clauses = text.replace(/\n[ \t]*(?=[\n\-*•>]|\d+[.)])/g, ';').split(/[.!?。;:,()–—]|\s-\s/);
+    for (const c of clauses) {
+      const said = plain(c);
+      if (MINE.test(said)) continue;
+      for (const m of said.matchAll(OTHER)) if (m.index > 0 && !THING.test(said.slice(Math.max(0, m.index - 40), m.index) + ' ')) left--;
+    }
+    return left > 0;
+  }
+
   function asks(reply) {
     if (typeof reply !== 'string') return true;
-    const text = reply.normalize('NFKC').replace(/`[^`\n]*`/g, (code) => code.replace(/[^\p{L}\p{N}]+/gu, ' ')); // its marks end and ask nothing
+    // The marks in code end and ask nothing.
+    const text = reply.normalize('NFKC').replace(/`[^`\n]*`/g, (code) => code.replace(/[^\p{L}\p{N}'’]+/gu, ' '));
+    if (waits(text) || REPLY.test(plain(text))) return true;
     // One pass over the ends of sentences: a pattern that looks for each start would take minutes on a long text.
     const rest = [], END = /[.!?。\n]|$/g;
     for (let from = 0; from <= text.length;) {
       END.lastIndex = from;
       const at = END.exec(text).index, q = text.slice(from, at), said = plain(q);
-      if (WAITS.test(said) || REPLY.test(said)) return true;
+      if (REPLY.test(said)) return true;
       // The mark in an address asks nothing, and of several in a row the first counts.
       const mark = text[at] === '?' && !/^[\p{L}\p{N}=&/]/u.test(text.slice(at + 1, at + 3)) && !(at === from && text[at - 1] === '?');
       if (mark && (!OPEN.test(said) || MORE.test(q.replace(/^[^\p{L}\p{N}]+/u, '')))) return true;
       rest.push(mark && WORDS.test(said) ? said.replace(/ should (i|we) /, ' ') : said);
       from = at + 1;
     }
+    // waits has judged these.
     return has(plain(rest.join(' ')).replace(/ waiting (for|on) your answer(?= )/g, ' waiting'), ASK);
   }
 

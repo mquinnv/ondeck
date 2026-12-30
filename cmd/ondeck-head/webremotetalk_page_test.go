@@ -583,6 +583,12 @@ finish(async () => {
   // A tap sends them. The next press is as any other.
   tap(); await advance(1800); out.limitTap = posts().map(p => p.text); last().ok({}); await tick();
   his('What is waiting?'); reply('Nothing.'); await clear(); show(); await speak(); await words('What is waiting?'); await advance(4000); out.nextPress = posts().length;
+  // Another reason not to send them does not hide that the time ran out.
+  const long = async () => { last().ok({}); await tick(); his('x'); reply('Nothing.'); await clear(); show(); await listen(); await advance(59000); await advance(100); await settle(); };
+  await long(); document.hidden = true; await words('What is waiting?'); document.hidden = false; out.limitHidden = noteText();
+  await long(); closeTalk(); await words('What is waiting?'); out.limitLeft = toasts[toasts.length - 1]; openTalk(); show(); await settle();
+  // A page that was held up sees him let go before its own timer has run.
+  await clear(); await listen(); NOW += 60000; up(); await advance(100); await settle(); const n = posts().length; await words('What is waiting?'); await advance(4000); out.lateTimer = [posts().length - n, input.value, noteText()];
 });
 `)
 	off := []any{"listening", 1.0, "idle", 0.0, 0.0}
@@ -591,6 +597,8 @@ finish(async () => {
 		"tap": []any{"idle", 0.0, "Hold to talk: keep your finger on the button while you speak."}, "quick": []any{"idle", 0.0, "Hold to talk: keep your finger on the button while you speak.", 0.0},
 		"near": "listening", "limit": []any{"sending", 0.0, 1.0, 960000.0}, "afterLimit": []any{"idle", 0.0, "What is waiting?", "The 60 seconds ran out. Check the words, then tap Send."},
 		"limitTap": []any{"What is waiting?"}, "nextPress": 2.0,
+		"limitHidden": "Not sent. The 60 seconds ran out. The page was hidden.", "limitLeft": "The 60 seconds ran out. What you said is kept in the conductor’s box.",
+		"lateTimer": []any{0.0, "What is waiting?", "The 60 seconds ran out. Check the words, then tap Send."},
 	}
 	for _, name := range []string{"slide", "cancel", "hide", "pagehide", "blur", "leave", "gone", "two", "renamed", "ended", "muted", "interrupted", "noToken", "noBox"} {
 		want[name] = off

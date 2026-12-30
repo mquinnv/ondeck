@@ -6618,7 +6618,8 @@ function holdEnd(event) {
   if (Date.now() - h.at < HOLD_TAP_MS) { holdDrop('slideOff', 'Hold to talk: keep your finger on the button while you speak.'); return; }
   if (!h.heard) { holdDrop(event, 'The microphone was not on yet. Speak once it says Listening.'); return; }
   holdMute(h);
-  h.long = event === 'limit';
+  // The timer may be late, after the page was held up.
+  h.long = event === 'limit' || Date.now() - h.at >= HOLD_MAX_MS;
   HD.state = WebTalk.hold(HD.state, event);
   holdDraw();
   holdSend(h);
@@ -6660,14 +6661,14 @@ function holdAnswers() {
 // his, not a mistake of the transcriber's. So do those of the longest hold: he
 // may have let go long before, unseen, and they were said near the phone.
 function holdWords(h, words) {
-  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, 'What you said is kept in the conductor’s box.'); return false; }
+  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, (h.long ? HOLD_LONG : '') + 'What you said is kept in the conductor’s box.'); return false; }
   const draft = input.value.trim(), why = document.hidden ? 'The page was hidden.' : TK.out ? 'Your last message is still on its way.' : talkWhyNot(h.mine);
   if (!why && !draft && !h.long && WebTalk.mayGo(words, holdAnswers())) { talkGo(words, h.mine); return true; }
   input.value = draft ? input.value.trimEnd() + ' ' + words : words;
   if (!draft || TK.mine === h.mine) TK.mine = h.mine; else TK.mine = NOWHERE;
   TK.asked = 0;
   autosize();
-  note(h.name, why ? 'Not sent. ' + why : (draft ? 'Added to your text. ' : '') + (h.long ? HOLD_LONG : '') + HOLD_CHECK, !!why);
+  note(h.name, (why ? 'Not sent. ' : draft ? 'Added to your text. ' : '') + (h.long ? HOLD_LONG : '') + (why || HOLD_CHECK), !!why);
   renderTalkBar();
   return false;
 }

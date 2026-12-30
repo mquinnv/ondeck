@@ -349,15 +349,16 @@ Hands-free is left out. So are notifications, and anything while the page is clo
   - they hold no word that agrees or chooses, from a wide list: "yes", "okay", "go", "please", "send", "merge",
     any number, "first", "last", "both", "all" and their like;
   - no text of the conductor's since his last message asks to go ahead ("Shall I?", "Want me to?", "Is that right?", "yes?"),
-    says how to agree ("Say go", "Reply 'yes' to merge", "y/n", or a sentence that starts "Waiting for your"; not "Alpha is
-    waiting for your answer"), or asks any question but a plain open one ("Which session?", "What should I tell it?";
+    says how to agree ("Say go", "Reply 'yes' to merge", "y/n"), says it is waiting for his answer or go
+    (any "waiting for your ...", except of another session, as in "Alpha is waiting for your answer"), or asks any question but a plain open one ("Which session?", "What should I tell it?";
     not "What next: merge it?" or "Why not merge it?"). While one is asked, everything waits, refusals too, since
     "No." and "Go." sound alike.
 
   Everything else goes in the box with "Check the words, then tap Send". When the page can't tell, it waits.
 - **A standing permission works the same from the phone** (`2026-12-29-voice-standing-permission-design.md`).
   Granting one takes a read-back and his yes, which waits for a tap on Send when he speaks it. What it covers
-  then runs with no new yes. "Stop" withdraws it.
+  then runs with no new yes. "Stop" withdraws it. Spoken, it may need a tap on Send too, by the rule above, and
+  nothing is sent while the conductor works.
 - **The conductor knows it came from the phone.** The lobby puts `[phone]` before the text. The skill
   then treats it like speech, which may be misheard. It also means that nothing sent from this
   screen can start a slash, `!` or `#` command.
