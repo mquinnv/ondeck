@@ -1997,9 +1997,9 @@ once more.
 - **Sending** gives you two seconds to undo. Your message answers the reply that was on
   screen when you began writing. If a newer reply comes in, nothing is sent: the text stays
   in the box, a tap on Send takes you to the reply, and another, once you have had a moment to
-  read it, sends. So a "yes" can't land on a read-back you haven't seen. Text left there when
-  the conductor ends waits for the next one, and is in the box when you open this screen
-  again. Reloading the page loses any text that was not sent. Images can't be sent from this screen.
+  read it, sends. So a "yes" can't land on a read-back you haven't seen. Text you leave on this
+  screen stays with it, also when you open the conductor's ordinary view or the conductor ends, and is
+  in the box when you open this screen again. Reloading the page loses any text that was not sent. Images can't be sent from this screen.
 - **Hold to talk:** hold the button, wait for *Listening*, speak, and let go. Your computer turns
   the sound into words, which show for two seconds with Undo and then go to the conductor, or wait
   for your tap (see below). Slide off

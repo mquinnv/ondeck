@@ -1552,7 +1552,7 @@ const answeredHeld = s => { const a = S.answered.get(s.name); return !!a && a.ep
 function goView(v, opts) {
   const byConductor = !!(opts && opts.byConductor), talk = !!(opts && opts.talk), turned = !!S.talk !== talk;
   if (turned) {
-    if (!talk) talkLeave(v);
+    if (!talk) talkLeave();
     S.talk = talk;
     talkAddress();
   }
@@ -1563,7 +1563,8 @@ function goView(v, opts) {
     S.view = v;
     S.detail = null; S.detailError = '';
     openConvo(v);
-    restoreDraft(v);
+    // Parked drafts are the ordinary views'; the conductor screen keeps its own (talkKeep).
+    if (!talk) restoreDraft(v);
     if (S.loose) talkOther(v);
     renderThumbs();
     pollDetail();
@@ -1591,7 +1592,6 @@ function pruneDrafts() {
   for (const [name, text] of [...S.drafts]) {
     if (byName(name) || S.headless.includes(name)) continue;
     S.drafts.delete(name);
-    if (name === TK.name) { talkKeep(text); continue; }
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
   for (const [key, o] of [...OTHERS]) {
@@ -1741,7 +1741,9 @@ function awaitNewTick() {
   if (listed && !listed.sleeping && !held) {
     const name = S.awaitNew.name;
     S.awaitNew = null;
-    if (drafting && S.current && S.current !== name) {
+    if (S.talk && (S.current || TK.ours)) {
+      if (hint) toast(hint, { duration: 8000 }); // talkLeave keeps the text
+    } else if (drafting && S.current && S.current !== name) {
       toast('Your draft is kept with ' + S.current + also, { duration: hint ? 8000 : 4000 });
       parkDraft(S.current);
     } else if (drafting && !S.current) {
@@ -2134,7 +2136,8 @@ function outgoing() { return !!S.current && (S.outgoing === S.current || !!pendi
 // takeInput takes a message out of the composer as it is sent, and giveBack
 // returns one that was not (or may not have been) delivered: to the box if its
 // session is on screen, ahead of anything typed since, else to that session's
-// parked draft.
+// parked draft. The conductor screen's box is not that of its session: what was
+// written in the ordinary view would answer there what it doesn't.
 function takeInput(name, text, images) {
   if (S.current === name && $('input').value.trim() === text) { $('input').value = ''; autosize(); }
   const left = imagesOf(name).filter(i => !images.includes(i));
@@ -2143,8 +2146,11 @@ function takeInput(name, text, images) {
 }
 function giveBack(name, text, images) {
   const join = more => text && more.trim() ? text + '\n' + more : text || more;
-  if (S.current === name) { $('input').value = join($('input').value); autosize(); }
-  else if (text) S.drafts.set(name, join(S.drafts.get(name) || ''));
+  if (S.current === name && !S.talk) { $('input').value = join($('input').value); autosize(); }
+  else if (text) {
+    S.drafts.set(name, join(S.drafts.get(name) || ''));
+    if (S.current === name) toast('Your text is in the box of the conductor’s own view', { duration: 6000 });
+  }
   if (images.length) S.images.set(name, images.concat(imagesOf(name)));
   renderThumbs();
 }
@@ -6107,7 +6113,7 @@ const TK = {
   start: '',          // starting a conductor: '', 'asking' or 'listing'
   startBy: 0, startErr: '',
   ours: false,        // with no conductor on screen: the text in the box is for one, not another session's
-  kept: '',           // text left for a conductor that has ended, until there is another
+  kept: '',           // this screen's text while it is not open, or has no conductor
   box: null, boxSig: '',
 };
 // Nothing of a session's answers is drawn on this screen.
@@ -6115,13 +6121,14 @@ const TALK_DEC = { node: el('div'), holds: false, asks: false };
 
 function conductors() { return S.sessions.filter(s => s.voice); }
 
-// openTalk opens the screen. Text for another session stays with that one.
+// openTalk opens the screen. Text in the box stays with the view it was written
+// in, the conductor's own too: it answers nothing here.
 function openTalk() {
   S.awaitNew = null;
   const all = conductors(), to = all.length === 1 ? all[0].name : WebConductor.LOBBY;
   if (!S.talk) {
     TK.back = { view: S.view, byConductor: S.viewByConductor };
-    if (S.current && S.current !== to && input.value.trim()) {
+    if (S.current && input.value.trim()) {
       toast('Your draft is kept with ' + S.current, { duration: 4000 });
       parkDraft(S.current);
     }
@@ -6139,16 +6146,19 @@ function closeTalk() {
   goView(there ? b.view : WebConductor.LOBBY, { byConductor: there && b.byConductor });
   render(); window.scrollTo(0, 0); pollQueue();
 }
-// talkLeave is goView leaving the screen for v.
-function talkLeave(v) {
-  if (TK.out && TK.out.undo) {
-    TK.out.undo();
-    toast('Not sent: you left the conductor. Your message is kept there.', { err: true, duration: 6000 });
-  }
+// talkLeave is goView leaving the screen. Its text stays with it, whichever view
+// comes: the conductor's own sends without a look at what the text answers.
+function talkLeave() {
+  const unsent = !!TK.out && !!TK.out.undo;
+  if (unsent) TK.out.undo();
+  if (S.current) clearNote(S.current); // it is about the text, or the way to where he goes
   holdDrop();
   sayStop();
-  const name = S.current || (TK.ours ? TK.name : '');
-  if ((v !== S.view || !S.current) && name && input.value.trim()) parkDraft(name);
+  if ((S.current || TK.ours) && input.value.trim()) {
+    talkKeep(input.value);
+    input.value = ''; autosize();
+    toast((unsent ? 'Not sent: you left the conductor. Your message is' : 'Your text is') + ' kept on the conductor screen', { err: unsent, duration: unsent ? 6000 : 4000 });
+  }
   Object.assign(TK, { st: WebTalk.create(), seen: NOWHERE, mine: null, was: null, asked: 0, start: '', startErr: '', ours: false });
   HD.warmed = false; HD.why = '';
   $('sendBtn').disabled = false;
@@ -6173,7 +6183,8 @@ function talkTick() {
     holdDrop();
     if (S.current) TK.ours = !!input.value.trim();
     else if (!TK.ours) talkApart();
-    goView(to, { talk: true }); talkHasText();
+    goView(to, { talk: true });
+    if (input.value.trim()) TK.mine = NOWHERE; // it answered another's reply, if any
   }
   if (S.current) { TK.name = S.current; TK.ours = false; }
   talkKept();
@@ -6192,14 +6203,15 @@ function talkOther(v) {
   if (S.talk || s && s.voice || input.value.trim()) return;
   input.value = S.loose; S.loose = '';
   autosize();
+  toast(s ? 'Your other text is back in the message box' : 'Your other text is kept; it goes into the box of the session you open next', { duration: 4000 });
 }
-// talkKept gives text left for a conductor that ended to the one there is now,
-// and only this screen calls it: in the ordinary view it would join what he writes there.
-// He has seen no reply it could answer.
+// talkKept puts the text kept for this screen back in its box, and only this
+// screen calls it. It answers no reply: one may have come that he has not seen.
 function talkKept() {
   if (!TK.kept || !S.current) return;
-  giveBack(S.current, TK.kept, []);
-  TK.kept = ''; TK.mine = NOWHERE;
+  input.value = input.value.trim() ? TK.kept + '\n' + input.value : TK.kept;
+  autosize();
+  TK.kept = ''; TK.mine = NOWHERE; TK.asked = 0;
 }
 function talkKeep(text) { TK.kept = TK.kept ? TK.kept + '\n' + text : text; }
 // talkGone is the conductor's session ending under the screen.
@@ -6320,16 +6332,17 @@ async function talkPost(o, p) {
 }
 const TALK_LOOK = new Set(['vim_normal', 'unrecognized', 'not_cleared', 'partial', 'unconfirmed']);
 // talkBack puts a message that did not go back in the box, ahead of what was
-// typed since, and says why. look offers the session's own view.
+// typed since, and says why. look offers the session's own view. Once he has
+// left, or with no conductor, it is kept for this screen.
 function talkBack(o, why, look) {
   if (TK.out === o) TK.out = null;
-  if (S.talk) {
-    input.value = input.value.trim() ? o.text + '\n' + input.value : o.text;
-    TK.mine = o.mine; TK.asked = 0;
-    if (!S.current) TK.ours = true;
+  if (S.talk && (S.current || TK.ours)) {
+    const more = input.value.trim();
+    TK.mine = !more || TK.mine === o.mine ? o.mine : NOWHERE; TK.asked = 0;
+    input.value = more ? o.text + '\n' + input.value : o.text;
     autosize();
-  } else if (byName(o.name)) giveBack(o.name, o.text, []);
-  else talkKeep(o.text);
+  } else talkKeep(o.text);
+  if (why && !S.talk) why = why.replace(/[^.]$/, '$&.') + ' Your message is kept on the conductor screen.';
   if (why) note(o.name, why, true, undefined, look);
   if (S.talk) renderTalkBar();
 }
@@ -6661,7 +6674,7 @@ function holdAnswers() {
 // his, not a mistake of the transcriber's. So do those of the longest hold: he
 // may have let go long before, unseen, and they were said near the phone.
 function holdWords(h, words) {
-  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, (h.long ? HOLD_LONG : '') + 'What you said is kept in the conductor’s box.'); return false; }
+  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, (h.long ? HOLD_LONG : '') + 'What you said was not sent.'); return false; }
   const draft = input.value.trim(), why = document.hidden ? 'The page was hidden.' : TK.out ? 'Your last message is still on its way.' : talkWhyNot(h.mine);
   if (!why && !draft && !h.long && WebTalk.mayGo(words, holdAnswers())) { talkGo(words, h.mine); return true; }
   input.value = draft ? input.value.trimEnd() + ' ' + words : words;

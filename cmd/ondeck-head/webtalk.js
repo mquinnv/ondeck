@@ -306,7 +306,7 @@ const WebTalk = (() => {
     'let me know', 'do i', 'do we', 'yes to', 'say go', 'your answer', 'your go', 'wait for your', 'wait on your', 'awaiting your', 'y n', 'yes no', 'confirm', 'approve', 'approval', 'permission', 'up to you', 'your call', 'are you sure'].map(plain);
   // "Why not merge it?" and "What next: merge it?" are not open ones.
   const OPEN = /^ (what|whats|which|who|whos|whose|where|wheres|when|why(?! not )|how) /;
-  const MORE = /[,;:()–—/[\]|"“”]|(?<!\p{L})['‘’]|['‘’](?!\p{L})|\s-|-\s|\s(or|and|but|then|if)\s/iu;
+  const MORE = /[,;:()–—/[\]|"“”]|(?:^|[^\p{L}])['‘’]|['‘’](?!\p{L})|\s-|-\s|\s(or|and|but|then|if)\s/iu;
   // "What should I tell it?" asks for words. "What do you think should I merge?" and
   // "When should I merge?" ask for a yes. Words here are as plain writes them, without their doubles.
   const WORDS = /^ (what|which|who|where|how)( (?!(do|does|did|is|are|was|think|say|lok|loks|mean|means|sem|sems|fel|fels|sound|sounds|about|if) )[^ ]+){0,3} should (i|we) (?!do (?!((next|now|first|here|there) )*((with|about|for|in|on) |$)))/;

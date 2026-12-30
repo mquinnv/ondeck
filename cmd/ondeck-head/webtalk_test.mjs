@@ -481,7 +481,7 @@ test('mayGo: other ways to ask him to go ahead', () => {
     'Should I tell it?', 'Alpha is done. Should I merge?', 'What next: should I merge?', 'What next, should I merge?', 'What should I tell it, and should I merge?', 'What should I do? Should I merge?', 'What should I do? Shall I merge?', 'What should I merge or delete?',
     'What should I tell it', 'Tell me what is next and whether I should merge, should I?', 'Why should I not merge?', 'When should I merge?', 'What if I should merge?', 'What should I say yes to?',
     "Reply 'yes' to merge.", 'Reply “yes” to merge.', 'Reply yes and I will merge.', 'Say "go" and I merge.', 'Type yes to merge.', 'Type `go` to merge.', 'Answer yes and it runs.', 'Answer with go to merge.', 'Reply go and I merge.', 'Just reply "go".', 'Reply yes\nand I will merge.',
-    'What is it?! Merge it?', 'Merge it??',
+    'What is it?! Merge it?', 'Merge it??', "What should I do 'now'?", "What is next 'merge it?",
     "I'm paused, waiting for your go.", "I've been waiting for your answer on the merge.", "I'm ready and waiting for your decision.", "I'll be waiting for your answer.", "I'm waiting for\nyour go.", 'Waiting for\nyour answer.', 'Ready to merge PR 56, waiting for your go.',
     'Status: Waiting for your go.', 'Currently waiting for your decision.', 'The merge is ready and waiting for your go.', 'PR 56 is waiting for your go.', 'PR 56 is waiting for your answer.', 'Alpha is waiting for your go-ahead.', 'Alpha is waiting for your word.', 'Alpha is waiting for your ok.',
     'Alpha is waiting for your approval.', 'Alpha is waiting for your answer before I merge.', 'Alpha is waiting for your answer, and I am waiting for your decision.', "`I'm waiting for your go`", 'Waiting for *your* go', "I'll wait for your go.", 'Awaiting your decision.', 'It’s waiting for your answer.',
@@ -496,7 +496,8 @@ test('mayGo: a very long reply takes no time', () => {
   const slow = [], wrong = [];
   for (const [name, reply, go] of [['one word', long('a'), true], ['no full stop', long('word '), true], ['a question at the end', long('word ') + 'merge it?', false], ['marks', long('?'), false], ['marks in addresses', long('a?b=c&'), true],
     ['open questions', long('What should I tell it? '), true], ['spaces', long(' '), true], ['ticks', long('`'), true], ['ticks and lines', long('`a\n'), true], ['marks after a tick', '`' + long('a?b'), true], ['sentences', long('Alpha is waiting for your answer. '), true], ['sentences without an end', long('Alpha is waiting for your answer '), true], ['adverbs', long('is still now '), true], ['lines', long('\n  '), true], ['quotes', long("'"), true], ['waiting', long('waiting '), true], ['say', long('say with '), true]]) {
-    const from = Date.now(), went = mayGo(goes, reply), ms = Date.now() - from;
+    // Its own time, not the clock's: the machine may be busy.
+    const from = process.cpuUsage(), went = mayGo(goes, reply), ms = process.cpuUsage(from).user / 1000;
     if (ms >= 1000) slow.push(name + ' ' + ms);
     if (went !== go) wrong.push(name);
   }

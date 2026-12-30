@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -115,7 +116,7 @@ func talkSource(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + string(webConvoJS) + string(webTalkJS) + fakeDOM + talkHarness
 	src += placingSource(t, "goView", "parkDraft", "restoreDraft", "takeInput", "giveBack", "sendWithUndo", "note", "sendErr", "clearNote", "renderNote",
-		"pruneDrafts", "conductTick", "composerDraft", "outgoing", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends")
+		"pruneDrafts", "conductTick", "composerDraft", "outgoing", "awaitNewTick", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends")
 	return src + pageSlice(t, page, "// ---------- the conductor screen ----------", "// ---------- images in the composer ----------") +
 		pageSlice(t, page, "// Return sends on the phone keyboard", "async function sendTyped(") +
 		jsFunction(t, page, "sendTyped") + "\n" + talkDrive
@@ -279,7 +280,7 @@ finish(async () => {
   // The phone slept through the two seconds.
   await fresh(); const n = posts().length; type('yes'); tap(); NOW += 60000; await advance(0); out.late = [posts().length - n, input.value];
   // Leaving within them.
-  await fresh(); type('yes'); tap(); toasts.length = 0; closeTalk(); await advance(3000); out.left = [posts().length - n, S.drafts.get('desk'), toasts.length, input.value];
+  await fresh(); type('yes'); tap(); toasts.length = 0; closeTalk(); await advance(3000); out.left = [posts().length - n, S.drafts.size, TK.kept, toasts.length, input.value];
   openTalk(); show(); out.again = input.value; tap(); await advance(3000); out.againTap = posts().length - n;
   // A second conductor turns up.
   await fresh(); type('yes'); tap(); S.sessions.push({ ...session(), name: 'desk-2' }); await advance(1800); out.two = [posts().length - n, input.value];
@@ -292,7 +293,7 @@ finish(async () => {
 		"retry":  []any{[]any{"yes\nwait", true}},
 		"draft":  []any{"yes", 0.0, true, true}, "dialog": []any{"yes", 0.0, true, true}, "blocked": []any{"yes", 0.0, true, true},
 		"unconfirmed": []any{"yes", "could not confirm", true}, "late": []any{0.0, "yes"},
-		"left": []any{0.0, "yes", 1.0, ""}, "again": "yes", "againTap": 0.0, "two": []any{0.0, "yes"},
+		"left": []any{0.0, 0.0, "yes", 1.0, ""}, "again": "yes", "againTap": 0.0, "two": []any{0.0, "yes"},
 	})
 }
 
@@ -597,7 +598,7 @@ finish(async () => {
 		"tap": []any{"idle", 0.0, "Hold to talk: keep your finger on the button while you speak."}, "quick": []any{"idle", 0.0, "Hold to talk: keep your finger on the button while you speak.", 0.0},
 		"near": "listening", "limit": []any{"sending", 0.0, 1.0, 960000.0}, "afterLimit": []any{"idle", 0.0, "What is waiting?", "The 60 seconds ran out. Check the words, then tap Send."},
 		"limitTap": []any{"What is waiting?"}, "nextPress": 2.0,
-		"limitHidden": "Not sent. The 60 seconds ran out. The page was hidden.", "limitLeft": "The 60 seconds ran out. What you said is kept in the conductor’s box.",
+		"limitHidden": "Not sent. The 60 seconds ran out. The page was hidden.", "limitLeft": "The 60 seconds ran out. What you said was not sent. Your message is kept on the conductor screen.",
 		"lateTimer": []any{0.0, "What is waiting?", "The 60 seconds ran out. Check the words, then tap Send."},
 	}
 	for _, name := range []string{"slide", "cancel", "hide", "pagehide", "blur", "leave", "gone", "two", "renamed", "ended", "muted", "interrupted", "noToken", "noBox"} {
@@ -635,7 +636,7 @@ finish(async () => {
   // The page was hidden when they came.
   show(); await speak(); document.hidden = true; await words('hidden words'); document.hidden = false; await advance(4000); out.hidden = [input.value, noteText()];
   // He had left, or the conductor had ended: they are kept.
-  await clear(); show(); await speak(); closeTalk(); await words('left words'); out.left = [S.talk, S.drafts.get('desk'), input.value]; openTalk(); show(); out.back = input.value;
+  await clear(); show(); await speak(); closeTalk(); await words('left words'); out.left = [S.talk, TK.kept, S.drafts.size, input.value]; openTalk(); show(); out.back = input.value;
   await clear(); await speak(); poll([other]); await words('for the next'); closeTalk(); poll([other, { ...session(), name: 'desk-2' }]); openTalk(); out.next = [S.current, input.value];
 });
 `)
@@ -648,7 +649,7 @@ finish(async () => {
 		"draft":  []any{2.0, "tell alpha to stop", "Added to your text. Check the words, then tap Send."},
 		"second": []any{"second", "Not sent. Your last message is still on its way."},
 		"hidden": []any{"hidden words", "Not sent. The page was hidden."},
-		"left":   []any{false, "left words", ""}, "back": "left words", "next": []any{"desk-2", "for the next"},
+		"left":   []any{false, "left words", 0.0, ""}, "back": "left words", "next": []any{"desk-2", "for the next"},
 	})
 }
 
@@ -788,17 +789,75 @@ finish(async () => {
   poll([other]); input.value = 'for voice only'; openTalk(); render(); closeTalk(); out.closed = [input.value, S.drafts.size, TK.kept];
   poll([other]); out.polled = [input.value, S.drafts.size, TK.kept];
   // His own, when a second conductor hides the box.
-  input.value = ''; poll([other, session()]); openTalk(); show(); type('mine'); poll([other, session(), next]); closeTalk(); out.mine = [input.value, S.drafts.get('desk')];
+  input.value = ''; poll([other, session()]); openTalk(); show(); type('mine'); poll([other, session(), next]); closeTalk(); out.mine = [input.value, S.drafts.size, TK.kept]; TK.kept = '';
   // What was kept waits for the screen, not for the conductor's ordinary view.
   S.drafts.clear(); poll([other, session()]); openTalk(); show(); type('kept'); poll([other]); closeTalk(); poll([other, next]);
   goView('desk-2'); type('typing here'); poll([other, next]); poll([other, next]); out.ordinary = [input.value, TK.kept];
-  openTalk(); out.opened = [input.value, TK.kept, TK.mine === ''];
+  openTalk(); out.opened = [input.value, TK.kept, TK.mine === '', S.drafts.get('desk-2')];
 });
 `)
 	wantHarness(t, got, map[string]any{
-		"closed": []any{"for voice only", 0.0, ""}, "polled": []any{"for voice only", 0.0, ""}, "mine": []any{"", "mine"},
-		"ordinary": []any{"typing here", "kept"}, "opened": []any{"kept\ntyping here", "", true},
+		"closed": []any{"for voice only", 0.0, ""}, "polled": []any{"for voice only", 0.0, ""}, "mine": []any{"", 0.0, "mine"},
+		"ordinary": []any{"typing here", "kept"}, "opened": []any{"kept", "", true, "typing here"},
 	})
+}
+
+// The conductor's ordinary view sends without looking at the place, so nothing
+// of this screen may get into its box, nor its own text into this one's.
+func TestTalkTextStaysOnItsScreen(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+micHarness+`
+const told = () => toasts.filter(m => m.includes('kept on the conductor screen') || m.includes('kept on its screen')).length;
+// own is what the ordinary view has, and what the screen gives back after it.
+const own = () => { const l = [S.current, S.talk, input.value, S.drafts.size]; openTalk(); show(); l.push(input.value, TK.mine === '', TK.kept); type(''); TK.kept = ''; toasts.length = 0; return l; };
+const opens = () => { goView(LOBBY); S.sessions = [other, session()]; openTalk(); show(); };
+finish(async () => {
+  await begin(); toasts.length = 0;
+  type('yes'); $('talkOpen').onclick(); out.told = told(); out.open = own();
+  type('yes'); goView('desk'); out.view = own();
+  type('yes'); WIDE.matches = true; talkTick(); WIDE.matches = false; out.wide = own();
+  // A session he started opens by itself.
+  S.awaitNew = { name: 'voice', draft: 'yes', until: NOW + 9000 }; type('yes'); awaitNewTick(); out.started = [S.current, input.value, S.drafts.size, TK.kept]; goView('desk'); out.startedOwn = own();
+  // Renamed under the screen: the text answers nothing the new name shows.
+  type('yes'); poll([other, { ...session(), name: 'desk-2' }]); out.renamed = [S.current, input.value, TK.mine === '']; goView('desk-2'); out.renamedOwn = [input.value, S.drafts.size, TK.kept]; TK.kept = ''; opens();
+  // Within the two seconds, and refused after he left.
+  await clear(); show(); type('yes'); tap(); goView('desk'); await advance(3000); out.undone = own();
+  await clear(); show(); type('yes'); tap(); await advance(1800); goView('desk'); last().no('moved', 'the conductor moved on'); await tick(); out.note = noteText(); out.refused = own();
+  // Said, and turned into words after he left.
+  await clear(); show(); await speak(); goView('desk'); await words('Yeah.'); out.said = own();
+  // What the line said of the text goes with it.
+  await clear(); show(); await speak(); await words('Yeah.'); out.line = [noteText()]; goView('desk'); out.line.push(noteText()); out.lineOwn = own();
+  // Refused with something new in the box, then left: once each, in order.
+  await clear(); show(); type('one'); tap(); await advance(1800); type('two'); goView('desk'); last().no('moved', 'x'); await tick(); openTalk(); show(); goView('desk'); openTalk(); goView(LOBBY); openTalk(); show(); out.both = [input.value.split('\n').sort().join(), TK.kept, S.drafts.size];
+  // What he writes in the ordinary view stays there, on the way in and back, also when it is refused after he left.
+  await clear(); goView('desk'); type('side'); openTalk(); show(); out.side = [input.value, S.drafts.get('desk')]; type('yes'); goView('desk'); out.sideOwn = input.value; openTalk(); show(); out.sideBack = [input.value, S.drafts.get('desk')];
+  giveBack('desk', 'late side', []); out.late = [input.value, S.drafts.get('desk')]; goView('desk'); out.lateOwn = [input.value, S.drafts.size];
+});
+`)
+	own := []any{"desk", false, "", 0.0, "yes", true, ""}
+	wantHarness(t, got, map[string]any{
+		"told": 1.0, "open": own, "view": own, "wide": own, "started": []any{"voice", "", 0.0, "yes"}, "startedOwn": own,
+		"renamed": []any{"desk-2", "yes", true}, "renamedOwn": []any{"", 0.0, "yes"},
+		"undone": own, "note": "the conductor moved on. Your message is kept on the conductor screen.", "refused": own, "said": []any{"desk", false, "", 0.0, "Yeah.", true, ""},
+		"line": []any{"Check the words, then tap Send.", ""}, "lineOwn": []any{"desk", false, "", 0.0, "Yeah.", true, ""},
+		"both": []any{"one,two", "", 0.0}, "side": []any{"", "side"}, "sideOwn": "side", "sideBack": []any{"yes", "side"},
+		"late": []any{"yes", "late side\nside"}, "lateOwn": []any{"late side\nside", 0.0},
+	})
+}
+
+// Safari before 16.4 can't read a lookbehind, and one it can't read stops the
+// whole script; before 17 and 15 it doesn't know the flags v and d.
+func TestRemotePageReadsInOldSafari(t *testing.T) {
+	flag := regexp.MustCompile(`[^\s<*/]/[gimsuy]*[vd][gimsuyvd]*([,;)]|\.(test|exec|source)\b)`)
+	for name, src := range map[string]string{"page": string(webRemoteHTML), "worklet": string(webTalkWorkletJS)} {
+		for i, line := range strings.Split(src, "\n") {
+			if strings.Contains(line, "(?<=") || strings.Contains(line, "(?<!") || flag.MatchString(line) {
+				t.Errorf("%s:%d: %s", name, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+	if !flag.MatchString("s.match(/[a]/gv)") || !flag.MatchString("/a/d.exec(s)") {
+		t.Error("the flags are not found")
+	}
 }
 
 // Something the conductor asks him to agree to holds back all he says, from
@@ -917,14 +976,14 @@ func TestTalkKeepsOtherTextApart(t *testing.T) {
 finish(async () => {
   reply('a'); poll([other]); goView(LOBBY); input.value = 'for the old one'; openTalk(); render();
   poll([other, session()]); out.came = [S.current, input.value];
-  type('for desk'); closeTalk(); out.left = [input.value, S.drafts.get('desk')];
+  type('for desk'); toasts.length = 0; closeTalk(); out.left = [input.value, TK.kept, toasts.some(m => m.includes('other text'))];
   // The conductor was there when he opened the screen.
-  S.drafts.clear(); openTalk(); show(); out.opened = [S.current, input.value];
+  TK.kept = ''; openTalk(); show(); out.opened = [S.current, input.value];
   // Its own view is not the place for it either.
-  $('talkOpen').onclick(); out.own = [S.current, S.talk, input.value]; goView('voice'); out.next = input.value;
+  $('talkOpen').onclick(); out.own = [S.current, S.talk, input.value]; toasts.length = 0; goView('voice'); out.next = [input.value, toasts.length];
 });
 `)
 	wantHarness(t, got, map[string]any{
-		"came": []any{"desk", ""}, "left": []any{"for the old one", "for desk"}, "opened": []any{"desk", ""}, "own": []any{"desk", false, ""}, "next": "for the old one",
+		"came": []any{"desk", ""}, "left": []any{"for the old one", "for desk", true}, "opened": []any{"desk", ""}, "own": []any{"desk", false, ""}, "next": []any{"for the old one", 1.0},
 	})
 }
