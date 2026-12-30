@@ -250,6 +250,16 @@ type model struct {
 	cmdWorktree string
 	// cmdWorktreePath is that worktree's root.
 	cmdWorktreePath string
+	// worktreesSeen are the roots of the launch repo's worktrees that the
+	// session has been in, oldest first (noteWorktrees). A cleared
+	// conversation leaves its work behind, so they outlast it.
+	worktreesSeen []string
+	// worktreesDropped: one of them had to make room, so they are not all.
+	worktreesDropped bool
+	// turnStart tells the newest event that set off a turn from any other,
+	// and turnTyped says that it was a prompt (lastTurnStart).
+	turnStart string
+	turnTyped bool
 
 	// worktreeTab is the tab label derived from the worktree this session
 	// created for itself — its name with dashes turned back into spaces. Set
@@ -612,8 +622,8 @@ type model struct {
 	teardownCwd string
 	// teardownAlso are the other places where the session has work, each of
 	// which has to be gone, or clean and pushed: a worktree it drives from the
-	// main checkout, and wherever it went after the target was captured
-	// (trackTeardownPlaces).
+	// main checkout, one it was in and left (otherPlaces), and wherever it
+	// went after the target was captured (trackTeardownPlaces).
 	teardownAlso []string
 	// teardownReopened: the gate had opened, and the session went on. What it
 	// did since is not covered by its worktree being gone.
@@ -766,13 +776,10 @@ type model struct {
 	// captureTeardownTarget), and as the directory `r` resets the tab from.
 	//
 	// mainCheckout is captured at startup for the same reason — there is no
-	// valid cwd left to run git from. It needs no session-cwd equivalent:
-	// captureTeardownTarget drops a session cwd that git places in another
-	// repository or in none, so this is normally still the right place to run
-	// `git worktree list`. That is not a guarantee: a cwd git could not place
-	// at arm time, or a worktree that had already vanished, is kept without
-	// being confirmed as this repo's (see cwdLeftLaunchRepo, which also uses
-	// this field to identify the launch repo).
+	// valid cwd left to run git from. It identifies the launch repo (see
+	// cwdLeftLaunchRepo), and is what has to be clean once the session's
+	// worktree is gone and it goes on. Whether a worktree is gone is asked of
+	// the repository that the worktree itself belongs to (linkedOwner).
 	//
 	// inWorktree describes workDir, and is likewise only the gate's fallback.
 	workDir      string
@@ -1023,6 +1030,8 @@ func (m *model) recomputeFromEvents(now time.Time) {
 	m.sessionBranch = lastGitBranch(m.allEvents, m.sessionBranch)
 	driven := commandWorktreeRoot(m.sessionCwd, m.allEvents, now)
 	m.cmdWorktree, m.cmdWorktreePath = driven.name, driven.path
+	m.noteWorktrees(m.allEvents)
+	m.turnStart, m.turnTyped = lastTurnStart(m.allEvents)
 	m.observeWorktreeTransition()
 }
 
@@ -2485,9 +2494,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// prompt the old reader never delivered, and a wrap-up in it must
 			// still arm just as a post-ready prompt must still disarm.
 			if transcriptSessionID(msg.activeJSONL) == m.sessionID {
-				prevTyped, prevSkill := m.lastTyped, m.lastWrapSkill
+				prevTyped, prevSkill, prevTurn := m.lastTyped, m.lastWrapSkill, m.turnStart
 				m.moveSession(msg.activeJSONL, msg.time)
 				m.autoArmTeardown(prevTyped, prevSkill, msg.time)
+				if m.teardown == teardownSent && m.turnAfterGone(prevTurn) {
+					m = m.reopenTeardownGate(msg.time)
+				}
 				if m.teardown == teardownReady && m.lastTyped != prevTyped &&
 					!m.typedTeardownCommand() {
 					m = m.reopenTeardownGate(msg.time)
@@ -2523,7 +2535,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		prevKind := m.state.Kind
 		// Captured before the recompute so the arming check below can see the
 		// EDGE rather than the value — see autoArmTeardown.
-		prevTyped, prevSkill := m.lastTyped, m.lastWrapSkill
+		prevTyped, prevSkill, prevTurn := m.lastTyped, m.lastWrapSkill, m.turnStart
 		// The armed stay settles against this poll's events before the
 		// recompute folds it into turnStays, so the state and its stay are
 		// published together below.
@@ -2538,7 +2550,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastUpdate = msg.time
 		m.autoArmTeardown(prevTyped, prevSkill, msg.time)
 		if m.teardown == teardownSent || m.teardown == teardownReady {
-			m.trackTeardownPlaces(msg.time)
+			m.trackTeardownPlaces()
 		}
 		// A ready gate is evidence gathered at the moment it opened, not a
 		// standing guarantee: if the session keeps going after that (a new
@@ -2551,9 +2563,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// prompt can be the same as the last.
 		switch m.teardown {
 		case teardownSent:
-			// The worktree went and the next prompt came before the turn was
+			// The worktree went and the next turn came before this one was
 			// ever seen to end.
-			if m.teardownGone && m.teardownSubmitted && m.lastTyped != prevTyped && !m.typedTeardownCommand() {
+			if m.turnAfterGone(prevTurn) {
 				return m.reopenTeardownGate(msg.time), allPub
 			}
 		case teardownReady:
@@ -3372,9 +3384,8 @@ func truncateRunes(s string, max int) string {
 // nothing to show.
 //
 // A cleanliness block names the directory it was read from — the basename of
-// the gate target or of another place the session works in, which is a
-// subdirectory's own name when the session sits below its checkout's root, and
-// nothing when no target is known: the gate may be judging a directory other
+// the gate target or of another place the session works in, and nothing when
+// no target is known: the gate may be judging a directory other
 // than the one the user is looking at, and "dirty tree" alone sends them to
 // check the wrong one.
 func (m model) teardownChipText(now time.Time) string {
@@ -4834,9 +4845,89 @@ func (m *model) captureTeardownTarget() {
 	m.teardownCwd = m.sessionCwd
 	m.teardownAlso, m.teardownReopened = nil, false
 	m.teardownGone, m.teardownProved = false, false
-	if m.drivesWorktree() {
-		m.addTeardownPlace(m.cmdWorktreePath)
+	m.teardownGuess = m.teardownGuess || m.worktreesDropped
+	for _, dir := range m.otherPlaces() {
+		m.addTeardownPlace(dir)
 	}
+}
+
+// otherPlaces are the worktrees that the session works in or has worked in
+// besides the one it may be in now: the one it drives, "" when its path is not
+// known, and those it was in that are still there.
+func (m model) otherPlaces() []string {
+	var dirs []string
+	if m.drivesWorktree() {
+		dirs = append(dirs, m.cmdWorktreePath)
+	}
+	for _, dir := range m.worktreesSeen {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// worktreesSeenMax is how many worktrees noteWorktrees keeps.
+const worktreesSeenMax = 16
+
+// noteWorktrees remembers the worktrees that the session was in during events.
+// One of another repository is left out: a session that only had a look there
+// would be held to work that is not its own.
+func (m *model) noteWorktrees(events []Event) {
+	gone := func(dir string) bool { _, err := os.Stat(dir); return os.IsNotExist(err) }
+	looked := map[string]bool{}
+	for _, e := range events {
+		if e.IsSidechain || e.Cwd == "" || looked[e.Cwd] {
+			continue
+		}
+		looked[e.Cwd] = true
+		root, linked := checkoutOf(e.Cwd)
+		if !linked || slices.Contains(m.worktreesSeen, root) {
+			continue
+		}
+		if owner, _ := linkedOwner(root); m.mainCheckout != "" && !samePath(owner, m.mainCheckout) {
+			continue
+		}
+		if gone(root) {
+			continue
+		}
+		seen := append(slices.Clone(m.worktreesSeen), root)
+		if len(seen) > worktreesSeenMax {
+			seen = slices.DeleteFunc(seen, gone)
+		}
+		if len(seen) > worktreesSeenMax {
+			seen, m.worktreesDropped = seen[1:], true
+		}
+		m.worktreesSeen = seen
+	}
+}
+
+// lastTurnStart identifies the newest event that set off a turn, "" for none:
+// a prompt (typed), or a background task's notification.
+func lastTurnStart(events []Event) (start string, typed bool) {
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.Type != "user" || e.IsSidechain {
+			continue
+		}
+		typed := genuinePrompt(e)
+		if typed || strings.HasPrefix(strings.TrimSpace(e.UserText), bgNotificationPrefix) && !bgCutOffNotice(e) {
+			return e.Timestamp + " " + e.UserText, typed
+		}
+	}
+	return "", false
+}
+
+// turnAfterGone reports whether a turn has started since the one of prevTurn
+// with the worktree already gone, other than the wrap-up's. What it does is not
+// covered by the worktree being gone.
+func (m model) turnAfterGone(prevTurn string) bool {
+	if !m.teardownSubmitted || !m.teardownInWorktree || m.turnStart == "" || m.turnStart == prevTurn ||
+		m.turnTyped && m.typedTeardownCommand() {
+		return false
+	}
+	_, err := os.Stat(m.teardownWorkDir)
+	return m.teardownGone || os.IsNotExist(err)
 }
 
 // drivesWorktree reports whether the session works in a worktree by its path,
@@ -4857,31 +4948,28 @@ func (m *model) addTeardownPlace(dir string) {
 // trackTeardownPlaces adds the places the session has gone to work in since the
 // target was captured. The main checkout is not one while a wrap-up removes the
 // worktree, since that is where it leaves the session.
-func (m *model) trackTeardownPlaces(now time.Time) {
-	target := worktreeRootFor(m.teardownWorkDir, now)
-	if m.drivesWorktree() && m.cmdWorktreePath != target {
-		m.addTeardownPlace(m.cmdWorktreePath)
+func (m *model) trackTeardownPlaces() {
+	for _, dir := range m.otherPlaces() {
+		m.addTeardownPlace(dir)
 	}
+	m.teardownGuess = m.teardownGuess || m.worktreesDropped
 	if m.sessionCwd == m.teardownCwd {
 		return
 	}
 	m.teardownCwd = m.sessionCwd
 	wd, inWorktree, guess := teardownTarget(m.sessionCwd, m.workDir, m.mainCheckout, m.inWorktree)
-	m.teardownGuess = guess
+	m.teardownGuess = guess || m.worktreesDropped
 	if guess {
 		return
 	}
-	if inWorktree {
-		wd = worktreeRootFor(wd, now)
-	}
-	if wd != target && (inWorktree || m.teardownInWorktree && m.teardownReopened) {
+	if inWorktree || m.teardownInWorktree && m.teardownReopened {
 		m.addTeardownPlace(wd)
 	}
 }
 
 // readyProbeCmd takes a reading of the gate as it is armed now.
 func (m model) readyProbeCmd() tea.Cmd {
-	return tagTeardownProbe(m.teardownGen, teardownProbeCmd(m.teardownWorkDir, m.mainCheckout,
+	return tagTeardownProbe(m.teardownGen, teardownProbeCmd(m.teardownWorkDir,
 		m.teardownAuto && !m.teardownInWorktree, m.teardownAlso...))
 }
 
@@ -4950,10 +5038,11 @@ func (m model) shutTeardownGate(reason, dir string, now time.Time) model {
 // (sessionCwd is ""), where the head's launch directory is the best available
 // guess and is exactly right for a non-worktree session.
 //
-// Symlinks are resolved because worktreeListed compares cleaned, resolved
-// paths: git prints resolved paths, and on macOS a transcript cwd under
-// /var/... is really /private/var/..., which would otherwise never match and
-// would leave the gate permanently shut.
+// It is the root of the checkout, whichever directory inside it the session sits
+// in, and also when that one was deleted: git lists worktrees by their roots, so
+// any other path in one would pass for a worktree that is gone. Symlinks are
+// resolved for the same reason: git prints resolved paths, and on macOS a
+// transcript cwd under /var/... is really /private/var/....
 //
 // The session's cwd is only authoritative while it is still in the repo the
 // session was launched in. The transcript cwd follows every shell `cd`, so a
@@ -4966,18 +5055,23 @@ func teardownTarget(sessionCwd, workDir, mainCheckout string, launchInWorktree b
 	if wd == "" {
 		wd, guess = workDir, true
 	}
-	if resolved, err := filepath.EvalSymlinks(wd); err == nil {
-		wd = resolved
-	}
-	inWorktree = worktreeNameForCwd(wd) != ""
-	if cwdLeftLaunchRepo(wd, inWorktree, workDir, mainCheckout) {
-		return workDir, launchInWorktree, true
+	wd, inWorktree = checkoutRoot(wd)
+	if launch, _ := checkoutRoot(workDir); cwdLeftLaunchRepo(wd, inWorktree, launch, mainCheckout) {
+		return launch, launchInWorktree, true
 	}
 	return wd, inWorktree, guess
 }
 
-// cwdLeftLaunchRepo reports whether cwd, the session's resolved working
-// directory, is outside the repository the head was launched in (workDir,
+// checkoutRoot is checkoutOf with dir itself, resolved, where there is none.
+func checkoutRoot(dir string) (root string, linked bool) {
+	if root, linked = checkoutOf(dir); root == "" && dir != "" {
+		root = resolveDir(dir)
+	}
+	return root, linked
+}
+
+// cwdLeftLaunchRepo reports whether cwd, the root of the checkout the session
+// sits in or else its resolved working directory, is outside the repository the head was launched in (workDir,
 // whose main checkout is mainCheckout).
 //
 // A head with no known launch checkout — launched outside any repo, or whose
@@ -4992,8 +5086,9 @@ func teardownTarget(sessionCwd, workDir, mainCheckout string, launchInWorktree b
 //   - Git places the cwd in another repository: left.
 //   - Git's discovery finds no repository above the cwd: left. There is no
 //     tree to judge.
-//   - The cwd is gone. If it is recognizably a worktree — by its
-//     `.claude/worktrees/` path, or a name cached while it was alive — it is
+//   - The cwd is gone, and no checkout is left around it. If it is known to
+//     have been a worktree — by its `.claude/worktrees/` path, or from when it
+//     was alive (linkedOwners) — it is
 //     exactly the target the worktree gate needs, so it stays (it is taken to
 //     be this session's own: a vanished worktree cannot be attributed to a
 //     repo). A vanished directory not known to be a worktree, which includes
@@ -5007,10 +5102,10 @@ func teardownTarget(sessionCwd, workDir, mainCheckout string, launchInWorktree b
 //     block for as long as git cannot answer, and judge the session's cwd as
 //     before once it can.
 //
-// The cost of falling back is stated plainly: work the session did somewhere
-// its cwd no longer points — another repository, or a linked worktree of this
-// one that it has since `cd`'d out of the repo from — is not judged. The gate
-// vouches for the launch checkout, not for everything the shell visited.
+// The cost of falling back is stated plainly: work the session did in another
+// repository is not judged. The gate vouches for the launch checkout and the
+// worktrees of its repository that the session was seen in (otherPlaces), not
+// for everything the shell visited.
 func cwdLeftLaunchRepo(cwd string, inWorktree bool, workDir, mainCheckout string) bool {
 	if workDir == "" || mainCheckout == "" || cwd == workDir {
 		return false
@@ -5070,13 +5165,13 @@ func (m model) teardownProbeDue(now time.Time) bool {
 // only be at work in another checkout, so until it is seen there the main one
 // has to be clean and pushed.
 func (m model) reopenTeardownGate(now time.Time) model {
-	was, inWorktree, also := worktreeRootFor(m.teardownWorkDir, now), m.teardownInWorktree, m.teardownAlso
+	was, inWorktree, also := m.teardownWorkDir, m.teardownInWorktree, m.teardownAlso
 	m.captureTeardownTarget()
 	m.teardownReopened = true
 	for _, dir := range also {
 		m.addTeardownPlace(dir)
 	}
-	target := worktreeRootFor(m.teardownWorkDir, now)
+	target := m.teardownWorkDir
 	if target != was {
 		m.addTeardownPlace(was)
 	}

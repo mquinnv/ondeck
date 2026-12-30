@@ -157,8 +157,8 @@ func TestTeardownTargetKeepsSubdirectoryOfLaunchCheckout(t *testing.T) {
 
 	got, _ := pollPrompt(m, "/done", time.Now())
 
-	if got.teardownWorkDir != sub {
-		t.Errorf("gate target = %q, want %q (same repo as the launch checkout)", got.teardownWorkDir, sub)
+	if got.teardownWorkDir != launch {
+		t.Errorf("gate target = %q, want its checkout %q", got.teardownWorkDir, launch)
 	}
 }
 

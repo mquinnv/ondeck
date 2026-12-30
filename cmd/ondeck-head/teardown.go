@@ -145,29 +145,41 @@ func repoOwnerOf(dir string) (owner string, placement repoPlacement) {
 	return filepath.Dir(common), repoOwned
 }
 
-// worktreeIsGone reports whether the session's worktree has been torn down.
+// worktreeIsGone reports whether dir, the root of a linked worktree, has been
+// torn down.
 //
 // Two ways to be gone, because a wrap-up may do either: the directory is
 // deleted (the common case — `git worktree remove`), or the directory survives
-// but git no longer registers it. Anything unclear — no main checkout captured,
-// git unavailable, a stat error that isn't "not exist" — reports NOT gone. The
-// gate this feeds guards a kill-session, so uncertainty must hold it shut.
-func worktreeIsGone(ctx context.Context, workDir, mainCheckout string) bool {
-	if workDir == "" {
+// but git no longer registers it, in the repository that it belonged to.
+// Anything unclear reports NOT gone: a directory that is not known to have been
+// a worktree's root (linkedOwner), git unavailable, a stat error that isn't
+// "not exist". The gate this feeds guards a kill-session, so uncertainty must
+// hold it shut.
+func worktreeIsGone(ctx context.Context, dir string) bool {
+	if dir == "" {
 		return false
 	}
-	if _, err := os.Stat(workDir); os.IsNotExist(err) {
+	owner, ok := linkedOwner(dir)
+	if !ok {
+		return false
+	}
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return true
 	}
-	if mainCheckout == "" {
-		return false
+	// Its own link to a git directory that is there outweighs a list that
+	// may spell the path in another way.
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		gitDir, linked := linkedGitDir(dir)
+		if _, err := os.Stat(gitDir); !linked || !os.IsNotExist(err) {
+			return false
+		}
 	}
-	out, err := gitCmd(ctx, mainCheckout,
+	out, err := gitCmd(ctx, owner,
 		"worktree", "list", "--porcelain").Output()
 	if err != nil {
 		return false
 	}
-	return !worktreeListed(string(out), workDir)
+	return !worktreeListed(string(out), dir)
 }
 
 // gitCleanReason reports why dir's checkout is not provably wrapped up: a
@@ -1203,7 +1215,7 @@ func teardownSend(selfPane, paneDir, text string, kind teardownSendKind, cancell
 // checkClean selects the auto/non-worktree evidence (git cleanliness) instead
 // of worktree-goneness; both run under the same deadline. also are the other
 // places the session works in (model.teardownAlso).
-func teardownProbeCmd(workDir, mainCheckout string, checkClean bool, also ...string) tea.Cmd {
+func teardownProbeCmd(workDir string, checkClean bool, also ...string) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 		defer cancel()
@@ -1211,10 +1223,10 @@ func teardownProbeCmd(workDir, mainCheckout string, checkClean bool, also ...str
 		if checkClean {
 			msg.cleanReason, msg.checkedClean = gitCleanReason(ctx, workDir), true
 		} else {
-			msg.worktreeGone = worktreeIsGone(ctx, workDir, mainCheckout)
+			msg.worktreeGone = worktreeIsGone(ctx, workDir)
 		}
 		for _, dir := range also {
-			if msg.alsoReason = placeReason(dir, mainCheckout); msg.alsoReason != "" {
+			if msg.alsoReason = placeReason(dir); msg.alsoReason != "" {
 				msg.alsoDir = dir
 				break
 			}
@@ -1226,10 +1238,10 @@ func teardownProbeCmd(workDir, mainCheckout string, checkClean bool, also ...str
 // placeReason is why the work in dir could be lost, "" when dir is a worktree
 // that is gone or a checkout that is clean and pushed. It has a deadline of its
 // own.
-func placeReason(dir, mainCheckout string) string {
+func placeReason(dir string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
 	defer cancel()
-	if worktreeIsGone(ctx, dir, mainCheckout) {
+	if worktreeIsGone(ctx, dir) {
 		return ""
 	}
 	return gitCleanReason(ctx, dir)

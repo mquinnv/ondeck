@@ -2552,7 +2552,7 @@ func probingTickModel(t *testing.T, gen int) model {
 	m.teardownGen = gen
 	m.teardownSubmitted = true
 	m.teardownAt = time.Now()
-	m.teardownWorkDir = filepath.Join(t.TempDir(), "gone")
+	m.teardownWorkDir = filepath.Join(t.TempDir(), ".claude", "worktrees", "gone")
 	m.publishedClosing = closingPublishValue(m.teardown, false)
 	return m
 }

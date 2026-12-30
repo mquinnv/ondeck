@@ -2240,7 +2240,7 @@ func TestUnpinnedAllowsRename(t *testing.T) {
 
 // r pins, and pinning issues the reset.
 func TestKeyRPins(t *testing.T) {
-	m := model{ready: true, width: 80, height: 4, selfPane: "%3", workDir: "/tmp/repo"}
+	m := model{ready: true, width: 80, height: 4, selfPane: "%3", workDir: "/gone/repo"}
 	got, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	gm := got.(model)
 	if !gm.tabPinned {
@@ -2485,10 +2485,10 @@ func teardownTestModel() model {
 		height:             4,
 		selfPane:           "%1",
 		paneDir:            "/tmp/panemap",
-		workDir:            "/tmp/repo",
+		workDir:            "/gone/repo",
 		inWorktree:         false,
-		sessionCwd:         "/tmp/repo/.claude/worktrees/wt",
-		teardownWorkDir:    "/tmp/repo/.claude/worktrees/wt",
+		sessionCwd:         "/gone/repo/.claude/worktrees/wt",
+		teardownWorkDir:    "/gone/repo/.claude/worktrees/wt",
 		teardownInWorktree: true,
 		teardownCmdText:    "/done",
 		state:              State{Kind: StateIdle},
@@ -2632,7 +2632,7 @@ func TestTeardownAutoArmsFromTypedCommand(t *testing.T) {
 			if !got.teardownAuto {
 				t.Error("auto = false; the chip would not say the head armed itself")
 			}
-			if got.teardownWorkDir != "/tmp/repo/.claude/worktrees/wt" {
+			if got.teardownWorkDir != "/gone/repo/.claude/worktrees/wt" {
 				t.Errorf("gate target = %q, want the session's worktree", got.teardownWorkDir)
 			}
 			if !got.teardownInWorktree {
@@ -2716,7 +2716,7 @@ func TestUpdateDataMsgSameSessionMovePreservesTeardown(t *testing.T) {
 	if !got.teardownAuto || !got.teardownSubmitted {
 		t.Error("teardown evidence lost across the move")
 	}
-	if got.teardownWorkDir != "/tmp/repo/.claude/worktrees/wt" {
+	if got.teardownWorkDir != "/gone/repo/.claude/worktrees/wt" {
 		t.Errorf("gate target = %q, want it preserved", got.teardownWorkDir)
 	}
 	if got.jsonlPath != newp {
@@ -2777,7 +2777,7 @@ func TestUpdateDataMsgMoveArmsWrapUpFromReseed(t *testing.T) {
 		}
 	}
 	newp := filepath.Join(newDir, "sess-1.jsonl")
-	if err := os.WriteFile(newp, []byte(`{"type":"user","timestamp":"2026-08-13T14:50:00Z","cwd":"/tmp/repo/.claude/worktrees/wt","message":{"content":"<command-message>done</command-message>\n<command-name>/done</command-name>"}}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(newp, []byte(`{"type":"user","timestamp":"2026-08-13T14:50:00Z","cwd":"/gone/repo/.claude/worktrees/wt","message":{"content":"<command-message>done</command-message>\n<command-name>/done</command-name>"}}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2797,7 +2797,7 @@ func TestUpdateDataMsgMoveArmsWrapUpFromReseed(t *testing.T) {
 	if !got.teardownAuto {
 		t.Error("auto = false; the head armed itself and the chip must say so")
 	}
-	if got.teardownWorkDir != "/tmp/repo/.claude/worktrees/wt" {
+	if got.teardownWorkDir != "/gone/repo/.claude/worktrees/wt" {
 		t.Errorf("gate target = %q, want the worktree cwd from the reseeded ring", got.teardownWorkDir)
 	}
 }
@@ -2821,8 +2821,8 @@ func TestTeardownAutoArmCapturesRealNonWorktreeTarget(t *testing.T) {
 	if got.teardownInWorktree {
 		t.Error("inWorktree = true for a plain directory")
 	}
-	if got.teardownWorkDir != dir {
-		t.Errorf("teardownWorkDir = %q, want %q", got.teardownWorkDir, dir)
+	if want := resolveDir(dir); got.teardownWorkDir != want {
+		t.Errorf("teardownWorkDir = %q, want %q", got.teardownWorkDir, want)
 	}
 }
 
@@ -3705,15 +3705,15 @@ func TestPinnedChipUnaffectedWhenIdle(t *testing.T) {
 // wrap-up actually succeeded.
 func TestTeardownArmsAgainstSessionCwdNotHeadCwd(t *testing.T) {
 	m := teardownTestModel()
-	m.workDir = "/tmp/repo" // where the head was launched: the main checkout
+	m.workDir = "/gone/repo" // where the head was launched: the main checkout
 	m.inWorktree = false
-	m.sessionCwd = "/tmp/repo/.claude/worktrees/floating-harp" // where claude went
+	m.sessionCwd = "/gone/repo/.claude/worktrees/floating-harp" // where claude went
 	m.teardownWorkDir = ""
 	m.teardownInWorktree = false
 
 	got, _ := m.teardownKey()
 
-	if got.teardownWorkDir != "/tmp/repo/.claude/worktrees/floating-harp" {
+	if got.teardownWorkDir != "/gone/repo/.claude/worktrees/floating-harp" {
 		t.Errorf("teardownWorkDir = %q, want the session's cwd", got.teardownWorkDir)
 	}
 	if !got.teardownInWorktree {
@@ -3727,7 +3727,7 @@ func TestTeardownArmsAgainstSessionCwdNotHeadCwd(t *testing.T) {
 // right for a session that never entered a worktree.
 func TestTeardownFallsBackToHeadCwd(t *testing.T) {
 	m := teardownTestModel()
-	m.workDir = "/tmp/repo"
+	m.workDir = "/gone/repo"
 	m.inWorktree = false
 	m.sessionCwd = ""
 	m.teardownWorkDir = ""
@@ -3735,8 +3735,8 @@ func TestTeardownFallsBackToHeadCwd(t *testing.T) {
 
 	got, _ := m.teardownKey()
 
-	if got.teardownWorkDir != "/tmp/repo" {
-		t.Errorf("teardownWorkDir = %q, want the startup capture %q", got.teardownWorkDir, "/tmp/repo")
+	if got.teardownWorkDir != "/gone/repo" {
+		t.Errorf("teardownWorkDir = %q, want the startup capture %q", got.teardownWorkDir, "/gone/repo")
 	}
 	if got.teardownInWorktree {
 		t.Error("teardownInWorktree = true for a non-worktree launch directory")
@@ -4463,7 +4463,7 @@ func TestChipSegmentWideRunes(t *testing.T) {
 func TestStateLineShowsBothChips(t *testing.T) {
 	m := model{ready: true, width: 120, height: 2,
 		state: State{Kind: StateIdle}, sessionBranch: "lobby-preview",
-		sessionCwd: "/tmp/repo/.claude/worktrees/align-context-meters"}
+		sessionCwd: "/gone/repo/.claude/worktrees/align-context-meters"}
 	line := ansi.Strip(renderStateLine(m, time.Now()))
 	for _, want := range []string{"⎇ lobby-preview", "⌂ align-context-meters"} {
 		if !strings.Contains(line, want) {
@@ -4491,12 +4491,12 @@ func TestStateLineNeverRendersNamelessChip(t *testing.T) {
 		"worktree, branch not yet polled": {
 			state:      State{Kind: StateIdle, Since: now.Add(-30 * time.Second)},
 			modelName:  "claude-opus-5",
-			sessionCwd: "/tmp/repo/.claude/worktrees/align-context-meters",
+			sessionCwd: "/gone/repo/.claude/worktrees/align-context-meters",
 		},
 		"branch and worktree": {
 			state:     State{Kind: StateIdle, Since: now.Add(-30 * time.Second)},
 			modelName: "claude-opus-5", sessionBranch: "lobby-preview",
-			sessionCwd: "/tmp/repo/.claude/worktrees/align-context-meters",
+			sessionCwd: "/gone/repo/.claude/worktrees/align-context-meters",
 		},
 		"no worktree warning": {
 			state:     State{Kind: StateIdle, Since: now.Add(-30 * time.Second)},
@@ -4507,7 +4507,7 @@ func TestStateLineNeverRendersNamelessChip(t *testing.T) {
 		"wide-rune names": {
 			state:     State{Kind: StateIdle, Since: now.Add(-30 * time.Second)},
 			modelName: "claude-opus-5", sessionBranch: strings.Repeat("囲", 12),
-			sessionCwd: "/tmp/repo/.claude/worktrees/" + strings.Repeat("宽", 12),
+			sessionCwd: "/gone/repo/.claude/worktrees/" + strings.Repeat("宽", 12),
 		},
 	}
 	forbidden := []string{"⎇ …", "⌂ …", "⎇…", "⌂…"}
@@ -4565,7 +4565,7 @@ func TestStatusLinesNeverExceedWidth(t *testing.T) {
 	for _, width := range []int{10, 20, 40, 80, 120} {
 		m := model{ready: true, width: width, height: 2, state: State{Kind: StateIdle},
 			modelName: "claude-opus-5", sessionBranch: strings.Repeat("囲", 12),
-			sessionCwd: "/tmp/repo/.claude/worktrees/" + strings.Repeat("宽", 12)}
+			sessionCwd: "/gone/repo/.claude/worktrees/" + strings.Repeat("宽", 12)}
 		if got := lipgloss.Width(renderStateLine(m, time.Now())); got > width {
 			t.Errorf("renderStateLine(width=%d) measures %d", width, got)
 		}

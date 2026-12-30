@@ -150,14 +150,14 @@ func TestTeardownTargetKeepsSameRepoCwdWhenLaunchedInWorktree(t *testing.T) {
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, cwd := range []string{sub, mainCheckout} {
+	for cwd, want := range map[string]string{sub: launchWorktree, mainCheckout: mainCheckout} {
 		m := launchedIn(launchWorktree)
 		m.sessionCwd = cwd
 
 		got, _ := m.teardownKey()
 
-		if got.teardownWorkDir != cwd {
-			t.Errorf("gate target = %q, want the session cwd %q", got.teardownWorkDir, cwd)
+		if got.teardownWorkDir != want {
+			t.Errorf("gate target = %q, want the checkout %q", got.teardownWorkDir, want)
 		}
 	}
 }

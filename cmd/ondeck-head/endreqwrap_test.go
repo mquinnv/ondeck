@@ -193,7 +193,7 @@ func TestWrapCleanStrictBar(t *testing.T) {
 	for _, phase := range []teardownPhase{teardownIdle, teardownReady} {
 		m := teardownTestModel()
 		m.startedAt = start
-		m.sessionCwd, m.teardownWorkDir, m.teardownInWorktree = "/tmp/repo", "/tmp/repo", false
+		m.sessionCwd, m.teardownWorkDir, m.teardownInWorktree = "/gone/repo", "/gone/repo", false
 		m.teardown = phase
 		m, _ = m.handleEndRequest(endRequestValue(endVerbWrapClean, now), now)
 		if got, want := m.teardownChipText(now), "⏻ wrapping up…"+teardownEscHint; got != want {
@@ -279,7 +279,7 @@ func wrapCleanArmed(t *testing.T, now time.Time, verb endVerb) (model, tea.Cmd) 
 	m := teardownTestModel()
 	m.paneDir = t.TempDir()
 	m.startedAt = now.Add(-time.Minute)
-	m.sessionCwd, m.teardownInWorktree = "/tmp/repo", false
+	m.sessionCwd, m.teardownInWorktree = "/gone/repo", false
 	m, cmd := m.handleEndRequest(endRequestValue(verb, now), now)
 	if m.teardown != teardownSent || m.teardownSubmitted {
 		t.Fatalf("phase %v submitted %v, want a wrap-up on its way", m.teardown, m.teardownSubmitted)

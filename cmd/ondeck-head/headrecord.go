@@ -208,9 +208,12 @@ func (m model) heartbeatCmd(dir string, now time.Time) tea.Cmd {
 	if m.teardown == teardownSent {
 		also = m.teardownAlso
 	}
-	if m.drivesWorktree() && !slices.Contains(also, m.cmdWorktreePath) {
-		also = append(slices.Clone(also), m.cmdWorktreePath)
+	for _, dir := range m.otherPlaces() {
+		if !slices.Contains(also, dir) {
+			also = append(slices.Clone(also), dir)
+		}
 	}
+	dropped := m.worktreesDropped
 	// A place that has no name can't be looked at, so neither can the work.
 	known := !slices.Contains(also, "")
 	return func() tea.Msg {
@@ -224,7 +227,12 @@ func (m model) heartbeatCmd(dir string, now time.Time) tea.Cmd {
 				}
 			}
 		}
-		if wd, _, guess := teardownTarget(cwd, workDir, mainCheckout, inWorktree); !guess && known {
+		if wd, _, guess := teardownTarget(cwd, workDir, mainCheckout, inWorktree); !guess && known && !dropped {
+			also := slices.DeleteFunc(slices.Clone(also), func(dir string) bool { return dir == wd })
+			// The transcript can be filed under a directory inside it.
+			if dir := resolveDir(cwd); isDir(dir) {
+				wd = dir
+			}
 			r.WorkDir, r.WorkAlso = wd, also
 		}
 		return writeRecordCmd(selfPane, dir, r, now)()

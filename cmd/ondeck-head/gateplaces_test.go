@@ -381,3 +381,242 @@ func TestGateElsewhereIsUnchecked(t *testing.T) {
 		t.Errorf("published %q", got)
 	}
 }
+
+// Git lists worktrees by their roots, and a session can sit anywhere in one.
+func TestGateInASubdirectory(t *testing.T) {
+	shut := func(t *testing.T, g *gate, chip string) {
+		t.Helper()
+		g.settle()
+		g.want(teardownSent, chip)
+		if got := g.ask(endVerbEndClean); got != "not ready" {
+			t.Errorf("endclean: %q", got)
+		}
+	}
+	sub := func(t *testing.T, dir string) string {
+		t.Helper()
+		sub := filepath.Join(dir, "cmd")
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return sub
+	}
+	// plain is a worktree with nothing in its path to tell it by.
+	plain := func(t *testing.T, main string) string {
+		tree := filepath.Join(filepath.Dir(main), "beside")
+		runGitTest(t, main, "worktree", "add", "-q", "--track", "-b", "beside", tree, "origin/main")
+		return tree
+	}
+	for _, native := range []bool{true, false} {
+		for _, deleted := range []bool{false, true} {
+			main, tree := gateRepo(t)
+			if !native {
+				tree = plain(t, main)
+			}
+			soil(t, tree)
+			dir := sub(t, tree)
+			g := newGate(t, main, dir)
+			if deleted {
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.turn(dir, "/done")
+			shut(t, g, "worktree still present")
+			runGitTest(t, main, "worktree", "remove", "--force", tree)
+			g.settle()
+			g.want(teardownReady, "press x")
+			if got := g.ask(endVerbEndClean); got != "" {
+				t.Errorf("native %v, deleted %v: endclean: %q", native, deleted, got)
+			}
+		}
+	}
+	t.Run("of the main checkout", func(t *testing.T) {
+		main, _ := gateRepo(t)
+		dir := sub(t, main)
+		g := newGate(t, main, dir)
+		g.turn(dir, "/done")
+		g.settle()
+		g.want(teardownReady, "press x")
+		soil(t, dir)
+		g.turn(dir, "one more thing")
+		shut(t, g, "dirty tree in main")
+		g.turn(main, "and in the root")
+		shut(t, g, "dirty tree in main")
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		soil(t, main)
+		g.turn(dir, "and gone")
+		shut(t, g, "dirty tree in main")
+	})
+	t.Run("through a symlink", func(t *testing.T) {
+		main, tree := gateRepo(t)
+		soil(t, tree)
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(main, link); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(link, ".claude", "worktrees", "w", "cmd") // not there
+		g := newGate(t, main, dir)
+		g.turn(dir, "/done")
+		shut(t, g, "worktree still present")
+		runGitTest(t, main, "worktree", "remove", "--force", tree)
+		g.settle()
+		g.want(teardownReady, "press x")
+	})
+}
+
+// Only what is known to have been a worktree can be gone. Anything else that
+// git does not list is looked at.
+func TestPlaceReasonGoneOnlyForAWorktree(t *testing.T) {
+	main, tree := gateRepo(t)
+	other, theirs := gateRepo(t)
+	soil(t, theirs)
+	linkedWorktreeRoots(other, time.Now())
+	for dir, want := range map[string]string{
+		tree:                               "",
+		theirs:                             "dirty tree",
+		filepath.Join(main, "never-there"): "probe failed",
+		t.TempDir():                        "probe failed",
+	} {
+		if got := placeReason(dir); got != want {
+			t.Errorf("%s: %q, want %q", dir, got, want)
+		}
+	}
+	runGitTest(t, other, "worktree", "remove", "--force", theirs)
+	if got := placeReason(theirs); got != "" {
+		t.Errorf("another repository's, removed: %q", got)
+	}
+	soil(t, main)
+	sub := filepath.Join(main, "cmd")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := placeReason(sub); got != "dirty tree" {
+		t.Errorf("a subdirectory: %q", got)
+	}
+}
+
+// A session that wandered into another repository and drives a worktree there
+// is held to that one as well.
+func TestGateChecksAWorktreeOfAnotherRepository(t *testing.T) {
+	main, _ := gateRepo(t)
+	other, theirs := gateRepo(t)
+	soil(t, theirs)
+	g := newGate(t, main, other)
+	g.run(other, "git -C "+theirs+" status", "git -C "+theirs+" add f", "git -C "+theirs+" diff")
+	g.turn(other, "/done")
+	g.settle()
+	g.want(teardownSent, "dirty tree in w")
+}
+
+// The heartbeat goes on naming the directory itself, which can be the one that
+// the transcript is filed under.
+func TestHeartbeatNamesASubdirectory(t *testing.T) {
+	main, tree := gateRepo(t)
+	sub := filepath.Join(tree, "cmd")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g := newGate(t, main, sub)
+	g.sessionID = "abc"
+	for _, want := range []string{sub, tree} {
+		dir := t.TempDir()
+		g.heartbeatCmd(dir, time.Now())()
+		if recs := readSessionRecords(dir); len(recs) != 1 || recs[0].Rec.WorkDir != want || len(recs[0].Rec.WorkAlso) != 0 {
+			t.Errorf("want %s: %+v", want, recs)
+		}
+		os.Remove(sub)
+	}
+}
+
+// A worktree that the session left before its wrap-up still has its work in it.
+func TestGateChecksAWorktreeItLeft(t *testing.T) {
+	main, tree := gateRepo(t)
+	second := gateTree(t, main, "v")
+	_, theirs := gateRepo(t)
+	soil(t, tree)
+	soil(t, theirs)
+	g := newGate(t, main, main)
+	// In and out again between two polls, and only looked at elsewhere.
+	g.poll(Event{Type: "assistant", UserText: "Edited.", Cwd: tree}, Event{Type: "assistant", UserText: "Looked.", Cwd: theirs}, Event{Type: "assistant", UserText: "Back.", Cwd: main})
+	g.turn(second, "now here")
+	g.turn(main, "/done")
+	g.settle()
+	g.want(teardownSent, "dirty tree in w")
+	runGitTest(t, main, "worktree", "remove", "--force", tree)
+	g.settle()
+	g.want(teardownReady, "press x")
+	soil(t, second)
+	g.settle()
+	g.want(teardownSent, "dirty tree in v")
+
+	// A cleared conversation leaves it behind just the same.
+	g.switchSession(filepath.Join(t.TempDir(), "next.jsonl"), g.now)
+	g.turn(main, "/done")
+	g.settle()
+	g.want(teardownSent, "dirty tree in v")
+}
+
+// The list of them is bounded. What is dropped from it can't be vouched for.
+func TestWorktreesSeenAreBounded(t *testing.T) {
+	main, _ := gateRepo(t)
+	g := newGate(t, main, main)
+	note := func(dirs ...string) {
+		var events []Event
+		for _, d := range dirs {
+			events = append(events, Event{Type: "assistant", Cwd: d})
+		}
+		g.noteWorktrees(events)
+	}
+	var gone, here []string
+	for i := range worktreesSeenMax + 1 {
+		gone = append(gone, filepath.Join(main, ".claude", "worktrees", "gone"+string(rune('a'+i))))
+	}
+	note(gone...)
+	if len(g.worktreesSeen) != 0 || g.worktreesDropped {
+		t.Errorf("gone ones: %d, dropped %v", len(g.worktreesSeen), g.worktreesDropped)
+	}
+	for i := range worktreesSeenMax + 1 {
+		d := filepath.Join(main, ".claude", "worktrees", "here"+string(rune('a'+i)))
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		here = append(here, d)
+	}
+	note(here[:worktreesSeenMax]...)
+	if err := os.Remove(here[3]); err != nil {
+		t.Fatal(err)
+	}
+	note(here[worktreesSeenMax])
+	if len(g.worktreesSeen) != worktreesSeenMax || g.worktreesDropped {
+		t.Errorf("one was gone: %d, dropped %v", len(g.worktreesSeen), g.worktreesDropped)
+	}
+	if err := os.Mkdir(here[3], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	note(here[3])
+	if len(g.worktreesSeen) != worktreesSeenMax || !g.worktreesDropped {
+		t.Errorf("one too many: %d, dropped %v", len(g.worktreesSeen), g.worktreesDropped)
+	}
+	if g.captureTeardownTarget(); !g.teardownGuess {
+		t.Error("vouches for all of them")
+	}
+}
+
+// A turn that a notification starts right after the wrap-up's, before the head
+// has seen that one end, is new work as well.
+func TestNotificationRightAfterTheWrapUp(t *testing.T) {
+	main, tree := gateRepo(t)
+	g := newGate(t, main, tree)
+	g.say(tree, "/done")
+	runGitTest(t, main, "worktree", "remove", tree)
+	soil(t, main)
+	g.poll(Event{Type: "assistant", UserText: "Done.", Cwd: main},
+		Event{Type: "user", UserText: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>", Cwd: main},
+		Event{Type: "assistant", Cwd: main, ToolUses: []ToolUse{{ID: "e", Name: "Bash", Input: map[string]any{"command": "make"}}}})
+	g.poll(Event{Type: "user", Cwd: main, ToolResults: []ToolResult{{ToolUseID: "e"}}})
+	g.rest(main)
+	g.settle()
+	g.want(teardownSent, "dirty tree in main")
+}
