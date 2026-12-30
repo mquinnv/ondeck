@@ -73,6 +73,7 @@ class N {
   get clientHeight() { return ROOM; }
   get scrollTop() { return this.isConnected ? this.at = Math.min(this.at, this.scrollHeight - ROOM) : 0; }
   set scrollTop(v) { if (this.isConnected) this.at = Math.max(0, Math.min(v, this.scrollHeight - ROOM)); }
+  querySelectorAll(sel) { return this.all(n => n.classList.contains(sel.slice(1))); }
   all(f) { return this.childNodes.flatMap(c => [...(f(c) ? [c] : []), ...c.all(f)]); }
 }
 function text(v) { const n = new N('#text'); n.own = v; return n; }
@@ -332,7 +333,9 @@ const nop = () => {}, none = () => null;
 const loadEarlier = nop, apiBanner = nop, nextBar = nop, renderComposer = nop, attachLongPress = nop, prChip = none, familyLine = none;
 const TOP = el('div'), svTop = () => TOP, swatch = () => el('i'), stateClass = () => '', stateText = () => '', screenBusy = () => false;
 const RAIL = el('div');
-const renderRail = (ds, a) => { if (a) RAIL.append(a); };
+const renderRail = a => { if (a) RAIL.append(a); };
+let side = true;
+const answersAside = () => side, answersTop = nop;
 const svNumberChips = chips => chips;
 const SCR = { card: null };
 const renderScreen = () => { if (!SCR.card) { SCR.card = el('div', 'screen-card'); SCR.pre = el('pre'); SCR.card.append(SCR.pre); } };
@@ -367,7 +370,7 @@ func placingSource(t *testing.T, more ...string) string {
 	page := string(webRemoteHTML)
 	src := ""
 	for _, f := range append(more, "renderDetail", "openConvo", "pickConvoView", "showView", "toggleView", "convoStale", "inlineNodes", "mdNodes", "convoRow",
-		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "typing", "renderConvo", "convoState", "convoTail",
+		"toolRun", "fillRun", "makeConvoCard", "convoAtEnd", "convoSize", "convoScrolled", "convoTook", "convoMark", "convoRest", "convoJump", "typing", "renderConvo", "convoState", "convoTail",
 		"askNodes", "termButton", "termNote", "renderDecision", "answerNodes", "atPrompt", "offeredQuestion", "dialogFocusQuestion", "suggestionChip", "liveChips", "markKeyChip") {
 		src += jsWhole(t, page, f) + "\n"
 	}
@@ -832,4 +835,29 @@ console.error = () => {};
 	if !strings.Contains(page, `id="cfLink" rel="noopener noreferrer"`) {
 		t.Error("the Cloudflare sign-in link needs rel=noopener noreferrer")
 	}
+}
+
+// While a phone's answers are under what is in view, a button says what they
+// are and goes to them; it goes before the one for new messages.
+func TestWebRemoteJumpToAnswers(t *testing.T) {
+	got := runPageHarness(t, string(webConvoJS)+fakeDOM+placingSource(t)+placingHarness+`
+const look = () => [CV.jump.hidden ? '' : CV.jump.textContent, CV.card.classList.contains('jumps')];
+const up = () => { read(0); convoJump(); return look(); };
+start(); load(); poll(); out.nothing = up();
+S.q = ''; start(); S.suggestOn = true;
+load(); extra = sg(3); poll(); out.atEnd = look(); out.three = up();
+CV.jump.onclick(); out.went = [look()[0], Math.abs(DEC.node.offsetTop - top()) < ROOM];
+extra = sg(1); poll(); out.one = up();
+say(); load(); poll(); out.withNew = [look()[0], CV.fresh.hidden];
+FIT.chat = FIT.kb = true; out.keyboard = up(); FIT.chat = FIT.kb = false;
+start(); load(); poll(); read(0); poll(permit(4)); out.asked = look();
+WIDE.matches = true; poll(permit(4)); convoJump(); out.wide = look();
+console.log(JSON.stringify(out));
+`)
+	none := []any{"", false}
+	wantHarness(t, got, map[string]any{
+		"nothing": none, "atEnd": none, "three": []any{"✦ 3 suggestions ↓", true}, "went": []any{"", true},
+		"one": []any{"✦ 1 suggestion ↓", true}, "withNew": []any{"✦ 1 suggestion ↓", false}, "keyboard": none,
+		"asked": []any{"Answer ↓", true}, "wide": none,
+	})
 }

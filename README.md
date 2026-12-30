@@ -204,7 +204,7 @@ conversation, directory and account.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-desktop-light.png">
-  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: an open session, with the conversation on the left and suggested replies, session facts and usage meters in a rail on the right">
+  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: an open session, with its meters, topic, now and last prompt in the head, then the conversation, the suggested replies and the message box">
 </picture>
 
 <picture>
@@ -1539,8 +1539,7 @@ For each waiting session it shows:
   or a new reason to show the terminal comes up.
 - **An open prompt** is not in the conversation, so it is read from the screen
   and shown at the end of the conversation with its whole text (the command,
-  the file, the question) above its answer buttons (on a wide screen the
-  buttons are in the rail on the right). On a phone, a long question
+  the file, the question) above its answer buttons. On a phone, a long question
   opens with its top in view. A prompt whose top may be cut off says so, with a
   link to the terminal. The answer Enter would pick is marked. While the
   conversation is showing, there are no answer buttons for a prompt that can't
@@ -1676,15 +1675,22 @@ each move. The conductor waits while a search has text or the palette is open, w
 the session on screen has a question under **Still open**, and while you type an
 **Other…** answer.
 
-**A session on a wide screen** has one pinned line across the window, with its
-name, state, topic and links, and two columns under it. The left one has the
-conversation or the terminal, the open question or plan, the action buttons, the
-message box and the key footer. The rail on the right scrolls by itself. It has
-what you can answer with first (a prompt's choices and keys, or suggested and
-quick replies), then what the session is doing now, your last prompt and its
-close or defer note, then its account, context and usage meters. A busy or
-sleeping session has the rail too. Prose stops at about 110 characters a line;
-code, tables and the terminal use the column's whole width.
+**A session's head** is the terminal head's, on every screen: its name, state and
+links, then the context and usage meters, then `topic`, `now` and `last`, one
+line each (hover for the whole text), then its close or defer note. A session
+with none of those three shows what its project is. A phone shows the context,
+5-hour and weekly meters, and only the topic while the keyboard is up; a short
+window leaves out `last`, then `now`.
+
+**A session on a wide screen** (from 760px with a mouse or trackpad, from 1200px
+without) has everything in one column under that head: the conversation or the
+terminal, the open question or plan, what you can answer with (a prompt's choices
+and keys, or suggested and quick replies), the action buttons, the message box
+and the key footer. The answers take up to 45% of the window, then scroll. From
+1200px, `i` moves them to a column on the right, and back; the browser remembers
+which. On a phone they are at the end of the conversation, and a button over the
+message box goes to them while they are out of view. Prose stops at about 110
+characters a line; code, tables and the terminal use the column's whole width.
 
 **Searching the switchboard.** The web switchboard works like the lobby's
 [palette](#the-palette): every printable key is search text. Sessions match by
