@@ -1613,6 +1613,9 @@ function goView(v, opts) {
     talkAddress();
   }
   if (v !== S.view || turned) {
+    // Text left on the queue goes to the session opened next, but the
+    // conductor's ordinary view sends without a look at what it answers.
+    if (!talk && !S.current && (byName(v) || {}).voice) talkApart();
     if (v === WebConductor.LOBBY && S.view !== WebConductor.LOBBY) S.lastView = S.view;
     // A search, or an armed key, belongs to the view it was started in.
     Object.assign(PAL, { q: '', key: '', target: '', row: null }); KEYS.restart = null; KEYS.forceAt = 0;
@@ -1642,26 +1645,31 @@ function restoreDraft(name) {
   S.drafts.delete(name);
 }
 // A session that ended takes its parked draft with it, since its name may be
-// reused; the toast quotes the text so it isn't lost unseen. That of the
-// conductor on its own screen is talkGone's. So with what is typed in its Other… boxes.
+// reused; the toast quotes the text so it isn't lost unseen. So with what is
+// typed in its Other… boxes. Those of the conductor whose screen is open are
+// talkGone's, whose toast would hide this one.
 function pruneDrafts() {
+  const stays = name => byName(name) || S.headless.includes(name) || S.talk && name === S.current;
   for (const [name, text] of [...S.drafts]) {
-    if (byName(name) || S.headless.includes(name) || S.talk && name === S.current) continue;
+    if (stays(name)) continue;
     S.drafts.delete(name);
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
   for (const [key, o] of [...OTHERS]) {
-    if (byName(o.name) || S.headless.includes(o.name)) continue;
+    if (stays(o.name)) continue;
     OTHERS.delete(key);
-    const text = o.node.value.trim();
-    if (o.open && text && o.node.value !== o.sent) toast(o.name + ' ended with an unsent answer: ' + text, { err: true, duration: 10000 });
+    const text = unsentOther(o);
+    if (text) toast(o.name + ' ended with an unsent answer: ' + text, { err: true, duration: 10000 });
   }
   for (const [name, list] of [...S.images]) {
-    if (byName(name) || S.headless.includes(name)) continue;
+    if (stays(name)) continue;
     dropImages(name, list);
     toast(name + ' ended; its unsent image' + (list.length > 1 ? 's are' : ' is') + ' gone' + ($('input').value.trim() ? ', your text is kept' : ''), { err: true, duration: 8000 });
   }
 }
+
+// unsentOther is what is typed in o, one of OTHERS, and not sent.
+function unsentOther(o) { return o.open && o.node.value !== o.sent ? o.node.value.trim() : ''; }
 
 // conductTick runs the browser's conductor (the lobby's rules, in
 // webconductor.js) after each queue poll, in both layouts. Standby, or a
@@ -6525,18 +6533,21 @@ function talkKept() {
   TK.kept = ''; TK.mine = NOWHERE; TK.asked = 0;
 }
 function talkKeep(text) { TK.kept = TK.kept ? TK.kept + '\n' + text : text; }
-// talkGone is the conductor's session ending under the screen. A draft in its
-// ordinary view goes with his other text (talkOther).
+// talkGone is the conductor's session ending under the screen. What he was
+// writing in its ordinary view goes with his other text (talkOther).
 function talkGone(dropped) {
-  const own = S.drafts.get(S.current);
-  if (own) { S.drafts.delete(S.current); S.loose = S.loose ? S.loose + '\n' + own : own; }
+  const gone = S.current, own = [S.drafts.get(gone)];
+  S.drafts.delete(gone);
+  for (const [key, o] of [...OTHERS]) if (o.name === gone) { OTHERS.delete(key); own.push(unsentOther(o)); }
+  const text = own.filter(Boolean).join('\n');
+  if (text) S.loose = S.loose ? S.loose + '\n' + text : text;
   if (TK.out && TK.out.undo) TK.out.undo();
   holdDrop();
   sayStop();
   TK.st = WebTalk.create();
   TK.ours = !!input.value.trim();
   goView(WebConductor.LOBBY, { talk: true });
-  toast('The conductor ended' + (dropped ? '; nothing was sent' : '') + (input.value.trim() ? '; your text is kept' : '') + (own ? '; the draft in its own view is kept for the session you open next' : ''), { err: true, duration: own ? 8000 : 6000 });
+  toast('The conductor ended' + (dropped ? '; nothing was sent' : '') + (input.value.trim() ? '; your text is kept' : '') + (text ? '; what you were writing in its own view is kept for the session you open next' : ''), { err: true, duration: text ? 8000 : 6000 });
 }
 
 async function talkStart() {

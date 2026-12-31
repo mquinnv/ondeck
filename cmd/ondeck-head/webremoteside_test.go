@@ -2793,7 +2793,7 @@ const gone = () => { errs.splice(0); draw(idle, {}, said); return [back.splice(0
 // A session that ended takes the answers being typed to it along, quoted in a
 // toast, as its name may be reused. One that only lost its head pane keeps them.
 func TestWebRemoteEndedSessionsAnswers(t *testing.T) {
-	got := runPageHarness(t, sideAnswersHarness(t)+jsWhole(t, string(webRemoteHTML), "pruneDrafts")+`
+	got := runPageHarness(t, sideAnswersHarness(t)+jsWhole(t, string(webRemoteHTML), "pruneDrafts")+jsWhole(t, string(webRemoteHTML), "unsentOther")+`
 const toasts = [], toast = m => toasts.push(m), byName = n => S.sessions.find(s => s.name === n), dropImages = () => {}, $ = () => ({ value: '' });
 Object.assign(S, { current: null, drafts: new Map(), images: new Map(), headless: ['a'] });
 const put = (name, what, text, open, sent) => { const o = otherOf(name, what); o.open = open; o.node.value = text; o.sent = sent; };

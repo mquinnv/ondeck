@@ -408,6 +408,36 @@ func TestPhoneReachesAConductorAtItsPrompt(t *testing.T) {
 	}
 }
 
+// The notice a resume leaves about background work it cut off starts no turn, so
+// it changes the place but not whether the conductor rests.
+func TestPhoneAfterACutOffNotice(t *testing.T) {
+	const notice = `{"type":"user","message":{"content":"<task-notification>\n<task-id>b1</task-id>\n<status>stopped</status>\n<summary>Background command \"watch\" didn't finish before the previous session ended</summary>\n</task-notification>"}}`
+	for _, tc := range []struct {
+		what  string
+		lines []string
+		rests bool
+	}{
+		{"after a reply", []string{talkReply("Hello."), talkEnqueue, talkDequeue, notice}, true},
+		{"with the start's records after it", []string{talkReply("Hello."), talkAt(4, talkEnqueue), talkAt(4, talkDequeue), notice, talkRun(5, "b"), talkRun(6, "b")}, true},
+		{"after a turn that was not over", []string{talkReply("Hello."), talkSaid("hi"), talkEnqueue, talkDequeue, notice}, false},
+		{"and a prompt handed over since", []string{talkReply("Hello."), talkEnqueue, talkDequeue, notice, talkEnqueue, talkDequeue}, false},
+		{"and a prompt handed over before", []string{talkReply("Hello."), talkEnqueue, talkDequeue, talkEnqueue, talkDequeue, notice}, false},
+		{"and a prompt since", []string{talkReply("Hello."), talkEnqueue, talkDequeue, notice, talkSaid("hi")}, false},
+	} {
+		at, found, rests, err := newestTurn([]byte(strings.Join(tc.lines, "\n")+"\n"), false)
+		if err != nil || !found || rests != tc.rests || at <= 0 {
+			t.Errorf("%s: at %d, found %v, resting %v, %v, want resting %v", tc.what, at, found, rests, err, tc.rests)
+		}
+	}
+	g := newTalkRig(t, conductorSession(), talkReply("Shall I?"))
+	turn := g.turn()
+	g.add(talkEnqueue, talkDequeue, notice)
+	g.refused("the turn before the restart", g.say(turn, "yes"), http.StatusConflict, "moved")
+	if rec := g.say(g.turn(), "what is waiting?"); rec.Code != http.StatusOK {
+		t.Errorf("after the notice: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // A prompt handed over while Claude Code starts is queued and taken out before
 // the SessionStart records are written, with later stamps: only what is stamped
 // before the run's oldest one went with an earlier run.

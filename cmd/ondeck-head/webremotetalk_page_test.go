@@ -116,7 +116,7 @@ func talkSource(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + string(webConvoJS) + string(webTalkJS) + fakeDOM + talkHarness
 	src += placingSource(t, "goView", "parkDraft", "restoreDraft", "takeInput", "giveBack", "sendWithUndo", "note", "sendErr", "clearNote", "renderNote",
-		"pruneDrafts", "conductTick", "composerDraft", "outgoing", "awaitNewTick", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends")
+		"pruneDrafts", "unsentOther", "conductTick", "composerDraft", "outgoing", "awaitNewTick", "pendAt", "pendSend", "pendNow", "pendGo", "pendDrop", "pendSettle", "drawSends")
 	return src + pageSlice(t, page, "// ---------- the conductor screen ----------", "// ---------- images in the composer ----------") +
 		pageSlice(t, page, "// Return sends on the phone keyboard", "async function sendTyped(") +
 		jsFunction(t, page, "sendTyped") + "\n" + talkDrive
@@ -858,6 +858,12 @@ finish(async () => {
     poll([other]); out[by] = [seen(), S.drafts.size, input.value];
     goView('voice'); out[by + 'Next'] = [input.value, S.loose]; type(''); goView(LOBBY);
   }
+  // An answer half written in its ordinary view goes the same way.
+  poll([other, session()]); goView('desk'); OTHERS.set('q', { name: 'desk', open: true, node: { value: 'half' } }); openTalk(); show();
+  poll([other]); out.half = [seen(), OTHERS.size, S.loose]; S.loose = '';
+  // Text left on the queue does not go into the box of a conductor's ordinary view.
+  goView(LOBBY); poll([other]); type('for later'); poll([other, session()]); goView('desk'); out.apart = [input.value, S.loose];
+  goView('voice'); out.apartNext = [input.value, S.loose]; type(''); goView(LOBBY);
   // Left in the two seconds, with other text to give back.
   poll([other]); type('for later'); openTalk(); render(); poll([other, session()]); show(); type('hello'); tap(); await advance(2000); tap(); closeTalk();
   out.both = [seen(), input.value, TK.kept];
@@ -865,8 +871,10 @@ finish(async () => {
 `)
 	in, next := []any{"", "side"}, []any{"side", ""}
 	wantHarness(t, got, map[string]any{
-		"queueIn": in, "queue": []any{"The conductor ended; the draft in its own view is kept for the session you open next", 0.0, ""}, "queueNext": next,
-		"detailIn": in, "detail": []any{"The conductor ended; the draft in its own view is kept for the session you open next", 0.0, ""}, "detailNext": next,
+		"queueIn": in, "queue": []any{"The conductor ended; what you were writing in its own view is kept for the session you open next", 0.0, ""}, "queueNext": next,
+		"detailIn": in, "detail": []any{"The conductor ended; what you were writing in its own view is kept for the session you open next", 0.0, ""}, "detailNext": next,
+		"half":  []any{"The conductor ended; what you were writing in its own view is kept for the session you open next", 0.0, "half"},
+		"apart": []any{"", "for later"}, "apartNext": []any{"for later", ""},
 		"both": []any{"Not sent: you left the conductor. Your message is kept on the conductor screen. Your other text is kept; it goes into the box of the session you open next", "for later", "hello"},
 	})
 }

@@ -128,6 +128,12 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 		mark := talkMark{}
 		switch ev.Type {
 		case "user", "assistant":
+			if bgCutOffNotice(ev) {
+				// A resume leaves it, through the queue, and nothing answers it.
+				at = max(at, int64(start))
+				settled++
+				continue
+			}
 			over := endsTurn(ev, line) || output && isCommandLine(ev, line)
 			return max(at, int64(start)), true, resting && over, nil
 		case "attachment", "system", "queue-operation":

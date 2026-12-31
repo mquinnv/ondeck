@@ -66,7 +66,7 @@ console.log(JSON.stringify(out));
 func TestWebRemoteNewSessionOpensOverDraft(t *testing.T) {
 	page := string(webRemoteHTML)
 	src := string(webConductorJS) + "\n"
-	for _, f := range []string{"goView", "parkDraft", "restoreDraft", "pruneDrafts", "talkKeep", "palHolds", "awaitNewTick"} {
+	for _, f := range []string{"goView", "parkDraft", "restoreDraft", "pruneDrafts", "unsentOther", "talkKeep", "palHolds", "awaitNewTick"} {
 		src += jsFunction(t, page, f) + "\n"
 	}
 	wantHarness(t, runPageHarness(t, src+parkDraftHarness), map[string]any{
