@@ -917,7 +917,7 @@ func TestWebPaletteStartsVoice(t *testing.T) {
 		t.Fatal("boardHarness no longer stubs startVoice")
 	}
 	src = strings.Replace(src, stub, "let voiceStarting = false;\n", 1) + jsLine(t, page, "NEW_TIMEOUT_MS") + "\n" +
-		jsFunction(t, page, "startVoice") + "\n" + jsWhole(t, page, "sleepFailure") + "\n" + jsWhole(t, page, "awaitNewTick") + "\n" + jsWhole(t, page, "parkDraft") + "\nconst autosize = () => {};\n"
+		jsFunction(t, page, "startVoice") + "\n" + jsWhole(t, page, "sleepFailure") + "\n" + jsWhole(t, page, "awaitNewTick") + "\n" + jsWhole(t, page, "parkDraft") + "\nconst autosize = () => {}, talkApart = () => {};\n"
 	got := runPageHarness(t, src+sessionHarness+`
 (async () => {
   const best = q => { board(); type(q); return PAL.key; };
