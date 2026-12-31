@@ -100,6 +100,8 @@ renderHead({ ...row, topic: '', summary: '', prompt: '' }); out.onlyProject = $(
 // A name the line cuts is whole here, with its PR.
 $('headName').scrollWidth = 200; $('headName').clientWidth = 90; renderHead(row);
 out.cutName = classed($('headInfo'), 'sess-name').map(n => n.textContent); $('headName').scrollWidth = 90; renderHead(row);
+// The conductor screen's line has no name of its session, so this has it.
+S.talk = true; renderHead(row); out.talkName = [$('headName').textContent, ...classed($('headInfo'), 'sess-name').map(n => n.textContent)]; S.talk = false; renderHead(row);
 renderHead(null); out.none = [line(), shown($('headInfo'))];
 S.queue = []; renderHead(null); out.clear = $('count').textContent; renderHead(row); out.zero = $('count').textContent;
 const asleep = { ...row, sleeping: true, slept_at: new Date(Date.now() - 7500000).toISOString(), deferred: true, defer_reason: 'the review' };
@@ -126,7 +128,7 @@ console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{
 		"session": []any{"📞 a", "Awaiting", "3", true, true}, "folded": false, "aria": "false", "ariaOpen": "true",
-		"info": []any{}, "twice": []any{0.0, false, false, false}, "onlyProject": true, "cutName": []any{"📞 a#7"},
+		"info": []any{}, "twice": []any{0.0, false, false, false}, "onlyProject": true, "cutName": []any{"📞 a#7"}, "talkName": []any{"Conductor", "📞 a#7"},
 		"none":  []any{[]any{"ondeck", nil, "3 waiting", false, true}, false},
 		"clear": "all clear", "zero": "0", "onlineAgain": "1", "notYetAsleep": []any{"Awaiting", true}, "wholeState": true, "wholeSleep": true,
 		"offline": []any{[]any{"offline", false}, []any{"offline", false}, []any{"offline", false}}, "newer": true, "other": false,

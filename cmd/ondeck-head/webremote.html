@@ -2603,7 +2603,8 @@ function renderHead(s) {
   if (info && headOpen()) {
     $('headSwatch').style.background = ds.color || '';
     const cut = n => n.scrollWidth > n.clientWidth;
-    fillKept($('headAbout'), sessionInfo(ds, { name: cut(name), state: cut(st) }));
+    // The conductor screen's line says Conductor, not the session's name.
+    fillKept($('headAbout'), sessionInfo(ds, { name: !!S.talk || cut(name), state: cut(st) }));
   }
   foldHead();
 }
