@@ -167,8 +167,11 @@ func (h *remoteHub) runVoiceClose(ctx context.Context, items []voiceCloseItem) v
 			// It may have gone while it was looked at, and is not open then.
 			look, cancel := context.WithTimeout(ctx, tmuxCallTimeout)
 			defer cancel()
-			if gone, known := h.sessionGone(look, it.sid); known && gone {
+			switch gone, known := h.sessionGone(look, it.sid); {
+			case gone:
 				results[i].Result = "gone"
+			case !known && results[i].Result == "changed": // or only unanswered
+				results[i].Result = "error"
 			}
 		})
 	}

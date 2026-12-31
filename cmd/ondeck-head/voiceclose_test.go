@@ -88,8 +88,11 @@ func (f *closeFleet) closes(name string) {
 func (f *closeFleet) show(sessions ...swSession) { showWrap(f.hub, sessions...) }
 
 func (f *closeFleet) tmux(ctx context.Context, args ...string) (voiceTmuxOut, error) {
+	f.mu.Lock()
+	silent := f.silent
+	f.mu.Unlock()
 	switch {
-	case f.silent != "" && args[0] == f.silent && slices.ContainsFunc(args, func(a string) bool { return a == "$3" || strings.HasPrefix(a, "=web:") }):
+	case silent != "" && args[0] == silent && slices.ContainsFunc(args, func(a string) bool { return a == "$3" || strings.HasPrefix(a, "=web:") }):
 		return voiceTmuxOut{Exit: 1, Err: "lost server\n"}, nil
 	case args[0] == "set-option":
 		if f.asked != nil {
@@ -200,6 +203,9 @@ func TestVoiceCloseLeavesOut(t *testing.T) {
 				}
 				return read(s)
 			}
+		}},
+		{name: "its last message can't be read", refusal: "not_ready", why: warnNoQuestion, do: func(f *closeFleet) {
+			f.hub.transcriptFn = func(pane string) (string, bool) { return f.last, pane != "%3" }
 		}},
 		{name: "tmux doesn't find it", refusal: "gone", why: "tmux doesn't find it; check with list", do: func(f *closeFleet) { f.closes("web") }},
 		{name: "another session has its name", refusal: "changed", why: "it has changed; check with list", change: func(s *swSession) { s.HeadPane = "%2" }},
@@ -342,6 +348,29 @@ func TestVoiceCloseChanged(t *testing.T) {
 				}
 				return read(s)
 			}
+		}},
+		{"no word from tmux at the last look", "not all ended", "ended api-2; not confirmed: web (it could not be checked)", func(_ *testing.T, f *closeFleet) {
+			read := f.hub.gather
+			f.hub.gather = func(s swSession) (remoteInputs, error) {
+				if s.Name == "web" {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					f.silent = "has-session"
+					return remoteInputs{Sess: s, Capture: "$ ", CaptureE: "$ "}, nil
+				}
+				return read(s)
+			}
+		}},
+		{"closed, and its name taken", "ended", "api-2; already gone: web", func(t *testing.T, f *closeFleet) {
+			f.closes("web")
+			f.panes.mu.Lock()
+			defer f.panes.mu.Unlock()
+			f.panes.panes = append(f.panes.panes, voiceTarget{session: "web", sid: "$9", wid: "@9", winIndex: "0", winName: "main", pane: "%29", pid: "902", program: "claude"})
+			t.Cleanup(func() {
+				if f.verbs["web"] != "" {
+					t.Errorf("the new session was asked: %v", f.verbs)
+				}
+			})
 		}},
 		{"another answer in flight", "not all ended", "ended api-2; still open: web (something else is being sent there)", func(_ *testing.T, f *closeFleet) {
 			f.hub.mu.Lock()

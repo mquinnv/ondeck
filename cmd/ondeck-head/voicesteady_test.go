@@ -58,6 +58,9 @@ func TestVoiceApprovalSteady(t *testing.T) {
 		{"another plan, its title scrolled off", busy, untitled, "add notes2.txt", "delete notes2.txt", 0, "changed"},
 		{"another command, newer layout", busy, bash2, "echo \"exit=$?\"\n╌", "rm -rf build\n╌", 0, "changed"},
 		{"another file, newer layout", busy, readFixture(t, "dialog_v2_permit_write.txt"), "  1 hi\n", "  1 bye\n", 0, "changed"},
+		{"another question", busy, ask, "\nWhich colour do you choose?", "\nWhich colour do you delete?", 0, "changed"},
+		{"other answers to submit", busy, readFixture(t, "dialog_v2_ask_two_submit.txt"), "  Size:   Small", "  Size:   Large", 0, "changed"},
+		{"a box ticked", busy, readFixture(t, "dialog_v2_ask_multi.txt"), "1. [ ] Ham", "1. [✔] Ham", 0, "changed"},
 		{"another description", waiting, ask, "Choose green", "Choose blue-green", 0, "changed"},
 	} {
 		sess := waitingSess("web", "%3", remoteT0)
@@ -93,6 +96,7 @@ func TestVoiceApprovalStateMoves(t *testing.T) {
 	}{
 		{"Tool:Bash", "Awaiting", time.Minute, false, "done"},
 		{"Awaiting", "Tool:Bash", time.Minute, false, "done"},
+		{"Idle", "Awaiting", time.Minute, false, "done"}, // it came up before the state said so
 		{"Awaiting", "Awaiting", time.Minute, false, "changed"},
 		{"Tool:Bash", "Awaiting", time.Minute, true, "changed"},
 	} {

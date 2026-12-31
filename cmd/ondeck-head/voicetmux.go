@@ -967,7 +967,8 @@ func (h *remoteHub) voiceTypingWarnings(c voiceTmuxCmd, t voiceTarget) (warns []
 // is the state of an agent that works on while a subagent asks. The episode is
 // for the same words asked twice: his yes was to the first.
 func voiceDialogMark(sess swSession, block string) (mark, episode string) {
-	if isWaiting(sess.State) {
+	// An idle agent's Since is when its turn ended, not when the dialog came up.
+	if kind, _ := publishedStateKind(sess.State); teardownAwaitingAnswer(kind) {
 		episode = strconv.FormatInt(sess.Since.UnixNano(), 10)
 	}
 	return "dialog\x00" + block, episode
