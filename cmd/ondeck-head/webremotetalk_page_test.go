@@ -753,7 +753,7 @@ finish(async () => {
 func TestHoldSendsOnlyBytes(t *testing.T) {
 	page := string(webRemoteHTML)
 	got := runPageHarness(t, `
-let token = 'tok', seen = null; const logs = [], API_TIMEOUT_MS = 10, SIGNED_OUT_MSG = '';
+let token = 'tok', seen = null; const logs = [], API_TIMEOUT_MS = 10, POST_TIMEOUT_MS = 10, SIGNED_OUT_MSG = '';
 class ApiError extends Error { constructor(s, code, m) { super(m); this.code = code; } }
 console.error = (...a) => logs.push(a.join(' '));
 const fetch = async (path, o) => { seen = { path, o }; if (path.includes('fail')) throw new Error('net'); return { ok: true, json: async () => ({ text: 'hi' }) }; };
