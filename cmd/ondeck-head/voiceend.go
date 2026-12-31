@@ -387,7 +387,10 @@ func (h *remoteHub) sessionChanged(ctx context.Context, name, sid string) string
 	now, refused := h.findSession(ctx, name)
 	switch {
 	case refused == "gone":
-		if gone, known := h.sessionGone(ctx, sid); known && !gone {
+		switch gone, known := h.sessionGone(ctx, sid); {
+		case !known:
+			return "error"
+		case !gone:
 			return "changed" // renamed
 		}
 		return "gone"

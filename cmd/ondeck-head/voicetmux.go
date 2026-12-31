@@ -453,7 +453,8 @@ func (c voiceTmuxCmd) namesSource() bool {
 }
 
 // voiceTarget is what a target resolved to. Two are the same target only if
-// they are equal in all but what is only read out.
+// they are equal in all but what is only read out, and the episode when either
+// has none (same).
 type voiceTarget struct {
 	session, sid, wid, pane string
 	pid, program            string

@@ -20,6 +20,8 @@ func TestVoiceApprovalSteady(t *testing.T) {
 	plan := readFixture(t, "dialog_plan.txt")
 	plan2 := readFixture(t, "dialog_v2_plan.txt")
 	ask := readFixture(t, "dialog_ask_single.txt")
+	bash2 := readFixture(t, "dialog_v2_permit_bash.txt")
+	untitled := readFixture(t, "dialog_v2_plan_narrow.txt") // its title has scrolled off
 	ruled := strings.Replace(bash, "╌\n touch spike-marker.txt\n", "╌\n touch spike-marker.txt\n "+strings.Repeat("─", 40)+"\n echo done\n", 1)
 	titled := strings.Replace(plan, "Add one line to README.md", "Add one line to README.md\n Ready to code?", 1)
 	for _, c := range []struct {
@@ -36,6 +38,7 @@ func TestVoiceApprovalSteady(t *testing.T) {
 		{"the same, a dialog it knows", busy, bash, "", "", time.Minute, "done"},
 		{"text above a dialog it doesn't know", waiting, auto, "Ready for the next step.", "Ready for another step.", 0, "done"},
 		{"text above a plan", waiting, plan, "/plan to preview", "3. to preview", 0, "done"},
+		{"text above, newer layout", waiting, bash2, "Which toppings? (Ham", "Which sauces? (Ham", 0, "done"},
 		{"another tip", waiting, bash, "Tip: auto mode handles", "Tip: plan mode handles", 0, "done"},
 
 		{"another prompt of the same words", waiting, bash, "", "", time.Minute, "changed"},
@@ -51,6 +54,8 @@ func TestVoiceApprovalSteady(t *testing.T) {
 		{"another title", waiting, auto, "Teach auto mode about", "Tell Anthropic about", 0, "changed"},
 		{"another plan", waiting, plan, "Add one line to README.md", "Delete README.md", 0, "changed"},
 		{"another plan, newer layout", waiting, plan2, "Context: add", "Context: delete", 0, "changed"},
+		{"another plan, its title scrolled off", busy, untitled, "add notes2.txt", "delete notes2.txt", 0, "changed"},
+		{"another command, newer layout", busy, bash2, "echo \"exit=$?\"\n╌", "rm -rf build\n╌", 0, "changed"},
 		{"another description", waiting, ask, "Choose green", "Choose blue-green", 0, "changed"},
 	} {
 		sess := waitingSess("web", "%3", remoteT0)
@@ -106,6 +111,7 @@ func TestVoiceApprovalStateMoves(t *testing.T) {
 }
 
 // A terminal of another width redraws the dialog's rules, not what it asks.
+// Text that wraps anew does count as a change.
 func TestVoiceApprovalResize(t *testing.T) {
 	for _, f := range []string{"dialog_permit_bash.txt", "dialog_plan.txt", "dialog_ask_single.txt"} {
 		screen := readFixture(t, f)
@@ -122,6 +128,15 @@ func TestVoiceApprovalResize(t *testing.T) {
 		if _, r := runVoiceID(h, id); r.Result != "done" {
 			t.Errorf("%s: %+v", f, r)
 		}
+	}
+}
+
+// A rule with nothing under it is no opening rule: the title still counts.
+func TestDialogOnScreenBlankUnderRule(t *testing.T) {
+	const title = " Teach auto mode about your environment?\n"
+	s := strings.Replace(readFixture(t, "dialog_unknown_automode.txt"), title, title+strings.Repeat("─", 80)+"\n", 1)
+	if block, ok := dialogOnScreen(s); !ok || !strings.HasPrefix(block, strings.TrimSuffix(title, "\n")) {
+		t.Errorf("%v %q", ok, block)
 	}
 }
 

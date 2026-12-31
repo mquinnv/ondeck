@@ -29,6 +29,7 @@ type closeFleet struct {
 	verbs   map[string]string
 	drafts  map[string]string // claude pane -> what its prompt holds
 	asked   func()            // called for each endclean, outside mu
+	silent  string            // a tmux command that gets no answer about web
 }
 
 var closeHeads = map[string]string{"web": "%9", "api-2": "%19"}
@@ -88,6 +89,8 @@ func (f *closeFleet) show(sessions ...swSession) { showWrap(f.hub, sessions...) 
 
 func (f *closeFleet) tmux(ctx context.Context, args ...string) (voiceTmuxOut, error) {
 	switch {
+	case f.silent != "" && args[0] == f.silent && slices.ContainsFunc(args, func(a string) bool { return a == "$3" || strings.HasPrefix(a, "=web:") }):
+		return voiceTmuxOut{Exit: 1, Err: "lost server\n"}, nil
 	case args[0] == "set-option":
 		if f.asked != nil {
 			f.asked()
@@ -189,6 +192,15 @@ func TestVoiceCloseLeavesOut(t *testing.T) {
 		{name: "the conductor", refusal: "desk", why: "it can only be closed at the desk", change: func(s *swSession) { s.VoiceConductor = true }},
 		{name: "unknown", refusal: "gone", why: "there is no session of that name", change: func(s *swSession) { s.Name = "webs" }},
 		{name: "a draft", refusal: "not_ready", why: "It has unsent text in its prompt.", do: func(f *closeFleet) { f.drafts["%3"] = "half a thought" }},
+		{name: "an unreadable prompt", refusal: "not_ready", why: "Its prompt couldn't be read.", do: func(f *closeFleet) {
+			read := f.hub.gather
+			f.hub.gather = func(s swSession) (remoteInputs, error) {
+				if s.Name == "web" {
+					return remoteInputs{Sess: s, Capture: "$ ", CaptureE: "$ "}, nil
+				}
+				return read(s)
+			}
+		}},
 		{name: "a message on the phone", refusal: "not_ready", why: "A message from the phone is still waiting to go to it.", do: func(f *closeFleet) {
 			f.holds("web", voiceSide{messages: []string{"m"}})
 		}},
@@ -269,6 +281,14 @@ func TestVoiceCloseSideBySide(t *testing.T) {
 	}
 }
 
+// The log keeps all that was read out of a close: none of it is his.
+func TestVoiceCloseLogText(t *testing.T) {
+	lines := []string{"TARGET web (web)", closeLine + "1 session", "LEFT OUT api-2 (api two): it is asleep"}
+	if got := voiceRunLogText(voiceProposal{Kind: "close", Lines: lines}); got != strings.Join(lines, "; ") {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestVoiceCloseBadRequest(t *testing.T) {
 	f := newCloseFleet(t)
 	for _, args := range [][]string{{}, {""}, {"web", ""}, {"web", "--force"}} {
@@ -285,7 +305,7 @@ func TestVoiceCloseChanged(t *testing.T) {
 		name, result, note string
 		do                 func(*testing.T, *closeFleet)
 	}{
-		{"wrapped up again", "not all ended", "ended api-2; still open: web (its wrap-up is not finished and clean any more)", func(_ *testing.T, f *closeFleet) {
+		{"wrapped up again", "not all ended", "ended api-2; still open: web (it is at work again, or its wrap-up is not finished and clean any more)", func(_ *testing.T, f *closeFleet) {
 			f.show(f.with("web", func(s *swSession) { s.Closing = "wrapup" }), f.sess("api-2"))
 		}},
 		{"a draft", "not all ended", "ended api-2; still open: web (something new came up since the read-back)", func(_ *testing.T, f *closeFleet) { f.drafts["%3"] = "wait" }},
@@ -306,6 +326,15 @@ func TestVoiceCloseChanged(t *testing.T) {
 		{"closed by someone else, the other unsafe", "failed", "still open: api-2 (its work is not safe: x); already gone: web", func(_ *testing.T, f *closeFleet) {
 			f.closes("web")
 			f.verdict["api-2"] = "refused its work is not safe: x"
+		}},
+		{"no word from tmux on web", "not all ended", "ended api-2; not confirmed: web (it could not be checked)", func(_ *testing.T, f *closeFleet) {
+			f.closes("web") // its name is gone, as after a rename
+			f.silent = "has-session"
+		}},
+		{"another answer in flight", "not all ended", "ended api-2; still open: web (something else is being sent there)", func(_ *testing.T, f *closeFleet) {
+			f.hub.mu.Lock()
+			defer f.hub.mu.Unlock()
+			f.hub.busy["web"] = true
 		}},
 		{"both closed by someone else", "gone", "", func(_ *testing.T, f *closeFleet) {
 			f.closes("web")

@@ -103,13 +103,15 @@ const dialogStopHint = "to stop background agents"
 // prompt's tip, dialogStopHint, and how wide its rules are drawn. Unlike
 // parsePaneDialog it need not know the dialog, and unlike dialogBlock, which is
 // for display, it doesn't stop at a rule inside a command. ok is false when
-// there is none, or its top can't be told.
+// there is none, or its top can't be told; a plan whose title has scrolled off
+// is the whole capture.
 //
 // A dialog opens at a full-width rule at the very left, with its title right
 // under it; what is inside a permission prompt is indented. A rule with no row
 // 1 between it and the footer is the one above an ask's last row. A plan opens
 // at the topmost dialogPlanTitle, since its own text may have that line too. A
-// doubt makes the block larger, which can only refuse more.
+// doubt makes the block larger, which can only refuse more, with one exception:
+// an ask whose question draws such a rule itself starts under that one.
 func dialogOnScreen(capture string) (block string, ok bool) {
 	lines := strings.Split(capture, "\n")
 	for i, l := range lines {

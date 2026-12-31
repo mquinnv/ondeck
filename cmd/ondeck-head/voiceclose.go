@@ -82,6 +82,9 @@ func (h *remoteHub) voiceCloseItem(ctx context.Context, name string) (it voiceCl
 	if refused == "" {
 		sid, refused = h.voiceSessionOf(ctx, s)
 	}
+	if refused == "changed" { // there is no read-back yet
+		return it, refused, "it has changed; check with list"
+	}
 	if refused != "" {
 		return it, refused, voiceCloseWhy(refused)
 	}
@@ -137,7 +140,7 @@ func voiceCloseWhy(refused string) string {
 	case "changed":
 		return "something new came up since the read-back"
 	case "not_ready":
-		return "its wrap-up is not finished and clean any more"
+		return "it is at work again, or its wrap-up is not finished and clean any more"
 	case "busy":
 		return "something else is being sent there"
 	}
@@ -166,6 +169,8 @@ func (h *remoteHub) runVoiceClose(ctx context.Context, items []voiceCloseItem) v
 			ended = append(ended, name)
 		case r.Result == "not confirmed":
 			unsure = append(unsure, fmt.Sprintf("%s (%s)", name, r.Note))
+		case r.Result == "error": // it may be gone or not
+			unsure = append(unsure, fmt.Sprintf("%s (%s)", name, voiceCloseWhy(r.Result)))
 		case r.Result == "gone":
 			gone = append(gone, name)
 		case r.Result == "failed":
