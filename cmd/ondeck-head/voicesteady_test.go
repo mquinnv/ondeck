@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ func TestVoiceApprovalSteady(t *testing.T) {
 	plan := readFixture(t, "dialog_plan.txt")
 	plan2 := readFixture(t, "dialog_v2_plan.txt")
 	ask := readFixture(t, "dialog_ask_single.txt")
+	ruled := strings.Replace(bash, "╌\n touch spike-marker.txt\n", "╌\n touch spike-marker.txt\n "+strings.Repeat("─", 40)+"\n echo done\n", 1)
+	titled := strings.Replace(plan, "Add one line to README.md", "Add one line to README.md\n Ready to code?", 1)
 	for _, c := range []struct {
 		name, state, screen string
 		old, new            string        // what changes on it, "" for nothing
@@ -42,6 +45,8 @@ func TestVoiceApprovalSteady(t *testing.T) {
 		{"another reason", waiting, agent, "is a sensitive file", "is a public file", 0, "changed"},
 		{"another choice", waiting, bash, "Yes, and switch to auto mode", "Yes, and never ask", 0, "changed"},
 		{"another row picked", waiting, agent, " ❯ 1. Yes\n   2. No", "   1. Yes\n ❯ 2. No", 0, "changed"},
+		{"a command with a rule in it", busy, ruled, " touch spike-marker.txt\n ─", " rm -rf build\n ─", 0, "changed"},
+		{"a plan with the title in it", busy, titled, "Add one line to README.md", "Delete README.md", 0, "changed"},
 		{"a row amended", waiting, bash, " · Tab to amend", "", 0, "changed"},
 		{"another title", waiting, auto, "Teach auto mode about", "Tell Anthropic about", 0, "changed"},
 		{"another plan", waiting, plan, "Add one line to README.md", "Delete README.md", 0, "changed"},
@@ -62,6 +67,60 @@ func TestVoiceApprovalSteady(t *testing.T) {
 		showWrap(hub, sess)
 		if _, r := runVoiceID(h, id); r.Result != c.want || (len(ft.ran()) == 1) != (c.want == "done") {
 			t.Errorf("%s: %+v, ran %q, want %q", c.name, r, ft.ran(), c.want)
+		}
+	}
+}
+
+// The published state can move under a dialog that stays: a background agent's
+// prompt is only noticed after a while, and any record hides it again. Two
+// readings that both wait, but since another moment, are two prompts.
+func TestVoiceApprovalStateMoves(t *testing.T) {
+	screen := readFixture(t, "dialog_permit_subagent.txt")
+	for _, c := range []struct {
+		from, to string
+		later    time.Duration
+		change   bool
+		want     string
+	}{
+		{"Tool:Bash", "Awaiting", time.Minute, false, "done"},
+		{"Awaiting", "Tool:Bash", time.Minute, false, "done"},
+		{"Awaiting", "Idle", 0, false, "done"},
+		{"Awaiting", "Awaiting", time.Minute, false, "changed"},
+		{"Tool:Bash", "Awaiting", time.Minute, true, "changed"},
+	} {
+		sess := waitingSess("web", "%3", remoteT0)
+		sess.State = c.from
+		hub, h, ft, fr := tmuxHub(t, sess)
+		fr.capture["%3"], fr.captureE["%3"] = screen, screen
+		id, _ := proposeID(t, h, "tmux", "send-keys", "-t", "web", "1")
+		if c.change {
+			s := strings.Replace(screen, `grep -v "ui/generated`, `xargs rm "ui/generated`, 1)
+			fr.capture["%3"], fr.captureE["%3"] = s, s
+		}
+		sess.State, sess.Since = c.to, sess.Since.Add(c.later)
+		showWrap(hub, sess)
+		if _, r := runVoiceID(h, id); r.Result != c.want || (len(ft.ran()) == 1) != (c.want == "done") {
+			t.Errorf("%s to %s, changed %v: %+v, ran %q, want %q", c.from, c.to, c.change, r, ft.ran(), c.want)
+		}
+	}
+}
+
+// A terminal of another width redraws the dialog's rules, not what it asks.
+func TestVoiceApprovalResize(t *testing.T) {
+	for _, f := range []string{"dialog_permit_bash.txt", "dialog_plan.txt", "dialog_ask_single.txt"} {
+		screen := readFixture(t, f)
+		_, h, _, fr := tmuxHub(t, waitingSess("web", "%3", remoteT0))
+		fr.capture["%3"], fr.captureE["%3"] = screen, screen
+		id, _ := proposeID(t, h, "tmux", "send-keys", "-t", "web", "1")
+		s := regexp.MustCompile(`(?m)([─╌])[─╌]{19,}$`).ReplaceAllStringFunc(screen, func(r string) string {
+			return strings.Repeat(string([]rune(r)[0]), len([]rune(r))-7)
+		})
+		if s == screen {
+			t.Fatalf("%s has no rule", f)
+		}
+		fr.capture["%3"], fr.captureE["%3"] = s, s
+		if _, r := runVoiceID(h, id); r.Result != "done" {
+			t.Errorf("%s: %+v", f, r)
 		}
 	}
 }

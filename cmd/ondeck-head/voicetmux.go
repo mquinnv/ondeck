@@ -462,6 +462,7 @@ type voiceTarget struct {
 	mode                    string // pane_in_mode, "0" for none; only typing cares (readVoiceTargets)
 	client, on, last        string // a terminal, the session on it and the one before
 	screen                  string // what the agent's prompt or dialog shows (voiceScreenOf)
+	episode                 string // since when the agent waits at that dialog, "" when it is not known to
 	pin                     string // what the command is given: IDs, not names
 }
 
@@ -471,6 +472,11 @@ func (t voiceTarget) same(u voiceTarget) bool {
 	// A window's name follows its topic, and its index the others'.
 	t.winIndex, u.winIndex, t.winName, u.winName = "", "", "", ""
 	t.mode, u.mode = "", ""
+	// A background agent's dialog can be up for a while before the state says
+	// so, and any record hides it again: only two waits can be told apart.
+	if t.episode == "" || u.episode == "" {
+		t.episode, u.episode = "", ""
+	}
 	return t == u
 }
 
@@ -862,8 +868,9 @@ func (h *remoteHub) readVoiceTargets(ctx context.Context, c voiceTmuxCmd) (targe
 		if !ok || t.client != "" || sess.ClaudePane == "" || t.index != "" || c.targets[i].typ == "pane" && t.pane != sess.ClaudePane {
 			continue
 		}
-		mark, w := h.voiceScreenOf(sess, types)
+		mark, episode, w := h.voiceScreenOf(sess, types)
 		t.screen += "\x00" + mark
+		t.episode = episode
 		if !seen[sess.Name] {
 			warns = append(warns, w...)
 		}
@@ -954,28 +961,28 @@ func (h *remoteHub) voiceTypingWarnings(c voiceTmuxCmd, t voiceTarget) (warns []
 	return warns, copying
 }
 
-// voiceDialogMark is the mark of a dialog that shows as block. What scrolls by
-// above it is not in it, nor is the state of an agent that works on while a
-// subagent asks. A waiting agent's episode is: the same words can be asked
-// twice, and his yes was to the first.
-func voiceDialogMark(sess swSession, block string) string {
-	episode := ""
+// voiceDialogMark is the mark of a dialog that shows as block, and the episode
+// of an agent that waits. What scrolls by above the dialog is in neither, nor
+// is the state of an agent that works on while a subagent asks. The episode is
+// for the same words asked twice: his yes was to the first.
+func voiceDialogMark(sess swSession, block string) (mark, episode string) {
 	if isWaiting(sess.State) {
 		episode = strconv.FormatInt(sess.Since.UnixNano(), 10)
 	}
-	return strings.Join([]string{"dialog", episode, block}, "\x00")
+	return "dialog\x00" + block, episode
 }
 
 // voiceScreenOf reads what sess's agent shows: a mark that differs whenever
-// the dialog, its picked row, the waiting episode or the unsent text does, and
-// the warnings to read out. types says that the command types there. While the
-// agent works its transcript and spinner move on by themselves, so only the
-// prompt counts then, and of a dialog only the dialog (voiceDialogMark).
-func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warns []string) {
+// the dialog, its picked row or the unsent text does, the episode of a dialog
+// (voiceDialogMark), and the warnings to read out. types says that the command
+// types there. While the agent works its transcript and spinner move on by
+// themselves, so only the prompt counts then, and of a dialog only the dialog.
+// The mark of a dialog whose top can't be told holds its episode itself.
+func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark, episode string, warns []string) {
 	d, in, err := h.detail(sess)
 	if err != nil {
 		teardownLogf("remote: voice reading %s: %v", sess.Name, err)
-		return "unreadable", []string{fmt.Sprintf("What %s shows could not be read.", stripControls(sess.Name))}
+		return "unreadable", "", []string{fmt.Sprintf("What %s shows could not be read.", stripControls(sess.Name))}
 	}
 	name := stripControls(sess.Name)
 	parts := []string{d.Kind, d.Note}
@@ -1008,7 +1015,8 @@ func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warn
 			tail := voiceScreenTail(in.Capture)
 			parts = append(parts, "screen", tail)
 			if whole {
-				parts = []string{voiceDialogMark(sess, block)}
+				mark, episode = voiceDialogMark(sess, block)
+				parts = []string{mark}
 			}
 			// A Codex prompt is not one promptDraft can tell.
 			w := name + " shows something other than an empty prompt"
@@ -1025,7 +1033,7 @@ func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warn
 			}
 			warns = append(warns, w)
 		}
-		return strings.Join(parts, "\x00"), warns
+		return strings.Join(parts, "\x00"), episode, warns
 	}
 
 	parts = append(parts, d.Episode, dlg.Header)
@@ -1049,10 +1057,11 @@ func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warn
 		parts, asks = append(parts, tail), tail
 	}
 	if whole {
-		parts = []string{voiceDialogMark(sess, block)}
+		mark, episode = voiceDialogMark(sess, block)
+		parts = []string{mark}
 	}
 	warns = append(warns, fmt.Sprintf("%s shows %s: %s", name, what, voiceOneLine(asks, remoteBodyRunes)))
-	return strings.Join(parts, "\x00"), warns
+	return strings.Join(parts, "\x00"), episode, warns
 }
 
 // voiceScreenTail is the bottom of a plain capture without its rules, which

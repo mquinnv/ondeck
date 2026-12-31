@@ -372,8 +372,8 @@ func voiceRunID(ctx context.Context) string {
 // his words: of a clear only the target and the number of rows, of a new
 // session only the project, of a remember only the kind, of an end only the
 // target and whether it is forced, of a sleep only the target, of a transfer
-// also where to, and of a tmux command no warnings, which
-// can quote his unsent text or a dialog.
+// also where to, and of a tmux command no warnings, which can quote his unsent
+// text or a dialog. A close quotes nothing of his, so all of it is logged.
 func voiceRunLogText(p voiceProposal) string {
 	lines := p.Lines
 	switch p.Kind {

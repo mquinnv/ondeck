@@ -100,14 +100,16 @@ const dialogStopHint = "to stop background agents"
 // screen, from its title to its footer, for telling whether it is still the
 // same one: the picked row, the descriptions and a plan's text are all in it,
 // and nothing above it is. It leaves out what changes by itself: a permission
-// prompt's tip, and dialogStopHint. Unlike parsePaneDialog it need not know the
-// dialog, and unlike dialogBlock, which is for display, it doesn't stop at a
-// rule inside a command. ok is false when there is none, or its top can't be told.
+// prompt's tip, dialogStopHint, and how wide its rules are drawn. Unlike
+// parsePaneDialog it need not know the dialog, and unlike dialogBlock, which is
+// for display, it doesn't stop at a rule inside a command. ok is false when
+// there is none, or its top can't be told.
 //
 // A dialog opens at a full-width rule at the very left, with its title right
 // under it; what is inside a permission prompt is indented. A rule with no row
-// 1 between it and the footer is the one above an ask's last row. A doubt makes
-// the block larger, which can only refuse more.
+// 1 between it and the footer is the one above an ask's last row. A plan opens
+// at the topmost dialogPlanTitle, since its own text may have that line too. A
+// doubt makes the block larger, which can only refuse more.
 func dialogOnScreen(capture string) (block string, ok bool) {
 	lines := strings.Split(capture, "\n")
 	for i, l := range lines {
@@ -123,7 +125,7 @@ func dialogOnScreen(capture string) (block string, ok bool) {
 		return "", false
 	}
 	top, rows := -1, false
-	for i := footer - 1; i >= 0 && top < 0; i-- {
+	for i := footer - 1; i >= 0 && (plan || top < 0); i-- {
 		if m := dialogRowRe.FindStringSubmatch(lines[i]); m != nil && m[1] == "1" {
 			rows = true
 		}
@@ -145,6 +147,10 @@ func dialogOnScreen(capture string) (block string, ok bool) {
 	var out []string
 	for i := top; i < footer; i++ {
 		if lines[i] == "" || i == top+1 && strings.HasPrefix(strings.TrimSpace(lines[i]), "Tip:") {
+			continue
+		}
+		if strings.Trim(lines[i], " ─╌") == "" {
+			out = append(out, "─")
 			continue
 		}
 		out = append(out, lines[i])

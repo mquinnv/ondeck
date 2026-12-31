@@ -28,6 +28,7 @@ type closeFleet struct {
 	stamps  map[string]string // head -> its request's stamp
 	verbs   map[string]string
 	drafts  map[string]string // claude pane -> what its prompt holds
+	asked   func()            // called for each endclean, outside mu
 }
 
 var closeHeads = map[string]string{"web": "%9", "api-2": "%19"}
@@ -76,11 +77,21 @@ func (f *closeFleet) with(name string, change func(*swSession)) swSession {
 	return s
 }
 
+// closes has the session closed by someone else.
+func (f *closeFleet) closes(name string) {
+	f.panes.mu.Lock()
+	defer f.panes.mu.Unlock()
+	f.panes.panes = slices.DeleteFunc(f.panes.panes, func(p voiceTarget) bool { return p.session == name })
+}
+
 func (f *closeFleet) show(sessions ...swSession) { showWrap(f.hub, sessions...) }
 
 func (f *closeFleet) tmux(ctx context.Context, args ...string) (voiceTmuxOut, error) {
 	switch {
 	case args[0] == "set-option":
+		if f.asked != nil {
+			f.asked()
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		for name, head := range closeHeads {
@@ -90,9 +101,7 @@ func (f *closeFleet) tmux(ctx context.Context, args ...string) (voiceTmuxOut, er
 			w := strings.Fields(args[len(args)-1])
 			f.verbs[name], f.stamps[head] = w[0], w[1]
 			if f.verdict[name] == "" {
-				f.panes.mu.Lock()
-				f.panes.panes = slices.DeleteFunc(f.panes.panes, func(p voiceTarget) bool { return p.session == name })
-				f.panes.mu.Unlock()
+				f.closes(name)
 			}
 		}
 		return voiceTmuxOut{}, nil
@@ -118,6 +127,16 @@ func (f *closeFleet) tmux(ctx context.Context, args ...string) (voiceTmuxOut, er
 		return voiceTmuxOut{Exit: 1, Err: "can't find session: " + args[2] + "\n"}, nil
 	}
 	return f.panes.call(ctx, args...)
+}
+
+// holds has the phone remote hold side for the session name.
+func (f *closeFleet) holds(name string, side voiceSide) {
+	f.hub.sideFn = func(s swSession) voiceSide {
+		if s.Name == name {
+			return side
+		}
+		return voiceSide{}
+	}
 }
 
 func TestVoiceCloseSeveral(t *testing.T) {
@@ -169,14 +188,12 @@ func TestVoiceCloseLeavesOut(t *testing.T) {
 		{name: "codex", refusal: "desk", why: "it can only be closed at the desk", change: func(s *swSession) { s.Codex = true }},
 		{name: "the conductor", refusal: "desk", why: "it can only be closed at the desk", change: func(s *swSession) { s.VoiceConductor = true }},
 		{name: "unknown", refusal: "gone", why: "there is no session of that name", change: func(s *swSession) { s.Name = "webs" }},
-		{name: "a draft", refusal: "not_ready", why: warnDraft, do: func(f *closeFleet) { f.drafts["%3"] = "half a thought" }},
+		{name: "a draft", refusal: "not_ready", why: "It has unsent text in its prompt.", do: func(f *closeFleet) { f.drafts["%3"] = "half a thought" }},
+		{name: "a message on the phone", refusal: "not_ready", why: "A message from the phone is still waiting to go to it.", do: func(f *closeFleet) {
+			f.holds("web", voiceSide{messages: []string{"m"}})
+		}},
 		{name: "set aside on the phone", refusal: "not_ready", why: "A question it asked is set aside on the phone, still open.", do: func(f *closeFleet) {
-			f.hub.sideFn = func(s swSession) voiceSide {
-				if s.Name == "web" {
-					return voiceSide{questions: []string{"q"}}
-				}
-				return voiceSide{}
-			}
+			f.holds("web", voiceSide{questions: []string{"q"}})
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -214,6 +231,44 @@ func TestVoiceCloseQuestion(t *testing.T) {
 	}
 }
 
+// With every one left out, the refusal is theirs when they share one.
+func TestVoiceCloseAllLeftOut(t *testing.T) {
+	asleep := func(s *swSession) { s.Sleeping = true }
+	codex := func(s *swSession) { s.Codex = true }
+	for _, c := range []struct {
+		web, api func(*swSession)
+		want     string
+	}{{asleep, asleep, "asleep"}, {asleep, codex, "not_ready"}, {codex, asleep, "not_ready"}} {
+		f := newCloseFleet(t)
+		f.show(f.with("web", c.web), f.with("api-2", c.api))
+		if got := proposeRefused(t, f.h, "close", "web", "api-2"); got != c.want {
+			t.Errorf("refused %q, want %q", got, c.want)
+		}
+	}
+}
+
+// Each may take voiceEndWait, so one must not wait for the other.
+func TestVoiceCloseSideBySide(t *testing.T) {
+	f := newCloseFleet(t)
+	voiceEndWait = 10 * time.Second
+	var both sync.WaitGroup
+	both.Add(2)
+	met := make(chan struct{})
+	go func() { both.Wait(); close(met) }()
+	f.asked = func() {
+		both.Done()
+		select {
+		case <-met:
+		case <-time.After(3 * time.Second):
+			t.Error("one waited for the other")
+		}
+	}
+	id, _ := proposeID(t, f.h, "close", "web", "api-2")
+	if _, r := runVoiceID(f.h, id); r.Result != "ended" {
+		t.Errorf("%+v", r)
+	}
+}
+
 func TestVoiceCloseBadRequest(t *testing.T) {
 	f := newCloseFleet(t)
 	for _, args := range [][]string{{}, {""}, {"web", ""}, {"web", "--force"}} {
@@ -240,6 +295,21 @@ func TestVoiceCloseChanged(t *testing.T) {
 		{"its head is silent", "not all ended", "ended api-2; not confirmed: web (it is still there; check with list)", func(_ *testing.T, f *closeFleet) { f.verdict["web"] = "silent" }},
 		{"both ask something", "failed", "still open: web (something new came up since the read-back), api-2 (something new came up since the read-back)", func(t *testing.T, f *closeFleet) {
 			f.says(t, "One more thing: shall I?")
+		}},
+		{"one unsafe, one silent", "not confirmed", "still open: web (its work is not safe: x); not confirmed: api-2 (it is still there; check with list)", func(_ *testing.T, f *closeFleet) {
+			f.verdict["web"], f.verdict["api-2"] = "refused its work is not safe: x", "silent"
+		}},
+		{"a message on the phone", "not all ended", "ended api-2; still open: web (something new came up since the read-back)", func(_ *testing.T, f *closeFleet) {
+			f.holds("web", voiceSide{messages: []string{"m"}})
+		}},
+		{"closed by someone else", "ended", "api-2; already gone: web", func(_ *testing.T, f *closeFleet) { f.closes("web") }},
+		{"closed by someone else, the other unsafe", "failed", "still open: api-2 (its work is not safe: x); already gone: web", func(_ *testing.T, f *closeFleet) {
+			f.closes("web")
+			f.verdict["api-2"] = "refused its work is not safe: x"
+		}},
+		{"both closed by someone else", "gone", "", func(_ *testing.T, f *closeFleet) {
+			f.closes("web")
+			f.closes("api-2")
 		}},
 		{"both silent", "not confirmed", "not confirmed: web (it is still there; check with list), api-2 (it is still there; check with list)", func(_ *testing.T, f *closeFleet) {
 			f.verdict["web"], f.verdict["api-2"] = "silent", "silent"
