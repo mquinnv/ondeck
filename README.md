@@ -1398,6 +1398,11 @@ Beyond the queue, the conductor can do these things when you ask:
   reads out what may be lost: uncommitted or unpushed work, an open pull request,
   unsent text, a question that may still be open, and questions set aside or
   messages waiting in the phone remote. Codex sessions are ended at the desk.
+- **Close one or more finished sessions on one yes** (`voice propose close
+  NAME...`). Only sessions whose wrap-up finished clean, with nothing to warn
+  of, are taken. Any other is left out and the reason is read out; `voice
+  propose end` is for those. Each session is checked once more when it runs, and
+  one that has changed stays open while the others end.
 - **Put a session to sleep, or move it to another account or to Codex**
   (`voice propose sleep NAME ['REASON']`, `voice propose transfer NAME ACCOUNT`).
 - **Wake, defer or prioritise a session** (`voice wake`, `voice defer NAME
@@ -1416,7 +1421,9 @@ Beyond the queue, the conductor can do these things when you ask:
 - **Run any tmux command** (`voice propose tmux ARGS...`): type into a pane, run
   a shell command, change a setting. Nothing is always refused.
   A permission prompt that waits for the desk can be answered this way too, by
-  approving the exact key.
+  approving the exact key. What scrolls by above the prompt doesn't affect the
+  approval, but if the prompt itself changes before the key is sent, nothing is
+  sent.
 
 The screen, a wrap-up, and waking, deferring or prioritising need only your
 request. Each of the others is proposed first: the lobby holds one exact action

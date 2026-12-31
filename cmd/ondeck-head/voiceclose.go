@@ -1,0 +1,172 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// `voice propose close NAME...`: End session for one or more sessions, on one
+// yes. That yes is to a list, so nothing on the list may need a word of its
+// own: only a session whose wrap-up was proved clean, and that has nothing to
+// warn of, is on it. Any other is left out, with the reason, and the rest go
+// on. `propose end` is there for those. Each is ended as `propose end` does it,
+// looked at once more by itself and then by its own head.
+
+const (
+	voiceCloseLine = "CLOSE their wrap-ups finished clean; this closes "
+	// voiceCloseSome is a run after which some sessions are gone and some are not.
+	voiceCloseSome = "not all ended"
+)
+
+// voiceCloseItem is one session on the list, as it was read out.
+type voiceCloseItem struct {
+	sess swSession
+	sid  string
+}
+
+// proposeClose is the "close" kind: the names of one or more sessions.
+func (h *remoteHub) proposeClose(ctx context.Context, args []string) (voiceDraft, string) {
+	if len(args) == 0 || slices.ContainsFunc(args, func(a string) bool { return a == "" || strings.HasPrefix(a, "-") }) {
+		return voiceDraft{}, "bad request"
+	}
+	var names []string
+	for _, a := range args {
+		if !slices.Contains(names, a) {
+			names = append(names, a)
+		}
+	}
+	var items []voiceCloseItem
+	var lines, left []string
+	refused := ""
+	for _, name := range names {
+		it, no, why := h.voiceCloseItem(ctx, name)
+		if no != "" {
+			refused = no
+			name = stripControls(name)
+			left = append(left, fmt.Sprintf("LEFT OUT %s (%s): %s", name, spokenName(name), why))
+			continue
+		}
+		items = append(items, it)
+		lines = append(lines, voiceTargetLine(it.sess))
+	}
+	if len(items) == 0 {
+		if len(names) > 1 {
+			refused = "not_ready"
+		}
+		return voiceDraft{lines: left}, refused
+	}
+	n := "1 session"
+	if len(items) > 1 {
+		n = fmt.Sprintf("%d sessions", len(items))
+	}
+	return voiceDraft{lines: slices.Concat(lines, []string{voiceCloseLine + n}, left), run: func(ctx context.Context) voiceRunResult {
+		return h.runVoiceClose(ctx, items)
+	}}, ""
+}
+
+// voiceCloseItem is the session name when it may be on the list. When not,
+// refused is the word for it and why says it.
+func (h *remoteHub) voiceCloseItem(ctx context.Context, name string) (it voiceCloseItem, refused, why string) {
+	s, ok := h.lookup(name)
+	if !ok {
+		return it, "gone", voiceCloseWhy("gone")
+	}
+	if refused = voiceEndRefusal(s, false); refused == "not_ready" {
+		return it, refused, h.voiceNotClean(s)
+	}
+	sid := ""
+	if refused == "" {
+		sid, refused = h.voiceSessionOf(ctx, s)
+	}
+	if refused != "" {
+		return it, refused, voiceCloseWhy(refused)
+	}
+	warns := slices.Concat(h.readVoicePrompt(ctx, s).warnings(), h.questionWarnings(s), h.voiceSide(s).warnings())
+	if len(warns) > 0 {
+		return it, "not_ready", strings.Join(warns, " ")
+	}
+	return voiceCloseItem{sess: s, sid: sid}, "", ""
+}
+
+// voiceNotClean says why the wrap-up of s doesn't count as finished and clean.
+func (h *remoteHub) voiceNotClean(s swSession) string {
+	switch {
+	case s.Closing == "":
+		return "it has not been wrapped up"
+	case s.Closing == "ready" && !s.ClosingUnchecked: // but not at rest
+		return "it is " + stripControls(spokenState(s.State))
+	}
+	return h.voiceClosing(s)
+}
+
+// voiceCloseWhy is a refusal in words, for a list that has no room for a table.
+func voiceCloseWhy(refused string) string {
+	switch refused {
+	case "gone":
+		return "there is no session of that name"
+	case "asleep":
+		return "it is asleep"
+	case "desk":
+		return "it can only be closed at the desk"
+	case "changed":
+		return "something new came up since the read-back"
+	case "not_ready":
+		return "its wrap-up is not finished and clean any more"
+	case "busy":
+		return "something else is being sent there"
+	}
+	return "it could not be checked"
+}
+
+// runVoiceClose ends every session on the list that is still as it was read
+// out. They go side by side: each may take voiceEndWait, and all of it must fit
+// in voiceRunBudget.
+func (h *remoteHub) runVoiceClose(ctx context.Context, items []voiceCloseItem) voiceRunResult {
+	results := make([]voiceRunResult, len(items))
+	var wg sync.WaitGroup
+	for i, it := range items {
+		wg.Go(func() {
+			results[i] = h.runVoiceEnd(ctx, it.sess, it.sid, voicePrompt{}, nil, voiceSide{}, false)
+		})
+	}
+	wg.Wait()
+
+	var ended, open, unsure []string
+	for i, r := range results {
+		name := stripControls(items[i].sess.Name)
+		switch {
+		case r.Result == "ended":
+			ended = append(ended, name)
+		case r.Result == "not confirmed":
+			unsure = append(unsure, fmt.Sprintf("%s (%s)", name, r.Note))
+		case r.Result == "failed":
+			open = append(open, fmt.Sprintf("%s (%s)", name, r.Note))
+		default:
+			open = append(open, fmt.Sprintf("%s (%s)", name, voiceCloseWhy(r.Result)))
+		}
+	}
+	if len(ended) == len(items) {
+		return voiceRunResult{Result: "ended", Note: strings.Join(ended, ", ")}
+	}
+	var parts []string
+	for _, p := range []struct {
+		what  string
+		names []string
+	}{{"ended ", ended}, {"still open: ", open}, {"not confirmed: ", unsure}} {
+		if len(p.names) > 0 {
+			parts = append(parts, p.what+strings.Join(p.names, ", "))
+		}
+	}
+	res := voiceRunResult{Result: voiceCloseSome, Note: strings.Join(parts, "; ")}
+	switch {
+	case len(ended) > 0:
+	case len(unsure) > 0:
+		res.Result = "not confirmed"
+	default:
+		res.Result = "failed"
+	}
+	return res
+}

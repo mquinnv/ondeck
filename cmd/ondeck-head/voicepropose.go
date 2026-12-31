@@ -74,6 +74,7 @@ var voiceProposalKinds = map[string]func(h *remoteHub, ctx context.Context, args
 	"remember": (*remoteHub).proposeRemember,
 	"new":      (*remoteHub).proposeNew,
 	"end":      (*remoteHub).proposeEnd,
+	"close":    (*remoteHub).proposeClose, // voiceclose.go
 	// voicemanage.go
 	"sleep":    (*remoteHub).proposeSleep,
 	"transfer": (*remoteHub).proposeTransfer,

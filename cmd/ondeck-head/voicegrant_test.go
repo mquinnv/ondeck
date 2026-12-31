@@ -257,7 +257,9 @@ func TestVoiceStandingNeverCovers(t *testing.T) {
 		args := map[string][]string{"clear": {"web"}, "allow": {"web", "1h"}, "remember": {"preference", "short answers", "", ""},
 			"end": {"web", "--force"}, "sleep": {"web"}, "transfer": {"web", "codex"}}[kind]
 		if args == nil {
-			if kind != "new" { // needs a project; standing is nil unless a kind sets it
+			// new needs a project, and close a finished wrap-up
+			// (TestVoiceCloseNeedsHisYes); standing is nil unless a kind sets it.
+			if kind != "new" && kind != "close" {
 				t.Errorf("%s: no arguments to try it with", kind)
 			}
 			continue
