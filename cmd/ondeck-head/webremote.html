@@ -3716,7 +3716,7 @@ function convoTail(ds) {
     lab: p.state === 'unconfirmed' ? 'Not seen in the conversation yet: check the terminal' : p.state === 'sent' ? '' : p.label || 'Sending…',
     cls: p.state === 'sent' ? '' : p.state === 'unconfirmed' ? ' out' : ' out going',
     acts: p.state === 'unconfirmed' ? [['Dismiss', () => pendDrop(p)]] : p.state === 'held' ? [['Undo', () => p.undo && p.undo()]] : [],
-  })), waitingRows(ds.name, S.detail && S.detail.session.name === ds.name ? S.detail.side : null).map(o => ({ ...o, cls: ' out' })));
+  })), waitingRows(ds.name, S.detail && S.detail.session.name === ds.name ? S.detail.side : null, ds.voice).map(o => ({ ...o, cls: ' out' })));
   const sig = JSON.stringify([ds.name, list.map(o => [o.lab, o.text, (o.acts || []).map(a => a[0]), o.id || o.p && o.p.key, !!o.cleared, (o.pics || []).length])]);
   if (outs.dataset.sig === sig) return;
   outs.dataset.sig = sig;
@@ -3911,9 +3911,10 @@ function answerNodes(ds, d, fc, term, can) {
         const now = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => press(), '', b.dataset.pick, tickBox(o.label));
         // With a note, a question's choice goes in as the answer in your own
         // words, so that both arrive as one; an approval's is pressed, and the
-        // note follows it. One that takes several answers has no such whole.
+        // note follows it, but not to the voice conductor, for whom nothing
+        // waits. One that takes several answers has no such whole.
         const asks = fc.kind === 'ask';
-        if (tickBox(o.label) || !(asks ? own : fc.kind === 'permit' || fc.kind === 'plan')) { b.onclick = now; opts.append(b); return; }
+        if (tickBox(o.label) || !(asks ? own : !ds.voice && (fc.kind === 'permit' || fc.kind === 'plan'))) { b.onclick = now; opts.append(b); return; }
         DEC.can.set(b.dataset.pick, { key: k, label: o.label,
           send: (note, unsure) => note && asks ? sendOther(ds.name, ds.episode, fc.text, o.label.replace(/[.\s]+$/, '') + '. ' + note, unsure) : press(note, unsure) });
         b.onclick = () => answerWith(b.dataset.pick, now);
@@ -4431,7 +4432,7 @@ function sideNodes(ds, side, term) {
   const f = document.createDocumentFragment(), name = ds.name;
   let digit = 0;
   const next = () => WIDE.matches && !ds.dialog && digit < 9 ? ++digit : 0;
-  if (term) f.append(...waitingRows(name, side).map(o => {
+  if (term) f.append(...waitingRows(name, side, ds.voice).map(o => {
     const n = el('div', 'note' + (o.bad ? ' bad' : ''), o.lab + ': ' + o.text + ' ');
     n.append(...o.acts.map(([label, fn]) => { const b = el('button', 'act', label); b.onclick = fn; return b; }));
     return n;
@@ -4551,12 +4552,13 @@ async function takeBack(name, m) {
   pollDetail();
 }
 // waitingRows is the messages held back until a dialog is answered, or the
-// message before them has gone in.
-function waitingRows(name, side) {
+// message before them has gone in. The lobby types none later to the voice
+// conductor (voice), so one left for it can only be taken back.
+function waitingRows(name, side, voice) {
   return (side && side.waiting || []).map((m, i) => {
     const again = () => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry: true }), back = () => takeBack(name, m);
     return { id: m.id, text: m.text, cleared: m.cleared, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : i ? 'Sends after the one above' : 'Sends after you answer this',
-      acts: m.error ? [['Try again', again], ['Take back', back]] : [['Undo', back]] };
+      acts: m.error ? [...(voice ? [] : [['Try again', again]]), ['Take back', back]] : [['Undo', back]] };
   });
 }
 

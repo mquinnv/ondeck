@@ -2000,6 +2000,10 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			remoteError(w, http.StatusConflict, "cleared", "its question ended with /clear; take it back to use the text")
 			return
 		}
+		if s.VoiceConductor {
+			remoteError(w, http.StatusConflict, "moved", conductorNotLater)
+			return
+		}
 		body.Side = !answers
 	}
 	if body.late != nil && r.side.find(s, body.late.ID) == nil {
@@ -2104,6 +2108,12 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			// An approval, or a dialog the remote can't read, neither of which
 			// is to be closed; or for a late answer any question. What is sent
 			// waits until it is answered.
+			if s.VoiceConductor {
+				// Not "dialog": the page would offer to press Esc.
+				teardownLogf("remote: send to %s refused: its dialog is open (kind %v)", s.Name, dlg.Kind)
+				remoteError(w, http.StatusConflict, "moved", "answer what "+s.Name+" has open first; nothing was sent")
+				return
+			}
 			r.side.wait(s, text, body.late)
 			teardownLogf("remote: %d chars for %s wait for its dialog (kind %v)", len(text), s.Name, dlg.Kind)
 			remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})
@@ -2282,7 +2292,7 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			return
 		}
 	}
-	if body.Side && body.waiting == "" && len(images) == 0 && r.side.queued(s) {
+	if body.Side && body.waiting == "" && len(images) == 0 && !s.VoiceConductor && r.side.queued(s) {
 		// Not ahead of one sent earlier: deliverWaiting sends both, in order.
 		// One with images can't wait, as waitingSend keeps only text. Answers
 		// skip the queue on purpose: they are for what is asked now, and most
@@ -2477,6 +2487,10 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	}
 	s, ok := r.target(w, body.Name, body.Episode, false)
 	if !ok {
+		return
+	}
+	if note != "" && s.VoiceConductor {
+		remoteError(w, http.StatusConflict, "moved", s.Name+" takes no note with a choice: choose first, then send it as a message. Nothing was pressed")
 		return
 	}
 	if body.Key == "Enter" {

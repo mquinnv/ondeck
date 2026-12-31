@@ -2091,6 +2091,10 @@ const A = 't:add tests', B = 't:fix the docs\nand README';
   // No answer from the lobby: it may have gone, and the note must say so later.
   landed = false; press('Send'); await held1.go(); out.unsure = [noteOf().unsure, noteOf().node.value]; landed = true; calls.length = 0;
   press('Send'); await held1.go(); out.key = calls.splice(0);
+  // The voice conductor's approval takes no note, which would wait; its question does.
+  const voiced = fc => { show({ ...asking, voice: true }, {}, fc, 'Run it?'); return [classed(DEC.node, 'sugg-edit').length, DEC.can.size]; };
+  out.voicePermit = voiced(permit); pick('k:1').onclick(); out.voicePress = held1.pick;
+  out.voiceAsk = voiced({ kind: 'ask', text: 'Which?', options: [{ n: 1, label: 'Postgres' }, { n: 2, label: 'Type something.', free: true }] });
   // A question: the choice and the note are the answer in words.
   const ask = { kind: 'ask', text: 'Which?', options: [{ n: 1, label: 'Postgres' }, { n: 2, label: 'Type something.', free: true }] };
   (redraw = () => show(asking, {}, ask, 'Which?'))(); toggleTick('k:1'); openNote(); noteOf().node.value = 'v16'; press('Send'); await held1.go();
@@ -2116,11 +2120,12 @@ const A = 't:add tests', B = 't:fix the docs\nand README';
 		"cleared": []any{0.0, false, false}, "shell": []any{"Send", "Edit text", "Clear"},
 		"shellNote": []any{[]any{"t:!ls"}, []any{"Send", "Edit text", "Clear"}}, "shellText": "!ls", "shellKept": "then push", "shellGiven": 0.0,
 		"pressed": []any{"-,-", "true,false", "-,-"}, "unsure": []any{true, "use staging"},
-		"nextTurn": []any{0.0, 0.0},
-		"oneKey":   []any{[]any{"k:2"}, []any{"Send", "Add a note", "Clear"}},
-		"key":      []any{[]any{"key", "2", "use staging"}},
-		"ask":      []any{[]any{"Which?", "Postgres. v16"}},
-		"multi":    []any{0.0, 0.0},
+		"nextTurn":    []any{0.0, 0.0},
+		"oneKey":      []any{[]any{"k:2"}, []any{"Send", "Add a note", "Clear"}},
+		"key":         []any{[]any{"key", "2", "use staging"}},
+		"ask":         []any{[]any{"Which?", "Postgres. v16"}},
+		"multi":       []any{0.0, 0.0},
+		"voicePermit": []any{0.0, 0.0}, "voicePress": "k:1", "voiceAsk": []any{1.0, 1.0},
 	})
 }
 
@@ -2155,6 +2160,67 @@ func TestRemoteKeyNote(t *testing.T) {
 	r.deliverWaiting(rt0)
 	if got := ft.log(); len(got) < 2 || !strings.HasPrefix(got[1], "type %1 use staging") {
 		t.Fatalf("calls %q, want the note typed after it", got)
+	}
+}
+
+// Nothing waits for the voice conductor: words typed later could count as a
+// yes to something it proposed in between. What would wait is refused with
+// nothing pressed, and the choice alone still goes.
+func TestNothingWaitsForTheConductor(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	s.VoiceConductor = true
+	r.sideMove(s, "Awaiting")
+	r.side.hold(*s, "sid-1", heldAsk{Dialog: true, Questions: []heldQuestion{{Question: "Which size?"}}})
+	refused := func(what, path string, body map[string]any) {
+		t.Helper()
+		body["name"] = "a"
+		out := sidePost(t, h, path, body, 409)
+		// "dialog" would have the page offer to press Esc, which refuses an approval.
+		if msg, _ := out["message"].(string); out["code"] != "moved" || !strings.Contains(msg, "othing was") {
+			t.Errorf("%s: %v", what, out)
+		}
+		if got := ft.log(); len(got) != 0 {
+			t.Fatalf("%s: calls %q", what, got)
+		}
+		r.sideKept(t, what, *s, 1, 0)
+	}
+	ep := webRemoteEpisode(*s)
+	refused("a message", "send", map[string]any{"episode": ep, "text": "yes, go on", "side": true})
+	refused("a message that may press Esc", "send", map[string]any{"episode": ep, "text": "yes, go on", "side": true, "escape": true})
+	refused("a late answer", "late", map[string]any{"id": r.side.open(*s)[0].ID, "answers": []string{"Large"}})
+	refused("a note", "key", map[string]any{"episode": ep, "key": "1", "note": "yes, go on"})
+	sidePost(t, h, "key", map[string]any{"name": "a", "episode": ep, "key": "1"}, 200)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"keys %1 1"}) {
+		t.Errorf("the choice alone: %q", got)
+	}
+}
+
+// One already waiting for the conductor, kept by an older lobby, is not typed
+// or tried again. It can be taken back, and holds up nothing.
+func TestOldWaitingMessageForTheConductor(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Idle", idleScreen(""))
+	s.VoiceConductor = true
+	r.sideMove(s, "Idle")
+	id := r.side.wait(*s, "yes, go on", nil)
+	sidePost(t, h, "send", map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "text": "hm", "side": true}, 200)
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"type %1 hm", "keys %1 Enter"}) {
+		t.Fatalf("a new message: %q", got)
+	}
+	for range 2 {
+		r.deliverWaiting(rt0)
+		if v := sideOf(t, h); v == nil || len(v.Waiting) != 1 || v.Waiting[0].Error == "" {
+			t.Fatalf("side %+v", v)
+		}
+		if out := sidePost(t, h, "waiting", map[string]any{"name": "a", "id": id, "retry": true}, 409); out["code"] != "moved" {
+			t.Errorf("tried again: %v", out)
+		}
+	}
+	if got := ft.log(); len(got) != 2 {
+		t.Errorf("typed: %q", got)
+	}
+	sidePost(t, h, "waiting", map[string]any{"name": "a", "id": id}, 200)
+	if v := sideOf(t, h); v != nil {
+		t.Errorf("left %+v", v)
 	}
 }
 

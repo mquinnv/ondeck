@@ -339,7 +339,9 @@ Hands-free is left out. So are notifications, and anything while the page is clo
   lobby runs it only after a message typed or spoken after the proposal. The desk-only list holds.
 - **A yes cannot come too early.** While the conductor is working, the page sends nothing. The lobby
   refuses a message if the conductor has moved on, or has a newer reply than the page was showing, and the
-  words go back in the box. There is no yes button: he says or types it.
+  words go back in the box. There is no yes button: he says or types it. In the conductor's ordinary view,
+  nothing waits to be typed later: a message during a permission prompt, a note with a choice and "Try again"
+  are refused.
 - **A spoken yes waits for a tap.** The transcriber wrote "Yeah." for "No." in 2 of 216 test presses, and more
   often in long ones. The lobby takes anything he says after a proposal for his answer, and the conductor judges
   the meaning, so spoken words go out by the Undo timer only when all of these are true:

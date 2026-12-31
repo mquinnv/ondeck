@@ -25,7 +25,15 @@ import (
 // here as a heldAsk; the message says so to the session, and the answer names
 // its question. A permission or plan dialog is an approval that Esc would
 // refuse and no message can give, so there the message waits here instead
-// (waitingSend) until the dialog has been answered.
+// (waitingSend) until the dialog has been answered. Not for the voice conductor
+// (conductorNotLater).
+
+// conductorNotLater refuses to type a message that waited for the voice
+// conductor. Anything the user says after a proposal can count as a yes to it
+// (voiceyes.go), so words written before one must not arrive after it. Nothing
+// new waits for the conductor: this is for what was kept before it was known to
+// be one, or by an older lobby.
+const conductorNotLater = "the voice conductor may have a newer reply than this was written for; take it back, read the reply and send it again"
 
 type heldOption struct {
 	Label string `json:"label"`
@@ -1016,6 +1024,10 @@ func (r *webRemote) handleWaiting(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	back := ""
+	if body.Retry && s.VoiceConductor {
+		remoteError(w, http.StatusConflict, "moved", conductorNotLater)
+		return
+	}
 	if body.Retry {
 		m := &st.Waiting[i]
 		m.Error, m.tries, m.anyway = "", 0, m.Cleared

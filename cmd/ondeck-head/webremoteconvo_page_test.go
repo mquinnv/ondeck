@@ -597,6 +597,7 @@ const waits = (...waiting) => { extra = { side: { waiting } }; poll(permit(4)); 
   await tags(tail(), 'button')[0].onclick();
   out.posts = posts; out.back = back;
   extra = {}; poll(); out.gone = row();
+  out.voice = waitingRows('a', { waiting: [{ id: 'x', text: 'hm', error: 'late' }] }, true)[0].acts.map(a => a[0]);
   console.log(JSON.stringify(out));
 })();
 `)
@@ -607,6 +608,7 @@ const waits = (...waiting) => { extra = { side: { waiting } }; poll(permit(4)); 
 		"posts":  []any{[]any{"/api/remote/waiting", map[string]any{"name": "a", "id": "w", "retry": false}}},
 		"back":   []any{[]any{"a", "and the tests"}},
 		"gone":   []any{},
+		"voice":  []any{"Take back"},
 	})
 }
 

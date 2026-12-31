@@ -1898,6 +1898,10 @@ answers it.
   taken back goes back to its question; if that has been asked again or has ended, it
   goes in the message box instead. An answer still waiting when you `/clear` is not
   sent: it stops the same way.
+- **Nothing waits for the [voice conductor](#voice-conductor).** Words typed to it later
+  could count as your yes to something it proposed in between. So while it has a
+  permission or plan prompt open, a message or an answer under Still open is refused and
+  your words stay with you, and a choice there takes no note.
 - **A question in Claude's reply**: it stays with its suggestions after a message, or
   after a late answer to another question, and an answer says which question it is for.
   A reply that asks nothing is answered as typed, and a command you send (`/`, `!`,
