@@ -4683,7 +4683,7 @@ function renderComposer(s) {
   // target line says why (the card above has the keys that do work).
   $('inputRow').classList.toggle('hidden', !!s.blocked);
   if (s.blocked) warn('blocked: nothing can be typed into this dialog');
-  else if (s.dialog) warn(S.detail && S.detail.focus && S.detail.focus.kind === 'ask' ? 'a message: it won’t answer the question' : 'goes in once you have answered the prompt');
+  else if (s.dialog) warn(S.detail && S.detail.focus && S.detail.focus.kind === 'ask' ? 'a message: it won’t answer the question' : s.voice ? 'answer the prompt first: no message can wait for it' : 'goes in once you have answered the prompt');
   else if (openQuestion(s)) warn('a message: it won’t answer the open question');
   else if (!s.waiting && !s.resting) warn('busy: your message queues behind the turn');
   tgt.classList.toggle('hidden', !tgt.textContent);

@@ -148,8 +148,11 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 		if ev.Type == "queue-operation" && runs.lost(stamp) {
 			// A notice's own dequeue can be older than its run. Then the one
 			// matched to the notice was a prompt's, whose turn is starting.
+			// One that call talk or a command took was no prompt's.
 			if ev.QueueOp == "dequeue" {
-				if notices > 0 {
+				if settled > 0 {
+					settled--
+				} else if notices > 0 {
 					notices--
 				} else if matched > 0 {
 					resting = false

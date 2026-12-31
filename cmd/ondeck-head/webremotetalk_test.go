@@ -424,6 +424,9 @@ func TestPhoneAfterACutOffNotice(t *testing.T) {
 		{"and a prompt handed over before", []string{talkReply("Hello."), talkEnqueue, talkDequeue, talkEnqueue, talkDequeue, notice}, false},
 		{"and a prompt at the start, the notice's own handover older than it", []string{talkReply("Hello."), talkAt(4, talkEnqueue), talkAt(4, talkDequeue), talkAt(6, talkEnqueue), talkAt(6, talkDequeue), notice, talkRun(5, "b"), talkRun(7, "b")}, false},
 		{"handed over among the start's records", []string{talkReply("Hello."), talkAt(4, talkEnqueue), talkAt(6, talkDequeue), notice, talkRun(5, "b"), talkRun(7, "b")}, true},
+		{"after call talk from before the restart", []string{talkReply("Hello."), talkAt(1, talkEnqueue), talkAt(1, talkDequeue), talkAt(1, talkOnCall), talkAt(6, talkEnqueue), talkAt(6, talkDequeue), notice, talkRun(5, "b"), talkRun(7, "b")}, true},
+		{"after a command from before the restart", []string{talkReply("Hello."), talkAt(1, talkEnqueue), talkAt(1, talkDequeue), talkAt(1, talkColor), talkAt(1, talkOutput), talkAt(6, talkEnqueue), talkAt(6, talkDequeue), notice, talkRun(5, "b"), talkRun(7, "b")}, true},
+		{"after call talk, and a prompt at the start", []string{talkReply("Hello."), talkAt(1, talkEnqueue), talkAt(1, talkDequeue), talkAt(1, talkOnCall), talkAt(4, talkEnqueue), talkAt(4, talkDequeue), talkAt(6, talkEnqueue), talkAt(6, talkDequeue), notice, talkRun(5, "b"), talkRun(7, "b")}, false},
 		{"and a prompt since", []string{talkReply("Hello."), talkEnqueue, talkDequeue, notice, talkSaid("hi")}, false},
 	} {
 		at, found, rests, err := newestTurn([]byte(strings.Join(tc.lines, "\n")+"\n"), false)
