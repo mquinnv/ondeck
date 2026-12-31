@@ -844,6 +844,33 @@ finish(async () => {
 	})
 }
 
+// Only the last toast is seen, so one that says where text went must be it, or
+// the text must be somewhere he finds it.
+func TestTalkSaysWhereTextWent(t *testing.T) {
+	got := runPageHarness(t, talkSource(t)+`
+const seen = () => toasts[toasts.length - 1] || '';
+finish(async () => {
+  reply('a');
+  // The conductor ends with a draft in its ordinary view, seen by the queue first, or by the detail.
+  for (const by of ['queue', 'detail']) {
+    poll([other, session()]); goView('desk'); type('side'); openTalk(); show(); out[by + 'In'] = [input.value, S.drafts.get('desk')];
+    if (by === 'detail') talkGone(false);
+    poll([other]); out[by] = [seen(), S.drafts.size, input.value];
+    goView('voice'); out[by + 'Next'] = [input.value, S.loose]; type(''); goView(LOBBY);
+  }
+  // Left in the two seconds, with other text to give back.
+  poll([other]); type('for later'); openTalk(); render(); poll([other, session()]); show(); type('hello'); tap(); await advance(2000); tap(); closeTalk();
+  out.both = [seen(), input.value, TK.kept];
+});
+`)
+	in, next := []any{"", "side"}, []any{"side", ""}
+	wantHarness(t, got, map[string]any{
+		"queueIn": in, "queue": []any{"The conductor ended; the draft in its own view is kept for the session you open next", 0.0, ""}, "queueNext": next,
+		"detailIn": in, "detail": []any{"The conductor ended; the draft in its own view is kept for the session you open next", 0.0, ""}, "detailNext": next,
+		"both": []any{"Not sent: you left the conductor. Your message is kept on the conductor screen. Your other text is kept; it goes into the box of the session you open next", "for later", "hello"},
+	})
+}
+
 // Safari before 16.4 can't read a lookbehind, and one it can't read stops the
 // whole script; before 17 and 15 it doesn't know the flags v and d.
 func TestRemotePageReadsInOldSafari(t *testing.T) {

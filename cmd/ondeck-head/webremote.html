@@ -1607,8 +1607,9 @@ const answeredHeld = s => { const a = S.answered.get(s.name); return !!a && a.ep
 // Callers render.
 function goView(v, opts) {
   const byConductor = !!(opts && opts.byConductor), talk = !!(opts && opts.talk), turned = !!S.talk !== talk;
+  let left = '';
   if (turned) {
-    if (!talk) talkLeave();
+    if (!talk) left = talkLeave();
     S.talk = talk;
     talkAddress();
   }
@@ -1621,7 +1622,7 @@ function goView(v, opts) {
     openConvo(v);
     // Parked drafts are the ordinary views'; the conductor screen keeps its own (talkKeep).
     if (!talk) restoreDraft(v);
-    if (S.loose) talkOther(v);
+    if (S.loose) talkOther(v, left);
     renderThumbs();
     pollDetail();
   }
@@ -1642,11 +1643,11 @@ function restoreDraft(name) {
   S.drafts.delete(name);
 }
 // A session that ended takes its parked draft with it, since its name may be
-// reused; the toast quotes the text so it isn't lost unseen. The conductor's
-// is kept for the next one (talkKept). So with what is typed in its Other… boxes.
+// reused; the toast quotes the text so it isn't lost unseen. That of the
+// conductor on its own screen is talkGone's. So with what is typed in its Other… boxes.
 function pruneDrafts() {
   for (const [name, text] of [...S.drafts]) {
-    if (byName(name) || S.headless.includes(name)) continue;
+    if (byName(name) || S.headless.includes(name) || S.talk && name === S.current) continue;
     S.drafts.delete(name);
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
@@ -6454,8 +6455,10 @@ function closeTalk() {
   render(); window.scrollTo(0, 0); pollQueue();
 }
 // talkLeave is goView leaving the screen. Its text stays with it, whichever view
-// comes: the conductor's own sends without a look at what the text answers.
+// comes: the conductor's own sends without a look at what the text answers. It
+// returns what it told him, if anything.
 function talkLeave() {
+  let told = '';
   const unsent = !!TK.out && !!TK.out.undo;
   if (unsent) TK.out.undo();
   if (S.current) clearNote(S.current); // it is about the text, or the way to where he goes
@@ -6464,11 +6467,13 @@ function talkLeave() {
   if ((S.current || TK.ours) && input.value.trim()) {
     talkKeep(input.value);
     input.value = ''; autosize();
-    toast((unsent ? 'Not sent: you left the conductor. Your message is' : 'Your text is') + ' kept on the conductor screen', { err: unsent, duration: unsent ? 6000 : 4000 });
+    told = (unsent ? 'Not sent: you left the conductor. Your message is' : 'Your text is') + ' kept on the conductor screen';
+    toast(told, { err: unsent, duration: unsent ? 6000 : 4000 });
   }
   Object.assign(TK, { st: WebTalk.create(), seen: NOWHERE, mine: null, was: null, asked: 0, start: '', startErr: '', ours: false });
   HD.warmed = false; HD.why = '';
   $('sendBtn').disabled = false;
+  return told;
 }
 // talkAddress keeps #conductor in the address while the screen is open, for
 // the home screen and a reload.
@@ -6505,12 +6510,13 @@ function talkApart() {
   input.value = ''; autosize();
   toast('Your other text is kept for when you leave the conductor', { duration: 4000 });
 }
-function talkOther(v) {
+function talkOther(v, left) {
   const s = byName(v);
   if (S.talk || s && s.voice || input.value.trim()) return;
   input.value = S.loose; S.loose = '';
   autosize();
-  toast(s ? 'Your other text is back in the message box' : 'Your other text is kept; it goes into the box of the session you open next', { duration: 4000 });
+  // One toast shows at a time, so it repeats what talkLeave has just said.
+  toast((left ? left + '. ' : '') + (s ? 'Your other text is back in the message box' : 'Your other text is kept; it goes into the box of the session you open next'), { duration: left ? 8000 : 4000 });
 }
 // talkKept puts the text kept for this screen back in its box, and only this
 // screen calls it. It answers no reply: one may have come that he has not seen.
@@ -6521,15 +6527,18 @@ function talkKept() {
   TK.kept = ''; TK.mine = NOWHERE; TK.asked = 0;
 }
 function talkKeep(text) { TK.kept = TK.kept ? TK.kept + '\n' + text : text; }
-// talkGone is the conductor's session ending under the screen.
+// talkGone is the conductor's session ending under the screen. A draft in its
+// ordinary view goes with his other text (talkOther).
 function talkGone(dropped) {
+  const own = S.drafts.get(S.current);
+  if (own) { S.drafts.delete(S.current); S.loose = S.loose ? S.loose + '\n' + own : own; }
   if (TK.out && TK.out.undo) TK.out.undo();
   holdDrop();
   sayStop();
   TK.st = WebTalk.create();
   TK.ours = !!input.value.trim();
   goView(WebConductor.LOBBY, { talk: true });
-  toast('The conductor ended' + (dropped ? '; nothing was sent' : '') + (input.value.trim() ? '; your text is kept' : ''), { err: true, duration: 6000 });
+  toast('The conductor ended' + (dropped ? '; nothing was sent' : '') + (input.value.trim() ? '; your text is kept' : '') + (own ? '; the draft in its own view is kept for the session you open next' : ''), { err: true, duration: own ? 8000 : 6000 });
 }
 
 async function talkStart() {
@@ -6643,13 +6652,14 @@ const TALK_LOOK = new Set(['vim_normal', 'unrecognized', 'not_cleared', 'partial
 // left, or with no conductor, it is kept for this screen.
 function talkBack(o, why, look) {
   if (TK.out === o) TK.out = null;
-  if (S.talk && (S.current || TK.ours)) {
+  const here = S.talk && (S.current || TK.ours);
+  if (here) {
     const more = input.value.trim();
     TK.mine = !more || TK.mine === o.mine ? o.mine : NOWHERE; TK.asked = 0;
     input.value = more ? o.text + '\n' + input.value : o.text;
     autosize();
   } else talkKeep(o.text);
-  if (why && !S.talk) why = why.replace(/[^.]$/, '$&.') + ' Your message is kept on the conductor screen.';
+  if (why && !here) why = why.replace(/[^.]$/, '$&.') + ' Your message is kept on the conductor screen.';
   if (why) note(o.name, why, true, undefined, look);
   if (S.talk) renderTalkBar();
 }
