@@ -58,6 +58,8 @@ const (
 	dialogPlanQuestion = "Claude has written up a plan and is ready to execute"
 	// dialogPlanAsk is all of the question the second layout has left.
 	dialogPlanAsk = "Would you like to proceed?"
+	// dialogPlanTitle stands above the plan itself.
+	dialogPlanTitle = "Ready to code?"
 )
 
 // Claude Code 2.1.358 draws its dialogs in a second layout: the footer is in
@@ -88,6 +90,69 @@ func dialogFooter(lines []string) int {
 		}
 	}
 	return last
+}
+
+// dialogStopHint is the part of a footer that comes and goes with the agents
+// running behind the dialog.
+const dialogStopHint = "to stop background agents"
+
+// dialogOnScreen is the dialog at the bottom of a plain capture as it stands on
+// screen, from its title to its footer, for telling whether it is still the
+// same one: the picked row, the descriptions and a plan's text are all in it,
+// and nothing above it is. It leaves out what changes by itself: a permission
+// prompt's tip, and dialogStopHint. Unlike parsePaneDialog it need not know the
+// dialog, and unlike dialogBlock, which is for display, it doesn't stop at a
+// rule inside a command. ok is false when there is none, or its top can't be told.
+//
+// A dialog opens at a full-width rule at the very left, with its title right
+// under it; what is inside a permission prompt is indented. A rule with no row
+// 1 between it and the footer is the one above an ask's last row. A doubt makes
+// the block larger, which can only refuse more.
+func dialogOnScreen(capture string) (block string, ok bool) {
+	lines := strings.Split(capture, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t\r")
+	}
+	footer := dialogFooter(lines)
+	if footer < 0 {
+		return "", false
+	}
+	foot := strings.ToLower(strings.TrimSpace(lines[footer]))
+	plan := strings.HasPrefix(foot, strings.ToLower(dialogPlanFooter))
+	if !plan && !strings.Contains(foot, "esc to cancel") && !strings.Contains(foot, "enter to select") {
+		return "", false
+	}
+	top, rows := -1, false
+	for i := footer - 1; i >= 0 && top < 0; i-- {
+		if m := dialogRowRe.FindStringSubmatch(lines[i]); m != nil && m[1] == "1" {
+			rows = true
+		}
+		switch {
+		case plan:
+			if strings.TrimSpace(lines[i]) == dialogPlanTitle {
+				top = i
+			}
+		case rows && strings.HasPrefix(lines[i], "─") && isRuleLine(lines[i]) && lines[i+1] != "":
+			top = i + 1
+		}
+	}
+	if top < 0 {
+		if !plan {
+			return "", false
+		}
+		top = 0 // a plan so long that its title has scrolled off
+	}
+	var out []string
+	for i := top; i < footer; i++ {
+		if lines[i] == "" || i == top+1 && strings.HasPrefix(strings.TrimSpace(lines[i]), "Tip:") {
+			continue
+		}
+		out = append(out, lines[i])
+	}
+	hints := slices.DeleteFunc(strings.Split(lines[footer], " · "), func(h string) bool {
+		return strings.HasSuffix(strings.TrimSpace(h), dialogStopHint)
+	})
+	return strings.Join(append(out, strings.Join(hints, " · ")), "\n"), true
 }
 
 // askHeader splits the second layout's ask header, "Ask · Colour" or, for

@@ -954,11 +954,23 @@ func (h *remoteHub) voiceTypingWarnings(c voiceTmuxCmd, t voiceTarget) (warns []
 	return warns, copying
 }
 
+// voiceDialogMark is the mark of a dialog that shows as block. What scrolls by
+// above it is not in it, nor is the state of an agent that works on while a
+// subagent asks. A waiting agent's episode is: the same words can be asked
+// twice, and his yes was to the first.
+func voiceDialogMark(sess swSession, block string) string {
+	episode := ""
+	if isWaiting(sess.State) {
+		episode = strconv.FormatInt(sess.Since.UnixNano(), 10)
+	}
+	return strings.Join([]string{"dialog", episode, block}, "\x00")
+}
+
 // voiceScreenOf reads what sess's agent shows: a mark that differs whenever
 // the dialog, its picked row, the waiting episode or the unsent text does, and
 // the warnings to read out. types says that the command types there. While the
 // agent works its transcript and spinner move on by themselves, so only the
-// prompt counts then.
+// prompt counts then, and of a dialog only the dialog (voiceDialogMark).
 func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warns []string) {
 	d, in, err := h.detail(sess)
 	if err != nil {
@@ -968,6 +980,7 @@ func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warn
 	name := stripControls(sess.Name)
 	parts := []string{d.Kind, d.Note}
 	dlg := parsePaneDialog(in.Capture)
+	block, whole := dialogOnScreen(in.Capture)
 	if dlg.Kind == dialogNone {
 		if d.Note != noteWorking {
 			parts = append(parts, d.Episode)
@@ -989,11 +1002,14 @@ func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warn
 			}
 		// The state alone can be behind: a dialog that fires no hook leaves it
 		// at work. Starting is no work: one can come up before the first prompt.
-		case d.Note == noteWorking && !isBooting(sess.State) && claudeWorkingUp(in.Capture):
+		case !whole && d.Note == noteWorking && !isBooting(sess.State) && claudeWorkingUp(in.Capture):
 			parts = append(parts, "not a prompt")
 		default:
 			tail := voiceScreenTail(in.Capture)
 			parts = append(parts, "screen", tail)
+			if whole {
+				parts = []string{voiceDialogMark(sess, block)}
+			}
 			// A Codex prompt is not one promptDraft can tell.
 			w := name + " shows something other than an empty prompt"
 			if sess.Codex {
@@ -1031,6 +1047,9 @@ func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark string, warn
 		// Nothing was made of it, so the bottom of the screen stands for it.
 		tail := voiceScreenTail(in.Capture)
 		parts, asks = append(parts, tail), tail
+	}
+	if whole {
+		parts = []string{voiceDialogMark(sess, block)}
 	}
 	warns = append(warns, fmt.Sprintf("%s shows %s: %s", name, what, voiceOneLine(asks, remoteBodyRunes)))
 	return strings.Join(parts, "\x00"), warns
