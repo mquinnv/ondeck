@@ -422,6 +422,8 @@ func TestPhoneAfterACutOffNotice(t *testing.T) {
 		{"after a turn that was not over", []string{talkReply("Hello."), talkSaid("hi"), talkEnqueue, talkDequeue, notice}, false},
 		{"and a prompt handed over since", []string{talkReply("Hello."), talkEnqueue, talkDequeue, notice, talkEnqueue, talkDequeue}, false},
 		{"and a prompt handed over before", []string{talkReply("Hello."), talkEnqueue, talkDequeue, talkEnqueue, talkDequeue, notice}, false},
+		{"and a prompt at the start, the notice's own handover older than it", []string{talkReply("Hello."), talkAt(4, talkEnqueue), talkAt(4, talkDequeue), talkAt(6, talkEnqueue), talkAt(6, talkDequeue), notice, talkRun(5, "b"), talkRun(7, "b")}, false},
+		{"handed over among the start's records", []string{talkReply("Hello."), talkAt(4, talkEnqueue), talkAt(6, talkDequeue), notice, talkRun(5, "b"), talkRun(7, "b")}, true},
 		{"and a prompt since", []string{talkReply("Hello."), talkEnqueue, talkDequeue, notice, talkSaid("hi")}, false},
 	} {
 		at, found, rests, err := newestTurn([]byte(strings.Join(tc.lines, "\n")+"\n"), false)

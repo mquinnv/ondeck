@@ -105,6 +105,7 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 	end := bytes.LastIndexByte(data, '\n')
 	resting = end == len(data)-1
 	settled := 0              // records that took a dequeue further up
+	notices, matched := 0, 0  // cut-off notices without their dequeue yet, and with one
 	left, allLeft := 0, false // messages that left the queue
 	runs := talkRuns{}
 	output := false // a command's output, its command further up
@@ -131,7 +132,7 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 			if bgCutOffNotice(ev) {
 				// A resume leaves it, through the queue, and nothing answers it.
 				at = max(at, int64(start))
-				settled++
+				notices++
 				continue
 			}
 			over := endsTurn(ev, line) || output && isCommandLine(ev, line)
@@ -145,6 +146,15 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 		}
 		stamp := parseTimestamp(ev.Timestamp)
 		if ev.Type == "queue-operation" && runs.lost(stamp) {
+			// A notice's own dequeue can be older than its run. Then the one
+			// matched to the notice was a prompt's, whose turn is starting.
+			if ev.QueueOp == "dequeue" {
+				if notices > 0 {
+					notices--
+				} else if matched > 0 {
+					resting = false
+				}
+			}
 			continue
 		}
 		switch {
@@ -180,6 +190,9 @@ func newestTurn(data []byte, cut bool) (at int64, found, resting bool, err error
 			left++
 			if settled > 0 {
 				settled--
+			} else if notices > 0 {
+				notices--
+				matched++
 			} else {
 				resting = false
 			}
