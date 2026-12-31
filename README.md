@@ -1740,10 +1740,10 @@ card. The first has the connection dot, the session's name, its state, the numbe
 waiting, the speech bubble (the conductor), the list button, `>_` and a ⌄ that
 opens the rest (topic, activity, related sessions, PR, facts, usage meters, and Conduct, New, Voice (starts the
 voice conductor), Sign in with Cloudflare and the colour scheme). It starts
-folded, and remembers your choice in that browser. Under it are the rows of the
-terminal's head: gauges, topic, now and last prompt, or else the project's
-description, each cut with an ellipsis when it is too long. With the rest open, or
-the keyboard up, only the topic (or else the first of the rows after it) stays. When the lobby
+folded, and remembers your choice in that browser. Under it is one line of what
+the session is about: its topic, else its activity, last prompt or project, cut
+with an ellipsis when it is too long. The rest, when open, takes that line's place
+and leaves out the name and state unless the first line had to cut them. When the lobby
 can't be reached, the first line says "offline" in place of the waiting count.
 Error banners and the next-waiting bar stay in view.
 
@@ -1794,8 +1794,8 @@ and a click on an action runs it.
 
 **Compact list.** **Compact list** (`c`, `Enter`) draws one line a session: the
 second line goes, and a deferred row's blocker follows its badge, cut to fit.
-**Full list** brings it back. On a phone the button is in the opened header (`⌄`)
-and at the top of the session list (`☰`), where a compact row keeps the name, PR,
+**Full list** brings it back. On a phone the button is at the top of the session
+list (`☰`), where a compact row keeps the name, PR,
 topic or blocker, countdown and state. Each browser remembers its own choice,
 apart from the lobby's.
 

@@ -96,28 +96,22 @@ header {
   content: ''; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
 }
 .head-more[aria-expanded="true"]::before { transform: translateY(2px) rotate(-135deg); }
-/* The terminal head's rows (headRows), under the name: gauges, then the topic,
-   what it is doing now and your last prompt. */
-.head-about { padding: 0 14px 8px; font-size: 13px; line-height: 18px; color: var(--dim); }
+/* What the session is about, one line under its name. Open, the header has it
+   whole, so this goes. */
+.head-about { padding: 0 14px 8px; font-size: 13px; line-height: 18px; color: var(--text); font-weight: 600; }
 .head-about > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Open, the header has the rest itself, and one line of these is what
-   body.chat's --room counts. */
-.head-about:has(~ .head-extra:not([hidden])) > :not(.ha-first) { display: none; }
-.head-about .ha-lab { color: var(--faint); }
-.head-about .ha-first { color: var(--text); font-weight: 600; }
-.head-about .ha-meters { display: flex; gap: 12px; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
-.head-about .ha-meters .m-bar { height: 5px; }
-/* With no room to spare, only what it is about. */
-body.kb-open .head-about > :not(.ha-first) { display: none; }
-@media (max-height: 430px) { .head-about > :not(.ha-first) { display: none; } }
+.head-about .ha-lab { color: var(--faint); font-weight: 400; }
 .head-extra {
   max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-  padding: 10px 14px 14px; border-top: 1px solid var(--line);
+  padding: 0 14px 10px;
 }
 .head-extra[hidden] { display: none; }
-.head-extra > * + * { margin-top: 12px; }
+.head-extra > * + * { margin-top: 8px; }
 .head-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.head-acts .hbtn { flex: 1 1 auto; justify-content: center; height: 42px; padding: 0 10px; }
+.head-acts .hbtn { flex: 1 1 auto; justify-content: center; height: 40px; padding: 0 8px; }
+/* An icon, so that the buttons are one row. */
+.head-acts #themeBtn { flex: 0 0 44px; }
+.head-acts #themeBtn .lbl { display: none; }
 .count {
   font-size: 13px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
   background: var(--chip); color: var(--dim); white-space: nowrap; flex: none;
@@ -174,7 +168,7 @@ main {
 .sess-title { flex: 1; min-width: 0; }
 /* Whole here: the header's line cuts a long one. */
 .sess-name { font-weight: 700; font-size: 16px; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.sess-name .prchip { margin-left: 8px; font-size: 14px; }
+.sess-title .prchip { margin-left: 8px; font-size: 14px; }
 .sess-desc { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 /* What the session is for, right under its name: the topic, then what it is
    doing now. Both wrap; neither is cut to one line. */
@@ -1277,7 +1271,6 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
       <button class="hbtn" id="newBtn" title="New session"><span>＋</span><span class="lbl">New</span></button>
       <button class="hbtn" id="voiceBtn" aria-label="Start voice conductor" title="Start voice conductor"><span>🎙</span><span class="lbl">Voice</span></button>
       <button class="hbtn" id="themeBtn" aria-label="Colour scheme" title="Colour scheme: auto, light, dark"><span>◐</span><span class="lbl">Colour scheme</span></button>
-      <button class="hbtn listmode"></button>
       <a class="hbtn hidden" id="cfLink" rel="noopener noreferrer" title="Open this page through Cloudflare Access">Sign in with Cloudflare</a>
     </div>
   </div>
@@ -1507,13 +1500,16 @@ class ApiError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
 const API_TIMEOUT_MS = 10000;
+// A POST may type into a session through a tmux that is slow to answer. Longer
+// than the lobby's own limit (remoteWriteTimeout), so that it says how it went.
+const POST_TIMEOUT_MS = 30000;
 const SIGNED_OUT_MSG = 'Signed out. Reload to sign in again.';
 async function api(path, body, timeoutMs, ctl = new AbortController()) {
   // A picture, or the sound of a press as bare samples: a browser may put a
   // Blob on disk.
   const sound = body instanceof Int16Array, raw = sound || body instanceof Blob;
   const isPost = body !== undefined;
-  const timer = setTimeout(() => ctl.abort(), timeoutMs || API_TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), timeoutMs || (isPost ? POST_TIMEOUT_MS : API_TIMEOUT_MS));
   // redirect: 'manual' keeps a Cloudflare Access login redirect from being
   // followed across origins; it comes back as an opaque redirect instead.
   // X-Ondeck-Remote tells the lobby the call came from this page; another
@@ -1551,6 +1547,9 @@ async function api(path, body, timeoutMs, ctl = new AbortController()) {
         throw new ApiError(res.status, 'badjson', 'lobby sent an unexpected response');
       }
     }
+    // A 5xx without the lobby's own code is from the proxy in front of it, which
+    // lost the answer, not the request: a POST may have landed.
+    if (isPost && res.status >= 500 && !(data && data.code)) { console.error(path + ' got HTTP ' + res.status + ' from a proxy'); throw lost(); }
     if (!res.ok) throw new ApiError(res.status, (data && data.code) || 'http', (data && data.message) || ('HTTP ' + res.status));
     return data;
   } finally {
@@ -2543,24 +2542,16 @@ function budgetFor(s) {
   const own = s.account && (S.accounts || []).find(a => a.name === s.account && a.five_hour);
   return own || (S.budget && S.budget.five_hour ? S.budget : null);
 }
-// headAbout is a phone's lines under the name: s's gauges and its rows. A
-// sleeping session's card has the rest of them.
+// headAbout is a phone's line under the name, what s is about: the first of its
+// rows. The rest of them, and the gauges, are in the opened header.
 function headAbout(s) {
-  const out = [];
-  if (!s.sleeping) {
-    const m = el('div', 'ha-meters'), b = budgetFor(s), pct = s.context_pct;
-    if (pct != null) m.append(meterNode('ctx', { used_pct: pct, color: pct >= 85 ? 'var(--bad)' : pct >= 70 ? 'var(--wait)' : 'var(--ok)' }));
-    if (b) m.append(meterNode('5h', b.five_hour), meterNode('wk', b.weekly));
-    if (m.firstChild) out.push(m);
-  }
-  headRows(s).slice(0, s.sleeping ? 1 : 3).forEach(([label, text], i) => {
-    const n = el('div', i ? '' : 'ha-first');
+  return headRows(s).slice(0, 1).map(([label, text]) => {
+    const n = el('div');
     n.title = text;
     if (label === 'now' || label === 'last') n.append(el('span', 'ha-lab', label + ' ❯ '));
     n.append(text);
-    out.push(n);
+    return n;
   });
-  return out;
 }
 
 // renderHead brings the header up to date with s, the session on screen, or
@@ -2585,7 +2576,7 @@ function renderHead(s) {
   c.classList.toggle('hot', S.online && n > 0);
 
   // The wide session head has its own (svHead).
-  const sub = $('headSub'), about = ds && !wide ? headAbout(ds) : [];
+  const sub = $('headSub'), about = ds && !wide && !headOpen() ? headAbout(ds) : [];
   sub.hidden = !about.length;
   fillKept(sub, about);
 
@@ -2611,21 +2602,24 @@ function renderHead(s) {
   $('headInfo').classList.toggle('hidden', !info);
   if (info && headOpen()) {
     $('headSwatch').style.background = ds.color || '';
-    fillKept($('headAbout'), sessionInfo(ds));
+    const cut = n => n.scrollWidth > n.clientWidth;
+    fillKept($('headAbout'), sessionInfo(ds, { name: cut(name), state: cut(st) }));
   }
   foldHead();
 }
 
 // sessionInfo is what a session is for and how it stands, as nodes: its whole
 // name and PR, topic, activity, description, family, and facts, the first of
-// them its whole state, which the line may cut. The open header
-// shows it on a phone, and a sleeping session's card.
-function sessionInfo(ds) {
+// them its whole state. A sleeping session's card shows all of it. The open
+// header is under a line with the name and state, so it gives cut, which says
+// which of the two that line has no room for; the others are left out, and so is
+// the description when there is something of the session's own to say.
+function sessionInfo(ds, cut) {
   const out = [];
   const name = el('div', 'sess-name', (ds.emoji ? ds.emoji + ' ' : '') + ds.name);
-  const pc = prChip(ds, true);
-  if (pc) name.append(pc);
-  out.push(name);
+  const pc = prChip(ds, true), named = !cut || cut.name;
+  if (pc && named) name.append(pc);
+  if (named) out.push(name);
   // Its topic, then what it is doing now. With no activity drafted yet, your
   // last prompt stands in (the list's row falls back the same way); asleep,
   // both show. The project's description is the same for every session in a
@@ -2637,12 +2631,15 @@ function sessionInfo(ds) {
     p.append(el('span', 'lab', 'last prompt: '), ds.prompt);
     out.push(p);
   }
-  if (ds.description) out.push(el('div', 'sess-desc', ds.description));
+  // With no name to go by, the PR is on the first line there is: not among the
+  // facts, which a poll draws again under a tap.
+  if (pc && !named) { if (!out.length) out.push(el('div', 'sess-doing')); out[0].append(pc); }
+  if (ds.description && !(cut && (ds.topic || ds.summary || ds.prompt))) out.push(el('div', 'sess-desc', ds.description));
   const fam = familyLine(ds);
   if (fam) out.push(fam);
   const facts = el('div', 'facts');
   const fact = (text, cls) => facts.append(el('span', cls, text));
-  fact(stateText(ds), 'fact-state');
+  if (!cut || cut.state) fact(stateText(ds), 'fact-state');
   if (ds.sleeping) fact(blockerGlyph(ds.defer_reason, '◆ blocked on:') + ' ' + (ds.defer_reason || 'nothing recorded'), 'defer-reason');
   else {
     if (ds.queue) fact(ds.queue + ' of ' + S.queue.length + ' in queue');
@@ -4331,7 +4328,7 @@ async function sendOther(name, episode, question, text, unsure) {
   clearNote(name);
   S.outgoing = name;
   try {
-    await api('/api/remote/other', { name, episode, question, text }, 20000);
+    await api('/api/remote/other', { name, episode, question, text });
     S.outgoing = '';
     pollQueue(); pollDetail();
     return true;
@@ -7187,7 +7184,7 @@ if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = () => {
 // session sees nothing until Send. state is up, ready (id is the lobby's name
 // for it) or bad; done settles once it is no longer up.
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-const IMAGE_MAX = 5, IMAGE_BYTES = 10 * 1024 * 1024, IMAGE_UP_MS = 120000, IMAGE_SEND_MS = 45000;
+const IMAGE_MAX = 5, IMAGE_BYTES = 10 * 1024 * 1024, IMAGE_UP_MS = 120000, IMAGE_SEND_MS = 70000;
 function imagesOf(name) { return S.images.get(name) || []; }
 // composerDraft is what is waiting to be sent to the session on screen, ''
 // for nothing: images hold the view just as typed text does, and so does a
