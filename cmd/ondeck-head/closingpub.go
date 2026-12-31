@@ -47,6 +47,30 @@ func closingPublishValue(p teardownPhase, blocked bool) string {
 	return ""
 }
 
+// closingUnchecked is published for an open gate that does not show the work
+// to be safe: an `x` outside a worktree opens on the turn's end alone. The key
+// ends the session from there as from any open gate. Voice must not call it
+// clean.
+const closingUnchecked = "ready unchecked"
+
+// parseClosing splits a published phase into the phase and whether it is an
+// open gate that proves nothing.
+func parseClosing(v string) (phase string, unchecked bool) {
+	if v == closingUnchecked {
+		return "ready", true
+	}
+	return v, false
+}
+
+// closingPublished is what m publishes now.
+func closingPublished(m model) string {
+	v := closingPublishValue(m.teardown, m.teardownBlocked)
+	if v == "ready" && !m.teardownProved {
+		return closingUnchecked
+	}
+	return v
+}
+
 // closingUnknown is model.publishedClosing at start: nothing this head
 // published, and not "" either, so the first maybePublishClosing writes
 // whatever the phase is (unsetting a mark an earlier head left).
@@ -88,7 +112,7 @@ func (m *model) maybePublishClosing() tea.Cmd {
 	if m.selfPane == "" {
 		return nil
 	}
-	v := closingPublishValue(m.teardown, m.teardownBlocked)
+	v := closingPublished(*m)
 	if v == m.publishedClosing {
 		return nil
 	}

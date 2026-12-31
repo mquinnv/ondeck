@@ -28,6 +28,9 @@ type remoteDetail struct {
 	Note    string         `json:"note,omitempty"` // "answer at the desk", "prompt has a draft"
 	Options []remoteOption `json:"options"`
 	Episode string         `json:"episode"`
+	// cut says that Body is only the end of what there was. Not on the wire
+	// to the glasses; voice passes it on (voiceNextView).
+	cut bool
 }
 
 // remoteInputs is everything buildRemoteDetail reads; the caller gathers it
@@ -259,9 +262,12 @@ func keyOptions(dlg paneDialog) []remoteOption {
 
 func fillIdle(d *remoteDetail, in remoteInputs) {
 	d.Kind = "idle"
-	d.Body = tailRunes(strings.TrimSpace(in.LastText), remoteBodyRunes)
+	last := strings.TrimSpace(in.LastText)
+	d.Body = tailRunes(last, remoteBodyRunes)
+	d.cut = d.Body != last
 	if d.Body == "" {
 		d.Body = strings.TrimSpace(strings.Join(previewTail(in.Capture, remoteIdleLines), "\n"))
+		d.cut = len(previewTail(in.Capture, remoteIdleLines+1)) > remoteIdleLines
 	}
 	if !promptEmpty(in.CaptureE, in.VimMode) {
 		d.Note = noteDraft

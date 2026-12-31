@@ -16,7 +16,7 @@ import (
 const priorityOption = "@claudemux_priority"
 
 // priorityArgs builds the tmux argv setting (on) or unsetting target's mark.
-// target is resolved like swDeferTarget's: a pane id, or "name:".
+// target is resolved like swDeferTarget's: a pane id, or "=name:".
 func priorityArgs(target string, on bool) []string {
 	if on {
 		return []string{"set-option", "-t", target, priorityOption, "1"}

@@ -1630,6 +1630,10 @@ type remoteKeyReq struct {
 	//     refused.
 	//   - text: that exact question; refused when the dialog's differs.
 	Question *string `json:"question,omitempty"`
+	// Note, with a digit in an open dialog, is a message to follow the choice.
+	// It waits like any other sent over a dialog (remoteSide.wait), since the
+	// key may bring up the next one, and nothing is pressed if it can't be sent.
+	Note string `json:"note,omitempty"`
 }
 
 type remoteDeferReq struct {
@@ -2380,6 +2384,19 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusBadRequest, "episode", "this key has no episode; reload the page")
 		return
 	}
+	digit := len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9'
+	note := ""
+	if body.Note != "" {
+		note = remoteSendText(body.Note)
+		if status, code, msg := remoteTextComplaint(note); status != 0 {
+			remoteError(w, status, code, msg)
+			return
+		}
+		if !digit {
+			remoteError(w, http.StatusBadRequest, "note", "a note goes only with a choice; nothing was pressed")
+			return
+		}
+	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	if err := req.Context().Err(); err != nil {
@@ -2480,7 +2497,7 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9' {
+	if digit {
 		// A digit is never how a blocked session is answered (the page offers
 		// only arrows and Enter there), so it is refused unread.
 		if reason, blocked := publishedBlocked(s.State); blocked {
@@ -2522,6 +2539,10 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 		}
+		if note != "" && parsePaneDialog(plain).Kind == dialogNone {
+			remoteError(w, http.StatusConflict, "moved", s.Name+" shows no question any more; nothing was pressed")
+			return
+		}
 	}
 	if err := r.tmux.keys(s.ClaudePane, body.Key); err != nil {
 		teardownLogf("remote: key %s in %s failed: %v", body.Key, s.Name, err)
@@ -2540,11 +2561,17 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	// next prompt), and no next question takes its place; an Escape that
 	// interrupts a busy turn has no chips. Arrows, Tab and Space leave the
 	// question in place, so the chips stay and no billed call starts.
-	if remoteDialog(s.State) && (body.Key == "Enter" || (len(body.Key) == 1 && body.Key[0] >= '1' && body.Key[0] <= '9')) {
+	if remoteDialog(s.State) && (body.Key == "Enter" || digit) {
 		r.suggest.keyPressed(s.Name)
 	}
 	teardownLogf("remote: pressed %s in %s", body.Key, s.Name)
-	remoteJSON(w, remoteOK{OK: true})
+	if note == "" {
+		remoteJSON(w, remoteOK{OK: true})
+		return
+	}
+	r.side.wait(s, note, nil)
+	teardownLogf("remote: %d chars for %s follow its answer", len(note), s.Name)
+	remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})
 }
 
 // handleEnd asks a session to end by writing its end-request mark; the remote
@@ -2714,16 +2741,21 @@ func (r *webRemote) handleDefer(w http.ResponseWriter, req *http.Request) {
 		remoteError(w, http.StatusConflict, "nopane", s.Name+" has no pane to address")
 		return
 	}
-	args := deferArgs(target, body.On, body.Reason)
-	now := time.Now()
-	if at, why, ok := untilInText(body.Reason, now); ok && body.On {
-		args = deferEventArgs(target, deferOnValue, untilReason(at, now, why), untilEvent(at, now))
-	}
-	if err := r.tmux.run(args); err != nil {
+	if err := r.tmux.run(remoteDeferArgs(target, body.On, body.Reason, time.Now())); err != nil {
 		teardownLogf("remote: defer=%v for %s failed: %v", body.On, s.Name, err)
 		remoteError(w, http.StatusBadGateway, "tmux", "tmux: "+err.Error())
 		return
 	}
 	teardownLogf("remote: defer=%v for %s", body.On, s.Name)
 	remoteJSON(w, remoteOK{OK: true})
+}
+
+// remoteDeferArgs is the tmux argv that sets (on) or clears target's defer
+// mark, for the phone and for voice: "until <time>" waits on the clock, and any
+// other reason is only text.
+func remoteDeferArgs(target string, on bool, reason string, now time.Time) []string {
+	if at, why, ok := untilInText(reason, now); ok && on {
+		return deferEventArgs(target, deferOnValue, untilReason(at, now, why), untilEvent(at, now))
+	}
+	return deferArgs(target, on, reason)
 }

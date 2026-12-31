@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -301,5 +302,89 @@ func TestVoiceCmdMemory(t *testing.T) {
 	}
 	if code, out, errs := run(); code != 1 || out != "" || errs != "ondeck voice: the memory can't be read\n" {
 		t.Errorf("damaged: %d %q %q", code, out, errs)
+	}
+}
+
+func TestVoiceCmdWrap(t *testing.T) {
+	for _, c := range []struct {
+		code      int
+		body      string
+		exit      int
+		out, errs string
+	}{
+		{200, `{"result":"wrapping up"}`, 0, "WRAPPING UP\n", ""},
+		{200, `{"result":"failed","note":"claude is\u001b still starting"}`, 1, "FAILED: claude is still starting\n", ""},
+		{200, `{"result":"not confirmed","note":"its status pane did not answer; check with list"}`, 0,
+			"NOT CONFIRMED: its status pane did not answer; check with list\n", ""},
+		{409, `{"result":"draft"}`, 1, "", "ondeck voice: refused (draft)\n"},
+		{409, `{"result":"desk"}`, 1, "", "ondeck voice: refused (desk)\n"},
+		{404, `{"result":"gone"}`, 1, "", "ondeck voice: refused (gone)\n"},
+	} {
+		vc, path, got := voiceStub(t, c.code, c.body)
+		code, out, errs := runVoiceVerb(vc, "wrap", "api")
+		if code != c.exit || out != c.out || errs != c.errs {
+			t.Errorf("%s: %d %q %q", c.body, code, out, errs)
+		}
+		if *path != "/remote/voice/wrap" || got["session"] != "api" || len(got) != 1 {
+			t.Errorf("sent %s %v", *path, got)
+		}
+	}
+	// A lost answer: the wrap-up may have started.
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	defer srv.Close()
+	vc := &voiceClient{base: srv.URL, token: "tok", http: srv.Client()}
+	if code, out, errs := runVoiceVerb(vc, "wrap", "api"); code != 1 || out != "" || errs != voiceErrWrapNoAnswer+"\n" {
+		t.Errorf("dropped: %d %q %q", code, out, errs)
+	}
+	for _, args := range [][]string{{"wrap"}, {"wrap", "a", "b"}} {
+		var out, errb bytes.Buffer
+		if code := runVoice(args, &out, &errb); code != 2 || errb.String() != voiceUsage+"\n" {
+			t.Errorf("%q: %d %q", args, code, errb.String())
+		}
+	}
+	if !strings.Contains(voiceUsage, " | wrap NAME | ") {
+		t.Error("the usage text leaves wrap out")
+	}
+}
+
+func TestVoiceCmdProposeEnd(t *testing.T) {
+	for _, args := range [][]string{{"end", "api"}, {"end", "api", "--force"}} {
+		vc, path, got := voiceStub(t, 200, `{"id":"abc234","lines":["TARGET api (api)","END x"]}`)
+		if code, out, errs := runVoiceVerb(vc, "propose", args...); code != 0 || out != "PROPOSAL abc234\nTARGET api (api)\nEND x\n" || errs != "" {
+			t.Errorf("%q: %d %q %q", args, code, out, errs)
+		}
+		sent := []any{}
+		for _, a := range args[1:] {
+			sent = append(sent, a)
+		}
+		if *path != "/remote/voice/propose" || got["kind"] != "end" || !reflect.DeepEqual(got["args"], sent) {
+			t.Errorf("sent %s %v", *path, got)
+		}
+	}
+	for _, args := range [][]string{{"end"}, {"end", "--force"}, {"end", "--force", "api"}, {"end", "api", "--now"},
+		{"end", "api", "web"}, {"end", "api", "--force", "x"}} {
+		var out, errb bytes.Buffer
+		if code := runVoice(append([]string{"propose"}, args...), &out, &errb); code != 2 || errb.String() != voiceUsage+"\n" {
+			t.Errorf("%q: %d %q", args, code, errb.String())
+		}
+	}
+	if !strings.Contains(voiceUsage, " | propose end NAME [--force] | ") {
+		t.Error("the usage text leaves propose end out")
+	}
+	for _, c := range []struct {
+		code      int
+		body      string
+		exit      int
+		out, errs string
+	}{
+		{200, `{"result":"ended"}`, 0, "ENDED\n", ""},
+		{200, `{"result":"failed","note":"not ready"}`, 1, "FAILED: not ready\n", ""},
+		{200, `{"result":"not confirmed","note":"it is still there; check with list"}`, 0, "NOT CONFIRMED: it is still there; check with list\n", ""},
+		{409, `{"result":"changed"}`, 1, "", "ondeck voice: refused (changed)\n"},
+	} {
+		vc, _, _ := voiceStub(t, c.code, c.body)
+		if code, out, errs := runVoiceVerb(vc, "run", "abc234"); code != c.exit || out != c.out || errs != c.errs {
+			t.Errorf("%s: %d %q %q", c.body, code, out, errs)
+		}
 	}
 }

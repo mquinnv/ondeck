@@ -204,7 +204,7 @@ conversation, directory and account.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/remote-desktop-light.png">
-  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: an open session, with the conversation on the left and suggested replies, session facts and usage meters in a rail on the right">
+  <img src="docs/screenshots/remote-desktop.png" alt="The remote on a desktop browser: an open session, with its meters, topic, now and last prompt in the head, then the conversation, the suggested replies and the message box">
 </picture>
 
 <picture>
@@ -239,9 +239,10 @@ say yes. Then it moves to the next one. Questions, plain Yes or No on a
 permission prompt, and replies to idle sessions go by voice. Migrations,
 deploys, merges and pushes to main wait for the screen, and so does anything
 that grants standing permission. Those sessions move to the front of the
-desk's queue. It can also put a session on your screen when you ask. Starting a
-session with a brief, clearing unsent text and running any tmux command each
-take their own yes. See [Answering by voice](#answering-by-voice).
+desk's queue. It can also put a session on your screen, wrap one up, defer it or
+wake it when you ask. Ending, sleeping or transferring a session, starting one
+with a brief, clearing unsent text and running any tmux command each take their
+own yes. See [Answering by voice](#answering-by-voice).
 
 ### Several Claude accounts, one fleet
 
@@ -1419,7 +1420,7 @@ it took, it says so and asks you to check at the desk.
 
 #### Asking voice to do something
 
-Beyond the queue, the conductor can do four things when you ask:
+Beyond the queue, the conductor can do these things when you ask:
 
 - **Put a session on your screen and hold it there** (`voice screen NAME`), for
   example so that a 1Password approval is in front of you when you sit down.
@@ -1428,6 +1429,26 @@ Beyond the queue, the conductor can do four things when you ask:
   you switch away, when you hand the session back at the keyboard, when the
   session or the terminal goes, or with `voice release`. If the session is
   working at that point, a release can take you to the next waiting one at once.
+- **Wrap a session up** (`voice wrap NAME`). Its status pane types the wrap-up
+  command (`/done`), as `x` does, and the conductor relays what it asks. It is
+  refused while the prompt holds unsent text or the session is in a turn.
+  Outside a worktree the wrap-up counts as finished only with a clean, pushed
+  tree. On a wrap-up that has finished it types nothing and has the work checked
+  again.
+- **End a session** (`voice propose end NAME`), once its wrap-up has finished
+  clean. Its status pane looks at the work once more before it ends anything:
+  the checkout or the worktree it sits in, a worktree of the same project it
+  drives from the main checkout or was in before, and wherever it went on
+  working after the wrap-up. `--force` ends it without that. The conductor first
+  reads out what may be lost: uncommitted or unpushed work, an open pull request,
+  unsent text, a question that may still be open, and questions set aside or
+  messages waiting in the phone remote. Codex sessions are ended at the desk.
+- **Put a session to sleep, or move it to another account or to Codex**
+  (`voice propose sleep NAME ['REASON']`, `voice propose transfer NAME ACCOUNT`).
+- **Wake, defer or prioritise a session** (`voice wake`, `voice defer NAME
+  ['REASON']`, `voice undefer`, `voice priority NAME [--off]`). A reason of
+  `until 3pm` brings a deferred session back then. The conductor says which time
+  was understood, or that none was.
 - **Start a session and hand it work** (`voice propose new PROJECT 'BRIEF'`).
   PROJECT is an exact name from the New picker, in any case, and a git checkout
   gets a worktree. The lobby adds "Stop and ask before any merge, deploy or
@@ -1438,16 +1459,17 @@ Beyond the queue, the conductor can do four things when you ask:
   copy is saved first, in `cleared/` under the conductor's directory. Text it
   can't read whole is refused as `unreadable`.
 - **Run any tmux command** (`voice propose tmux ARGS...`): type into a pane, run
-  a shell command, change a setting, end a session. Nothing is always refused.
+  a shell command, change a setting. Nothing is always refused.
   A permission prompt that waits for the desk can be answered this way too, by
   approving the exact key.
 
-The screen needs only your request. Each of the others is proposed first: the
-lobby holds one exact action under an ID and prints its target, the command and
-any warnings (it ends a session that is still working, the pane shows a
-permission prompt, the prompt holds unsent text, a setting changes for every
-session). The conductor reads that back, and `voice run ID` does it after your
-yes. After a no, `voice cancel` drops it.
+The screen, a wrap-up, and waking, deferring or prioritising need only your
+request. Each of the others is proposed first: the lobby holds one exact action
+under an ID and prints its target, the command and any warnings (it ends a
+session that is still working, the pane shows a permission prompt, the prompt
+holds unsent text, a setting changes for every session). The conductor reads
+that back, and `voice run ID` does it after your yes. After a no, `voice cancel`
+drops it.
 
 What the lobby checks before a `run`:
 
@@ -1456,9 +1478,10 @@ What the lobby checks before a `run`:
 - You said something on the call, or typed something to the conductor, after the
   proposal was made, or a standing permission covers it (see below). This is read from the conductor's own transcript, where text
   from sessions, tools and other agents does not count. Otherwise: `no_yes`.
-- The target is still the same pane, program, dialog and unsent text. Otherwise:
-  `changed`. A name must match a session exactly; tmux alone would take `api` for
-  `api-2` once `api` is gone.
+- The target is still the same pane, program, dialog and unsent text, and closing
+  a session would lose nothing you were not told of. Otherwise: `changed`. A name
+  must match a session exactly; tmux alone would take `api` for `api-2` once `api`
+  is gone.
 
 What it cannot check is what your words meant. Any speech after the proposal
 passes, so telling a yes from "hold on" is the conductor's job, by the rules in
@@ -1475,17 +1498,23 @@ without Enter, also while it works.
 
 The lobby enforces what it covers, by a list of what is allowed rather than of
 what isn't. It never covers another session or pane, a permission prompt, a
-question or a plan, slash, `!` and `#` commands, any key but Enter, a prompt that
-holds unsent text of yours, text that names a migration, deploy, merge, push to
-main, `tmux` or `ondeck-head`, a window whose panes are synchronized, or ending a session. Those still need your yes each time.
-Enter is pressed only once the prompt shows just that message. What it can't tell
-is what a message in plain words would set off, so asking a session to merge,
-deploy, delete, write to people, act on another session or wrap up still gets a read-back, as a rule in
-the skill.
+question or a plan, anything typed while the session's status pane says that it
+wraps up or closes (so not the answer to "Delete the worktree and branch?"), or
+while there is no status pane to ask, slash, `!` and `#` commands, any key but
+Enter, a prompt that holds unsent text of yours, text that names a migration,
+deploy, merge, push to main, `tmux` or `ondeck-head`, a window whose panes are
+synchronized, or ending a session. Those still need your yes each time. Enter is
+pressed only once the prompt shows just that message. What it can't tell is what
+a message in plain words would set off, or that a wrap-up is still asking once
+you pressed Esc or R at its status pane. So answering a wrap-up, or asking a
+session to push, merge, deploy, delete, write to people, act on another session
+or wrap up still gets a read-back, as a rule in the skill.
 
-Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`)
-in any shell; `ondeck-head voice allowed` lists what stands. It also ends at its
-time, when the lobby restarts, and when the session is replaced.
+Say stop to withdraw it, or run `ondeck-head voice revoke NAME` (or `--all`) in
+any shell; `ondeck-head voice allowed` lists what stands, also when it can't be
+used at the moment, as with a session that is asleep. It also ends at its time,
+when the lobby restarts, and when the session is ended, put to sleep,
+transferred or replaced.
 
 Reading needs no yes: `voice look` runs the listing commands, `show-options` and
 `capture-pane -p`, with a fixed set of flags.
@@ -1584,8 +1613,7 @@ For each waiting session it shows:
   or a new reason to show the terminal comes up.
 - **An open prompt** is not in the conversation, so it is read from the screen
   and shown at the end of the conversation with its whole text (the command,
-  the file, the question) above its answer buttons (on a wide screen the
-  buttons are in the rail on the right). On a phone, a long question
+  the file, the question) above its answer buttons. On a phone, a long question
   opens with its top in view. A prompt whose top may be cut off says so, with a
   link to the terminal. The answer Enter would pick is marked. While the
   conversation is showing, there are no answer buttons for a prompt that can't
@@ -1604,8 +1632,7 @@ For each waiting session it shows:
   background work it started runs on), they're the next things
   you'd likely type, listed under Suggested. Tap one to send it.
   You get about two seconds to undo it, on the message itself, since a mis-tap on a phone is easy.
-  Tap ✎ on a typed suggestion to edit it first: in the question's **Other…** box when one
-  is open, else in the message box. There's at most one
+  There's at most one
   successful call per screen: a multi-question dialog drafts again after each
   number key or Enter you press, and a failed call retries after a back-off,
   and the next session in the queue is drafted while you read this one.
@@ -1622,6 +1649,18 @@ For each waiting session it shows:
   again right after a run. Their safety filter runs first, so a slash-form
   review (`/code-review`) or a `/pr-loop 3` from the model is dropped, not
   converted; only a bare `/pr-loop` gets through.
+- **Several at once.** Tick the box on each suggestion you want, then **Send 2**:
+  they go as one message, a numbered list. While something is ticked, a tap on a
+  suggestion or a quick reply ticks it too instead of sending it. **Clear** unticks them.
+  A slash command goes alone.
+- **✎ is "yes, and…".** It ticks its answer and opens a box for a note, which goes
+  along when you send: after the text, or on a slash command's own line. The
+  suggestions, the quick replies and the choices of a prompt have it. On a question
+  Claude asks, the choice and the note go in together, as an answer in your own words;
+  on a permission or plan prompt the choice is pressed, and the note follows once no
+  prompt is open. A question that takes several answers has no ✎. To change the words
+  themselves, use **Edit text** next to Send: it puts them in the question's **Other…**
+  box when one is open, else in the message box.
 - **An answer you pick**, by tap, click or number key, is highlighted at once and
   the others step back. Once it has landed they all fade out. Undo, or a refusal,
   brings them back.
@@ -1641,7 +1680,7 @@ For each waiting session it shows:
 - **Quick replies**, the canned answers in `web.replies` (default
   `yes, go ahead`, `continue`, `commit and push`), shown when the session is
   at its prompt, background work or not (not while a dialog is up or on a busy session). Long-press one to edit it
-  before sending, in the same box as ✎ on a suggestion.
+  before sending, in the same box as **Edit text**.
 - **Answer keys** when a question is open: `1`–`4`, Up/Down, Enter and Esc.
   The number keys get the same undo window; Up/Down, Enter and Esc go
   straight through.
@@ -1696,20 +1735,20 @@ For each waiting session it shows:
   for a sleep or edit, the launcher's 30 seconds plus 10 for a wake; a wake
   carries on) and 503 `nolobby` before the lobby is up.
 
-**The header.** On a phone, two pinned lines replace the top bar and the session
+**The header.** On a phone, a few pinned lines replace the top bar and the session
 card. The first has the connection dot, the session's name, its state, the number
 waiting, the speech bubble (the conductor), the list button, `>_` and a ⌄ that
-opens the rest (topic, activity, related sessions, PR, facts, usage meters, and
-Conduct, New, Voice (starts the voice conductor), Sign in with Cloudflare and the
-colour scheme). It starts folded, and remembers your choice in that browser. The
-second says what the session is about: its topic, or else what it is doing now,
-or else your last prompt, or else the project's description. It is cut with an
-ellipsis when it is too long, and it isn't there when the session has none of the
-four. When the lobby can't be reached, the first line says "offline" in place of
-the waiting count. Error banners and the next-waiting bar stay in view.
+opens the rest (topic, activity, related sessions, PR, facts, usage meters, and Conduct, New, Voice (starts the
+voice conductor), Sign in with Cloudflare and the colour scheme). It starts
+folded, and remembers your choice in that browser. Under it are the rows of the
+terminal's head: gauges, topic, now and last prompt, or else the project's
+description, each cut with an ellipsis when it is too long. With the rest open, or
+the keyboard up, only the topic (or else the first of the rows after it) stays. When the lobby
+can't be reached, the first line says "offline" in place of the waiting count.
+Error banners and the next-waiting bar stay in view.
 
 **With the keyboard up** on a phone, the session fills the part of the window
-that is left: the header folds to its two lines, the action buttons, suggestions
+that is left: the header folds to two lines, the action buttons, suggestions
 and quick replies hide, and the conversation shrinks to sit above the message box.
 An open question shrinks to one line, "Still open: …", to tap to go back to its
 answers, and Esc (or Interrupt) moves beside Send. While you type an answer of your
@@ -1723,15 +1762,22 @@ each move. The conductor waits while a search has text or the palette is open, w
 the session on screen has a question under **Still open**, and while you type an
 **Other…** answer.
 
-**A session on a wide screen** has one pinned line across the window, with its
-name, state, topic and links, and two columns under it. The left one has the
-conversation or the terminal, the open question or plan, the action buttons, the
-message box and the key footer. The rail on the right scrolls by itself. It has
-what you can answer with first (a prompt's choices and keys, or suggested and
-quick replies), then what the session is doing now, your last prompt and its
-close or defer note, then its account, context and usage meters. A busy or
-sleeping session has the rail too. Prose stops at about 110 characters a line;
-code, tables and the terminal use the column's whole width.
+**A session's head** is the terminal head's, on every screen: its name, state and
+links, then the context and usage meters, then `topic`, `now` and `last`, one
+line each (hover for the whole text), then, on a wide screen, its close or defer note. A session
+with none of those three shows what its project is. A phone shows the context,
+5-hour and weekly meters, and only the topic while the keyboard is up; a short
+window leaves out `last`, then `now`.
+
+**A session on a wide screen** (from 760px with a mouse or trackpad, from 1200px
+without) has everything in one column under that head: the conversation or the
+terminal, the open question or plan, what you can answer with (a prompt's choices
+and keys, or suggested and quick replies), the action buttons, the message box
+and the key footer. The answers take up to 45% of the window, then scroll. From
+1200px, `i` moves them to a column on the right, and back; the browser remembers
+which. On a phone they are at the end of the conversation, and a button over the
+message box goes to them while they are out of view. Prose stops at about 110
+characters a line; code, tables and the terminal use the column's whole width.
 
 **Searching the switchboard.** The web switchboard works like the lobby's
 [palette](#the-palette): every printable key is search text. Sessions match by
@@ -1770,8 +1816,9 @@ Both list only what the web can already do, and leave out what doesn't apply:
 - **Switchboard:** first in the queue or back in line (`p`), toggle preview (`v`),
   compact list or full list (`c`) and reload the page (`R`).
 - **A session:** conversation or terminal (`v`), skip or back to the switchboard,
-  wrap up (`x`), close (`X`), restart Claude, resuming or fresh (`c`), parent
-  session (`p`) and open the pull request (`o`).
+  wrap up (`x`), or with a note for the wrap-up command, close (`X`), restart Claude, resuming or fresh (`c`), parent
+  session (`p`), open the pull request (`o`) and, from 1200px, where the answers
+  are shown (`i`).
 
 Close and Forget, run from the palette, ask in a dialog that a second `Enter`
 confirms.
@@ -1786,8 +1833,10 @@ in flight), 502 `launch`, 504 `timeout` (it may still be starting) and 503
 
 **Keys in a session view** work on their own, outside a text box: `Space` pauses
 or resumes conducting, `v` switches between the conversation and the terminal,
-`1`–`9` choose an answer or suggestion, `Tab` focuses the message box, `Esc`
-dismisses an open dialog or else skips, `j`/`k` step through the sessions, `d`
+`1`–`9` choose an answer or suggestion, `Shift` with a digit ticks it instead,
+`Enter` sends what is ticked, `e` adds a note to it, `Tab` focuses the message box, `Esc`
+clears what is ticked, or dismisses an open dialog, or else skips, `i` moves the answers beside the
+conversation or under it, `j`/`k` step through the sessions, `d`
 defers or undefers, `D` edits the blocker, `s`/`S` sleep, `p` opens the parent
 session, `o` its pull request, `x` wraps up (again to close once ready), `X` twice
 closes directly, and `c` restarts Claude. `?` lists the keys; on the switchboard

@@ -20,6 +20,7 @@ const pageStubs = `for (const [k, v] of Object.entries({
 // runPageHarness runs src in node and decodes the JSON object it prints.
 func runPageHarness(t *testing.T, src string) map[string]any {
 	t.Helper()
+	src = withTicks(t, src)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

@@ -96,8 +96,20 @@ header {
   content: ''; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
 }
 .head-more[aria-expanded="true"]::before { transform: translateY(2px) rotate(-135deg); }
-/* Never folded: 27px with its padding, which body.chat's --room counts. */
-.head-about { padding: 0 14px 8px; font-size: 13px; line-height: 19px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The terminal head's rows (headRows), under the name: gauges, then the topic,
+   what it is doing now and your last prompt. */
+.head-about { padding: 0 14px 8px; font-size: 13px; line-height: 18px; color: var(--dim); }
+.head-about > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Open, the header has the rest itself, and one line of these is what
+   body.chat's --room counts. */
+.head-about:has(~ .head-extra:not([hidden])) > :not(.ha-first) { display: none; }
+.head-about .ha-lab { color: var(--faint); }
+.head-about .ha-first { color: var(--text); font-weight: 600; }
+.head-about .ha-meters { display: flex; gap: 12px; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.head-about .ha-meters .m-bar { height: 5px; }
+/* With no room to spare, only what it is about. */
+body.kb-open .head-about > :not(.ha-first) { display: none; }
+@media (max-height: 430px) { .head-about > :not(.ha-first) { display: none; } }
 .head-extra {
   max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
   padding: 10px 14px 14px; border-top: 1px solid var(--line);
@@ -210,6 +222,19 @@ main {
 /* One is picked: it stands out and the rest step back, then, once it has gone,
    they all fade. The rest stay live: a second pick replaces the first. */
 [data-pick] { cursor: pointer; transition: opacity .25s ease; }
+/* Several can be ticked, and sent together with a note from the bar under them. */
+.tick { flex: none; width: 44px; font-size: 20px; color: var(--dim); border-right: 1px solid var(--chip-line); cursor: pointer; }
+.tick[aria-checked="true"] { color: var(--accent); }
+.opt.ticked, .fixed.ticked, .sugg:has(.sugg-send.ticked) { background: color-mix(in srgb, var(--accent) 16%, var(--chip)); border-color: var(--accent); }
+.noted { display: flex; min-width: 0; position: relative; }
+.noted > [data-pick] { flex: 1; min-width: 0; padding-right: 52px; }
+.noted > .sugg-edit { position: absolute; top: 1px; right: 1px; bottom: 1px; width: 44px; }
+.tick-bar:not(:empty) {
+  position: sticky; bottom: 0; z-index: 2; margin-top: 10px; padding: 8px; border-radius: 12px;
+  display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--accent);
+}
+.tick-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.tick-act { min-height: 44px; padding: 0 10px; font-size: 14px; border-radius: 12px; border: 1px solid var(--chip-line); background: var(--chip); font-weight: 600; }
 .picking [data-pick]:not(.picked), .picking .sugg:not(:has(.picked)) .sugg-edit { opacity: .3; }
 .opt.picked, .fixed.picked, .key.picked, .sugg:has(.sugg-send.picked) { background: color-mix(in srgb, var(--accent) 24%, var(--chip)); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .pick-gone > :not(.ask, .ask-note) { opacity: 0; pointer-events: none; transition: opacity .45s ease; }
@@ -319,6 +344,10 @@ main {
   padding: 8px 16px; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
   font: 650 14px/1.3 -apple-system, system-ui, sans-serif; box-shadow: 0 4px 16px rgba(0,0,0,.3);
 }
+/* The box for your own words is one more card. */
+.suggestions + .suggestions { margin-top: 8px; }
+/* The answers are the end of the conversation, so one button is enough. */
+.jumps > .cv-new:not(:last-child) { display: none; }
 .cv-why { color: var(--dim); font-size: 13px; margin: 0 2px 8px; }
 /* What an open prompt asks, over its answer buttons. */
 .ask { border: 1px solid color-mix(in srgb, var(--wait) 50%, var(--line)); border-radius: 12px; padding: 12px 14px; color: var(--text); overflow-wrap: anywhere; }
@@ -614,7 +643,7 @@ body.chat > * { flex: none; }
    has what is left, if anything. */
 body.chat .head-extra {
   --room: calc(var(--vvh, 100vh) - var(--safe-t) - var(--composer-h, 140px));
-  max-height: max(min(60vh, var(--room) - 207px), min(220px, var(--room) - 91px));
+  max-height: max(min(60vh, var(--room) - 207px), min(220px, var(--room) - 98px));
 }
 body.chat main {
   flex: 1 1 0; min-height: 0; width: 100%; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain;
@@ -688,6 +717,7 @@ body.chat .arrival { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%
 /* Typing: the room goes to what is being answered. */
 body.chat.kb-open main { padding-top: 6px; padding-bottom: 6px; }
 body.chat.kb-open :is(.actions, .suggestions, .fixed-row, .section-label:has(+ :is(.suggestions, .fixed-row))) { display: none; }
+body.chat.kb-open:not(.othering) .tick-bar { display: none; }
 body.chat.kb-open .esc-near { display: block; }
 /* A message is being typed: the question is one line, to tap to go back to. An
    answer is: its box takes the message box's place, under the question and its
@@ -741,7 +771,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
 .ar-more { flex: none; margin-left: 3ch; opacity: .55; white-space: nowrap; }
 .ar-dim { opacity: .55; }
 
-@media (min-width: 1200px) {
+@media (min-width: 1200px), (min-width: 760px) and (hover: hover) and (pointer: fine) {
   :root {
     /* The card sidebar is gone in wide mode: the switchboard view lists
        the fleet, so the center column has the whole width. */
@@ -887,6 +917,9 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   .sw-row { cursor: default; user-select: none; }
   .sw-row.sel { background: var(--sw-sel-bg); }
   .sw-line { display: grid; grid-template-columns: var(--sw-cols); column-gap: 1ch; padding-left: 1ch; }
+  /* A window too narrow for every column keeps the badges, which say what waits
+     for you, and gives up the context and the model. */
+  @media (max-width: 1060px) { .sw { --sw-ctx-w: 0px; --sw-model-w: 0px; --sw-name-w: 21ch; --sw-topic-min: 4ch; } }
   .sw-line > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .sw-line2 > .sw-detail { grid-column: 2 / -1; }
   .sw-line > .sw-prc { overflow: visible; }
@@ -929,7 +962,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     background-image: radial-gradient(var(--sw-bar-empty) 0.7px, transparent 0.8px); background-size: 3px 3px; }
   .sw-cbar > i { position: absolute; inset: 0 auto 0 0; display: block; }
   .sw-preview {
-    flex: 1 1 0; min-height: 10em; margin: 1.5em 0 0; padding: 0 1ch;
+    flex: 1 1 0; min-width: 0; min-height: 10em; margin: 1.5em 0 0; padding: 0 1ch;
     border: 1px solid var(--sw-border); display: flex; flex-direction: column; overflow: hidden;
   }
   .sw-preview legend { color: var(--sw-unknown); padding: 0 1ch; }
@@ -983,7 +1016,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   body.sv main {
     display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
     height: 100vh; height: 100dvh; min-height: 0;
-    padding-right: calc(var(--rail-w) + 16px);
+    padding-right: calc(var(--rail-w) + 16px); padding-bottom: calc(var(--composer-h, 140px) + var(--kb));
   }
   body.sv main > * { flex: none; }
   body.sv main > .screen-card { flex: 1 1 0; min-height: 160px; display: flex; flex-direction: column; }
@@ -996,10 +1029,18 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
      wrapped tables into a mess). main, the composer and the toasts all end
      where the rail begins. */
   body.sv {
-    --rail-w: clamp(340px, 28vw, 440px);
+    --rail-w: 0px;
     --center-w: calc(100vw - var(--rail-w) - 32px);
     --center-free: 0px; --center-l: 0px; --center-r: var(--rail-w);
   }
+  body.sv.railed { --rail-w: clamp(340px, 28vw, 440px); }
+  /* The answers under the conversation, over the message box: as many columns of
+     them as fit, and no more of the window than leaves the conversation its
+     own. */
+  body.sv main > .sv-answers { flex: 0 1 auto; min-height: 5em; max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; margin-top: .5em; padding-bottom: 2px; }
+  body.sv main > .sv-answers .suggestions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+  body.sv main > .sv-answers .opts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+  body.sv main > .sv-answers .section-label { margin-top: .5em; }
   /* The rail scrolls by itself, under the pinned head (makeSvTop measures it). */
   body.sv #svRail {
     display: block; position: fixed; top: var(--sv-top-h, 0px); right: 0; bottom: 0; width: var(--rail-w);
@@ -1007,8 +1048,6 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     border-left: 1px solid var(--sw-border); background: var(--sw-bg);
     font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
-  #railAnswers:not(:empty) { margin-bottom: 1em; padding-bottom: 1em; border-bottom: 1px solid var(--sw-border); }
-  #railFacts { padding: 0 1ch; }
   body.sv .sv-answers > .section-label:first-child { margin-top: 0; }
   /* Out of the flow, or it would push the head down past the rail's top. */
   body.sv .signedout { position: fixed; left: 0; right: var(--rail-w); bottom: var(--composer-h, 0px); z-index: 7; }
@@ -1028,11 +1067,9 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   body.sv .sv-top .next-bar { position: static; }
   .sv-head { white-space: pre; padding: 0 1ch .5em; border-bottom: 1px solid var(--sw-border); }
   .sv-head[style*="--proj"] { background: color-mix(in srgb, var(--proj) 38%, var(--sw-bg)); border-bottom: 2px solid var(--proj); padding-top: .4em; }
-  /* One line: the topic gives way before anything else in it does, down to
-     the least svHead gives it. */
-  .sv-line { display: flex; align-items: baseline; overflow: hidden; }
-  .sv-line > * { flex: none; }
-  .sv-line > .sv-topic { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+  /* It wraps: a narrow window must not cut off a link or a warning. */
+  .sv-line { display: flex; align-items: baseline; flex-wrap: wrap; }
+  .sv-line > * { flex: none; max-width: 100%; }
   .sv-line .sw-dim { color: var(--sw-faint); }
   .sv-name { font-weight: 700; }
   .sv-st.wait { color: var(--sw-wait); }
@@ -1045,20 +1082,30 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   .sv-link { font: inherit; color: var(--sw-faint); background: none; border: 0; padding: 0; cursor: pointer; }
   .sv-link:hover { color: var(--sw-fg); text-decoration: underline; }
   .sv-head .prchip { font-size: inherit; }
-  /* The facts wrap: only a very long one is cut, with the whole in its title. */
-  .sv-row { display: flex; margin-bottom: .25em; }
+  /* One line each, as in the terminal, with the whole of it in the title. */
+  .sv-row { display: flex; }
   .sv-row .sv-lab { color: var(--sw-faint); flex: none; white-space: pre; }
-  .sv-row .sv-txt {
-    min-width: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--sw-fg);
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8;
-  }
+  .sv-row .sv-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, var(--sw-fg) 80%, var(--sw-bg)); }
+  .sv-row .sv-topic { color: var(--sw-fg); font-weight: 700; }
   .sv-row .sv-defer { color: var(--sw-defer); }
   .sv-row .sv-close { color: var(--sw-close); }
-  /* One gauge a line, their bars in a column. */
-  .sv-meters { margin-top: 1em; white-space: pre; }
-  .sv-meters > .sw-meter { padding-left: 0; }
-  .sv-meters .sw-meter > :first-child:not(:only-child) { min-width: 7ch; }
-  .sv-meters .sw-meter .sw-pct { min-width: 12ch; }
+  /* One line of gauges; a narrower window takes whole ones to the next. */
+  .sv-meters { display: flex; flex-wrap: wrap; column-gap: 2ch; white-space: pre; }
+  .sv-meters > .sw-meter { padding-left: 0; flex: 1 1 17ch; }
+  .sv-meters .sw-bar { min-width: 4ch; }
+  .sv-meters > .sw-meter.sv-acct { flex: none; }
+  .sv-meters .sw-meter .sw-pct { min-width: 0; }
+  /* A window too short for them all loses rows from the bottom, as the
+     terminal's pane does, and the key footer. */
+  @media (max-height: 640px) {
+    .sv-row.last:not(:has(.sv-topic)), body.sv .composer .sv-footer { display: none; }
+    body.sv main > :is(.cv-card, .screen-card):is(.cv-card, .screen-card) { min-height: 80px; }
+  }
+  @media (max-height: 520px) { .sv-row.now:not(:has(.sv-topic)) { display: none; } }
+  /* Where even that is too much, all of it scrolls under the head, so that no
+     answer stays behind the message box. */
+  @media (max-height: 760px) { body.sv main { overflow-y: auto; } }
+  @media (max-width: 999px) { .sv-hand { display: none; } }
   /* The live screen: the preview box's frame, as the main body. */
   body.sv .screen-card { margin: 0; border: 1px solid var(--sw-border); border-radius: 0; background: var(--sw-bg); }
   body.sv .screen-bar { border: 0; padding: 0 1ch; font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--sw-unknown); }
@@ -1118,13 +1165,21 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
   }
   body.sv .suggestions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 1ch; }
   body.sv .sugg { min-width: 0; }
-  body.sv .sugg-send { min-height: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 1ch; }
+  body.sv .sugg-send { min-height: 0; display: grid; grid-template-columns: auto 1fr; align-content: start; gap: 0 1ch; }
   body.sv .sugg-send > .keynum { grid-row: span 2; align-self: start; }
   body.sv .sugg-send > :not(.keynum) { grid-column: 2; }
   body.sv .sugg-label { font-weight: 700; }
   body.sv .sugg-text { font-size: inherit; color: var(--sw-faint); margin: 0; white-space: pre-wrap; }
   body.sv .sugg-edit { width: 5ch; border-left: 1px solid var(--sw-border); color: var(--sw-faint); font-size: inherit; cursor: pointer; }
   body.sv .sugg-edit:hover { background: var(--sw-sel-bg); color: var(--sw-fg); }
+  body.sv .tick { width: 4ch; font-size: 1.15em; border-color: var(--sw-border); color: var(--sw-faint); }
+  body.sv .tick:hover { background: var(--sw-sel-bg); color: var(--sw-fg); }
+  body.sv .tick[aria-checked="true"] { color: var(--sw-wait); }
+  body.sv :is(.opt, .fixed).ticked, body.sv .sugg:has(.sugg-send.ticked) { background: color-mix(in srgb, var(--sw-wait) 14%, var(--sw-bg)); border-color: var(--sw-wait); }
+  body.sv .noted > [data-pick] { padding-right: 6ch; }
+  body.sv .tick-bar:not(:empty) { background: var(--sw-bg); border-color: var(--sw-wait); border-radius: 6px; margin: 8px 1ch 0; padding: 6px 1ch; }
+  body.sv .tick-act { min-height: 0; padding: 7px 1.25ch; border-radius: 6px; background: none; border-color: var(--sw-border); color: var(--sw-fg); font: inherit; cursor: pointer; }
+  body.sv .tick-act:hover { background: var(--sw-sel-bg); }
   body.sv .other-box { gap: 1ch; }
   body.sv .other-box .other-input { border: 1px solid var(--sw-wait); border-radius: 6px; font: inherit; min-height: 0; padding: 8px 1.25ch; background: var(--sw-bg); color: var(--sw-fg); }
   body.sv .other-go, body.sv .held-go { min-height: 0; padding: 8px 1.25ch; border-radius: 6px; background: var(--sw-badge-wait, var(--sw-wait)); color: var(--sw-ink); cursor: pointer; }
@@ -1240,9 +1295,8 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
 
 <main id="main"></main>
 
-<aside id="svRail" class="hidden" aria-label="Answers and session facts">
+<aside id="svRail" class="hidden" aria-label="Answers">
   <div id="railAnswers"></div>
-  <div id="railFacts"></div>
 </aside>
 
 <div class="composer hidden" id="composer">
@@ -1384,7 +1438,9 @@ let token = hashToken || store.get(TOKEN_KEY) || '';
 let inside = !!token, checking = !token;
 
 // Wide (desktop) layout: sidebar | center | screen. See the @media block.
-const WIDE = window.matchMedia('(min-width: 1200px)');
+const WIDE = window.matchMedia('(min-width: 1200px), (min-width: 760px) and (hover: hover) and (pointer: fine)');
+// ROOMY has the width for the answers in a column of their own (answersAside).
+const ROOMY = window.matchMedia('(min-width: 1200px)');
 
 // ---------- state ----------
 const S = {
@@ -2068,7 +2124,7 @@ let pendingSend = null;
 // doSend's pend. A key press has no message: it is noted by the composer. pick
 // is the data-pick of the answer chosen, if it was one (setPick).
 // ticks says that answer only ticks a box, so its question stays open.
-// undone is called when it is taken back.
+// undone is told when it is taken back, or replaced by the next one.
 function sendWithUndo(name, label, fn, text, pick, ticks, undone) {
   // A second tap inside the window replaces the pending send; say so, so
   // the first one is never dropped silently.
@@ -2101,7 +2157,8 @@ function sendWithUndo(name, label, fn, text, pick, ticks, undone) {
 // tickBox reports an option of a question that takes several: "[ ] Ham".
 function tickBox(label) { return /^\[.?\] /.test(label); }
 
-// PICK is the answer just chosen: { name, at, id, gone, ticks }. It is marked at once
+// PICK is the answer just chosen: { name, at, id, gone, ticks }, where id is a
+// list for several sent together. It is marked at once
 // and, once it has landed (gone), the answers fade, since they are used up. at
 // is what they answered (DEC.for): answers to anything else are not marked,
 // except a Still open card's, which go by its id (markPick).
@@ -2121,12 +2178,12 @@ function markPick() {
   if (!DEC.node) return;
   // A held question's answers are its own card's, whatever else is asked now.
   const cards = Array.from(DEC.node.querySelectorAll('.held'));
-  const card = PICK && PICK.name === DEC.on[0] ? cards.find(c => PICK.id.startsWith('h:' + c.dataset.ask + ':')) : null;
+  const card = PICK && PICK.name === DEC.on[0] ? cards.find(c => String(PICK.id).startsWith('h:' + c.dataset.ask + ':')) : null;
   const p = PICK && (card || PICK.at === DEC.for) ? PICK : null;
   DEC.node.classList.toggle('picking', !!p && !card);
   DEC.node.classList.toggle('pick-gone', !!p && !card && p.gone);
   cards.forEach(c => { c.classList.toggle('picking', c === card); c.classList.toggle('pick-gone', c === card && !!p.gone); });
-  DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('picked', !!p && b.dataset.pick === p.id));
+  DEC.node.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('picked', !!p && [].concat(p.id).includes(b.dataset.pick)));
 }
 
 // outgoing: something typed or tapped for the session on screen is still on
@@ -2304,15 +2361,18 @@ async function offerReplaceAfterDismiss(name, text, opts) {
 // question has replaced it or no dialog is on screen), or left out when the
 // page saw no dialog (not checked). Keys sent without an offer (arrows,
 // Enter, Esc) skip the check.
-async function doKey(name, episode, key, advance, okMsg, offer) {
+// note is a message to follow the choice. The lobby keeps it until no prompt is
+// open, so that it can't land in the next one.
+async function doKey(name, episode, key, advance, okMsg, offer, note, unsure) {
   try {
-    await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question : undefined });
+    const done = await api('/api/remote/key', { name, episode, key, label: offer && offer.label || undefined, question: offer ? offer.question : undefined, note: note || undefined });
+    if (note) sideCame(name, done);
     if (okMsg) toast(okMsg, { duration: 1400 });
     if (advance) pollQueue();
     pollDetail();
     return true;
   } catch (e) {
-    if (e.code === 'unconfirmed') { sendErr(name, e.message); pollDetail(); return; }
+    if (e.code === 'unconfirmed') { if (unsure) unsure(); sendErr(name, e.message); pollDetail(); return; }
     // An Esc or Enter the lobby would not send: on the account dialog Esc
     // exits Claude Code and Enter confirms the selected row. Re-read the
     // queue and the detail, which show the blocked card once the session
@@ -2400,8 +2460,8 @@ function render() {
 // ---------- the header that folds ----------
 // On a phone the page's header is one line, and #headExtra under it holds the
 // rest: the session's facts, the meters and the page's own buttons, shown and
-// hidden by #headMore. A wide screen's session head (svTop) does not fold: the
-// rail has the rest. The one terminal switch, #viewBtn, is moved to its place
+// hidden by #headMore. A wide screen's session head (svTop) does not fold: it
+// has all of it. The one terminal switch, #viewBtn, is moved to its place
 // when the layout changes, and is otherwise left where it is, as is everything
 // here that a poll does not change.
 const HEAD_KEY = 'ondeck.remote.head.phone';
@@ -2410,7 +2470,7 @@ function storedHead() { return store.get(HEAD_KEY) === 'open'; }
 const HEAD = {
   open: storedHead(),
   more: $('headMore'),
-  top: null, over: null, head: null, line: null, // svTop's nodes
+  top: null, over: null, head: null, line: null, rest: null, // svTop's nodes
 };
 // headOpen is the one answer to whether the header is open now. The keyboard
 // folds it, whatever was chosen.
@@ -2469,6 +2529,39 @@ function aboutLine(s) {
   return '';
 }
 
+// headRows is the terminal head's rows for s (tui.go contextRows), as [label,
+// text], without those that have nothing to say: its topic, what it is doing
+// now and your last prompt, else the project's description.
+function headRows(s) {
+  const rows = [['topic', s.topic], ['now', s.summary], ['last', s.prompt]].map(([l, t]) => [l, (t || '').replace(/\s+/g, ' ').trim()]).filter(r => r[1]);
+  const about = rows.length ? '' : aboutLine(s);
+  return about ? [['about', about]] : rows;
+}
+// budgetFor is the budget s draws on: its account's, else the default one's.
+function budgetFor(s) {
+  const own = s.account && (S.accounts || []).find(a => a.name === s.account && a.five_hour);
+  return own || (S.budget && S.budget.five_hour ? S.budget : null);
+}
+// headAbout is a phone's lines under the name: s's gauges and its rows. A
+// sleeping session's card has the rest of them.
+function headAbout(s) {
+  const out = [];
+  if (!s.sleeping) {
+    const m = el('div', 'ha-meters'), b = budgetFor(s), pct = s.context_pct;
+    if (pct != null) m.append(meterNode('ctx', { used_pct: pct, color: pct >= 85 ? 'var(--bad)' : pct >= 70 ? 'var(--wait)' : 'var(--ok)' }));
+    if (b) m.append(meterNode('5h', b.five_hour), meterNode('wk', b.weekly));
+    if (m.firstChild) out.push(m);
+  }
+  headRows(s).slice(0, s.sleeping ? 1 : 3).forEach(([label, text], i) => {
+    const n = el('div', i ? '' : 'ha-first');
+    n.title = text;
+    if (label === 'now' || label === 'last') n.append(el('span', 'ha-lab', label + ' ❯ '));
+    n.append(text);
+    out.push(n);
+  });
+  return out;
+}
+
 // renderHead brings the header up to date with s, the session on screen, or
 // null for none.
 function renderHead(s) {
@@ -2490,10 +2583,10 @@ function renderHead(s) {
   c.title = says;
   c.classList.toggle('hot', S.online && n > 0);
 
-  // A phone's second line. The wide session head has the topic on its own.
-  const sub = $('headSub'), about = ds && !wide ? aboutLine(ds) : '';
-  sub.hidden = !about;
-  if (sub.textContent !== about) sub.textContent = sub.title = about;
+  // The wide session head has its own (svHead).
+  const sub = $('headSub'), about = ds && !wide ? headAbout(ds) : [];
+  sub.hidden = !about.length;
+  fillKept(sub, about);
 
   if (wide) {
     if (view.parentNode !== $('actions')) $('actions').insertBefore(view, $('actions').firstChild);
@@ -2950,7 +3043,7 @@ function renderSleeper(s) {
   Array.from(main.childNodes).forEach(n => { if (n !== top) n.remove(); });
   if (top && top.parentNode !== main) main.append(top);
   main.append(m);
-  if (wide) renderRail(s, null);
+  if (wide) hideRail();
   $('composer').classList.add('hidden');
   setComposerHeight();
 }
@@ -3017,21 +3110,29 @@ function renderDetail() {
   // Swap: drop everything but the kept card, what is under it and a wide
   // screen's pinned top, put the new content around them, then hold the window
   // where it was. On a wide screen the question sits under the card and the
-  // answers in the rail; on a phone both are under the terminal, or are the
-  // conversation's last row (renderConvo).
+  // answers under that, or in the rail (answersAside); on a phone both are under
+  // the terminal, or are the conversation's last row (renderConvo).
+  const side = wide && answersAside();
+  const back = keepOther();
   if (wide) {
     // With nothing to answer the node is empty: take it out of wherever a
     // phone's layout had it.
     if (!dec.node.firstChild) dec.node.remove();
-    renderRail(ds, dec.node.firstChild ? dec.node : null);
+    renderRail(side && dec.node.firstChild ? dec.node : null);
   }
   const keep = hasCard && card.parentNode === main ? card : null;
-  const under = wide ? dec.ask : !chat ? dec.node : null;
-  Array.from(main.childNodes).forEach(n => { if (n !== keep && n !== under && n !== top) n.remove(); });
+  const under = wide ? [dec.ask, !side && dec.node.firstChild ? dec.node : null].filter(Boolean) : !chat ? [dec.node] : [];
+  Array.from(main.childNodes).forEach(n => { if (n !== keep && !under.includes(n) && n !== top) n.remove(); });
   if (top && top.parentNode !== main) main.insertBefore(top, main.firstChild);
   if (hasCard && !keep) m.append(card);
-  main.insertBefore(m, keep || (under && under.parentNode === main ? under : null));
-  if (under && under.parentNode !== main) main.append(under);
+  main.insertBefore(m, keep || under.find(n => n.parentNode === main) || null);
+  // One already in its place is not moved, which would lose its scroll position.
+  under.reverse().forEach((n, i) => {
+    const next = i ? under[i - 1] : null;
+    if (n.parentNode !== main || n.nextSibling !== next) main.insertBefore(n, next);
+  });
+  back();
+  if (wide && !side && dec.node.firstChild) answersTop(dec.node);
   if (chat) {
     // Out of the page, the scroller lost its place.
     if (!live) CV.scroll.scrollTop = CV.top;
@@ -3415,13 +3516,42 @@ function makeConvoCard() {
   CV.fresh.onclick = () => { CV.stick = true; CV.asked = ''; CV.size = ''; convoRest(); };
   CV.col.append(CV.more, CV.state, CV.tail);
   CV.scroll.append(CV.col);
-  CV.card.append(CV.scroll, CV.fresh);
-  CV.scroll.addEventListener('scroll', convoScrolled, { passive: true });
+  CV.jump = el('button', 'cv-new');
+  CV.jump.hidden = true;
+  CV.jump.onclick = () => {
+    const at = answersStart(), all = [...DEC.node.querySelectorAll('button')];
+    // The question may have a button of its own, before the answers.
+    const b = all.find(x => !DEC.box.some(q => q.contains(x)));
+    convoScrolled(); CV.scroll.scrollTop = Math.max(0, at.offsetTop - 8); convoTook();
+    // Its own button goes: the focus moves on to the answers.
+    if (b) b.focus({ preventScroll: true });
+    convoJump();
+  };
+  CV.card.append(CV.scroll, CV.fresh, CV.jump);
+  CV.scroll.addEventListener('scroll', () => { convoScrolled(); convoJump(); }, { passive: true });
   // The room or the text changes size without a scroll (the answers grow, the
   // composer does, the window turns): keep in view what was.
   const card = CV.card;
   CV.ro = new ResizeObserver(() => { if (card === CV.card && card.isConnected) { convoScrolled(); convoRest(); } });
   CV.ro.observe(CV.scroll); CV.ro.observe(CV.col);
+}
+// answersStart is where a phone's answers begin, after the question if one is
+// drawn with them: that alone may fill the screen.
+function answersStart() {
+  const last = DEC.box[DEC.box.length - 1];
+  return last && last.parentNode === DEC.node ? last.nextSibling : DEC.node;
+}
+// convoJump offers a phone's reader the answers while they are under what is in
+// view: how many suggestions there are, or that there is something to answer. It
+// goes before "New messages", since the answers come after those.
+function convoJump() {
+  const n = DEC.node, sc = CV.scroll, at = answersStart(), has = c => n.querySelectorAll(c).length;
+  const below = !!at && n.parentNode === CV.col && !typing() && at.offsetTop > sc.scrollTop + sc.clientHeight - CONVO_NEAR_PX;
+  const drafts = below ? has('.sugg') : 0;
+  const says = !below ? '' : drafts ? '✦ ' + drafts + (drafts > 1 ? ' suggestions ↓' : ' suggestion ↓') : ['.opt', '.key', '.fixed', '.other-box'].some(has) ? 'Answer ↓' : '';
+  if (CV.jump.textContent !== says) { CV.jump.textContent = says; CV.jump.setAttribute('aria-label', 'Go to ' + (drafts ? drafts + ' suggestions' : 'the answers')); }
+  CV.jump.hidden = !says;
+  CV.card.classList.toggle('jumps', !!says);
 }
 const CONVO_NEAR_PX = 40;
 function convoAtEnd() { return CV.scroll.scrollHeight - CV.scroll.scrollTop - CV.scroll.clientHeight <= CONVO_NEAR_PX; }
@@ -3482,10 +3612,11 @@ function convoRest() {
   CV.top = sc.scrollTop;
   CV.size = size;
   // The same goes for what the keyboard hides.
-  if (gone && (CV.dialog || typing())) return;
+  if (gone && (CV.dialog || typing())) { convoJump(); return; }
   // With no question to return, the end is where they are now.
   if (gone) CV.stick = convoAtEnd();
   convoMark();
+  convoJump();
   // With no room to have anything in view (a header open in a short window),
   // what was is still their place.
   if (!CV.stick && !CV.marks.length && kept) CV.marks = [kept];
@@ -3610,6 +3741,7 @@ const DEC = {
   key: '',    // which question is in box; '' for none
   asked: '',  // the last one the conversation had
   for: '',    // what the answers are for: session, episode, turn, question
+  can: new Map(), // what each answer on show sends, by its id (TICKS)
   on: [],     // what there is to answer, in either view: session, its waiting spell, the dialog's question
 };
 // termButton goes to the terminal, for what is not shown here.
@@ -3676,7 +3808,17 @@ function renderDecision(ds, d) {
   // The same question with the marker on another row is not a new one, nor is
   // an ask's whose rows were read last time, or have been typed into since.
   const key = asked ? JSON.stringify([ds.name, ds.episode, fc.kind, fc.kind === 'ask' && fc.text ? fc.text : block.replace(/[❯☐☒✔]/g, ' ')]) : '';
-  if (!DEC.node) { DEC.node = el('div'); DEC.ask = el('div', 'sv-ask'); }
+  if (!DEC.node) {
+    DEC.node = el('div'); DEC.ask = el('div', 'sv-ask'); DEC.bar = el('div', 'tick-bar');
+    // A click doesn't take the focus: Enter is then for what is ticked, not for
+    // the box or card clicked last, and on a phone the bar stays while its note
+    // has the keyboard. With a mouse, the message box gives the focus up.
+    DEC.node.addEventListener('mousedown', e => {
+      if (!e.target.closest('.tick, [data-pick], .sugg-edit, .tick-bar button')) return;
+      e.preventDefault();
+      if (WIDE.matches && document.activeElement === $('input')) $('input').blur();
+    });
+  }
   const res = { node: DEC.node, ask: wide && asked ? DEC.ask : null, holds: !!plan || !!asked && fc.kind === 'ask', asks: key !== '' && key !== DEC.asked };
   DEC.key = key;
   if (!term && key || !ds.dialog) DEC.asked = key;
@@ -3705,11 +3847,13 @@ function renderDecision(ds, d) {
   DEC.for = JSON.stringify([ds.name, ds.episode, d && d.session && d.session.turn || '', !!ds.dialog, question]);
   const sig = JSON.stringify([wide, term, can, ds.name, ds.episode, ds.dialog, ds.blocked, ds.waiting, ds.resting, d && d.session && d.session.turn, !!d, !!(d && d.screen), detailErr,
     fc && fc.kind === 'message' ? 'message' : fc, d && d.suggestions, S.suggestOn, S.suggestOff, S.replies, d && d.side, d && d.question, sideSig(ds.name)]);
-  if (sig === DEC.sig) { markPick(); return res; }
+  if (sig === DEC.sig) { markPick(); drawTicks(); return res; }
   DEC.sig = sig;
   const typing = keepOther();
   Array.from(DEC.node.childNodes).forEach(n => { if (!DEC.box.includes(n)) n.remove(); });
+  DEC.can = new Map();
   DEC.node.append(answerNodes(ds, d, fc, term, can));
+  drawTicks();
   // Over a phone's keyboard, what is asked in one line (CSS).
   const q = question || openQuestion(ds);
   if (q && !WIDE.matches) {
@@ -3747,6 +3891,7 @@ function answerNodes(ds, d, fc, term, can) {
     const rows = (fc && fc.options || []).filter(o => !o.free && o.n >= 1 && o.n <= 9);
     if (rows.length) {
       const opts = el('div', 'opts');
+      const own = fc.options.find(o => o.free && /^(\[.?\] )?Type something/.test(o.label));
       rows.forEach(o => {
         const k = String(o.n);
         const b = el('button', 'opt');
@@ -3755,10 +3900,20 @@ function answerNodes(ds, d, fc, term, can) {
         const lab = el('span', null, o.label);
         if (o.desc) lab.append(el('span', 'opt-desc', o.desc));
         b.append(el('span', 'keynum', k), lab);
-        b.onclick = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }), '', b.dataset.pick, tickBox(o.label));
-        opts.append(b);
+        const press = (note, unsure) => doKey(ds.name, ds.episode, k, true, undefined, { label: o.label, question: offeredQuestion(fc) }, note, unsure);
+        const now = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => press(), '', b.dataset.pick, tickBox(o.label));
+        // With a note, a question's choice goes in as the answer in your own
+        // words, so that both arrive as one; an approval's is pressed, and the
+        // note follows it. One that takes several answers has no such whole.
+        const asks = fc.kind === 'ask';
+        if (tickBox(o.label) || !(asks ? own : fc.kind === 'permit' || fc.kind === 'plan')) { b.onclick = now; opts.append(b); return; }
+        DEC.can.set(b.dataset.pick, { key: k, label: o.label,
+          send: (note, unsure) => note && asks ? sendOther(ds.name, ds.episode, fc.text, o.label.replace(/[.\s]+$/, '') + '. ' + note, unsure) : press(note, unsure) });
+        b.onclick = () => answerWith(b.dataset.pick, now);
+        const wrap = el('div', 'noted');
+        wrap.append(b, noteButton(b.dataset.pick, o.label));
+        opts.append(wrap);
       });
-      const own = fc.options.find(o => o.free && /^(\[.?\] )?Type something/.test(o.label));
       if (own) opts.append(otherNode(ds.name, 'd:' + fc.text, own.n <= 9 ? own.n : 0, (text, landed, unsure) => sendOther(ds.name, ds.episode, fc.text, text, unsure)));
       after.append(opts);
     }
@@ -3879,12 +4034,17 @@ function answerNodes(ds, d, fc, term, can) {
     S.replies.forEach(r => {
       const b = el('button', 'fixed', r);
       b.dataset.pick = 'r:' + r;
-      b.onclick = () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend, answer: true }), r, b.dataset.pick);
+      DEC.can.set(b.dataset.pick, { text: r, label: r, turn });
+      b.onclick = () => answerWith(b.dataset.pick, () => sendWithUndo(ds.name, r, pend => doSend(ds.name, ds.episode, r, { turn, pend, answer: true }), r, b.dataset.pick));
       attachLongPress(b, () => editAnswer(r));
-      row.append(b);
+      const wrap = el('div', 'noted');
+      wrap.append(b);
+      if (takesNote(r)) wrap.append(noteButton(b.dataset.pick, r));
+      row.append(wrap);
     });
     after.append(row);
   }
+  if (after.firstChild) after.append(DEC.bar);
   return after;
 }
 
@@ -3929,6 +4089,7 @@ function freeOthers(ds, d) {
   if (ds.sleeping || d.session && d.session.sleeping) return;
   const asks = d.side && d.side.asks || [];
   asks.forEach(ask => lateOf(ask));
+  [...TICKS.keys()].forEach(at => { if (JSON.parse(at)[0] === ds.name && ticksGone(at, ds, d)) TICKS.delete(at); });
   let any = false, unsure = false;
   [...OTHERS].reverse().forEach(([key, o]) => {
     const text = o.node.value.trim();
@@ -3946,6 +4107,7 @@ function freeOthers(ds, d) {
 // waits is not gone: just taken back, it is open again at the next look.
 function otherGone(what, ds, d, asks) {
   const q = what.slice(2), fc = d.focus;
+  if (what.startsWith('n:')) return ticksGone(q, ds, d);
   if (what.startsWith('p:')) return !d.conversation_error && d.question !== q && !asks.some(a => a.questions.some(x => x.question === q));
   if (what.startsWith('d:')) return !ds.dialog || !!fc && fc.kind === 'ask' && !!fc.text && fc.text !== q;
   const waiting = (d.side && d.side.waiting || []).map(m => m.ask).filter(Boolean);
@@ -4018,6 +4180,131 @@ function editAnswer(text) {
   renderDetail();
   o.node.focus(); fitOther(o);
   o.node.setSelectionRange(text.length, text.length);
+}
+
+// ---------- several answers at once, and a note with them ----------
+// TICKS is the answers ticked so far, by the question they are for (DEC.for):
+// ids of DEC.can, which has what each answer on show sends: { text, label, turn }
+// for a reply, { key, label, send } for a prompt's choice, of which there is one.
+// The note that goes with them is a box of OTHERS ('n:' and the question).
+const TICKS = new Map();
+function noteOf(make) {
+  const what = 'n:' + DEC.for;
+  return make ? otherOf(DEC.on[0], what) : OTHERS.get(otherKey(DEC.on[0], what));
+}
+// ticked is those still on show, in the order shown.
+function ticked() { const ids = TICKS.get(DEC.for) || []; return [...DEC.can.keys()].filter(id => ids.includes(id)); }
+function ticking() { const o = noteOf(); return ticked().length > 0 || !!(o && o.open); }
+// ticksGone is whether what was ticked or noted at a question (at, a DEC.for)
+// is past use. A dialog that can't be read this time proves nothing.
+function ticksGone(at, ds, d) {
+  const [, episode, turn, dialog, question] = JSON.parse(at), fc = d.focus, now = d.session && d.session.turn;
+  if (ds.episode !== episode || !!ds.dialog !== dialog) return true;
+  if (dialog) return !!fc && fc.kind !== 'message' && fc.kind !== 'dialog' && dialogFocusQuestion(fc) !== question;
+  return !atPrompt(ds) || !!turn && !!now && now !== turn;
+}
+// A command is sent alone, its note on its line. Nothing may follow a shell
+// command or a memory.
+const isCommand = text => /^[/!#]/.test(text), takesNote = text => !/^[!#]/.test(text);
+function canNote() { return ticked().every(id => DEC.can.get(id).key || takesNote(DEC.can.get(id).text)); }
+// answerWith is a click on an answer: it goes at once (now), unless some are being
+// ticked, when it is ticked with them.
+function answerWith(id, now) { if (ticking()) toggleTick(id); else now(); }
+function toggleTick(id) {
+  const o = noteOf(), was = ticked();
+  if (o && o.busy) return;
+  const alone = x => { const c = DEC.can.get(x); return !!c.key || isCommand(c.text); };
+  TICKS.set(DEC.for, was.includes(id) ? was.filter(x => x !== id) : alone(id) || was.some(alone) ? [id] : [...was, id]);
+  renderDetail();
+}
+function noteButton(id, label) {
+  const b = el('button', 'sugg-edit', '✎');
+  b.title = 'Send with a note';
+  b.setAttribute('aria-label', 'Add a note: ' + label);
+  b.onclick = () => { if (!ticked().includes(id)) toggleTick(id); openNote(); };
+  return b;
+}
+function openNote() {
+  if (!ticked().length) return false;
+  if (!canNote()) return false;
+  const o = noteOf(true);
+  if (o.busy) return;
+  o.open = true; o.go = sendTicked;
+  o.node.placeholder = 'and also…'; o.node.setAttribute('aria-label', 'Note');
+  renderDetail();
+  o.node.focus(); fitOther(o);
+}
+// clearTicks unticks them all and closes the note; it reports whether there was
+// anything to clear.
+function clearTicks() {
+  const o = noteOf();
+  if (!ticking()) return false;
+  if (o && o.busy) return true;
+  TICKS.delete(DEC.for);
+  if (o) { o.open = false; o.node.blur(); }
+  renderDetail();
+  return true;
+}
+// ticksText is the message several replies and a note make.
+function ticksText(texts, note) {
+  const text = texts.length > 1 ? 'Do all of these:\n' + texts.map((t, i) => (i + 1) + '. ' + t.replace(/\n/g, '\n   ')).join('\n') : texts[0];
+  return !note ? text : isCommand(text) ? text + ' ' + note.replace(/\s*\n\s*/g, ' ') : text + '\n\n' + note;
+}
+function sendTicked() {
+  const ids = ticked(), picks = ids.map(id => DEC.can.get(id)), o = noteOf(true), at = DEC.for, [name, episode] = JSON.parse(at);
+  if (!picks.length || o.busy) return;
+  const note = o.open && canNote() ? o.node.value.trim() : '', one = picks[0];
+  const free = () => { o.busy = o.node.readOnly = false; };
+  // A note that wasn't sent stays, and is given back once its question goes.
+  const landed = () => { if (note) ungive(o); if (note || !o.node.value.trim()) shutOther(o); TICKS.delete(at); renderDetail(); };
+  const unsure = () => { o.unsure = !!note; };
+  const text = one.key ? '' : ticksText(picks.map(p => p.text), note);
+  const go = one.key
+    ? async () => { const ok = await one.send(note, unsure); if (ok === true) landed(); return ok; }
+    : pend => doSend(name, episode, text, { turn: one.turn, pend, answer: true, onSent: landed, onUnsure: unsure });
+  const label = one.key ? 'Answering ' + one.label + (note ? ', with your note' : '') : picks.map(p => p.label).join(' + ');
+  o.busy = o.node.readOnly = true; o.unsure = false; o.gave = '';
+  sendWithUndo(name, label, async pend => { try { return await go(pend); } finally { free(); renderDetail(); } }, text, ids, false, () => { free(); renderDetail(); });
+  renderDetail();
+}
+// drawTicks marks what is ticked and draws the bar that sends it, again after
+// each redraw of the answers.
+function drawTicks() {
+  const ids = ticked(), o = noteOf(), open = !!(o && o.open) && canNote(), busy = !!(o && o.busy), on = ticking();
+  DEC.node.querySelectorAll('[data-pick]').forEach(b => {
+    const is = ids.includes(b.dataset.pick);
+    b.classList.toggle('ticked', is);
+    // Only while a click ticks is it a button to press in and out.
+    if (on && DEC.can.has(b.dataset.pick)) b.setAttribute('aria-pressed', String(is)); else b.removeAttribute('aria-pressed');
+  });
+  DEC.node.querySelectorAll('[data-tick]').forEach(b => {
+    const on = ids.includes(b.dataset.tick);
+    b.textContent = on ? '☑' : '☐';
+    b.setAttribute('aria-checked', String(on));
+  });
+  const sig = JSON.stringify([DEC.for, ids, open, busy]);
+  if (sig === DEC.barSig) return;
+  DEC.barSig = sig;
+  const typing = keepOther(), bar = DEC.bar;
+  bar.replaceChildren();
+  if (!ids.length && !open) { typing(); return; }
+  const picks = ids.map(id => DEC.can.get(id));
+  if (open) { o.go = sendTicked; const row = el('div', 'other-box'); row.append(o.node); bar.append(row); }
+  const acts = el('div', 'tick-acts');
+  const act = (cls, label, fn, off) => { const b = el('button', cls, label); b.onclick = fn; b.disabled = !!off; acts.append(b); };
+  act('other-go', busy ? 'Sending…' : !ids.length ? 'Pick one to send' : (ids.length > 1 ? 'Send ' + ids.length : 'Send') + (open ? ' with note' : ''), sendTicked, busy || !ids.length);
+  if (!busy) {
+    if (!open && canNote()) act('tick-act', 'Add a note', openNote);
+    if (ids.length && !picks[0].key) act('tick-act', 'Edit text', () => {
+      const text = ticksText(picks.map(p => p.text), open ? o.node.value.trim() : '');
+      TICKS.delete(DEC.for);
+      if (open) shutOther(o);
+      editAnswer(text);
+    });
+    act('tick-act', 'Clear', clearTicks);
+  }
+  bar.append(acts);
+  typing();
 }
 // keepOther remembers which box is being typed in over a redraw, which takes
 // it out of the page; what it returns puts the caret back.
@@ -4346,11 +4633,16 @@ function suggestionChip(s, it, fc, question, turn) {
     send.dataset.pick = 't:' + it.text;
     send.append(el('div', 'sugg-label', it.label));
     if (it.text && it.text !== it.label) send.append(el('div', 'sugg-text', it.text));
-    send.onclick = () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend, answer: true }), it.text, send.dataset.pick);
-    const edit = el('button', 'sugg-edit', '✎');
-    edit.setAttribute('aria-label', 'Edit before sending');
-    edit.onclick = () => editAnswer(it.text);
-    wrap.append(send, edit);
+    const id = send.dataset.pick;
+    DEC.can.set(id, { text: it.text, label: it.label, turn });
+    send.onclick = () => answerWith(id, () => sendWithUndo(s.name, it.label, pend => doSend(s.name, s.episode, it.text, { turn, pend, answer: true }), it.text, id));
+    const box = el('button', 'tick');
+    box.dataset.tick = id;
+    box.setAttribute('role', 'checkbox'); box.setAttribute('aria-checked', 'false');
+    box.setAttribute('aria-label', 'Pick with others: ' + it.label);
+    box.onclick = () => toggleTick(id);
+    wrap.append(box, send);
+    if (takesNote(it.text)) wrap.append(noteButton(id, it.label));
   }
   return wrap;
 }
@@ -4421,11 +4713,11 @@ function renderComposer(s) {
 // ---------- the wide session view ----------
 // renderSessionView draws an open session on a wide screen as the
 // terminal's session head: svTop's line, the conversation (or the terminal),
-// what is asked, the composer with its action key chips, and the key footer;
-// and beside them the rail (renderRail). renderDetail
+// what is asked and its answers (or those in the rail beside it), the composer
+// with its action key chips, and the key footer. renderDetail
 // (and renderSleeper) build it: they are what the screen card's scroll
 // hold replays, and they branch on WIDE for the head and the chips.
-const SV_FOOTER = '⌘K palette · ? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
+const SV_FOOTER = '⌘K palette · ? keys · space conduct/standby · esc skip · tab reply · v terminal · 1-9 choose · ⇧1-9 tick · i answers beside · j/k next/prev · d defer · D blocker · s sleep · p parent · x wrap up · X close · c restart';
 function renderSessionView() {
   if (!S.current) { renderEmpty(); return; }
   renderDetail();
@@ -4450,10 +4742,10 @@ function svFooter(node) {
   return node;
 }
 // svHead is the session head (tui.go View) for ds. It returns { line, rest }:
-// the head line's nodes (name, state + elapsed, what it is about, model, the
-// conducting slot, parent, PR, children), and what the rail shows under the
-// answers: the now, last, close and defer rows, then the meters (account,
-// context, its 5h/burn/wk gauges). The API has no branch, so none is drawn.
+// the head line's nodes (name, state + elapsed, model, the conducting slot,
+// parent, PR, children), and what is under it: the meters (account, context, its
+// 5h/burn/wk gauges), then the topic, now, last, close and defer rows. The API
+// has no branch, so none is drawn.
 function svHead(ds) {
   const now = Date.now();
   const rest = [];
@@ -4465,8 +4757,6 @@ function svHead(ds) {
   const [emo, st, cls] = swRowState(ds, snoozed, now);
   const elapsed = !ds.sleeping && ds.since_unix ? ' ' + swDuration(now / 1000 - ds.since_unix) : '';
   l1.append(el('span', 'sv-st ' + cls, (emo ? emo + ' ' : '') + st + elapsed));
-  const about = aboutLine(ds);
-  if (about) { const t = el('span', 'sv-topic', about); t.title = about; t.style.minWidth = Math.min(about.length, 12) + 'ch'; l1.append(sep(), t); }
   if (ds.model) l1.append(sep(), el('span', 'sv-model', ds.model));
   l1.append(el('span', 'sv-conducting', S.conduct && S.viewByConductor ? 'CONDUCTING → ' + ds.name : ''));
   if (ds.parent) {
@@ -4488,41 +4778,39 @@ function svHead(ds) {
     l1.append(sep(), b);
   });
   if (ds.queue) l1.append(sep(), el('span', 'sw-dim', ds.queue + '/' + S.queue.length + ' in queue'));
-  if (!S.viewByConductor) l1.append(sep(), el('span', 'sw-dim', 'opened by hand'));
+  if (!S.viewByConductor) { const by = el('span', 'sv-hand'); by.append(sep(), el('span', 'sw-dim', 'opened by hand')); l1.append(by); }
   // The head's c prompt (tui.go), until c, n or Esc.
   if (KEYS.restart && KEYS.restart.name === ds.name) l1.append(sep(), el('span', 'sv-prompt', 'restart Claude: c resume · n fresh · esc cancel'));
   if (!S.online) l1.append(sep(), el('span', 'sv-warn', 'offline: lobby not reachable, retrying…'));
-  const row = (label, text, cls) => {
-    const r = el('div', 'sv-row'), t = el('span', 'sv-txt' + (cls ? ' ' + cls : ''), text);
-    t.title = text;
-    r.append(el('span', 'sv-lab', label + ' ❯ '), t);
-    rest.push(r);
-  };
-  if (ds.summary) row('now  ', ds.summary);
-  if (ds.prompt) row('last ', ds.prompt);
-  if (ds.closing) row('close', ds.closing, 'sv-close');
-  if (ds.deferred || ds.sleeping) row('defer', ds.defer_reason || 'nothing recorded', 'sv-defer');
-
-  // Meters, one a line: the account, its context, then that account's gauges.
+  // One line of gauges: the account, its context, then that account's.
   const meters = el('div', 'sv-meters');
-  const line = (...nodes) => { const l = el('div', 'sw-meter'); l.append(...nodes); meters.append(l); return l; };
+  const group = (...nodes) => { const l = el('div', 'sw-meter'); l.append(...nodes); meters.append(l); return l; };
   const acct = ds.account || '';
-  if (acct) { const a = el('span', null, ds.account_label || acct); const c = swAccountColor(acct); if (c) a.style.color = c; else a.className = 'sw-dim'; line(a); }
+  if (acct) { const a = el('span', null, ds.account_label || acct); const c = swAccountColor(acct); if (c) a.style.color = c; else a.className = 'sw-dim'; group(a).className = 'sw-meter sv-acct'; }
   const pct = ds.context_pct;
-  let at = line(el('span', null, 'ctx'), swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) }),
+  let at = group(el('span', null, 'ctx'), swMeterBar({ used_pct: pct == null ? 0 : pct, color: pct == null ? '' : swThreshold(pct) }),
     el('span', 'sw-pct', pct == null ? '—' : pct + '%'));
-  const b = acct ? (S.accounts || []).find(a => a.name === acct && a.five_hour) : null;
-  const budget = b || (S.budget && S.budget.five_hour ? S.budget : null);
-  // The switchboard's row of gauges, broken where it has its separators, the
+  // The switchboard's row of gauges, parted where it has its separators, the
   // first of them empty.
+  const budget = budgetFor(ds);
   if (budget) Array.from(swMeterRow('', '', 0, budget, 'collapse').childNodes).forEach((n, i) => {
-    if (!i || n.textContent === ' · ') at = line(); else at.append(n);
+    if (!i || n.textContent === ' · ') at = group(); else at.append(n);
   });
   rest.push(meters);
+
+  const row = (label, text, cls) => {
+    const r = el('div', 'sv-row ' + label), t = el('span', 'sv-txt' + (cls ? ' ' + cls : ''), text);
+    t.title = text;
+    r.append(el('span', 'sv-lab', label.padEnd(5) + ' ❯ '), t);
+    rest.push(r);
+  };
+  headRows(ds).forEach(([label, text], i) => row(label, text, i ? '' : 'sv-topic'));
+  if (ds.closing) row('close', ds.closing, 'sv-close');
+  if (ds.deferred || ds.sleeping) row('defer', ds.defer_reason || 'nothing recorded', 'sv-defer');
   return { line: Array.from(l1.childNodes), rest };
 }
 // svTop is what stays pinned to the top of a wide session view: over (the
-// banners and the next-waiting bar), then the session's head line. The nodes
+// banners and the next-waiting bar), then the session's head. The nodes
 // stay from poll to poll, filled in place, so that the links in them keep the
 // focus and a click.
 function svTop(ds, over) {
@@ -4531,7 +4819,9 @@ function svTop(ds, over) {
   // The project color, as on the session's terminal tab.
   if (/^#[0-9a-fA-F]{6}$/.test(ds.color || '')) HEAD.head.style.setProperty('--proj', ds.color);
   else HEAD.head.style.removeProperty('--proj');
-  fillKept(HEAD.line, svHead(ds).line);
+  const h = svHead(ds);
+  fillKept(HEAD.line, h.line);
+  fillKept(HEAD.rest, h.rest);
   return HEAD.top;
 }
 function makeSvTop() {
@@ -4539,27 +4829,44 @@ function makeSvTop() {
   HEAD.over = el('div');
   HEAD.head = el('div', 'sv-head');
   HEAD.line = el('div', 'sv-line');
-  HEAD.head.append(HEAD.line);
+  HEAD.rest = el('div', 'sv-rest');
+  HEAD.head.append(HEAD.line, HEAD.rest);
   HEAD.top.append(HEAD.over, HEAD.head);
   // The rail begins under it, whatever height the banners give it.
   new ResizeObserver(() => document.documentElement.style.setProperty('--sv-top-h', HEAD.top.offsetHeight + 'px')).observe(HEAD.top);
 }
-// renderRail fills the rail beside a wide session view: answers, the node
-// with what there is to choose from (null for nothing), then ds's facts and
-// meters. A poll leaves its scroll position alone; another session, or
-// something else to answer (DEC.on), starts at the top, where the answers are.
-function renderRail(ds, answers) {
+// The answers of a wide session view are under its conversation or, where there
+// is room and the reader has said so, in the rail beside it.
+const ASIDE_KEY = 'ondeck.remote.answers';
+let aside = store.get(ASIDE_KEY) === 'side';
+function answersAside() { return aside && ROOMY.matches; }
+function toggleAside() {
+  if (!ROOMY.matches) { toast('No room for a column in a window this narrow', { duration: 3000 }); return; }
+  aside = !aside;
+  store.set(ASIDE_KEY, aside ? 'side' : 'under');
+  if (!DEC.node || !DEC.node.firstChild) toast('Answers will show ' + (aside ? 'on the right' : 'under the conversation'), { duration: 3000 });
+  render();
+}
+// renderRail shows the rail with answers in it, or puts it away for null.
+function renderRail(answers) {
+  if (!answers) { hideRail(); return; }
   const rail = $('svRail'), host = $('railAnswers');
-  if (host.firstChild !== answers) host.replaceChildren(...(answers ? [answers] : []));
-  fillKept($('railFacts'), svHead(ds).rest);
+  if (host.firstChild !== answers) host.replaceChildren(answers);
   rail.classList.remove('hidden');
+  document.body.classList.add('railed');
+  answersTop(rail);
+}
+// answersTop has what scrolls the answers start at its top for another session,
+// or something else to answer (DEC.on). A poll leaves its scroll position alone.
+function answersTop(box) {
   const of = JSON.stringify([S.current, DEC.on]);
-  if (rail.dataset.of !== of) { rail.dataset.of = of; rail.scrollTop = 0; }
+  if (box.dataset.of !== of) { box.dataset.of = of; box.scrollTop = 0; }
 }
 // hideRail puts the rail away, and the answers in it out of reach of the keys.
 function hideRail() {
   $('svRail').classList.add('hidden');
   $('railAnswers').replaceChildren();
+  document.body.classList.remove('railed');
 }
 // markKeyChip marks the option row, or bare key, in root that presses the
 // digit of a key suggestion: ✦, its label as a second line and title. It
@@ -5250,9 +5557,9 @@ function renderSwitchboard() {
   S.sessions.forEach(s => {
     if (s.account) acctW = Math.max(acctW, (s.account_label || s.account).length);
   });
-  const cols = ['1ch', (SW_NAME_COL_W + 3) + 'ch', prW && prW + 'ch', acctW && acctW + 'ch',
-    'minmax(12ch, ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', SW_CTX_COL_W + 'ch',
-    SW_MODEL_COL_W + 'ch', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
+  const cols = ['1ch', 'var(--sw-name-w, ' + (SW_NAME_COL_W + 3) + 'ch)', prW && prW + 'ch', acctW && acctW + 'ch',
+    'minmax(var(--sw-topic-min, 12ch), ' + SW_TOPIC_COL_W + 'ch)', SW_STATE_COL_W + 'ch', SW_AGE_COL_W + 'ch', 'var(--sw-ctx-w, ' + SW_CTX_COL_W + 'ch)',
+    'var(--sw-model-w, ' + SW_MODEL_COL_W + 'ch)', SW_BADGE_COL_W + 'ch', 'minmax(0, 1fr)'].filter(Boolean).join(' ');
   const y = SW.list.scrollTop;
   const f = document.createDocumentFragment();
   if (!rows.length && !acts.length) f.append(el('div', 'sw-empty', PAL.q ? 'no matches' : S.online ? 'no ondeck sessions' : ''));
@@ -5884,7 +6191,7 @@ function confirmSheet(title, body, goLabel, onGo) {
 // Return saves; the line may be left empty. With until ({at, pick}) it also
 // asks when (untilRow), and onGo gets that time last.
 const DEFER_REASON_MAX = 200; // remoteDeferReasonMaxRunes in webremote.go
-function reasonSheet({ title, body, goLabel, until }, prefill, onGo) {
+function reasonSheet({ title, body, goLabel, until, max = DEFER_REASON_MAX }, prefill, onGo) {
   const host = $('confirmHost'); host.textContent = '';
   const back = el('div', 'confirm-back');
   const c = el('div', 'confirm');
@@ -5899,8 +6206,8 @@ function reasonSheet({ title, body, goLabel, until }, prefill, onGo) {
   const runes = () => [...box.value.trim()].length;
   const recount = () => {
     const n = runes();
-    count.textContent = n > DEFER_REASON_MAX - 40 ? n + '/' + DEFER_REASON_MAX : '';
-    count.style.color = n > DEFER_REASON_MAX ? 'var(--bad)' : '';
+    count.textContent = n > max - 40 ? n + '/' + max : '';
+    count.style.color = n > max ? 'var(--bad)' : '';
   };
   // The sheet may be taller than what is visible, so what went wrong is
   // brought into view.
@@ -5913,7 +6220,7 @@ function reasonSheet({ title, body, goLabel, until }, prefill, onGo) {
   let busy = false;
   const submit = async () => {
     if (busy) return;
-    if (runes() > DEFER_REASON_MAX) { showErr('Over ' + DEFER_REASON_MAX + ' characters; shorten it.'); return; }
+    if (runes() > max) { showErr('Over ' + max + ' characters; shorten it.'); return; }
     const bad = when && when.problem();
     if (bad) { showErr(bad); return; }
     busy = true; go.disabled = true;
@@ -7025,7 +7332,9 @@ $('escNear').addEventListener('mousedown', e => e.preventDefault()); // the keyb
 // refused outright rather than offered "Dismiss and send".
 // sendDone sends the wrap-up command to the session on screen, after the
 // same checks either way. The button confirms first (a tap has no other
-// guard); the x key doesn't, as in the terminal, whose x types it at once.
+// guard), with room for a note, which goes as the command's argument; the x key
+// doesn't, as in the terminal, whose x types it at once.
+const WRAP_NOTE_MAX = 1000;
 function sendDone(confirm) {
   const cmd = S.doneCommand;
   const s = byName(S.current); if (!s || !cmd) return;
@@ -7040,11 +7349,11 @@ function sendDone(confirm) {
     return;
   }
   const name = s.name, episode = s.episode;
-  const go = () => sendWithUndo(name, cmd, pend => doSend(name, episode, cmd, { noEscape: true, pend }), cmd);
+  const go = note => { const text = ticksText([cmd], note); sendWithUndo(name, text, pend => doSend(name, episode, text, { noEscape: true, pend }), text); };
   if (!confirm) { go(); return; }
-  confirmSheet('Run ' + cmd + ' in ' + name + '?',
-    'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.',
-    'Send ' + cmd, go);
+  const title = 'Run ' + cmd + ' in ' + name + '?', body = 'Types ' + cmd + ' into ' + name + ' to wrap the session up. It runs whatever that command does in this project.';
+  if (!takesNote(cmd)) { confirmSheet(title, body, 'Send ' + cmd, () => go()); return; }
+  reasonSheet({ title, body: body + ' A note goes with it.', goLabel: 'Send ' + cmd, max: WRAP_NOTE_MAX }, '', note => { go(note); return true; });
 }
 $('doneBtn').onclick = () => sendDone(true);
 // endBtn asks the session's head to end it (POST /api/remote/end): the head
@@ -7691,6 +8000,7 @@ function svStep(d) {
 // lobby return alone snoozes nothing, so it would bring the view straight
 // back. An answered episode is already handed back: nothing to skip.
 function svEsc() {
+  if (clearTicks()) return;
   const cur = byName(S.current);
   if (cur && cur.waiting && cur.dialog && !$('escBtn').classList.contains('hidden')) { $('escBtn').click(); return; }
   skipSession(cur);
@@ -7790,9 +8100,11 @@ function paletteActions(s, where) {
       if (!s.sleeping) on('priority', 'p', name + (s.priority ? ': back in line' : ': first in the queue'), ['first in the queue', 'back in line', 'priority'], () => togglePriority(name));
     } else {
       if (!s.sleeping && CV.view) on('view', 'v', CV.view.view === 'term' ? 'Conversation' : 'Terminal', ['view', 'screen', 'chat'], () => toggleView());
+      if (!s.sleeping && ROOMY.matches) on('aside', 'i', aside ? 'Answers under the conversation' : 'Answers in a column on the right', ['suggestions', 'inline', 'rail', 'layout'], () => toggleAside());
       on('leave', '', S.viewByConductor && s.waiting ? 'Skip ' + name : 'Back to switchboard', ['skip', 'back', 'lobby'], skipSession);
       // Where the Wrap up button shows (renderDetail).
       if (S.doneCommand && s.waiting && !s.closing && !s.dialog && !s.blocked) on('wrap', 'x', 'Wrap up ' + name, ['done', 'finish'], () => sendDone(false));
+      if (S.doneCommand && takesNote(S.doneCommand) && s.waiting && !s.closing && !s.dialog && !s.blocked) on('wrap-note', '', 'Wrap up ' + name + ' with a note…', ['done', 'finish'], () => sendDone(true));
       if (!s.sleeping && endMode(s)) on('close', 'X', 'Close ' + name + '…', ['end', 'quit', 'exit'], onEndTap);
       if (!s.sleeping) [false, true].forEach(fresh => on(fresh ? 'restart-fresh' : 'restart', 'c', 'Restart Claude: ' + (fresh ? 'fresh' : 'resume'), ['reload'], now => {
         KEYS.restart = { name, episode: now.episode };
@@ -7820,15 +8132,23 @@ function paletteActions(s, where) {
 // chooseDigit is 1-9: it clicks the answer with that digit, in the rail or
 // the main column. The dialog's own option button first (it names its row),
 // then a suggestion chip or a bare key.
-function chooseDigit(k) {
+function digitButton(k) {
   const find = sel => $('main').querySelector(sel) || $('svRail').querySelector(sel);
-  const b = find('.opt[data-key="' + k + '"]') || find('[data-key="' + k + '"]');
+  return find('.opt[data-key="' + k + '"]') || find('[data-key="' + k + '"]');
+}
+function chooseDigit(k) {
+  const b = digitButton(k);
   if (!b) return false;
   b.click();
 }
+function tickDigit(k) {
+  const b = digitButton(k), id = b && b.dataset.pick;
+  if (!id || !DEC.can.has(id)) return false;
+  toggleTick(id);
+}
 const SESSION_KEYS = [
   [[' '], 'Conduct / standby', () => toggleConduct()],
-  [['Escape'], 'Dismiss the dialog on screen; otherwise skip, back to the switchboard (conducting moves on)', () => svEsc()],
+  [['Escape'], 'Clear what is ticked; else dismiss the dialog on screen; otherwise skip, back to the switchboard (conducting moves on)', () => svEsc()],
   [['Tab'], 'Reply: focus the message box (Esc leaves it)', () => {
     // No box on a blocked session or a sleeper (their input row is hidden).
     const cur = byName(S.current);
@@ -7837,6 +8157,15 @@ const SESSION_KEYS = [
   }],
   [['v'], 'Conversation / terminal', () => toggleView()],
   [['1-9'], 'Choose an option or a suggestion', k => chooseDigit(k)],
+  [['⇧1-9'], 'Tick it instead, to send several together', k => tickDigit(k.slice(1))],
+  [['Enter'], 'Send what is ticked', () => {
+    // A button with the focus takes its own Enter.
+    const at = document.activeElement;
+    if (!ticked().length || at && at.closest('button, a, summary')) return false;
+    sendTicked();
+  }],
+  [['e'], 'Add a note to what is ticked', () => openNote()],
+  [['i'], 'Answers under the conversation / in a column on the right', () => toggleAside()],
   [['j'], 'Open the next session (switchboard order)', () => svStep(1)],
   [['k'], 'Open the previous session', () => svStep(-1)],
   [['d'], 'Defer and say why / undefer and say what unblocked it', () => {
@@ -8002,7 +8331,9 @@ function onShortcut(e) {
     if (e.key === '?' && $('confirmHost').querySelector('.help')) { $('confirmHost').textContent = ''; e.preventDefault(); }
     return;
   }
-  const k = e.key;
+  // By the key's place, as Shift makes a digit a sign; where Shift is how a
+  // digit is typed, it is the digit.
+  const k = e.shiftKey && /^Digit[1-9]$/.test(e.code) && !/^[0-9?]$/.test(e.key) ? '⇧' + e.code.slice(5) : e.key;
   // The c prompt takes the next key: c resumes, n starts fresh, anything
   // else (Esc included) cancels.
   if (KEYS.restart) {
@@ -8011,7 +8342,7 @@ function onShortcut(e) {
     else { KEYS.restart = null; render(); }
     return;
   }
-  const entry = SESSION_KEYS.find(([keys]) => keys.some(x => x === k || (x === '1-9' && /^[1-9]$/.test(k))));
+  const entry = SESSION_KEYS.find(([keys]) => keys.some(x => x === k || (x === '1-9' && /^[1-9]$/.test(k)) || (x === '⇧1-9' && /^⇧[1-9]$/.test(k))));
   if (entry && entry[2](k) !== false) e.preventDefault();
 }
 document.addEventListener('keydown', onShortcut);
@@ -8022,13 +8353,15 @@ document.addEventListener('keydown', onShortcut);
 function measureHead() {
   document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
 }
-WIDE.addEventListener('change', () => {
+[WIDE, ROOMY].forEach(m => m.addEventListener('change', () => {
   measureHead();
-  closeSheet();
-  if (S.talk && inside && S.queueAt) talkTick();
+  if (m === WIDE) {
+    closeSheet();
+    if (S.talk && inside && S.queueAt) talkTick();
+  }
   render();
   setComposerHeight();
-});
+}));
 window.addEventListener('resize', measureHead);
 measureHead();
 

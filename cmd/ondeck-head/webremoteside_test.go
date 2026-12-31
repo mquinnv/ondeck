@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -547,6 +548,27 @@ func sideSource(t *testing.T, page string) string {
 		src += "\n" + jsWhole(t, page, "editAnswer")
 	}
 	return src + "\n"
+}
+
+// withTicks gives a harness the page's code for ticked answers when it draws
+// answers or the palette without it, and what that code needs.
+func withTicks(t *testing.T, src string) string {
+	t.Helper()
+	if !regexp.MustCompile(`\b(drawTicks|clearTicks|takesNote|answerWith|tickBox)\(`).MatchString(src) {
+		return src
+	}
+	page, add := string(webRemoteHTML), ""
+	need := func(name, code string) {
+		if !regexp.MustCompile(`(function ` + name + `\(|(const|let|,) ` + name + ` = )`).MatchString(src) {
+			add += code + "\n"
+		}
+	}
+	need("TICKS", pageSlice(t, page, "// ---------- several answers at once", "\n// keepOther remembers"))
+	need("OTHERS", "const OTHERS = new Map(), otherKey = (n, w) => JSON.stringify([n, w]);")
+	need("DEC", jsBlock(t, page, "const DEC = {"))
+	need("tickBox", jsWhole(t, page, "tickBox"))
+	need("keepOther", "const keepOther = () => () => {};")
+	return add + src
 }
 
 // The card of a question left open: one choice answers a single question, two
@@ -1846,6 +1868,7 @@ func sideAnswersHarness(t *testing.T) string {
 	page := string(webRemoteHTML)
 	src := string(webConvoJS) + fakeDOM + `
 N.prototype.querySelectorAll = function (sel) {
+  if (/^\[data-(pick|tick)\]$/.test(sel)) return this.all(n => n.dataset[sel.slice(6, -1)] !== undefined);
   const m = /^(?:\.([\w-]+))?(?:\[data-key(?:="(\w+)")?\])?$/.exec(sel);
   return this.all(n => (!m[1] || n.className.split(' ').includes(m[1])) && (!sel.includes('[') || (n.dataset.key !== undefined && (m[2] === undefined || n.dataset.key === m[2]))));
 };
@@ -1963,14 +1986,14 @@ console.log(JSON.stringify(out));
 func TestWebRemoteEditAnswer(t *testing.T) {
 	got := runPageHarness(t, sideAnswersHarness(t)+`
 const drafted = 'use postgres';
-S.replies = ['go on'];
+S.replies = ['go on']; DEC.bar = el('div'); DEC.on = ['a', 'e'];
 const tap = (d, fn) => {
   OTHERS.clear(); LATE.clear(); document.activeElement = null;
   fn(draw(idle, { ...d, suggestions: { status: 'ready', items: [{ label: 'Postgres', text: drafted }] } }, said));
   const boxes = [...OTHERS].filter(([, o]) => o.open);
   return [boxes.map(([k, o]) => [JSON.parse(k)[1], o.node.value, document.activeElement === o.node, o.node.caret]), loaded.splice(0)];
 };
-const edit = () => editAnswer(drafted), pen = r => classed(r, 'sugg-edit')[0].onclick(), press = r => classed(r, 'fixed')[0].press();
+const edit = () => editAnswer(drafted), pen = r => { DEC.node = r; toggleTick('t:' + drafted); drawTicks(); classed(DEC.bar, 'tick-act').find(b => b.textContent === 'Edit text').onclick(); }, press = r => classed(r, 'fixed')[0].press();
 out.prompt = tap({ question: 'Ship it?' }, edit);
 out.held = tap({ question: 'Ship it?', side: { asks: [held] } }, edit);
 out.other = tap({ question: 'Which host?', side: { asks: [held] } }, edit);
@@ -2001,6 +2024,147 @@ console.log(JSON.stringify(out));
 		"heldOver":  box("h:1Ship it?", "use postgres", "mine"),
 		"twice":     box("p:Ship it?", "use postgres", "mine"),
 	})
+}
+
+// Several drafted answers are ticked and sent as one message, with a note after
+// them; a choice of a dialog takes its note as the answer in words, or, for an
+// approval, behind the key press.
+func TestWebRemoteTicks(t *testing.T) {
+	src := sideAnswersHarness(t)
+	// The send waits, as in the page, until it is let go or taken back.
+	src = strings.Replace(src, "const sendWithUndo = (name, label, fn) => fn({}), doKey = () => {},", `let held1 = null;
+const sendWithUndo = (name, label, fn, text, pick, ticks, undone) => { held1 = { label, text, pick, go: () => fn({}), undone }; };
+const doKey = async (...a) => { calls.push(['key', a[2], a[6]]); if (!landed) a[7](); return landed; },`, 1)
+	src = strings.Replace(src, "const renderDetail = () => {},", "let redraw = () => {};\nconst renderDetail = () => redraw(),", 1)
+	got := runPageHarness(t, src+`
+let turn = 't1';
+DEC.bar = el('div');
+const items = [{ label: 'Tests', text: 'add tests' }, { label: 'Docs', text: 'fix the docs\nand README' }, { label: 'Done', text: '/done' }, { label: 'Shell', text: '!ls' }];
+const show = (ds, d, fc, q) => {
+  DEC.on = ['a', ds.episode]; DEC.for = JSON.stringify(['a', ds.episode, turn, !!ds.dialog, q || '']); DEC.can = new Map();
+  DEC.node = draw(ds, { ...d, session: { ...ds, turn } }, fc); drawTicks();
+};
+const plain = () => (redraw = () => show(idle, { suggestions: { status: 'ready', items } }, said))();
+const pick = id => DEC.node.all(n => n.dataset.pick === id)[0], bar = () => DEC.bar.all(n => n.tag === 'button').map(b => b.textContent);
+const press = t => DEC.bar.all(n => n.tag === 'button' && n.textContent.startsWith(t))[0].onclick();
+const boxes = () => DEC.node.all(n => n.dataset.tick !== undefined).map(n => n.attrs ? n.textContent : n.textContent).join('');
+const box = id => DEC.node.all(n => n.dataset.tick === id)[0].onclick();
+const A = 't:add tests', B = 't:fix the docs\nand README';
+(async () => {
+  // A click alone sends at once, as before.
+  plain(); pick(A).onclick(); out.plain = [held1.text, held1.pick, bar()]; held1 = null;
+  // Once one is ticked, clicks tick. Order is that on show, not of the taps.
+  box(B); plain(); pick(A).onclick(); plain();
+  out.two = [ticked(), boxes(), bar(), held1];
+  press('Add a note'); plain(); noteOf().node.value = ' then push '; out.noted = bar();
+  press('Send 2'); plain();
+  out.sending = [held1.text, held1.pick, held1.label, bar(), noteOf().node.readOnly];
+  toggleTick(A); out.locked = ticked().length;
+  // Taken back, or refused: all of it is still there.
+  held1.undone(); plain(); out.undone = [ticked().length, noteOf().node.value, noteOf().open, noteOf().node.readOnly];
+  landed = false; press('Send 2'); await held1.go(); plain(); out.refused = [ticked().length, noteOf().open];
+  landed = true; press('Send 2'); await held1.go(); plain();
+  out.sent = [sent.splice(0).map(([t, o]) => [t, o.turn, o.answer]).pop(), ticked().length, noteOf().open, bar()];
+  // A redraft takes a ticked one away: it isn't sent, and is back if it is.
+  box(A); box(B); show(idle, { suggestions: { status: 'ready', items: items.slice(1) } }, said); out.redraft = [ticked(), bar()[0]]; plain(); out.returned = ticked().length;
+  // A command goes alone, with the note on its line. Nothing follows a shell line.
+  box('t:/done'); out.command = ticked(); press('Add a note'); noteOf().node.value = 'keep\nthe branch'; press('Send'); out.commandText = held1.text; held1.undone();
+  clearTicks(); plain(); out.cleared = [ticked().length, noteOf().open, clearTicks()];
+  box('t:!ls'); plain(); out.shell = bar(); clearTicks();
+  // A note open when the pick changes to one isn't sent with it, and isn't lost.
+  box(A); openNote(); noteOf().node.value = 'then push'; pick('t:!ls').onclick(); out.shellNote = [ticked(), bar()];
+  press('Send'); out.shellText = held1.text; await held1.go(); sent.length = 0; out.shellKept = noteOf().node.value; shutOther(noteOf()); plain();
+  // Nor when it was given back to the message box on the way: it stays there.
+  const wasUngive = ungive; let took = 0; ungive = o => { took++; wasUngive(o); };
+  box('t:!ls'); noteOf(true).gave = 'then push'; press('Send'); await held1.go(); sent.length = 0; out.shellGiven = took; ungive = wasUngive; plain();
+  // While a click ticks, the cards say so to a screen reader.
+  const said1 = () => [pick(A), pick(B)].map(b => (b.attrs || {})['aria-pressed'] ?? '-').join();
+  const quiet = said1(); box(A); out.pressed = [quiet, said1()]; clearTicks(); out.pressed.push(said1());
+  // The next turn's answers start clean, and the old ones are dropped.
+  box(A); turn = 't2'; plain(); out.nextTurn = [ticked().length, TICKS.size];
+  turn = 't1';
+  // An approval: one choice, and its note behind the key.
+  const permit = { kind: 'permit', text: 'Run it?', options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] };
+  const perm = () => (redraw = () => show(asking, {}, permit, 'Run it?'))();
+  perm(); toggleTick('k:1'); toggleTick('k:2'); perm(); out.oneKey = [ticked(), bar()];
+  press('Add a note'); noteOf().node.value = 'use staging';
+  // No answer from the lobby: it may have gone, and the note must say so later.
+  landed = false; press('Send'); await held1.go(); out.unsure = [noteOf().unsure, noteOf().node.value]; landed = true; calls.length = 0;
+  press('Send'); await held1.go(); out.key = calls.splice(0);
+  // A question: the choice and the note are the answer in words.
+  const ask = { kind: 'ask', text: 'Which?', options: [{ n: 1, label: 'Postgres' }, { n: 2, label: 'Type something.', free: true }] };
+  (redraw = () => show(asking, {}, ask, 'Which?'))(); toggleTick('k:1'); openNote(); noteOf().node.value = 'v16'; press('Send'); await held1.go();
+  out.ask = calls.splice(0).filter(c => c[0].endsWith('other')).map(c => [c[1].question, c[1].text]);
+  // One that takes several answers has no pencil, and ticks nothing of its own.
+  show(asking, {}, { kind: 'ask', text: 'Which?', options: [{ n: 1, label: '[ ] Ham' }, { n: 2, label: '[ ] Type something', free: true }] }, 'Which?');
+  out.multi = [classed(DEC.node, 'sugg-edit').length, DEC.can.size];
+  console.log(JSON.stringify(out));
+})();
+`)
+	const both = "Do all of these:\n1. add tests\n2. fix the docs\n   and README\n\nthen push"
+	a, b := "t:add tests", "t:fix the docs\nand README"
+	all := []any{"Send 2", "Add a note", "Edit text", "Clear"}
+	wantHarness(t, got, map[string]any{
+		"plain":   []any{"add tests", a, []any{}},
+		"two":     []any{[]any{a, b}, "☑☑☐☐", all, nil},
+		"noted":   []any{"Send 2 with note", "Edit text", "Clear"},
+		"sending": []any{both, []any{a, b}, "Tests + Docs", []any{"Sending…"}, true}, "locked": 2.0,
+		"undone": []any{2.0, " then push ", true, false}, "refused": []any{2.0, true},
+		"sent":    []any{[]any{both, "t1", true}, 0.0, false, []any{}},
+		"redraft": []any{[]any{b}, "Send"}, "returned": 2.0,
+		"command": []any{"t:/done"}, "commandText": "/done keep the branch",
+		"cleared": []any{0.0, false, false}, "shell": []any{"Send", "Edit text", "Clear"},
+		"shellNote": []any{[]any{"t:!ls"}, []any{"Send", "Edit text", "Clear"}}, "shellText": "!ls", "shellKept": "then push", "shellGiven": 0.0,
+		"pressed": []any{"-,-", "true,false", "-,-"}, "unsure": []any{true, "use staging"},
+		"nextTurn": []any{0.0, 0.0},
+		"oneKey":   []any{[]any{"k:2"}, []any{"Send", "Add a note", "Clear"}},
+		"key":      []any{[]any{"key", "2", "use staging"}},
+		"ask":      []any{[]any{"Which?", "Postgres. v16"}},
+		"multi":    []any{0.0, 0.0},
+	})
+}
+
+// A note sent with a choice in a dialog follows it: nothing is typed while a
+// prompt is open, and nothing is pressed when the note can't go.
+func TestRemoteKeyNote(t *testing.T) {
+	r, ft, h, s := sideRemote(t, "Awaiting", readFixture(t, "dialog_permit_bash.txt"))
+	body := func(key, note string) map[string]any {
+		return map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "key": key, "note": note}
+	}
+	for _, c := range []struct {
+		key, note string
+		want      int
+	}{{"Enter", "hm", 400}, {"1", strings.Repeat("x", 1<<20), 0}, {"1", " \n ", 0}} {
+		rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, body(c.key, c.note))
+		if rec.Code < 400 || c.want != 0 && rec.Code != c.want {
+			t.Errorf("%s with a %d byte note: %d, want it refused", c.key, len(c.note), rec.Code)
+		}
+	}
+	if got := ft.log(); len(got) != 0 {
+		t.Fatalf("a refused note pressed %q", got)
+	}
+	out := sidePost(t, h, "key", body("1", "use staging"), 200)
+	if out["waiting"] != true || out["side"] == nil {
+		t.Errorf("answer %v, want the note waiting", out)
+	}
+	r.deliverWaiting(rt0) // the next prompt is up
+	if got := ft.log(); !reflect.DeepEqual(got, []string{"keys %1 1"}) {
+		t.Fatalf("calls %q, want only the press", got)
+	}
+	ft.set(func(f *fakeRemoteTmux) { f.screens["%1"] = idleScreen("") })
+	r.deliverWaiting(rt0)
+	if got := ft.log(); len(got) < 2 || !strings.HasPrefix(got[1], "type %1 use staging") {
+		t.Fatalf("calls %q, want the note typed after it", got)
+	}
+}
+
+// A choice with a note on a pane whose dialog has gone presses nothing.
+func TestRemoteKeyNoteNoDialog(t *testing.T) {
+	_, ft, h, s := sideRemote(t, "Awaiting", idleScreen(""))
+	rec := remoteDo(t, h, "POST", "/api/remote/key", testRemoteToken, map[string]any{"name": "a", "episode": webRemoteEpisode(*s), "key": "1", "note": "x"})
+	if rec.Code != http.StatusConflict || len(ft.log()) != 0 {
+		t.Fatalf("got %d %s, calls %q", rec.Code, rec.Body, ft.log())
+	}
 }
 
 // What was typed for a question is in the box of its card once it is held,

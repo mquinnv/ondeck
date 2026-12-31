@@ -123,13 +123,17 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 		// launched even though its transcript has no conversation turn yet.
 		return bgOverride(State{Kind: StateIdle, Since: now}, bgCount, bgOldest, bgUnsure)
 	}
+	// Restarting does not lift a usage limit, so the notice it leaves about
+	// cut-off background work does not hide one.
+	if bgCutOffNotice(last) {
+		if before, ok := conversationBeforeNotice(events); ok && before.UsageLimited && now.Before(limitedUntil(before, stateSince(before, now))) {
+			last = before
+		}
+	}
 	switch last.Type {
 	case "assistant":
-		since := parseTimestamp(last.Timestamp)
-		anchored := !since.IsZero()
-		if !anchored {
-			since = now
-		}
+		since := stateSince(last, now)
+		anchored := !parseTimestamp(last.Timestamp).IsZero()
 		if last.UsageLimited {
 			s := bgOverride(State{Kind: StateIdle, Since: since, Anchored: anchored}, bgCount, bgOldest, bgUnsure)
 			if until := limitedUntil(last, since); s.Kind == StateIdle && now.Before(until) {
@@ -150,7 +154,7 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 		if !anchored {
 			since = now
 		}
-		if clientOnlyCommand(last.UserText) {
+		if clientOnlyCommand(last.UserText) || bgCutOffNotice(last) {
 			// …unless the turn is a command the harness answers by itself,
 			// which no assistant turn ever follows. Reading that as Thinking
 			// was wrong in both directions: the conductor saw the session
@@ -159,6 +163,9 @@ func classifyState(events []Event, bgCount int, bgOldest time.Time, bgUnsure int
 			// at not-waiting — invisible to the queue, mislabelled in the
 			// pane — until the next real prompt, which for `/clear` is
 			// however long it takes to decide what to type.
+			//
+			// The notice a restart leaves about cut-off background work is
+			// the same case: nothing answers it (bgCutOffNotice).
 			return bgOverride(State{Kind: StateIdle, Since: since, Anchored: anchored}, bgCount, bgOldest, bgUnsure)
 		}
 		return State{Kind: StateThinking, Since: since, Anchored: anchored}
@@ -300,12 +307,30 @@ func askOverride(s State, events []Event, markerTime time.Time) State {
 // auto-compaction mid-turn follows a tool_result (Thinking, until the
 // assistant turn that resumes the work).
 func lastConversationEvent(events []Event) (Event, bool) {
+	return lastConversationEventBut(events, func(Event) bool { return false })
+}
+
+// conversationBeforeNotice is lastConversationEvent without the notices that
+// restarts leave (bgCutOffNotice).
+func conversationBeforeNotice(events []Event) (Event, bool) {
+	return lastConversationEventBut(events, bgCutOffNotice)
+}
+
+// stateSince is when e happened, now when it does not say.
+func stateSince(e Event, now time.Time) time.Time {
+	if at := parseTimestamp(e.Timestamp); !at.IsZero() {
+		return at
+	}
+	return now
+}
+
+func lastConversationEventBut(events []Event, skip func(Event) bool) (Event, bool) {
 	for i := len(events) - 1; i >= 0; i-- {
 		if events[i].IsCompactSummary {
 			continue
 		}
 		t := events[i].Type
-		if t == "user" || t == "assistant" {
+		if (t == "user" || t == "assistant") && !skip(events[i]) {
 			return events[i], true
 		}
 	}

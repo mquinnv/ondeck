@@ -375,7 +375,7 @@ func TestLobbyDeferPromptTabCompletes(t *testing.T) {
 		t.Errorf("dialog missing the link marker:\n%s", view)
 	}
 	_, cmd := m.Update(keyEnter)
-	want := deferLinkedArgs("web:", deferOnValue, "api", deferLink{"api", "100"})
+	want := deferLinkedArgs("=web:", deferOnValue, "api", deferLink{"api", "100"})
 	if got := runDeferCmd(t, writes, cmd); !reflect.DeepEqual(got, want) {
 		t.Errorf("enter wrote %v, want %v", got, want)
 	}
@@ -392,7 +392,7 @@ func TestLobbyDeferEditKeepsMarkAndLink(t *testing.T) {
 	m, _ = swLetter(m, "D")
 	m, _ = m.Update(keyRunes("!"))
 	_, cmd := m.Update(keyEnter)
-	if got, want := runDeferCmd(t, writes, cmd), append(deferReasonArgs("web:", "waiting on api: goal!"), unsetEventArgs("web:")...); !reflect.DeepEqual(got, want) {
+	if got, want := runDeferCmd(t, writes, cmd), append(deferReasonArgs("=web:", "waiting on api: goal!"), unsetEventArgs("=web:")...); !reflect.DeepEqual(got, want) {
 		t.Errorf("free-text edit wrote %v, want %v", got, want)
 	}
 
@@ -400,7 +400,7 @@ func TestLobbyDeferEditKeepsMarkAndLink(t *testing.T) {
 	sm := m.(swModel)
 	sm.deferInput = "api"
 	_, cmd = sm.Update(keyEnter)
-	want := deferLinkedArgs("web:", deferWaitValue, "api", deferLink{"api", "100"})
+	want := deferLinkedArgs("=web:", deferWaitValue, "api", deferLink{"api", "100"})
 	if got := runDeferCmd(t, writes, cmd); !reflect.DeepEqual(got, want) {
 		t.Errorf("relink wrote %v, want %v", got, want)
 	}
@@ -573,7 +573,7 @@ func TestLobbyDeferEditKeepsEventSince(t *testing.T) {
 
 	m, _ := swLetter(tea.Model(base), "D")
 	_, cmd := m.Update(keyEnter)
-	want := deferEventArgs("web:", deferOnValue, "@beejax-roll", deferEvent{Name: "beejax-roll", Since: "1000"})
+	want := deferEventArgs("=web:", deferOnValue, "@beejax-roll", deferEvent{Name: "beejax-roll", Since: "1000"})
 	if got := runDeferCmd(t, writes, cmd); !reflect.DeepEqual(got, want) {
 		t.Errorf("unchanged resubmit wrote %v, want %v", got, want)
 	}

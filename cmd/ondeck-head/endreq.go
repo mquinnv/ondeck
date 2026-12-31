@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -44,6 +47,18 @@ const (
 	// nothing by itself; the session is ended later by the final `x` (or
 	// an end request) once the gate has opened.
 	endVerbWrap endVerb = "wrap"
+	// endVerbWrapClean is wrap for someone who is not at the desk to judge the
+	// result (`voice wrap`): the gate then opens only on a clean, pushed tree
+	// or a worktree that is gone, as for a wrap-up the head finds typed by
+	// hand (teardownAuto). On an open gate it types nothing and goes back to
+	// watching under that bar, for a fresh look.
+	endVerbWrapClean endVerb = "wrapclean"
+	// endVerbEndClean is end, refused unless the open gate was earned that
+	// way and one more probe, taken for the request, says the same
+	// (endAfterProbe). Both are verbs of their own, not a flag on the old
+	// ones: a head from before them drops the request rather than ending on
+	// less.
+	endVerbEndClean endVerb = "endclean"
 )
 
 // endRequestMaxAge bounds how long a written request stays live. The head
@@ -74,17 +89,88 @@ func endRequestStamp(t time.Time) string {
 	return strconv.FormatInt(t.UnixNano(), 10)
 }
 
+// endSeen is what was read out of a session before he agreed to end it. A
+// request carries it as a third field, so that the head can refuse what came up
+// since: the prompt is read by the lobby some seconds before the head types.
+// The zero value, a request without it, asks for no such check. A head from
+// before it drops the request unread.
+type endSeen struct {
+	known  bool
+	dialog bool   // that the session shows a question or a dialog
+	prompt string // endSeenEmpty, endSeenUnread, or endSeenHash of its unsent text
+}
+
+const (
+	endSeenEmpty  = "-"
+	endSeenUnread = "?" // it was said that the prompt couldn't be read
+	endSeenDialog = "!" // follows either, or a hash
+)
+
+var endSeenRE = regexp.MustCompile(`^(-|\?|[0-9a-f]{16})(!?)$`)
+
+// endSeenHash stands for text without giving it away. It leaves out white
+// space, since the input box wraps lines.
+func endSeenHash(text string) string {
+	sum := sha256.Sum256([]byte(voiceNoSpace(text)))
+	return hex.EncodeToString(sum[:8])
+}
+
+func (s endSeen) String() string {
+	if s.dialog {
+		return s.prompt + endSeenDialog
+	}
+	return s.prompt
+}
+
+func parseEndSeen(v string) (endSeen, bool) {
+	f := endSeenRE.FindStringSubmatch(v)
+	if f == nil {
+		return endSeen{}, false
+	}
+	return endSeen{known: true, prompt: f[1], dialog: f[2] != ""}, true
+}
+
+// endRequestSeen is what the request raw says was read out.
+func endRequestSeen(raw string) endSeen {
+	if f := strings.Fields(raw); len(f) == 3 {
+		s, _ := parseEndSeen(f[2])
+		return s
+	}
+	return endSeen{}
+}
+
+// promptNews is why the prompt in raw (a capture-pane -e) is not to be cleared,
+// "" when it holds nothing that was not read out.
+func (s endSeen) promptNews(raw string) string {
+	if !s.known || s.prompt == endSeenUnread {
+		return ""
+	}
+	switch text, ok := promptDraft(raw); {
+	case !ok:
+		return "its prompt couldn't be read"
+	case text != "" && endSeenHash(text) != s.prompt:
+		return "there is new unsent text in its prompt"
+	}
+	return ""
+}
+
 // parseEndRequest decodes a published value. ok=false for absent, malformed,
 // an unknown verb, or a stamp ≤ 0 (no request was ever sent at or before the
 // epoch; parseEndResult rejects the same). A request this head cannot name
 // is dropped rather than guessed at, since it ends sessions.
 func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 	fields := strings.Fields(v)
-	if len(fields) != 2 {
+	if len(fields) == 3 {
+		if _, ok := parseEndSeen(fields[2]); !ok {
+			return "", time.Time{}, false
+		}
+	} else if len(fields) != 2 {
 		return "", time.Time{}, false
 	}
 	verb = endVerb(fields[0])
-	if verb != endVerbEnd && verb != endVerbForce && verb != endVerbWrap {
+	switch verb {
+	case endVerbEnd, endVerbForce, endVerbWrap, endVerbWrapClean, endVerbEndClean:
+	default:
 		return "", time.Time{}, false
 	}
 	ns, err := strconv.ParseInt(fields[1], 10, 64)
@@ -102,12 +188,21 @@ func parseEndRequest(v string) (verb endVerb, at time.Time, ok bool) {
 // pane: a target-less set-option would land on whatever session tmux
 // guesses, and this one ends sessions.
 func endRequestArgs(pane string, verb endVerb, now time.Time) ([]string, bool) {
+	return endRequestSeenArgs(pane, verb, now, endSeen{})
+}
+
+// endRequestSeenArgs is endRequestArgs with what was read out.
+func endRequestSeenArgs(pane string, verb endVerb, now time.Time, seen endSeen) ([]string, bool) {
 	if pane == "" {
 		return nil, false
 	}
+	value := endRequestValue(verb, now)
+	if seen.known {
+		value += " " + seen.String()
+	}
 	return []string{
 		"set-option", "-t", pane, "-u", endResultOption, ";",
-		"set-option", "-t", pane, endRequestOption, endRequestValue(verb, now),
+		"set-option", "-t", pane, endRequestOption, value,
 	}, true
 }
 
@@ -146,7 +241,9 @@ func endRequestClearArgs(pane, raw string) ([]string, bool) {
 
 // endRequestRawSafe reports whether v (the request value, or the pane id)
 // can be spliced into endRequestClearArgs' format and command string as is:
-// non-empty, and only ASCII letters, digits, spaces and '%' (a pane id).
+// non-empty, and only ASCII letters, digits, spaces, '%' (a pane id), and the
+// '-', '?' and '!' of an endSeen, which mean something in a format only right
+// after a "#{" and nothing to the command parser.
 // That excludes the format's '#', ',', '{' and '}', and the command parser's
 // quotes, ';', '\', '$' and '~'.
 func endRequestRawSafe(v string) bool {
@@ -155,7 +252,8 @@ func endRequestRawSafe(v string) bool {
 	}
 	for _, r := range v {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '%':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '%',
+			r == '-', r == '?', r == '!': // the third field, see endSeen
 		default:
 			return false
 		}
@@ -189,7 +287,8 @@ func endRequestClearCmd(pane, raw string) tea.Cmd {
 // request's verdict from an older one. refused: the head declined the request
 // as it stood. failed: it committed, and the exit then aborted, for example
 // because the screen check refused, /exit could not be typed or submitted,
-// claude did not exit in time, or someone pressed esc at the status pane.
+// claude did not exit in time, or someone pressed esc at the status pane. A
+// wrapclean fails the same way when its command is never submitted.
 // Nothing is written on success, since the session is then gone. The
 // requests that get no verdict at all (unreadable, far out of the window, no
 // pane to write to) are listed once, on handleEndRequest, which decides them.
@@ -766,8 +865,14 @@ func stripLines(raw string) string {
 // one saying why the dialog could not be checked. abortTeardown does not
 // repeat the summary (see abortTeardownWith's alreadyWarned).
 func remoteExitCmd(selfPane, paneDir, jsonl string, kind StateKind, cancelled *atomic.Bool) tea.Cmd {
+	return remoteExitSeenCmd(selfPane, paneDir, jsonl, kind, endSeen{}, cancelled)
+}
+
+// remoteExitSeenCmd is remoteExitCmd that also types nothing into a prompt
+// holding text that seen does not have.
+func remoteExitSeenCmd(selfPane, paneDir, jsonl string, kind StateKind, seen endSeen, cancelled *atomic.Bool) tea.Cmd {
 	return func() tea.Msg {
-		msg, why := remoteExitSend(selfPane, paneDir, kind, cancelled)
+		msg, why := remoteExitSend(selfPane, paneDir, kind, seen, cancelled)
 		switch {
 		case msg.leftTyped:
 			warnLogf("remote end: /exit may be left typed in claude's prompt (self=%s jsonl=%s): %s: %s", selfPane, jsonl, msg.note, why)
@@ -791,7 +896,7 @@ func remoteExitWarned(msg teardownSentMsg) bool {
 
 // remoteExitSend is remoteExitCmd's send, before its summary warning. why is
 // set with every left-typed answer: why the box was not verified clear.
-func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.Bool) (msg teardownSentMsg, why string) {
+func remoteExitSend(selfPane, paneDir string, kind StateKind, seen endSeen, cancelled *atomic.Bool) (msg teardownSentMsg, why string) {
 	msg = func() teardownSentMsg {
 		dismissed := false // the Escape was sent and tmux took it
 		isCancelled := func(step string) bool {
@@ -921,6 +1026,10 @@ func remoteExitSend(selfPane, paneDir string, kind StateKind, cancelled *atomic.
 				warnLogf("remote end: refusing on %s: %s, so vim mode was assumed and the prompt reads as NORMAL", pane, why)
 				note = remoteExitVimUnknownNote
 			}
+			teardownLogf("remote end: prompt check on %s refused: %s (dismissed=%v)", pane, note, dismissed)
+			return afterEscape(note, false)
+		}
+		if note := seen.promptNews(raw); note != "" {
 			teardownLogf("remote end: prompt check on %s refused: %s (dismissed=%v)", pane, note, dismissed)
 			return afterEscape(note, false)
 		}
@@ -1380,45 +1489,49 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		return m.refuseEndRequest("already exiting", raw, at, now), consume
 	}
 	switch verb {
-	case endVerbEnd:
+	case endVerbEnd, endVerbEndClean:
 		// The polite verb carries no authority of its own: it is the remote
 		// pressing the final `x`, so it needs the same evidence the key does.
 		if m.teardown != teardownReady {
 			return m.refuseEndRequest("not ready", raw, at, now), consume
 		}
-		if reason := m.remoteStartingReason(); reason != "" {
+		// A plain `x` outside a worktree opens the gate on the turn's end
+		// alone, which says nothing about what would be lost.
+		if verb == endVerbEndClean && !m.teardownInWorktree && !m.teardownAuto {
+			return m.refuseEndRequest("its work was not checked; wrap it up first", raw, at, now), consume
+		}
+		if verb == endVerbEndClean && m.teardownGuess {
+			return m.refuseEndRequest("where it works can't be told, so its work was not checked", raw, at, now), consume
+		}
+		if reason := m.remoteEndBusyReason(); reason != "" {
 			return m.refuseEndRequest(reason, raw, at, now), consume
 		}
-		// Stricter than the key: someone at the pane can see a dialog that
-		// opened after the gate did; the phone cannot, and /exit's Enter
-		// would answer it. Only a session genuinely at rest takes `end`.
-		if m.state.Kind == StateBlocked {
-			return m.refuseEndRequest("claude is "+blockedWhy(m.state.ToolName), raw, at, now), consume
+		if verb == endVerbEndClean {
+			// The gate's own reading can be some seconds old. Nothing is
+			// committed until a new one is in.
+			m.endCleanAt, m.endCleanSeen = at, endRequestSeen(raw)
+			probe := m.readyProbeCmd()
+			return m, tea.Batch(consume, func() tea.Msg {
+				msg, _ := probe().(teardownProbeMsg)
+				return endCleanProbeMsg{msg, at}
+			})
 		}
-		if !remoteEndAllowed(m.state.Kind) {
-			return m.refuseEndRequest("claude is busy", raw, at, now), consume
-		}
-		teardownLogf("remote end: commit from ready jsonl=%s", m.jsonlPath)
-		// The `c` ladder never crosses a teardown (claudeRestartKey); a commit
-		// that did not come through the keys must disarm it, or a later `c`
-		// would respawn claude mid-exit.
-		m.claudeRestartArmed = false
-		// The same clearing force does: a note still on the chip (an earlier
-		// refusal) belongs to an earlier attempt, not to this commit. A live
-		// left-typed warning stays until a send shows its C-u ran (see
-		// clearNoteForRemoteCommit).
-		m = m.clearNoteForRemoteCommit(now)
-		// remoteExitCmd, not the keys' send: it reads the screen before
-		// typing, since a dialog may have opened since the last poll.
 		var exit tea.Cmd
-		m, exit = m.commitRemoteExit(now, at)
+		m, exit = m.commitRemoteEnd(now, at, endSeen{})
 		return m, tea.Batch(consume, exit)
-	case endVerbWrap:
-		// The first `x`, asked from the switcher. The head decides as the key
-		// does, plus the checks a sender who cannot see the screen needs:
-		// nothing is typed into a startup dialog, and a wrap-up already
-		// under way is not started again.
-		if m.teardown != teardownIdle {
+	case endVerbWrap, endVerbWrapClean:
+		// The first `x`, asked from the switcher or by voice. The head
+		// decides as the key does, plus the checks a sender who cannot see
+		// the screen needs: nothing is typed into a startup dialog, and a
+		// wrap-up already under way is not started again.
+		// An open gate is not under way for wrapclean: it gets a fresh look,
+		// and the stricter bar if a plain `x` opened it.
+		recheck := verb == endVerbWrapClean && m.teardown == teardownReady
+		switch {
+		case m.teardown == teardownIdle, recheck:
+		case m.teardown == teardownReady:
+			return m.refuseEndRequest("the wrap-up has already finished", raw, at, now), consume
+		default:
 			return m.refuseEndRequest("a wrap-up is already under way", raw, at, now), consume
 		}
 		if reason := m.remoteStartingReason(); reason != "" {
@@ -1427,9 +1540,33 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		if m.state.Kind == StateBlocked {
 			return m.refuseEndRequest("claude is "+blockedWhy(m.state.ToolName), raw, at, now), consume
 		}
-		teardownLogf("remote wrap: arm from switcher jsonl=%s", m.jsonlPath)
+		// Typed in a turn, the command only waits behind it, and a turn can
+		// outlast the time it has to be submitted in (teardownSubmitTimeout).
+		// The key at the desk has someone to see that; here it would run later
+		// with nobody watching it.
+		if verb == endVerbWrapClean && !teardownTurnEnded(m.state.Kind) {
+			return m.refuseEndRequest("claude is busy", raw, at, now), consume
+		}
+		if recheck {
+			// The wrap-up has run, so nothing is typed. The new generation
+			// drops any probe still out for the old bar.
+			teardownLogf("remote wrap: recheck an open gate jsonl=%s", m.jsonlPath)
+			m = m.rewatchTeardownGate(now)
+			m.teardownAuto, m.teardownAsked = true, true
+			return m, consume
+		}
+		teardownLogf("remote wrap: arm verb=%s jsonl=%s", verb, m.jsonlPath)
 		var arm tea.Cmd
 		m, arm = m.teardownKey()
+		if verb == endVerbWrapClean {
+			m.teardownAuto, m.teardownAsked = true, true
+			if m.teardown == teardownSent && !m.teardownSubmitted {
+				// In place of the key's own send, which clears a draft. Until
+				// the command is submitted, a failure answers this request.
+				arm = tagTeardownSent(m.teardownGen, teardownWrapCleanCmd(m.selfPane, m.paneDir, m.teardownCmdText))
+				m.wrapCleanAt = at
+			}
+		}
 		return m, tea.Batch(consume, arm)
 	case endVerbForce:
 		// Mid-turn, /exit would be typed into a running turn; still starting,
@@ -1453,6 +1590,11 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		if m.teardown == teardownSent && !m.teardownSubmitted {
 			return m.refuseEndRequest("the wrap-up is starting", raw, at, now), consume
 		}
+		// Its Escape would close a question that he has not heard of.
+		seen := endRequestSeen(raw)
+		if seen.known && !seen.dialog && teardownAwaitingAnswer(m.state.Kind) {
+			return m.refuseEndRequest("it is asking something now", raw, at, now), consume
+		}
 		teardownLogf("direct-commit (remote) phase=%v jsonl=%s", m.teardown, m.jsonlPath)
 		// The same clearing teardownDirectKey's arm does, for the same reason:
 		// whatever the gate last read (blocked, its reason, auto) is stale the
@@ -1466,7 +1608,7 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 		// common case) is closed before /exit is typed, and the screen is
 		// checked before typing; see remoteExitCmd.
 		var exit tea.Cmd
-		m, exit = m.commitRemoteExit(now, at)
+		m, exit = m.commitRemoteExitSeen(now, at, seen)
 		return m, tea.Batch(consume, exit)
 	default:
 		// parseEndRequest admits only the verbs above; a new one must be
@@ -1480,8 +1622,78 @@ func (m model) handleEndRequest(raw string, now time.Time) (model, tea.Cmd) {
 // sets, so an esc at the pane while the send is still settling types
 // nothing.
 func (m model) commitRemoteExit(now, at time.Time) (model, tea.Cmd) {
+	return m.commitRemoteExitSeen(now, at, endSeen{})
+}
+
+func (m model) commitRemoteExitSeen(now, at time.Time, seen endSeen) (model, tea.Cmd) {
 	cancel := new(atomic.Bool)
-	return m.commitTeardownExitWith(now, at, cancel, remoteExitCmd(m.selfPane, m.paneDir, m.jsonlPath, m.state.Kind, cancel))
+	return m.commitTeardownExitWith(now, at, cancel, remoteExitSeenCmd(m.selfPane, m.paneDir, m.jsonlPath, m.state.Kind, seen, cancel))
+}
+
+// commitRemoteEnd is commitRemoteExitSeen from an open gate.
+func (m model) commitRemoteEnd(now, at time.Time, seen endSeen) (model, tea.Cmd) {
+	teardownLogf("remote end: commit from ready jsonl=%s", m.jsonlPath)
+	// The `c` ladder never crosses a teardown (claudeRestartKey); a commit
+	// that did not come through the keys must disarm it, or a later `c`
+	// would respawn claude mid-exit.
+	m.claudeRestartArmed = false
+	// The same clearing force does: a note still on the chip (an earlier
+	// refusal) belongs to an earlier attempt, not to this commit. A live
+	// left-typed warning stays until a send shows its C-u ran (see
+	// clearNoteForRemoteCommit).
+	m = m.clearNoteForRemoteCommit(now)
+	// remoteExitCmd, not the keys' send: it reads the screen before
+	// typing, since a dialog may have opened since the last poll.
+	return m.commitRemoteExitSeen(now, at, seen)
+}
+
+// endAfterProbe carries out the endclean that asked for msg, or refuses it with
+// what the probe found. What changed at the desk or in the session while it ran
+// is judged anew.
+func (m model) endAfterProbe(msg endCleanProbeMsg, now time.Time) (model, tea.Cmd) {
+	if !msg.at.Equal(m.endCleanAt) {
+		return m, nil // a later request took its place
+	}
+	seen := m.endCleanSeen
+	m.endCleanAt, m.endCleanSeen = time.Time{}, endSeen{}
+	refuse := func(reason string) (model, tea.Cmd) {
+		return m.refuseEndRequest(reason, string(endVerbEndClean), msg.at, now), nil
+	}
+	if m.teardown == teardownExiting {
+		return m, nil // it is ending already, and says itself how that goes
+	}
+	if m.teardown != teardownReady || msg.gen != m.teardownGen || msg.places != len(m.teardownAlso) {
+		return refuse("it went on while its work was checked")
+	}
+	if reason := m.remoteEndBusyReason(); reason != "" {
+		return refuse(reason)
+	}
+	if reason, dir := m.gateReason(msg.teardownProbeMsg); reason != "" {
+		if m.teardownAuto {
+			m = m.shutTeardownGate(reason, dir, now)
+		} else {
+			m.teardownProved = false
+		}
+		return refuse("its work is not safe: " + reasonIn(reason, dir))
+	}
+	return m.commitRemoteEnd(now, msg.at, seen)
+}
+
+// remoteEndBusyReason is why an open gate is not enough for a remote end, ""
+// when it is. Stricter than the key: someone at the pane can see a dialog that
+// opened after the gate did; the phone cannot, and /exit's Enter would answer
+// it. Only a session genuinely at rest takes `end`.
+func (m model) remoteEndBusyReason() string {
+	if reason := m.remoteStartingReason(); reason != "" {
+		return reason
+	}
+	if m.state.Kind == StateBlocked {
+		return "claude is " + blockedWhy(m.state.ToolName)
+	}
+	if !remoteEndAllowed(m.state.Kind) {
+		return "claude is busy"
+	}
+	return ""
 }
 
 // remoteStartingReason is why the session counts as still starting for a

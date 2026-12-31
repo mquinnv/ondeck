@@ -148,7 +148,7 @@ func boardSource(t *testing.T) string {
 	for _, b := range []string{"const SW_FOOTER_ACTS = {"} {
 		src += jsBlock(t, page, b)
 	}
-	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\n"
+	src += jsBlock(t, page, "const store = {") + pageSlice(t, page, "\nconst COMPACT_KEY", "\n// familyOrder lays") + "\nconst ROOMY = { matches: false }; let DEC = { node: null };" + pageSlice(t, page, "\nconst ASIDE_KEY", "\n// renderRail shows") + "\n"
 	for _, c := range []string{"SESSION_KEYS", "SWITCHBOARD_HELP", "CHORD_HELP"} {
 		src += webKeyMapBody(t, page, c) + "\n];\n"
 	}
@@ -243,8 +243,8 @@ took(); S.view = 'remix-3'; const late = act('wrap', cases.awake, 'session'); S.
 			"closing":  "defer defer-until sleep sleep-until priority" + boardAny,
 		},
 		"session": map[string]any{
-			"awake":    "defer defer-until sleep sleep-until view leave wrap close restart restart-fresh parent pr" + sessionAny,
-			"deferred": "defer blocker defer-until sleep sleep-blocker sleep-until view leave wrap close restart restart-fresh parent pr" + sessionAny,
+			"awake":    "defer defer-until sleep sleep-until view leave wrap wrap-note close restart restart-fresh parent pr" + sessionAny,
+			"deferred": "defer blocker defer-until sleep sleep-blocker sleep-until view leave wrap wrap-note close restart restart-fresh parent pr" + sessionAny,
 			"sleeping": "wake blocker forget leave" + sessionAny,
 			"none":     strings.TrimSpace(sessionAny),
 			"busy":     "defer defer-until sleep sleep-until view leave restart restart-fresh" + sessionAny,
@@ -410,6 +410,75 @@ type('do'); conductTick(); press('Escape'); out.before = S.view; conductTick(); 
 console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{"searching": boardView, "phone": "api", "before": boardView, "cleared": "api"})
+}
+
+// A window with room for the answers beside the conversation has an action that
+// moves them there and back, by letter or search, and it is remembered. A
+// narrower one says why not, and keeps the choice for when there is room.
+func TestWebAnswersAside(t *testing.T) {
+	got := runPageHarness(t, "const stored = {}, localStorage = { getItem: k => k in stored ? stored[k] : null, setItem(k, v) { stored[k] = String(v); }, removeItem(k) { delete stored[k]; } };\n"+boardSource(t)+sessionHarness+`
+const offered = () => { open(); const n = items().includes('a:aside'); type('inline'); const found = items(); closePalette(); return [n, found]; };
+const kept = () => store.get(ASIDE_KEY);
+const at = () => { closePalette(); board(); S.view = 'remix-3'; document.activeElement = document.body; };
+out.narrow = offered(); at(); press('i'); out.refused = [answersAside(), kept() || ''];
+ROOMY.matches = true; out.roomy = offered();
+at(); press('i'); out.side = [answersAside(), kept()];
+ROOMY.matches = false; out.shrunk = [answersAside(), kept()]; ROOMY.matches = true; out.grown = answersAside();
+open(); type('inline'); press('Enter'); out.under = [answersAside(), kept(), paletteOpen()];
+at(); $('input').focus(); press('i'); out.typed = [answersAside(), $('input').value];
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"narrow": []any{false, []any{}}, "refused": []any{false, ""}, "roomy": []any{true, []any{"a:aside"}},
+		"side": []any{true, "side"}, "shrunk": []any{false, "side"}, "grown": true, "under": []any{false, "under", false}, "typed": []any{false, "i"},
+	})
+}
+
+// With answers to tick: Shift and a digit ticks, by the key's place; Enter sends
+// what is ticked, but not from a button or while typing; e opens the note; and
+// Escape clears before it does anything else.
+func TestWebTickKeys(t *testing.T) {
+	page := string(webRemoteHTML)
+	src := boardSource(t)
+	for _, f := range []string{"svEsc", "digitButton", "tickDigit"} {
+		if !strings.Contains(src, "function "+f+"(") {
+			src += jsWhole(t, page, f) + "\n"
+		}
+	}
+	got := runPageHarness(t, src+sessionHarness+`
+closePalette(); board(); S.view = 'remix-3'; document.activeElement = document.body;
+for (const id of ['1', '2']) {
+  const b = el('button', 'opt'); b.dataset.key = id; b.dataset.pick = 't:' + id; $('main').append(b);
+}
+$('main').querySelector = sel => $('main').all(n => sel.includes('"' + n.dataset.key + '"'))[0] || null;
+DEC = { node: $('main'), bar: el('div'), on: ['remix-3'], for: '["remix-3"]', can: new Map([['t:1', { text: 'one' }], ['t:2', { text: 'two' }]]) };
+const did = []; sendTicked = () => did.push('send'); openNote = () => { did.push('note'); }; drawTicks = () => {}; renderDetail = () => {};
+press('Enter'); out.nothing = did.splice(0);
+press('!', { code: 'Digit1', shiftKey: true }); press('@', { code: 'Digit2', shiftKey: true }); out.ticked = ticked();
+press('e'); press('Enter'); out.sent = did.splice(0);
+const b = el('button'); b.closest = () => b; document.activeElement = b; press('Enter'); out.onButton = did.splice(0);
+$('input').focus(); press('Enter'); press('e'); press('!', { code: 'Digit1', shiftKey: true }); out.typing = [did.splice(0), ticked().length];
+document.activeElement = document.body; press('Escape'); out.esc = [ticked().length, S.view];
+console.log(JSON.stringify(out));
+`)
+	wantHarness(t, got, map[string]any{
+		"nothing": []any{}, "ticked": []any{"t:1", "t:2"}, "sent": []any{"note", "send"},
+		"onButton": []any{}, "typing": []any{[]any{}, 2.0}, "esc": []any{0.0, "remix-3"},
+	})
+}
+
+// The phone's Wrap up asks first, and a note goes as the command's argument.
+func TestWebWrapUpNote(t *testing.T) {
+	page := string(webRemoteHTML)
+	got := runPageHarness(t, `
+const S = { doneCommand: '/done', current: 'a' }, s = { name: 'a', episode: 'e', waiting: true }, byName = () => s, out = {}, sent = [], asked = [];
+const sendWithUndo = (name, label, fn, text) => sent.push(text), sendErr = () => {}, pollQueue = () => {};
+const confirmSheet = (t, b, go, fn) => { asked.push('confirm'); fn(); }, reasonSheet = (o, pre, fn) => { asked.push(o.goLabel); fn('keep the branch\nfor now'); };
+`+jsLine(t, page, "WRAP_NOTE_MAX")+"\n"+jsWhole(t, page, "sendDone")+`
+sendDone(true); sendDone(false); S.doneCommand = '!wrap'; sendDone(true);
+console.log(JSON.stringify({ sent, asked }));
+`)
+	wantHarness(t, got, map[string]any{"sent": []any{"/done keep the branch for now", "/done", "!wrap"}, "asked": []any{"Send /done", "confirm"}})
 }
 
 // The switchboard's help is its movement keys and then every action the
@@ -620,7 +689,7 @@ console.log(JSON.stringify(out));
 	back := []any{false, "remix-3", "a draft", true}
 	wantHarness(t, got, map[string]any{
 		"chords": []any{chord, chord, chord}, "esc": append([]any{true}, back...), "escHeld": back, "fromPage": []any{true, none, "remix-3"},
-		"items": []any{"a:defer", "a:defer-until", "a:sleep", "a:sleep-until", "a:view", "a:leave", "a:wrap", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:voice", "a:conduct", "a:theme", "a:help",
+		"items": []any{"a:defer", "a:defer-until", "a:sleep", "a:sleep-until", "a:view", "a:leave", "a:wrap", "a:wrap-note", "a:close", "a:restart", "a:restart-fresh", "a:new", "a:new-account", "a:voice", "a:conduct", "a:theme", "a:help",
 			"s:api", "s:docs-pass", "s:old", "s:zed"},
 		"lit": []any{"a:defer"}, "kbd": []any{"d"}, "aria": []any{true, "true", "false", "option"},
 		"found": []any{[]any{"s:docs-pass"}, []any{"s:docs-pass"}}, "none": []any{none, "no matches", ""}, "noneRun": []any{true, none}, "self": none,
