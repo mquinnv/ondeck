@@ -101,6 +101,17 @@ const (
 	// the prompt has not been drawn by then.
 	remoteEscapePolls = 8
 	remoteEscapePoll  = 250 * time.Millisecond
+	// remoteWriteTimeout is a POST's write deadline, in place of the server's
+	// webWriteTimeout: a send is several tmux calls in a row, each of which may
+	// be slow. It is within the page's own limit (POST_TIMEOUT_MS). A handler
+	// that needs longer sets its own.
+	remoteWriteTimeout = 25 * time.Second
+	// remoteTmuxTimeout is what one tmux call of the remote's gets, instead of
+	// teardownTmuxTimeout. On a Mac with a game in front, macOS holds every
+	// other app at background priority and tmux takes seconds to answer. The
+	// remote's calls hold up no TUI, and one that is killed fails a message
+	// that may have landed. A call this long still fits webWriteTimeout.
+	remoteTmuxTimeout = 6 * time.Second
 )
 
 // defaultWebReplies are the canned answers when web.replies is unset.
@@ -135,9 +146,13 @@ type remoteTmux interface {
 	run(args []string) error
 }
 
-type execRemoteTmux struct{}
+// execRemoteTmux runs tmux. limit bounds each call; teardownTmuxTimeout when it
+// is longer, or limit is not set.
+type execRemoteTmux struct{ limit time.Duration }
 
-func (execRemoteTmux) capture(pane string, escapes bool, scrollback int) (string, error) {
+func (t execRemoteTmux) timeout() time.Duration { return max(t.limit, teardownTmuxTimeout) }
+
+func (t execRemoteTmux) capture(pane string, escapes bool, scrollback int) (string, error) {
 	args := []string{"capture-pane", "-p", "-J", "-t", pane}
 	if escapes {
 		args = append(args, "-e")
@@ -145,7 +160,7 @@ func (execRemoteTmux) capture(pane string, escapes bool, scrollback int) (string
 	if scrollback > 0 {
 		args = append(args, "-S", "-"+strconv.Itoa(scrollback))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), t.timeout())
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
 	if err != nil {
@@ -191,7 +206,7 @@ func (t execRemoteTmux) typeText(pane, text string) error {
 
 func (t execRemoteTmux) pasteText(pane, text string) error {
 	buf := fmt.Sprintf("ondeck-remote-%d", time.Now().UnixNano())
-	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), t.timeout())
 	defer cancel()
 	loadArgs := []string{"load-buffer", "-b", buf, "-"}
 	load := exec.CommandContext(ctx, "tmux", loadArgs...)
@@ -214,16 +229,16 @@ func (t execRemoteTmux) keys(pane string, keys ...string) error {
 	return t.run(append([]string{"send-keys", "-t", pane}, keys...))
 }
 
-// run runs one tmux command, killed after teardownTmuxTimeout. A command
+// run runs one tmux command, killed after its limit. A command
 // killed for the timeout answers an error that wraps
 // context.DeadlineExceeded as well as tmux's own (exec reports only the
 // kill), so a caller can tell "may have landed" from a refusal.
-func (execRemoteTmux) run(args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), teardownTmuxTimeout)
+func (t execRemoteTmux) run(args []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), t.timeout())
 	defer cancel()
 	if out, err := exec.CommandContext(ctx, "tmux", args...).CombinedOutput(); err != nil {
 		if cerr := ctx.Err(); cerr != nil {
-			return fmt.Errorf("%w (%w after %v)", tmuxError(args, err, out), cerr, teardownTmuxTimeout)
+			return fmt.Errorf("%w (%w after %v)", tmuxError(args, err, out), cerr, t.timeout())
 		}
 		return tmuxError(args, err, out)
 	}
@@ -413,7 +428,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		controlUsers: controlUserSet(cfg.Web.ControlUsers),
 		accessHost:   cfg.Web.CloudflareAccess.Hostname,
 		replies:      replies,
-		tmux:         execRemoteTmux{},
+		tmux:         execRemoteTmux{limit: remoteTmuxTimeout},
 		side:         remoteSide{path: remoteSidePath()},
 		suggest:      newRemoteSuggestions(gen),
 		vimMode:      vim,
@@ -512,6 +527,11 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 			if req.Method == http.MethodPost && !strings.HasPrefix(req.Header.Get("Content-Type"), bodyType) {
 				remoteError(w, http.StatusUnsupportedMediaType, "type", want)
 				return
+			}
+			if req.Method == http.MethodPost {
+				if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(remoteWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+					teardownLogf("remote: %s: write deadline: %v", pattern, err)
+				}
 			}
 			h(w, req)
 		})

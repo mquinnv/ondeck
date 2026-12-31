@@ -93,8 +93,13 @@ load(); renderHead(row); out.session = line(); out.folded = shown($('headExtra')
 out.aria = $('headMore').attrs['aria-expanded'];
 setHeadOpen(true); out.ariaOpen = $('headMore').attrs['aria-expanded'];
 const info = $('headInfo').textContent;
-out.info = ['a', '#7', 'the topic', 'the work', 'the project', 'boss', 'kid', 'opus', 'ctx 42%'].filter(x => !info.includes(x));
-out.notBoth = info.includes('the prompt');
+out.info = ['#7', 'the topic', 'the work', 'boss', 'kid', 'opus', 'ctx 42%'].filter(x => !info.includes(x));
+// Nothing the line above it says, and no description beside the session's own words.
+out.twice = [classed($('headInfo'), 'sess-name').length, ...['Awaiting', 'the project', 'the prompt'].map(x => info.includes(x))];
+renderHead({ ...row, topic: '', summary: '', prompt: '' }); out.onlyProject = $('headInfo').textContent.includes('the project');
+// A name the line cuts is whole here, with its PR.
+$('headName').scrollWidth = 200; $('headName').clientWidth = 90; renderHead(row);
+out.cutName = classed($('headInfo'), 'sess-name').map(n => n.textContent); $('headName').scrollWidth = 90; renderHead(row);
 renderHead(null); out.none = [line(), shown($('headInfo'))];
 S.queue = []; renderHead(null); out.clear = $('count').textContent; renderHead(row); out.zero = $('count').textContent;
 const asleep = { ...row, sleeping: true, slept_at: new Date(Date.now() - 7500000).toISOString(), deferred: true, defer_reason: 'the review' };
@@ -102,7 +107,8 @@ S.queue = ['b']; S.online = false;
 out.offline = [row, asleep, null].map(s => { renderHead(s); return [$('count').textContent, $('count').classList.contains('hot')]; });
 S.online = true; renderHead(row); out.onlineAgain = $('count').textContent;
 // The line cuts a long state, so the whole of it is in what opens.
-renderHead({ ...row, state: 'Tool:AskUserQuestion', state_emoji: '🔧' }); out.wholeState = $('headInfo').textContent.includes('🔧 Tool:AskUserQuestion');
+$('headState').scrollWidth = 200; $('headState').clientWidth = 90;
+renderHead({ ...row, state: 'Tool:AskUserQuestion', state_emoji: '🔧' }); out.wholeState = $('headInfo').textContent.includes('🔧 Tool:AskUserQuestion'); $('headState').scrollWidth = 90;
 out.wholeSleep = sessionInfo(asleep).map(n => n.textContent).join(' ').includes('SLEEP · 2h05');
 // The newest detail answer is what is shown.
 S.detail = { session: { ...row, topic: 'a newer topic' } }; renderHead(row); out.newer = $('headInfo').textContent.includes('a newer topic');
@@ -120,7 +126,7 @@ console.log(JSON.stringify(out));
 `)
 	wantHarness(t, got, map[string]any{
 		"session": []any{"📞 a", "Awaiting", "3", true, true}, "folded": false, "aria": "false", "ariaOpen": "true",
-		"info": []any{}, "notBoth": false,
+		"info": []any{}, "twice": []any{0.0, false, false, false}, "onlyProject": true, "cutName": []any{"📞 a#7"},
 		"none":  []any{[]any{"ondeck", nil, "3 waiting", false, true}, false},
 		"clear": "all clear", "zero": "0", "onlineAgain": "1", "notYetAsleep": []any{"Awaiting", true}, "wholeState": true, "wholeSleep": true,
 		"offline": []any{[]any{"offline", false}, []any{"offline", false}, []any{"offline", false}}, "newer": true, "other": false,
@@ -129,41 +135,38 @@ console.log(JSON.stringify(out));
 	})
 }
 
-// Under the phone's name line are the terminal head's rows: the gauges, then
-// topic, now and last without any that says nothing, else the project. They stay
-// with the header open or the keyboard up (where CSS leaves the first).
+// Under the phone's name line is one line, what the session is about: its topic,
+// else what it is doing, else your last prompt, else the project. An open header
+// says it whole, so the line goes; over the keyboard, which folds that, it stays.
 func TestWebRemoteHeadAbout(t *testing.T) {
 	got := runPageHarness(t, headSource(t)+`
 const sub = $('headSub');
-const look = s => { renderHead(s); return shown(sub) ? sub.children.map(n => (n.className === 'ha-first' ? '*' : '') + n.textContent) : null; };
+const look = s => { renderHead(s); return shown(sub) ? sub.children.map(n => n.textContent) : null; };
 load();
-out.all = look(row); out.titles = sub.children.slice(1).map(n => n.title);
-const bare = { ...row, context_pct: null }, noTopic = { ...bare, topic: '  \n' }, noWork = { ...noTopic, summary: '' }, noPrompt = { ...noWork, prompt: '' };
+out.all = look(row); out.titles = sub.children.map(n => n.title);
+const noTopic = { ...row, topic: '  \n' }, noWork = { ...noTopic, summary: '' }, noPrompt = { ...noWork, prompt: '' };
 out.order = [noTopic, noWork, noPrompt, { ...noPrompt, description: '' }].map(look);
 out.folded = look({ ...noWork, prompt: ' a\n\nb ' });
-S.budget = { five_hour: { used_pct: 38 }, weekly: { used_pct: 61 } }; out.gauges = look(row)[0];
-S.accounts = [{ name: 'work', five_hour: { used_pct: 9 }, weekly: { used_pct: 8 } }]; out.account = look({ ...row, account: 'work' })[0];
-S.budget = null;
 // The newest detail answer is what is shown.
-S.detail = { session: { ...bare, topic: 'a newer topic' } }; out.newer = look(bare)[0]; S.detail = null;
-// A poll with the same words leaves them alone.
-look(bare); const was = sub.children; look(bare); out.same = was.every((n, i) => n === sub.children[i]);
-look({ ...bare, summary: 'more work' }); out.changed = was.map((n, i) => n === sub.children[i]);
-setHeadOpen(true); out.opened = [look(bare).length, shown($('headExtra'))];
+S.detail = { session: { ...row, topic: 'a newer topic' } }; out.newer = look(row); S.detail = null;
+// A poll with the same words leaves the line alone.
+look(row); const was = sub.children[0]; look({ ...row, context_pct: 50 }); out.same = was === sub.children[0];
+setHeadOpen(true); out.opened = [look(row), shown($('headExtra'))];
 FIT.chat = FIT.kb = true;
-out.keyboard = [look(bare).length, shown($('headExtra'))];
-FIT.chat = FIT.kb = false; setHeadOpen(false);
+out.keyboard = [look(row), shown($('headExtra'))];
+FIT.chat = FIT.kb = false; setHeadOpen(false); out.closed = shown(sub);
 out.none = look(null);
 out.sleeping = look({ ...row, sleeping: true, slept_at: row.since });
 WIDE.matches = true; out.wide = look(row);
 console.log(JSON.stringify(out));
 `)
+	topic := []any{"the topic"}
 	wantHarness(t, got, map[string]any{
-		"all": []any{"ctx42%", "*the topic", "now ❯ the work", "last ❯ the prompt"}, "titles": []any{"the topic", "the work", "the prompt"},
-		"order":  []any{[]any{"*now ❯ the work", "last ❯ the prompt"}, []any{"*last ❯ the prompt"}, []any{"*the project"}, nil},
-		"folded": []any{"*last ❯ a b"}, "gauges": "ctx42%5h38%wk61%", "account": "ctx42%5h9%wk8%", "newer": "*a newer topic",
-		"same": true, "changed": []any{true, false, true},
-		"opened": []any{3.0, true}, "keyboard": []any{3.0, false}, "none": nil, "sleeping": []any{"*the topic"}, "wide": nil,
+		"all": topic, "titles": topic,
+		"order":  []any{[]any{"now ❯ the work"}, []any{"last ❯ the prompt"}, []any{"the project"}, nil},
+		"folded": []any{"last ❯ a b"}, "newer": []any{"a newer topic"}, "same": true,
+		"opened": []any{nil, true}, "keyboard": []any{topic, false}, "closed": true,
+		"none": nil, "sleeping": topic, "wide": nil,
 	})
 }
 
