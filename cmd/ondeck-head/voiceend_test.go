@@ -584,7 +584,8 @@ func TestVoiceEndStopsWithItsContext(t *testing.T) {
 // The wait must leave room for the checks before it.
 func TestVoiceEndFitsTheRun(t *testing.T) {
 	const captures = 10 * time.Second // they have limits of their own
-	if spent := voiceEndCheckBudget + gitWaitDelay + voiceEndRecheckBudget + captures + voiceEndWait; spent >= voiceRunBudget {
+	// The last is runVoiceClose's look at whether the session has gone.
+	if spent := voiceEndCheckBudget + gitWaitDelay + voiceEndRecheckBudget + captures + voiceEndWait + realTmuxTimeouts[1]; spent >= voiceRunBudget {
 		t.Errorf("a run may take %v of %v", spent, voiceRunBudget)
 	}
 }
@@ -657,6 +658,9 @@ func TestVoiceSessionGoneAgainstRealTmux(t *testing.T) {
 	is("killed", true, true)
 	tm("kill-server")
 	is("no server", false, false)
+	if got := hub.sessionChanged(ctx, "alpha", id); got != "error" {
+		t.Errorf("no server: %q", got)
+	}
 }
 
 // A worktree that the session drives from elsewhere is part of its work.

@@ -1442,9 +1442,9 @@ What the lobby checks before a `run`:
   proposal was made, or a standing permission covers it (see below). This is read from the conductor's own transcript, where text
   from sessions, tools and other agents does not count. Otherwise: `no_yes`.
 - The target is still the same pane, program, dialog and unsent text, and closing
-  a session would lose nothing you were not told of. Otherwise: `changed`. A name
-  must match a session exactly; tmux alone would take `api` for `api-2` once `api`
-  is gone.
+  a session would lose nothing you were not told of. Otherwise: `changed`; in a
+  close of several, only the session that changed stays open. A name must match a session
+  exactly; tmux alone would take `api` for `api-2` once `api` is gone.
 
 What it cannot check is what your words meant. Any speech after the proposal
 passes, so telling a yes from "hold on" is the conductor's job, by the rules in

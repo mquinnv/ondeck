@@ -99,12 +99,11 @@ const dialogStopHint = "to stop background agents"
 // dialogOnScreen is the dialog at the bottom of a plain capture as it stands on
 // screen, from its title to its footer, for telling whether it is still the
 // same one: the picked row, the descriptions and a plan's text are all in it,
-// and nothing above it is. It leaves out what changes by itself: a permission
-// prompt's tip, dialogStopHint, and how wide its rules are drawn. Unlike
+// and nothing above it is. It leaves out what changes by itself: a tip
+// right under the title, dialogStopHint, and how wide its rules are drawn. Unlike
 // parsePaneDialog it need not know the dialog, and unlike dialogBlock, which is
 // for display, it doesn't stop at a rule inside a command. ok is false when
-// there is none, or its top can't be told; a plan whose title has scrolled off
-// is the whole capture.
+// there is none. One whose top has scrolled off is the whole capture.
 //
 // A dialog opens at a full-width rule at the very left, with its title right
 // under it; what is inside a permission prompt is indented. A rule with no row
@@ -141,10 +140,10 @@ func dialogOnScreen(capture string) (block string, ok bool) {
 		}
 	}
 	if top < 0 {
-		if !plan {
+		if !plan && !rows {
 			return "", false
 		}
-		top = 0 // a plan so long that its title has scrolled off
+		top = 0 // so long that its title has scrolled off
 	}
 	var out []string
 	for i := top; i < footer; i++ {

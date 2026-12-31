@@ -201,6 +201,8 @@ func TestVoiceCloseLeavesOut(t *testing.T) {
 				return read(s)
 			}
 		}},
+		{name: "tmux doesn't find it", refusal: "gone", why: "tmux doesn't find it; check with list", do: func(f *closeFleet) { f.closes("web") }},
+		{name: "another session has its name", refusal: "changed", why: "it has changed; check with list", change: func(s *swSession) { s.HeadPane = "%2" }},
 		{name: "a message on the phone", refusal: "not_ready", why: "A message from the phone is still waiting to go to it.", do: func(f *closeFleet) {
 			f.holds("web", voiceSide{messages: []string{"m"}})
 		}},
@@ -330,6 +332,16 @@ func TestVoiceCloseChanged(t *testing.T) {
 		{"no word from tmux on web", "not all ended", "ended api-2; not confirmed: web (it could not be checked)", func(_ *testing.T, f *closeFleet) {
 			f.closes("web") // its name is gone, as after a rename
 			f.silent = "has-session"
+		}},
+		{"closed during the last look", "ended", "api-2; already gone: web", func(_ *testing.T, f *closeFleet) {
+			read := f.hub.gather
+			f.hub.gather = func(s swSession) (remoteInputs, error) {
+				if s.Name == "web" {
+					f.closes("web")
+					return remoteInputs{Sess: s, Capture: "$ ", CaptureE: "$ "}, nil
+				}
+				return read(s)
+			}
 		}},
 		{"another answer in flight", "not all ended", "ended api-2; still open: web (something else is being sent there)", func(_ *testing.T, f *closeFleet) {
 			f.hub.mu.Lock()

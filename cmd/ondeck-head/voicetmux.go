@@ -978,7 +978,7 @@ func voiceDialogMark(sess swSession, block string) (mark, episode string) {
 // (voiceDialogMark), and the warnings to read out. types says that the command
 // types there. While the agent works its transcript and spinner move on by
 // themselves, so only the prompt counts then, and of a dialog only the dialog.
-// The mark of a dialog whose top can't be told holds its episode itself.
+// What dialogOnScreen finds no dialog in is judged by its rows or its last lines.
 func (h *remoteHub) voiceScreenOf(sess swSession, types bool) (mark, episode string, warns []string) {
 	d, in, err := h.detail(sess)
 	if err != nil {

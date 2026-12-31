@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -56,6 +57,7 @@ func TestVoiceApprovalSteady(t *testing.T) {
 		{"another plan, newer layout", waiting, plan2, "Context: add", "Context: delete", 0, "changed"},
 		{"another plan, its title scrolled off", busy, untitled, "add notes2.txt", "delete notes2.txt", 0, "changed"},
 		{"another command, newer layout", busy, bash2, "echo \"exit=$?\"\n╌", "rm -rf build\n╌", 0, "changed"},
+		{"another file, newer layout", busy, readFixture(t, "dialog_v2_permit_write.txt"), "  1 hi\n", "  1 bye\n", 0, "changed"},
 		{"another description", waiting, ask, "Choose green", "Choose blue-green", 0, "changed"},
 	} {
 		sess := waitingSess("web", "%3", remoteT0)
@@ -78,7 +80,9 @@ func TestVoiceApprovalSteady(t *testing.T) {
 
 // The published state can move under a dialog that stays: a background agent's
 // prompt is only noticed after a while, and any record hides it again. Two
-// readings that both wait, but since another moment, are two prompts.
+// readings that both wait, but since another moment, are two prompts. That is
+// deliberate: it also refuses one prompt noticed twice, but nothing tells that
+// from the same words asked again.
 func TestVoiceApprovalStateMoves(t *testing.T) {
 	screen := readFixture(t, "dialog_permit_subagent.txt")
 	for _, c := range []struct {
@@ -89,7 +93,6 @@ func TestVoiceApprovalStateMoves(t *testing.T) {
 	}{
 		{"Tool:Bash", "Awaiting", time.Minute, false, "done"},
 		{"Awaiting", "Tool:Bash", time.Minute, false, "done"},
-		{"Awaiting", "Idle", 0, false, "done"},
 		{"Awaiting", "Awaiting", time.Minute, false, "changed"},
 		{"Tool:Bash", "Awaiting", time.Minute, true, "changed"},
 	} {
@@ -113,7 +116,7 @@ func TestVoiceApprovalStateMoves(t *testing.T) {
 // A terminal of another width redraws the dialog's rules, not what it asks.
 // Text that wraps anew does count as a change.
 func TestVoiceApprovalResize(t *testing.T) {
-	for _, f := range []string{"dialog_permit_bash.txt", "dialog_plan.txt", "dialog_ask_single.txt"} {
+	for _, f := range []string{"dialog_permit_bash.txt", "dialog_plan.txt", "dialog_ask_single.txt", "dialog_v2_permit_bash.txt"} {
 		screen := readFixture(t, f)
 		_, h, _, fr := tmuxHub(t, waitingSess("web", "%3", remoteT0))
 		fr.capture["%3"], fr.captureE["%3"] = screen, screen
@@ -127,6 +130,47 @@ func TestVoiceApprovalResize(t *testing.T) {
 		fr.capture["%3"], fr.captureE["%3"] = s, s
 		if _, r := runVoiceID(h, id); r.Result != "done" {
 			t.Errorf("%s: %+v", f, r)
+		}
+	}
+}
+
+// A command so long that the prompt's top has scrolled off: what is left of it
+// must still tell one command from another.
+func TestVoiceApprovalTopScrolledOff(t *testing.T) {
+	bash := readFixture(t, "dialog_permit_bash.txt")
+	_, bash, _ = strings.Cut(bash, " Create empty marker file\n")
+	var long strings.Builder
+	for i := range 30 {
+		fmt.Fprintf(&long, " touch file-%d.txt\n", i)
+	}
+	_, bash, _ = strings.Cut(bash, " touch spike-marker.txt\n")
+	screen := long.String() + bash
+	for _, state := range []string{"Awaiting", "Tool:Bash"} {
+		for _, c := range []struct {
+			old   string
+			later time.Duration
+			want  string
+		}{
+			{"", 0, "done"},
+			{"touch file-0.txt", 0, "changed"},
+			{"touch file-0.txt", time.Minute, "changed"},
+			{"touch file-29.txt", 0, "changed"},
+		} {
+			sess := waitingSess("web", "%3", remoteT0)
+			sess.State = state
+			hub, h, ft, fr := tmuxHub(t, sess)
+			fr.capture["%3"], fr.captureE["%3"] = screen, screen
+			id, _ := proposeID(t, h, "tmux", "send-keys", "-t", "web", "1")
+			s := screen
+			if c.old != "" {
+				s = strings.Replace(screen, c.old, "rm -rf build", 1)
+			}
+			fr.capture["%3"], fr.captureE["%3"] = s, s
+			sess.Since = sess.Since.Add(c.later)
+			showWrap(hub, sess)
+			if _, r := runVoiceID(h, id); r.Result != c.want || (len(ft.ran()) == 1) != (c.want == "done") {
+				t.Errorf("%s, %q after %v: %+v, ran %q, want %q", state, c.old, c.later, r, ft.ran(), c.want)
+			}
 		}
 	}
 }

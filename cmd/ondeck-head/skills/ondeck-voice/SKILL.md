@@ -187,7 +187,7 @@ Refusals (`ondeck voice: refused (<result>)`, exit 1) mean nothing was done:
 | `no_yes` | he hasn't spoken since the proposal. Ask, and run the same ID after his yes. If he did say yes and it is refused again, tell him the lobby can't confirm he spoke, and stop |
 | `expired` | the ID is unknown, used, replaced, cancelled or over ten minutes old. Propose again if he still wants it |
 | `changed` | something new came up since the read-back: another session of that name, its state, another prompt or a change in the one it shows, its unsent text or a warning. Text that only scrolls by above a prompt normally doesn't count, so take it as real: propose again, read all of it back and get a new yes |
-| `gone` | no target of exactly that name. Check with `list`; never use the nearest name |
+| `gone` | no target of exactly that name. Check with `list`; never use the nearest name. From the `run` of a `propose close`: every session on it had already closed some other way |
 | `no_target` | the command must name what it acts on, with a separate `-t` |
 | `several` | an argument ends in `;`, which tmux reads as the end of a command. Propose two commands one at a time. If the text itself ends in `;`, write that last one as `\;`: `'select 1\;'`. `COMMAND` shows the `\;`; tmux types a plain `;`, so read it as "semicolon" |
 | `needs_yes` | `look` won't run that. Propose it if he wants it |
@@ -220,7 +220,7 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
    With a background task still running, `list` says `ready to end` but `propose end` answers `not_ready` and `propose close` leaves it out, for as long as it runs. Offer to have the session stop the task with `say`, then propose again. `propose end NAME --force` ends it with the task running.
 4. **End.** `propose close NAME`, or with several names when more than one has finished (see below). `propose end NAME` is for a finished one that `close` leaves out because of a warning. Read back, his yes, `run`. It can take over a minute, so say that you're starting. His yes to the wrap-up's question is not a yes to end the session.
 
-**Closing several.** `propose close api-2 web` ends every session it lists on one yes. It takes only what is `ready to end` with nothing to warn of. It can't see a question that has no question mark, so do the check in step 3 for each one first. A session that doesn't fit is left out with the reason: a wrap-up that isn't finished, is unchecked or stopped short, a question that may be open, unsent text, a background task, something waiting on the phone. The others still go on. Name only the sessions he means: with "close everything that's finished", take those that `list` shows as `ready to end` and that pass step 3. Tell him which ones you kept off the list because of step 3, and relay the question.
+**Closing several.** `propose close api-2 web` ends every session it lists on one yes. It takes only what is `ready to end` with nothing to warn of. It can't see a question that has no question mark, so do the check in step 3 for each one first. A session that doesn't fit is left out with the reason: a wrap-up that isn't finished, is unchecked or stopped short, a question that may be open, unsent text, a background task, something waiting on the phone. The others still go on. Name only the sessions he means: with "close everything that's finished", take those that `list` shows as `ready to end` and that pass step 3. Say in the read-back which ones you kept off the list because of step 3, but don't ask their questions yet: relay those one at a time, once this close has been run or cancelled.
 
 > "Close api two and web. Both wrap-ups finished clean. Ondeck three stays open: it has a background task running. Shall I?"
 
@@ -244,7 +244,7 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 
 **Stopped short of clean.** Say why if `show` tells you: uncommitted or unpushed work, no upstream, an open pull request. If he wants that settled, tell the session with `say` to do it and then finish its wrap-up; a second `wrap` fails while the first is still open. With an open pull request the worktree stays, so the session won't become ready while it is open. Offer to leave it, or `propose end NAME --force`, which ends it as it is.
 
-**An end checks once more.** The session's status pane looks at the work again before it ends anything, and `run` prints `FAILED: <why>` if it finds something. From `propose close` the same reasons stand in brackets after `still open: <name>`; do the same for each:
+**An end checks once more.** The session's status pane looks at the work again before it ends anything, and `run` prints `FAILED: <why>` if it finds something. From `propose close` the same reasons stand in brackets after `still open: <name>`; do the same for each. Another reason there is the lobby's own, such as `something new came up since the read-back`: look with `show`, and propose that session again only if he still wants it:
 
 - `its work is not safe: <what> in <directory>`: something changed since. Say what. The session stays, and becomes `ready to end` again by itself once that is settled.
 - `its work was not checked; wrap it up first`: offer `wrap`.

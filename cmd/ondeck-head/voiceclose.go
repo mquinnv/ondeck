@@ -82,10 +82,13 @@ func (h *remoteHub) voiceCloseItem(ctx context.Context, name string) (it voiceCl
 	if refused == "" {
 		sid, refused = h.voiceSessionOf(ctx, s)
 	}
-	if refused == "changed" { // there is no read-back yet
+	switch refused {
+	case "":
+	case "changed": // there is no read-back yet
 		return it, refused, "it has changed; check with list"
-	}
-	if refused != "" {
+	case "gone": // the lobby still lists it, and tmux may only have failed to answer
+		return it, refused, "tmux doesn't find it; check with list"
+	default:
 		return it, refused, voiceCloseWhy(refused)
 	}
 	if holds := slices.Concat(h.readVoicePrompt(ctx, s).holds(), h.questionWarnings(s), h.voiceSide(s).holds()); len(holds) > 0 {
@@ -157,6 +160,16 @@ func (h *remoteHub) runVoiceClose(ctx context.Context, items []voiceCloseItem) v
 	for i, it := range items {
 		wg.Go(func() {
 			results[i] = h.runVoiceEnd(ctx, it.sess, it.sid, voicePrompt{}, nil, voiceSide{}, false)
+			switch results[i].Result {
+			case "ended", "not confirmed", "error", "gone":
+				return
+			}
+			// It may have gone while it was looked at, and is not open then.
+			look, cancel := context.WithTimeout(ctx, tmuxCallTimeout)
+			defer cancel()
+			if gone, known := h.sessionGone(look, it.sid); known && gone {
+				results[i].Result = "gone"
+			}
 		})
 	}
 	wg.Wait()
