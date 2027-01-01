@@ -6,7 +6,10 @@
 //
 //	fakeclaude SOCKET SESSION ask           an AskUserQuestion, one question
 //	fakeclaude SOCKET SESSION permit CMD    a Bash permission prompt for CMD
-//	fakeclaude SOCKET SESSION idle          an idle session, empty prompt
+//	fakeclaude SOCKET SESSION idle [FILE]   an idle session, empty prompt
+//
+// With FILE, what is submitted at the idle prompt is also written there, as
+// Claude Code writes a typed prompt to its transcript.
 //
 // A digit on a dialog closes it; text then Enter at the idle prompt is
 // submitted and stays on screen, and C-u clears it unsent. Either way the session goes to work: the
@@ -16,6 +19,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,6 +36,7 @@ const banner = ` ▐▛███▛█   Claude Code v2.1.353
 
 type fake struct {
 	socket, session, kind, command string
+	transcript                     string // where idle prompts are written, "" for nowhere
 	width                          int
 	typed                          string   // the idle prompt's text so far
 	history                        []string // idle prompts already submitted
@@ -49,6 +54,9 @@ func main() {
 			os.Exit(2)
 		}
 		f.command = os.Args[4]
+	}
+	if f.kind == "idle" && len(os.Args) > 4 {
+		f.transcript = os.Args[4]
 	}
 	if w, _, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 20 {
 		f.width = w
@@ -85,6 +93,7 @@ func (f *fake) key(b byte) {
 		case b == '\r' || b == '\n':
 			if f.typed != "" {
 				f.history = append(f.history, f.typed)
+				f.record(f.typed)
 				f.typed = ""
 				f.working()
 			}
@@ -98,6 +107,24 @@ func (f *fake) key(b byte) {
 			f.typed += string(b)
 		}
 	}
+}
+
+// record writes a submitted prompt to the transcript.
+func (f *fake) record(text string) {
+	if f.transcript == "" {
+		return
+	}
+	line, _ := json.Marshal(map[string]any{
+		"type": "user", "promptSource": "typed", "origin": map[string]string{"kind": "human"},
+		"timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		"message":   map[string]string{"role": "user", "content": text},
+	})
+	out, err := os.OpenFile(f.transcript, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	defer out.Close()
+	_, _ = out.Write(append(line, '\n'))
 }
 
 // working publishes the session as busy, as its head would once Claude Code

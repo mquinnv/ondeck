@@ -827,6 +827,34 @@ test('workingLine: empty unless mid-turn', () => {
   assert.equal(workingLine(null, create('a'), NOW), '');
 });
 
+test('an ordered item keeps a number that counting would not give', () => {
+  const n = (src) => markdown(src)[0].items.map((it) => it.n);
+  assert.deepEqual(n('1. a\n3. b\n4. c'), [undefined, 3, 4]);
+  assert.deepEqual(n('2. a\n3. b'), [undefined, undefined]);
+  assert.deepEqual(n('2. a\n2. b\n5. c'), [undefined, 2, 5]);
+  assert.ok(!('n' in markdown('1. a\n2. b')[0].items[1]));
+  assert.ok(!('n' in markdown('- a\n- b')[0].items[1]));
+});
+
+test('an ordered list that repeats one number is counted from it', () => {
+  for (const src of ['1. a', '1. a\n1. b\n1. c', '4. a\n\n4. b']) {
+    const list = markdown(src)[0];
+    assert.equal(list.start, Number(src[0]));
+    assert.ok(list.items.every((it) => !('n' in it)), src);
+  }
+  // Each list by itself.
+  assert.ok(!('n' in markdown('1. a\n   1. x\n   1. y\n3. b')[0].items[0].c[1].items[1]));
+});
+
+test('a fence keeps what follows its language', () => {
+  assert.deepEqual(markdown('```tmux kill-session -t api\nx\n```'), [{ t: 'code', lang: 'tmux', info: 'tmux kill-session -t api', text: 'x' }]);
+});
+
+test('rows: the mark of a turn that was stopped is not drawn', () => {
+  const r = rows([{ id: '1-0', kind: 'tool', tool: 'Bash' }, { id: '2-0', kind: 'end' }, { id: '3-0', kind: 'text', text: 'a' }], new Set());
+  assert.deepEqual(r.map((x) => x.kind), ['tools', 'text']);
+});
+
 test('viewport: open when the visual viewport is over 80 short of the layout one, unzoomed', () => {
   assert.deepEqual(viewport({ inner: 844, height: 500, offsetTop: 0, scale: 1 }), { open: true, zoomed: false, kb: 344, top: 0, height: 500 });
   assert.equal(viewport({ inner: 844, height: 764, offsetTop: 0, scale: 1 }).open, false);

@@ -56,10 +56,16 @@ var webConvoJS []byte
 //go:embed webpalette.js
 var webPaletteJS []byte
 
+//go:embed webtalk.js
+var webTalkJS []byte
+
+//go:embed webtalkworklet.js
+var webTalkWorkletJS []byte
+
 // webRemoteHTML is the served page: the embedded HTML with webconductor.js,
-// webconvo.js, webpalette.js, webtheme.js and webcountdown.js spliced in at
-// their markers, once, at package init.
-var webRemoteHTML = spliceWebCountdown(spliceWebTheme(spliceWebPalette(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS), webPaletteJS)))
+// webconvo.js, webpalette.js, webtalk.js, webtheme.js and webcountdown.js
+// spliced in at their markers, once, at package init.
+var webRemoteHTML = spliceWebCountdown(spliceWebTheme(spliceWebTalk(spliceWebPalette(spliceWebConvo(spliceWebConductor(webRemoteRawHTML, webConductorJS), webConvoJS), webPaletteJS), webTalkJS)))
 
 const webConductorMarker = "/*@@WEBCONDUCTOR@@*/"
 
@@ -77,6 +83,12 @@ const webPaletteMarker = "/*@@WEBPALETTE@@*/"
 
 func spliceWebPalette(page, js []byte) []byte {
 	return bytes.Replace(page, []byte(webPaletteMarker), js, 1)
+}
+
+const webTalkMarker = "/*@@WEBTALK@@*/"
+
+func spliceWebTalk(page, js []byte) []byte {
+	return bytes.Replace(page, []byte(webTalkMarker), js, 1)
 }
 
 const (
@@ -308,6 +320,8 @@ type webRemote struct {
 	// launch starts a session (launchSession; swapped out by tests).
 	// newWebRemote always sets it, so it is never nil.
 	launch func(ctx context.Context, query, account string) (string, error)
+	// talk turns the sound of a press into words (remotetranscribe.go).
+	talk *transcriber
 	// launchMu serializes the remote's own launches (see handleNew) and those
 	// by voice, which take it too (remoteHub.launchMu).
 	launchMu sync.Mutex
@@ -447,6 +461,7 @@ func newWebRemote(fleet *webFleet, cfg Config, token string, gen remoteSuggester
 		projectDirs: slices.Clone(cfg.Launch.ProjectDirs),
 		claude:      cfg.Claude,
 		launch:      launchSession,
+		talk:        newTranscriber(cfg.Voice.Earshot),
 		doneCommand: remoteDoneCommand(cfg.Teardown.Command),
 		banner:      cfg.Conductor.Banner,
 	}
@@ -496,10 +511,18 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", webContentSecurityPolicy)
+		w.Header().Set("Content-Security-Policy", webRemotePolicy(req.Host))
 		w.Header().Set("X-Frame-Options", webFrameOptions)
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		_, _ = w.Write(webRemoteHTML)
+	})
+	// Open like the page, and as secret: it is this repository's code. Every
+	// press loads it, so a browser may keep it for a few minutes.
+	mux.HandleFunc("GET "+webTalkWorkletPath, func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, max-age=600")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(webTalkWorkletJS)
 	})
 	// Open to everyone the guard lets in, unlike the API below: it only says
 	// what the sender may do and the sign-in address.
@@ -560,6 +583,8 @@ func (r *webRemote) register(mux *http.ServeMux, tokenErr error) {
 	api("GET /api/remote/projects", r.handleProjects)
 	api("POST /api/remote/new", r.handleNew)
 	api("POST /api/remote/voice", r.handleVoice)
+	apiOf("POST /api/remote/talk", "audio/", "send sound", r.handleTalk)
+	api("POST /api/remote/talk/warm", r.handleTalkWarm)
 }
 
 // setupReason is why the API is off right now, or "" when it may run: the
@@ -623,7 +648,9 @@ type remoteSession struct {
 	// a reply though it is not Waiting (remoteResting).
 	Resting bool `json:"resting,omitempty"`
 	// Turn names the turn a Resting session ended (session view only). A
-	// one-tap reply sends it back, see remoteSendReq.Turn.
+	// one-tap reply sends it back, see remoteSendReq.Turn. The voice
+	// conductor has one in every state its conversation can be read in, for
+	// the phone's messages (conductorTurn).
 	Turn string `json:"turn,omitempty"`
 	// Dialog: a question or permission prompt is open, so the answer is a
 	// keypress (an option number), not a typed prompt.
@@ -979,6 +1006,9 @@ type remoteQueueView struct {
 	// accounts a row per account.
 	Budget   *webBudget       `json:"budget,omitempty"`
 	Accounts []webAccountView `json:"accounts,omitempty"`
+	// Talk is whether hold to talk can work for this request, so handleQueue
+	// fills it in.
+	Talk remoteTalkView `json:"talk"`
 }
 
 // conductQueue is the lobby's own order (waitingQueue) with no snoozes: the
@@ -1018,8 +1048,10 @@ func (r *webRemote) queueView() remoteQueueView {
 	return v
 }
 
-func (r *webRemote) handleQueue(w http.ResponseWriter, _ *http.Request) {
-	remoteJSON(w, r.queueView())
+func (r *webRemote) handleQueue(w http.ResponseWriter, req *http.Request) {
+	v := r.queueView()
+	v.Talk = r.talkView(req)
+	remoteJSON(w, v)
 }
 
 func (r *webRemote) lookup(name string) (swSession, bool) {
@@ -1306,6 +1338,12 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 	captured := false
 	question := "" // dialogQuestion of the captured screen
 	lastText := "" // the newest assistant text
+	place := ""    // the conductor's turn, but for its resting part
+	if s.VoiceConductor && !preview {
+		// Before the conversation is read: a reply that lands in between makes
+		// this turn an old one, not one whose reply the page was not given.
+		place = r.conductorTurn(s)
+	}
 	reply := convoReply{}
 	if s.ClaudePane != "" {
 		if r.convo != nil && !preview {
@@ -1349,6 +1387,7 @@ func (r *webRemote) handleSession(w http.ResponseWriter, req *http.Request) {
 		}
 		sug = restingAsIdle(s, turn)
 	}
+	v.Session.Turn += place
 	waiting := suggestWaiting(sug.State)
 	switch {
 	case preview:
@@ -1567,6 +1606,10 @@ type remoteSendReq struct {
 	// Images are ids handleImage answered, attached ahead of the text (which
 	// may then be empty).
 	Images []string `json:"images,omitempty"`
+	// Phone marks a message from the phone's conductor screen. It goes to the
+	// voice conductor only, as a plain prompt led by phoneMark, and only while
+	// Turn is still its newest one (phoneSendRefusal).
+	Phone bool `json:"phone,omitempty"`
 	// Side is a message from the message box, which never answers what the
 	// session asks: the question stays open (webremoteside.go). Answer is one
 	// from the answers at a prompt: it names the question the last reply
@@ -1895,8 +1938,18 @@ func (r *webRemote) handleSend(w http.ResponseWriter, req *http.Request) {
 	if !decodeRemote(w, req, &body) {
 		return
 	}
+	if body.Phone && (body.Replace || body.Escape || body.Side || body.Answer || len(body.Images) > 0) {
+		// Not Side either: such a message can wait and be typed later, when a yes
+		// would answer something else.
+		remoteError(w, http.StatusBadRequest, "phone", "a message from the conductor screen is text only, and dismisses or replaces nothing")
+		return
+	}
 	if body.Episode == "" {
 		remoteError(w, http.StatusBadRequest, "episode", "this send has no episode; reload the page")
+		return
+	}
+	if body.Phone && body.Turn == "" {
+		remoteError(w, http.StatusBadRequest, "turn", "this message doesn't say which reply it answers; reload the page")
 		return
 	}
 	r.send(w, req.Context(), body)
@@ -1919,6 +1972,13 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		teardownLogf("remote: send to %s dropped, client gone: %v", body.Name, err)
 		return
 	}
+	if body.Phone {
+		if s, ok := r.lookup(body.Name); ok && !s.VoiceConductor {
+			remoteError(w, http.StatusBadRequest, "phone", s.Name+" is not the voice conductor")
+			return
+		}
+		text = phoneText(text)
+	}
 	// Beside an open question a message is not what the session waits for, so
 	// one answered in this spell, another of the set say, doesn't refuse it.
 	beside := false
@@ -1940,6 +2000,10 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			remoteError(w, http.StatusConflict, "cleared", "its question ended with /clear; take it back to use the text")
 			return
 		}
+		if s.VoiceConductor {
+			remoteError(w, http.StatusConflict, "moved", conductorNotLater)
+			return
+		}
 		body.Side = !answers
 	}
 	if body.late != nil && r.side.find(s, body.late.ID) == nil {
@@ -1947,7 +2011,20 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 		remoteError(w, http.StatusConflict, "moved", "that question is no longer open; nothing was sent")
 		return
 	}
-	if now := r.turnNow(s); body.Turn != "" && now != "" && body.Turn != now {
+	offered := body.Turn
+	if s.VoiceConductor {
+		offered, _, _ = strings.Cut(offered, conductorTurnSep)
+	}
+	if _, blocked := publishedBlocked(s.State); body.Phone && !blocked && !remoteDialog(s.State) {
+		// A blocked session and an open question are refused below, each with
+		// what is open.
+		if why := r.phoneSendRefusal(s, body.Turn); why != "" {
+			teardownLogf("remote: phone send to %s refused: %s", s.Name, why)
+			remoteError(w, http.StatusConflict, "moved", why)
+			return
+		}
+	}
+	if now := r.turnNow(s); !body.Phone && offered != "" && now != "" && offered != now {
 		remoteError(w, http.StatusConflict, "moved", s.Name+" has moved on since you looked: there is a newer reply")
 		return
 	}
@@ -2031,6 +2108,12 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			// An approval, or a dialog the remote can't read, neither of which
 			// is to be closed; or for a late answer any question. What is sent
 			// waits until it is answered.
+			if s.VoiceConductor {
+				// Not "dialog": the page would offer to press Esc.
+				teardownLogf("remote: send to %s refused: its dialog is open (kind %v)", s.Name, dlg.Kind)
+				remoteError(w, http.StatusConflict, "moved", "answer what "+s.Name+" has open first; nothing was sent")
+				return
+			}
 			r.side.wait(s, text, body.late)
 			teardownLogf("remote: %d chars for %s wait for its dialog (kind %v)", len(text), s.Name, dlg.Kind)
 			remoteJSON(w, remoteOK{OK: true, Waiting: true, Side: r.side.view(s)})
@@ -2209,7 +2292,7 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			return
 		}
 	}
-	if body.Side && body.waiting == "" && len(images) == 0 && r.side.queued(s) {
+	if body.Side && body.waiting == "" && len(images) == 0 && !s.VoiceConductor && r.side.queued(s) {
 		// Not ahead of one sent earlier: deliverWaiting sends both, in order.
 		// One with images can't wait, as waitingSend keeps only text. Answers
 		// skip the queue on purpose: they are for what is asked now, and most
@@ -2237,6 +2320,14 @@ func (r *webRemote) send(w http.ResponseWriter, ctx context.Context, body remote
 			return
 		}
 		done = "images attached"
+	}
+	if body.Phone {
+		// Again, now that the screen has been read: that took time.
+		if why := r.phoneSendRecheck(body.Name, body.Episode, body.Turn); why != "" {
+			teardownLogf("remote: send to %s refused just before typing: %s", s.Name, why)
+			remoteError(w, http.StatusConflict, "moved", why)
+			return
+		}
 	}
 	// What the message says of the question it leaves open, or answers.
 	var opened *heldAsk
@@ -2396,6 +2487,10 @@ func (r *webRemote) handleKey(w http.ResponseWriter, req *http.Request) {
 	}
 	s, ok := r.target(w, body.Name, body.Episode, false)
 	if !ok {
+		return
+	}
+	if note != "" && s.VoiceConductor {
+		remoteError(w, http.StatusConflict, "moved", s.Name+" takes no note with a choice: choose first, then send it as a message. Nothing was pressed")
 		return
 	}
 	if body.Key == "Enter" {

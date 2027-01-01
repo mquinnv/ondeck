@@ -126,7 +126,7 @@ header {
 .hbtn { white-space: nowrap; flex: none; }
 /* Before anyone is let in there is nothing to count, conduct, start or list.
    Only the colour scheme is left, so it sits on the line with nothing to open. */
-body.no-token :is(#count, #conductBtn, #newBtn, #voiceBtn, #listBtn, .listmode) { display: none; }
+body.no-token :is(#count, #conductBtn, #newBtn, #voiceBtn, #listBtn, #talkBtn, .listmode) { display: none; }
 body.no-token :is(#headSub, #headMore, #viewBtn, #headInfo, #meters, #themeBtn .lbl) { display: none; }
 body.no-token header { display: flex; align-items: center; }
 body.no-token .head-line { flex: 1; }
@@ -656,6 +656,56 @@ body.chat .composer { position: static; }
   /* Two lines of a draft, so that an open header has its room. */
   body.chat #input { max-height: 68px; }
 }
+/* ---------- the conductor screen (body.talk) ----------
+   An open session's layout, with a line of its own over the message box in
+   place of the actions, and nothing that answers or ends a session. */
+.talk-bar { display: none; }
+body.talk .talk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: 0 4px 4px; }
+body.talk :is(#actions, #target, #attachBtn, #thumbs, #escNear) { display: none; }
+.talk-state { flex: 1 1 7em; min-width: 0; font-size: 14px; line-height: 1.3; color: var(--dim); overflow-wrap: anywhere; }
+.talk-bar .act { height: 44px; }
+.talk-read { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 44px; font-size: 14px; font-weight: 650; }
+.talk-read::after {
+  content: ''; width: 42px; height: 26px; border-radius: 13px; border: 1px solid var(--faint);
+  background: radial-gradient(circle at 12px 50%, var(--text) 8.5px, transparent 9.5px) var(--chip);
+}
+.talk-read[aria-checked="true"]::after {
+  border-color: transparent; background: radial-gradient(circle at 28px 50%, var(--accent-ink) 8.5px, transparent 9.5px) var(--accent);
+}
+.talk-why { flex: 1 0 100%; font-size: 13px; line-height: 1.35; color: var(--dim); padding-bottom: 6px; }
+.talk-play { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -10px 0 -16px -14px; color: var(--dim); font-size: 14px; }
+/* Hold to talk: the width of the screen under the message box, away from Send.
+   It is the lowest thing there, so a line that comes or goes above it does not
+   move it from under a thumb. With little room it is a round button on the
+   other side of the box. */
+.hold, .hold-why { display: none; }
+body.talk .inputrow { flex-wrap: wrap; }
+body.talk #input { min-width: 0; }
+body.talk .hold {
+  position: relative; order: 2; flex: 1 0 100%; display: flex; align-items: center; justify-content: center; gap: 8px; height: 54px; margin-top: 4px; padding: 0 14px;
+  border-radius: 27px; background: var(--chip); border: 1px solid var(--chip-line); font-size: 16px; font-weight: 700;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.hold > * { pointer-events: none; }
+.hold svg { flex: none; }
+body.talk .hold:is([data-state="asking"], [data-state="sending"]) { color: var(--dim); }
+body.talk .hold[data-state="listening"] { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+body.talk .hold-why { order: 1; display: block; flex: 1 0 100%; margin: 0 4px; font-size: 13px; line-height: 1.35; color: var(--dim); overflow-wrap: anywhere; }
+body.talk.kb-open .hold { order: -1; flex: none; width: 44px; height: 44px; margin: 0; padding: 0; }
+body.talk.kb-open .hold-why { order: -2; }
+body.talk.kb-open #holdText { display: none; }
+/* The thumb covers a small button, so what it is doing is said over it. */
+body.talk.kb-open .hold:not([data-state="idle"]) #holdText { display: block; position: absolute; left: 0; bottom: 56px; padding: 8px 14px; border-radius: 18px; background: var(--text); color: var(--bg); font-size: 14px; white-space: nowrap; }
+@media (max-height: 430px) {
+  body.talk .hold { order: -1; flex: none; width: 44px; height: 44px; margin: 0; padding: 0; }
+  body.talk .hold-why { order: -2; }
+  body.talk #holdText { display: none; }
+  body.talk .hold:not([data-state="idle"]) #holdText { display: block; position: absolute; left: 0; bottom: 56px; padding: 8px 14px; border-radius: 18px; background: var(--text); color: var(--bg); font-size: 14px; white-space: nowrap; }
+}
+.talk-start { display: block; width: 100%; max-width: 360px; margin: 16px auto 0; }
+.head-line #talkBtn { min-width: 44px; }
+.head-line #talkBtn[aria-pressed="true"] { color: var(--accent); }
+
 /* The arrival card covers the same part of it. */
 body.chat .arrival { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100%); }
 /* Typing: the room goes to what is being answered. */
@@ -1207,6 +1257,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
     </div>
     <span class="count" id="count">…</span>
     <div class="head-btns" id="headBtns">
+      <button class="head-btn" id="talkBtn" aria-label="Talk to the conductor" aria-pressed="false" title="Talk to the conductor"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.8A8.4 8.4 0 1 1 21 11.5Z"/><path d="M8.5 10.5v2M12 8.5v6M15.5 10.5v2"/></svg></button>
       <button class="head-btn" id="listBtn" aria-label="All sessions">☰</button>
       <button class="head-btn head-more" id="headMore" aria-label="Details" aria-expanded="false" aria-controls="headExtra" title="Show or hide the details"></button>
     </div>
@@ -1254,6 +1305,14 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
       <button class="act hidden" id="queueBtn">Back to queue</button>
       <button class="act kbd-only" id="helpBtn" title="Keyboard shortcuts (?)">?</button>
     </div>
+    <div class="talk-bar" id="talkBar">
+      <span class="talk-state" id="talkState" role="status"></span>
+      <button class="act primary hidden" id="talkOpen">Open its session</button>
+      <button class="act primary hidden" id="talkHear">Tap to hear the reply</button>
+      <button class="act primary hidden" id="talkStop">Stop</button>
+      <button class="talk-read" id="talkRead" role="switch" aria-checked="false">Read aloud</button>
+      <span class="talk-why hidden" id="talkWhy" role="status"></span>
+    </div>
     <div class="target" id="target"></div>
     <div class="sendnote hidden" id="note" role="status"></div>
     <div class="thumbs hidden" id="thumbs" role="group" aria-label="Images to send"></div>
@@ -1263,6 +1322,9 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
       <textarea id="input" rows="1" placeholder="Message…" enterkeyhint="send" autocapitalize="sentences" autocomplete="off"></textarea>
       <button class="esc-near" id="escNear">Esc</button>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
+      <span class="hold-why hidden" id="holdWhy" role="status"></span>
+      <button type="button" class="hold" id="holdBtn" aria-label="Hold to talk" aria-describedby="holdWhy holdHow" data-state="idle"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="holdText">Hold to talk</span></button>
+      <span id="holdHow" hidden>Keep it pressed while you speak, then let go. Slide off to drop it.</span>
     </div>
     <div class="sv-footer" id="svFooter"></div>
   </div>
@@ -1317,6 +1379,7 @@ body.chat.kb-open.othering .decision .suggestions:has(.other-box) { display: fle
 /*@@WEBCONDUCTOR@@*/
 /*@@WEBCONVO@@*/
 /*@@WEBPALETTE@@*/
+/*@@WEBTALK@@*/
 
 // ---------- small helpers ----------
 const $ = id => document.getElementById(id);
@@ -1349,6 +1412,9 @@ let hashToken = '', hashTokenError = '', storeFailed = false;
 // projects request like any other call.
 let wantNewSheet = /(^#|&)new(&|$)/.test(location.hash);
 if (wantNewSheet && !/token=/.test(location.hash)) history.replaceState(null, '', location.pathname);
+// #conductor opens the conductor screen, and stays in the address while it is
+// open (talkAddress), so that it can be saved to the home screen.
+const wantTalk = /(^#|&)conductor(&|$)/.test(location.hash);
 (function adoptHashToken() {
   const m = location.hash.match(/token=([^&]+)/);
   if (!m) return;
@@ -1375,6 +1441,8 @@ const S = {
   headless: [],       // tmux sessions with no head pane or an unreadable listing row (left out of sessions), from the last queue poll
   conduct: true,      // true = CONDUCTING, false = standby
   cond: WebConductor.create(), // the browser's own conductor (the lobby's rules); never moves a tmux client
+  talk: wantTalk,              // the conductor screen is open (renderTalk)
+  hear: null,                  // whether the lobby can turn speech into words: { ok, why }
   view: WebConductor.LOBBY,    // what is shown: a session name, or LOBBY (the switchboard / phone's empty state)
   viewByConductor: false,      // the view was set by conductTick, not by the user
   lastView: '',       // the last session shown before the view went to LOBBY
@@ -1391,6 +1459,7 @@ const S = {
   apiError: '',       // a non-network API failure, shown as a banner
   sending: false,     // a typed message is in flight
   drafts: new Map(),  // session name → unsent text parked with it (parkDraft)
+  loose: '',          // text left in the box by a session that ended, while a conductor has the box
   setupError: hashTokenError,
   signIn: '',         // the signed-in address of this page, when that is a way in (loadSignIn)
   accessUrl: '',      // the Cloudflare Access address of this page, to offer once inside (loadAccessUrl)
@@ -1436,7 +1505,9 @@ const API_TIMEOUT_MS = 10000;
 const POST_TIMEOUT_MS = 30000;
 const SIGNED_OUT_MSG = 'Signed out. Reload to sign in again.';
 async function api(path, body, timeoutMs, ctl = new AbortController()) {
-  const blob = body instanceof Blob;
+  // A picture, or the sound of a press as bare samples: a browser may put a
+  // Blob on disk.
+  const sound = body instanceof Int16Array, raw = sound || body instanceof Blob;
   const isPost = body !== undefined;
   const timer = setTimeout(() => ctl.abort(), timeoutMs || (isPost ? POST_TIMEOUT_MS : API_TIMEOUT_MS));
   // redirect: 'manual' keeps a Cloudflare Access login redirect from being
@@ -1447,8 +1518,8 @@ async function api(path, body, timeoutMs, ctl = new AbortController()) {
   if (token) opts.headers['Authorization'] = 'Bearer ' + token;
   if (isPost) {
     opts.method = 'POST';
-    opts.headers['Content-Type'] = blob ? body.type : 'application/json';
-    opts.body = blob ? body : JSON.stringify(body);
+    opts.headers['Content-Type'] = sound ? 'audio/l16' : raw ? body.type : 'application/json';
+    opts.body = raw ? body : JSON.stringify(body);
   }
   // A POST that timed out or lost the network may still have landed: it
   // is "unconfirmed", not "offline", so nobody retries it blind.
@@ -1528,20 +1599,32 @@ const answeredHeld = s => { const a = S.answered.get(s.name); return !!a && a.ep
 
 // goView is the one way the view changes. Every user action (a click,
 // Skip, Back to queue, the list, j/k, a family link, a new session opening)
-// calls it plainly; conductTick passes {byConductor: true}. It never steps
+// calls it plainly; conductTick passes {byConductor: true}, and the conductor
+// screen {talk: true}, without which the screen closes. It never steps
 // the conductor: the next conductTick reads a user's move as the lobby
 // reads a client moving itself (a walk-away from the escortee snoozes it).
 // Callers render.
 function goView(v, opts) {
-  const byConductor = !!(opts && opts.byConductor);
-  if (v !== S.view) {
+  const byConductor = !!(opts && opts.byConductor), talk = !!(opts && opts.talk), turned = !!S.talk !== talk;
+  let left = '';
+  if (turned) {
+    if (!talk) left = talkLeave();
+    S.talk = talk;
+    talkAddress();
+  }
+  if (v !== S.view || turned) {
+    // Text left on the queue goes to the session opened next, but the
+    // conductor's ordinary view sends without a look at what it answers.
+    if (!talk && !S.current && (byName(v) || {}).voice) talkApart();
     if (v === WebConductor.LOBBY && S.view !== WebConductor.LOBBY) S.lastView = S.view;
     // A search, or an armed key, belongs to the view it was started in.
     Object.assign(PAL, { q: '', key: '', target: '', row: null }); KEYS.restart = null; KEYS.forceAt = 0;
     S.view = v;
     S.detail = null; S.detailError = '';
     openConvo(v);
-    restoreDraft(v);
+    // Parked drafts are the ordinary views'; the conductor screen keeps its own (talkKeep).
+    if (!talk) restoreDraft(v);
+    if (S.loose) talkOther(v, left);
     renderThumbs();
     pollDetail();
   }
@@ -1563,25 +1646,30 @@ function restoreDraft(name) {
 }
 // A session that ended takes its parked draft with it, since its name may be
 // reused; the toast quotes the text so it isn't lost unseen. So with what is
-// typed in its Other… boxes.
+// typed in its Other… boxes. Those of the conductor whose screen is open are
+// talkGone's, whose toast would hide this one.
 function pruneDrafts() {
+  const stays = name => byName(name) || S.headless.includes(name) || S.talk && name === S.current;
   for (const [name, text] of [...S.drafts]) {
-    if (byName(name) || S.headless.includes(name)) continue;
+    if (stays(name)) continue;
     S.drafts.delete(name);
     toast(name + ' ended with an unsent draft: ' + text, { err: true, duration: 10000 });
   }
   for (const [key, o] of [...OTHERS]) {
-    if (byName(o.name) || S.headless.includes(o.name)) continue;
+    if (stays(o.name)) continue;
     OTHERS.delete(key);
-    const text = o.node.value.trim();
-    if (o.open && text && o.node.value !== o.sent) toast(o.name + ' ended with an unsent answer: ' + text, { err: true, duration: 10000 });
+    const text = unsentOther(o);
+    if (text) toast(o.name + ' ended with an unsent answer: ' + text, { err: true, duration: 10000 });
   }
   for (const [name, list] of [...S.images]) {
-    if (byName(name) || S.headless.includes(name)) continue;
+    if (stays(name)) continue;
     dropImages(name, list);
     toast(name + ' ended; its unsent image' + (list.length > 1 ? 's are' : ' is') + ' gone' + ($('input').value.trim() ? ', your text is kept' : ''), { err: true, duration: 8000 });
   }
 }
+
+// unsentOther is what is typed in o, one of OTHERS, and not sent.
+function unsentOther(o) { return o.open && o.node.value !== o.sent ? o.node.value.trim() : ''; }
 
 // conductTick runs the browser's conductor (the lobby's rules, in
 // webconductor.js) after each queue poll, in both layouts. Standby, or a
@@ -1593,12 +1681,12 @@ function pruneDrafts() {
 // episode reads as handed back (snapFor), so the view moves on before the
 // session's state catches up. A search on the switchboard and an open palette
 // hold it too (palHolds), as does a question left open on the session on screen
-// or an answer being typed there (sideHolds). The move is applied (goView)
+// or an answer being typed there (sideHolds), and the conductor screen. The move is applied (goView)
 // before anything steps again, so the conductor never mistakes its own move
 // for a walk-away.
 function conductTick() {
   const draft = composerDraft();
-  if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: palHolds() || sideHolds() })) return;
+  if (!WebConductor.shouldTick({ conduct: S.conduct, draft, view: S.view, hold: S.talk || palHolds() || sideHolds() })) return;
   const snap = WebConductor.snapFor(S.sessions, S.queue, answeredHeld);
   const to = WebConductor.settle(S.cond, snap, S.view, Date.now());
   if (to === null) return;
@@ -1717,7 +1805,9 @@ function awaitNewTick() {
   if (listed && !listed.sleeping && !held) {
     const name = S.awaitNew.name;
     S.awaitNew = null;
-    if (drafting && S.current && S.current !== name) {
+    if (S.talk && (S.current || TK.ours)) {
+      if (hint) toast(hint, { duration: 8000 }); // talkLeave keeps the text
+    } else if (drafting && S.current && S.current !== name) {
       toast('Your draft is kept with ' + S.current + also, { duration: hint ? 8000 : 4000 });
       parkDraft(S.current);
     } else if (drafting && !S.current) {
@@ -1756,6 +1846,11 @@ function awaitNewTick() {
 function sessionVanished(name, droppedWrite) {
   if (!name || name !== S.current) return false;
   const pend = S.endPending.get(name);
+  if (S.talk) {
+    if (pend) pend.vanishedAt = Date.now();
+    talkGone(droppedWrite);
+    return true;
+  }
   goView(WebConductor.afterVanish(S.view, name));
   let note = '';
   if ($('input').value.trim() !== '') {
@@ -1830,7 +1925,7 @@ async function pollQueue() {
     // screen. One already so when the page loaded has only its mark.
     const unsent = q.sessions.filter(s => s.unsent && s.name !== S.current && S.sessions.some(o => o.name === s.name && !o.unsent)).map(s => s.name);
     if (unsent.length) toast('A message to ' + unsent.join(', ') + ' was not sent; open the session to see why', { err: true, duration: 8000 });
-    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.suggestOff = q.suggest_off || ''; S.banner = WebConductor.bannerStyle(q.banner);
+    S.sessions = q.sessions; S.queue = q.queue; S.replies = q.replies || []; S.suggestOn = !!q.suggest; S.suggestOff = q.suggest_off || ''; S.banner = WebConductor.bannerStyle(q.banner); S.hear = q.talk || null;
     applyPriorityHolds();
     S.headless = q.headless || [];
     S.doneCommand = q.done_command || '';
@@ -1847,6 +1942,7 @@ async function pollQueue() {
     // poll's S.headless and announced once, here.
     settleEndPending();
     awaitNewTick();
+    if (S.talk) talkTick();
     conductTick();
     render();
   } catch (e) { pageError(e); }
@@ -1897,7 +1993,7 @@ async function pollDetail() {
   }
   // Rendering sits outside the fetch's try: a render bug is a page error,
   // not a failed refresh.
-  try { pickConvoView(S.detail); renderHead(byName(S.current)); renderDetail(); pollConvo(); } catch (e) { pageError(e); }
+  try { if (!S.talk) pickConvoView(S.detail); renderHead(byName(S.current)); renderDetail(); pollConvo(); } catch (e) { pageError(e); }
 }
 
 const OFF_MSG = 'Remote control is off or this device isn’t allowed';
@@ -2105,7 +2201,8 @@ function outgoing() { return !!S.current && (S.outgoing === S.current || !!pendi
 // takeInput takes a message out of the composer as it is sent, and giveBack
 // returns one that was not (or may not have been) delivered: to the box if its
 // session is on screen, ahead of anything typed since, else to that session's
-// parked draft.
+// parked draft. The conductor screen's box is not that of its session: what was
+// written in the ordinary view would answer there what it doesn't.
 function takeInput(name, text, images) {
   if (S.current === name && $('input').value.trim() === text) { $('input').value = ''; autosize(); }
   const left = imagesOf(name).filter(i => !images.includes(i));
@@ -2114,8 +2211,11 @@ function takeInput(name, text, images) {
 }
 function giveBack(name, text, images) {
   const join = more => text && more.trim() ? text + '\n' + more : text || more;
-  if (S.current === name) { $('input').value = join($('input').value); autosize(); }
-  else if (text) S.drafts.set(name, join(S.drafts.get(name) || ''));
+  if (S.current === name && !S.talk) { $('input').value = join($('input').value); autosize(); }
+  else if (text) {
+    S.drafts.set(name, join(S.drafts.get(name) || ''));
+    if (S.current === name) toast('Your text is in the box of the conductor’s own view', { duration: 6000 });
+  }
   if (images.length) S.images.set(name, images.concat(imagesOf(name)));
   renderThumbs();
 }
@@ -2123,18 +2223,20 @@ function giveBack(name, text, images) {
 // note says something about a send on the line above the message box, where it
 // stays until the next send there or its button: ×, or Undo when undo is given.
 // About a session that is not on screen, it is a toast; also while an answer is
-// typed over a phone's keyboard, which hides the message box and the line.
+// typed over a phone's keyboard, which hides the message box and the line. look:
+// the conductor screen offers the session's own view with it.
 let NOTE = null;
-function note(name, msg, err, undo) {
+function note(name, msg, err, undo, look) {
   const on = document.body.classList, away = name !== S.current || $('composer').classList.contains('hidden');
   if (away || on.contains('kb-open') && on.contains('othering')) toast(msg, { err, duration: 8000 });
   if (away) return;
-  NOTE = { name, msg, err: !!err, undo };
+  NOTE = { name, msg, err: !!err, undo, look: !!look };
   renderNote();
 }
 function sendErr(name, msg) { note(name, msg, true); }
 function clearNote(name) { if (NOTE && NOTE.name === name) { NOTE = null; renderNote(); } }
 function renderNote() {
+  if (S.talk && holdMic()) return; // announced once the microphone is off
   const box = $('note');
   let n = NOTE && NOTE.name === S.current ? NOTE : null;
   // The terminal has no place for a message on its way, so it is said here.
@@ -2351,13 +2453,15 @@ function render() {
   if (!sv) hideRail();
   syncPalette(sv);
   renderHead(inside ? byName(S.current) : null);
+  document.body.classList.toggle('talk', inside && !!S.talk && !WIDE.matches);
+  $('talkBtn').setAttribute('aria-pressed', String(!!S.talk));
   if (checking) { renderChecking(); return; }
   if (!inside) { renderSetup(false); return; }
   if (WIDE.matches) renderSidebar();
   if (!$('sheet').classList.contains('hidden')) renderSheet();
   if (swShown()) { renderSwitchboard(); return; }
   if (WIDE.matches) { renderSessionView(); return; }
-  if (!S.current) { renderEmpty(); return; }
+  if (!S.current && !S.talk) { renderEmpty(); return; }
   renderDetail();
 }
 
@@ -2466,7 +2570,7 @@ function renderHead(s) {
   const d = S.detail && S.detail.session;
   const ds = s && !s.sleeping && d && d.name === s.name && !d.sleeping ? d : s;
   const name = $('headName'), st = $('headState'), c = $('count'), view = $('viewBtn');
-  name.textContent = name.title = ds ? (ds.emoji ? ds.emoji + ' ' : '') + ds.name : 'ondeck';
+  name.textContent = name.title = S.talk && !wide ? 'Conductor' : ds ? (ds.emoji ? ds.emoji + ' ' : '') + ds.name : 'ondeck';
   st.className = 'pill ' + (ds ? stateClass(ds) : 'hidden');
   // In words only: its colour says the rest, and the name needs the room.
   st.textContent = ds ? (ds.sleeping ? stateText(ds) : stateWord(ds)) : '';
@@ -2487,8 +2591,9 @@ function renderHead(s) {
   if (wide) {
     if (view.parentNode !== $('actions')) $('actions').insertBefore(view, $('actions').firstChild);
   } else if (view.parentNode !== $('headBtns')) $('headBtns').insertBefore(view, HEAD.more);
-  // A sleeping session has no conversation and no terminal to switch between.
-  view.classList.toggle('hidden', !wide && (!ds || !!ds.sleeping));
+  // A sleeping session has no conversation and no terminal to switch between,
+  // and the conductor screen has only the conversation.
+  view.classList.toggle('hidden', !wide && (!ds || !!ds.sleeping || !!S.talk));
 
   // The Cloudflare sign-in: on the header line of a wide screen, which is
   // always in view; on a phone, with the page's other buttons in the opened
@@ -2506,7 +2611,8 @@ function renderHead(s) {
   if (info && headOpen()) {
     $('headSwatch').style.background = ds.color || '';
     const cut = n => n.scrollWidth > n.clientWidth;
-    fillKept($('headAbout'), sessionInfo(ds, { name: cut(name), state: cut(st) }));
+    // The conductor screen's line says Conductor, not the session's name.
+    fillKept($('headAbout'), sessionInfo(ds, { name: !!S.talk || cut(name), state: cut(st) }));
   }
   foldHead();
 }
@@ -2582,7 +2688,7 @@ function renderSetup(isSetupErr) {
   }
   if (S.signIn) {
     const a = el('a', 'cbtn go', 'Sign in'); a.id = 'signInBtn';
-    a.href = S.signIn + (wantNewSheet ? '#new' : '');
+    a.href = S.signIn + (wantNewSheet ? '#new' : S.talk ? '#conductor' : '');
     box.append(el('p', null, 'Sign in to control sessions. No token needed.'), a);
   }
   box.append(el('p', null, (S.signIn ? 'Or paste' : 'Paste') + ' the ONDECK_REMOTE_TOKEN you set for the lobby. It is kept on this phone only.'));
@@ -2950,6 +3056,7 @@ function renderSleeper(s) {
 }
 
 function renderDetail() {
+  if (S.talk && !WIDE.matches) { renderTalk(); return; }
   const s = byName(S.current);
   if (!s) { renderEmpty(); return; }
   if (!s.sleeping) fitView(!WIDE.matches);
@@ -3270,6 +3377,8 @@ function drawSends(name) {
 
 // inlineNodes and mdNodes turn WebConvo.markdown's result into nodes. Text
 // only ever goes in as text. A table's rows may be longer than its head.
+// own gives each item of a numbered list the number it was written with, which
+// is the one read aloud, where a browser would count on.
 function inlineNodes(list) {
   const f = document.createDocumentFragment();
   list.forEach(n => {
@@ -3285,7 +3394,7 @@ function inlineNodes(list) {
   });
   return f;
 }
-function mdNodes(blocks) {
+function mdNodes(blocks, own) {
   const f = document.createDocumentFragment();
   // A code block and a table scroll sideways in a box of their own.
   const boxed = node => { const b = el('div', 'cv-x'); b.append(node); f.append(b); };
@@ -3298,15 +3407,16 @@ function mdNodes(blocks) {
     } else if (b.t === 'list') {
       const l = el(b.ordered ? 'ol' : 'ul');
       if (b.ordered) l.start = b.start;
-      b.items.forEach(it => {
+      b.items.forEach((it, i) => {
         const li = el('li', it.task === null ? '' : 'task');
+        if (own && b.ordered) li.value = it.n === undefined ? b.start + i : it.n;
         if (it.task !== null) {
           const box = el('span', 'cv-box', it.task ? '☑' : '☐');
           box.setAttribute('role', 'img');
           box.setAttribute('aria-label', it.task ? 'done' : 'to do');
           li.append(box);
         }
-        li.append(mdNodes(it.c));
+        li.append(mdNodes(it.c, own));
         l.append(li);
       });
       f.append(l);
@@ -3327,7 +3437,7 @@ function mdNodes(blocks) {
       boxed(t);
     } else if (b.t === 'quote') {
       const q = el('blockquote');
-      q.append(mdNodes(b.c));
+      q.append(mdNodes(b.c, own));
       f.append(q);
     } else {
       const p = el(b.t === 'h' ? 'h' + b.level : 'p');
@@ -3356,9 +3466,10 @@ function convoRow(r) {
   else {
     n.classList.add('cv-md');
     if (it.kind === 'plan') n.append(el('span', 'cv-lab', 'Plan'));
-    n.append(mdNodes(WebConvo.markdown(it.text)));
+    n.append(mdNodes(WebConvo.markdown(it.text), S.talk));
   }
   if (it.cut) n.append(el('div', 'cv-cut', CUT_MSG));
+  if (S.talk && it.kind === 'text') n.append(playButton(it));
   return n;
 }
 // toolRun is a run of tool calls on one line, its steps listed once opened.
@@ -3566,7 +3677,7 @@ function renderConvo(ds, d, dec) {
     if (dec.node.parentNode !== col) col.append(dec.node);
     if (dec.asks) added = true;
   }
-  CV.ask = WIDE.matches ? '' : DEC.key;
+  CV.ask = WIDE.matches || S.talk ? '' : DEC.key;
   if (added && !CV.stick) CV.fresh.hidden = false;
 }
 // convoState is what stands in for the rows before there are any.
@@ -3605,7 +3716,7 @@ function convoTail(ds) {
     lab: p.state === 'unconfirmed' ? 'Not seen in the conversation yet: check the terminal' : p.state === 'sent' ? '' : p.label || 'Sending…',
     cls: p.state === 'sent' ? '' : p.state === 'unconfirmed' ? ' out' : ' out going',
     acts: p.state === 'unconfirmed' ? [['Dismiss', () => pendDrop(p)]] : p.state === 'held' ? [['Undo', () => p.undo && p.undo()]] : [],
-  })), waitingRows(ds.name, S.detail && S.detail.session.name === ds.name ? S.detail.side : null).map(o => ({ ...o, cls: ' out' })));
+  })), waitingRows(ds.name, S.detail && S.detail.session.name === ds.name ? S.detail.side : null, ds.voice).map(o => ({ ...o, cls: ' out' })));
   const sig = JSON.stringify([ds.name, list.map(o => [o.lab, o.text, (o.acts || []).map(a => a[0]), o.id || o.p && o.p.key, !!o.cleared, (o.pics || []).length])]);
   if (outs.dataset.sig === sig) return;
   outs.dataset.sig = sig;
@@ -3800,9 +3911,10 @@ function answerNodes(ds, d, fc, term, can) {
         const now = () => sendWithUndo(ds.name, 'Pressing ' + k + ' (' + o.label + ')', () => press(), '', b.dataset.pick, tickBox(o.label));
         // With a note, a question's choice goes in as the answer in your own
         // words, so that both arrive as one; an approval's is pressed, and the
-        // note follows it. One that takes several answers has no such whole.
+        // note follows it, but not to the voice conductor, for whom nothing
+        // waits. One that takes several answers has no such whole.
         const asks = fc.kind === 'ask';
-        if (tickBox(o.label) || !(asks ? own : fc.kind === 'permit' || fc.kind === 'plan')) { b.onclick = now; opts.append(b); return; }
+        if (tickBox(o.label) || !(asks ? own : !ds.voice && (fc.kind === 'permit' || fc.kind === 'plan'))) { b.onclick = now; opts.append(b); return; }
         DEC.can.set(b.dataset.pick, { key: k, label: o.label,
           send: (note, unsure) => note && asks ? sendOther(ds.name, ds.episode, fc.text, o.label.replace(/[.\s]+$/, '') + '. ' + note, unsure) : press(note, unsure) });
         b.onclick = () => answerWith(b.dataset.pick, now);
@@ -4320,7 +4432,7 @@ function sideNodes(ds, side, term) {
   const f = document.createDocumentFragment(), name = ds.name;
   let digit = 0;
   const next = () => WIDE.matches && !ds.dialog && digit < 9 ? ++digit : 0;
-  if (term) f.append(...waitingRows(name, side).map(o => {
+  if (term) f.append(...waitingRows(name, side, ds.voice).map(o => {
     const n = el('div', 'note' + (o.bad ? ' bad' : ''), o.lab + ': ' + o.text + ' ');
     n.append(...o.acts.map(([label, fn]) => { const b = el('button', 'act', label); b.onclick = fn; return b; }));
     return n;
@@ -4440,12 +4552,13 @@ async function takeBack(name, m) {
   pollDetail();
 }
 // waitingRows is the messages held back until a dialog is answered, or the
-// message before them has gone in.
-function waitingRows(name, side) {
+// message before them has gone in. The lobby types none later to the voice
+// conductor (voice), so one left for it can only be taken back.
+function waitingRows(name, side, voice) {
   return (side && side.waiting || []).map((m, i) => {
     const again = () => sideCall(name, '/api/remote/waiting', { name, id: m.id, retry: true }), back = () => takeBack(name, m);
     return { id: m.id, text: m.text, cleared: m.cleared, bad: !!m.error, lab: m.error ? 'Not sent: ' + m.error : i ? 'Sends after the one above' : 'Sends after you answer this',
-      acts: m.error ? [['Try again', again], ['Take back', back]] : [['Undo', back]] };
+      acts: m.error ? [...(voice ? [] : [['Try again', again]]), ['Take back', back]] : [['Undo', back]] };
   });
 }
 
@@ -4570,7 +4683,7 @@ function renderComposer(s) {
   // target line says why (the card above has the keys that do work).
   $('inputRow').classList.toggle('hidden', !!s.blocked);
   if (s.blocked) warn('blocked: nothing can be typed into this dialog');
-  else if (s.dialog) warn(S.detail && S.detail.focus && S.detail.focus.kind === 'ask' ? 'a message: it won’t answer the question' : 'goes in once you have answered the prompt');
+  else if (s.dialog) warn(S.detail && S.detail.focus && S.detail.focus.kind === 'ask' ? 'a message: it won’t answer the question' : s.voice ? 'answer the prompt first: no message can wait for it' : 'goes in once you have answered the prompt');
   else if (openQuestion(s)) warn('a message: it won’t answer the open question');
   else if (!s.waiting && !s.resting) warn('busy: your message queues behind the turn');
   tgt.classList.toggle('hidden', !tgt.textContent);
@@ -6219,7 +6332,7 @@ input.addEventListener('focus', () => document.body.classList.remove('othering')
 // Return sends on the phone keyboard (enterkeyhint=send); a hardware
 // keyboard's Shift+Return makes a newline.
 input.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendTyped(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.talk || !e.repeat) sendTyped(); }
   // Wide: Esc leaves the box (back to shortcuts); it never reaches the session.
   else if (e.key === 'Escape' && WIDE.matches && !e.isComposing) { e.preventDefault(); input.blur(); }
 });
@@ -6228,9 +6341,18 @@ $('viewBtn').onclick = () => toggleView();
 // Keep focus in the textarea when the send button is tapped, so the
 // keyboard stays up for the next message.
 $('sendBtn').addEventListener('mousedown', e => e.preventDefault());
-$('sendBtn').addEventListener('touchstart', e => { e.preventDefault(); sendTyped(); }, { passive: false });
+$('sendBtn').addEventListener('touchstart', e => { if (S.talk) return; e.preventDefault(); sendTyped(); }, { passive: false });
+// On the conductor screen it is the lifted finger that sends: iOS lets a page
+// speak after that, not after a touchstart. A finger that slid off sends nothing.
+$('sendBtn').addEventListener('touchend', e => {
+  if (!S.talk) return;
+  e.preventDefault();
+  const t = e.changedTouches[0], at = t && document.elementFromPoint(t.clientX, t.clientY);
+  if (!t || (at && $('sendBtn').contains(at))) talkSend();
+}, { passive: false });
 
 async function sendTyped() {
+  if (S.talk) { talkSend(); return; }
   // Return plus a tap on Send, or a double tap, must not send twice.
   if (S.sending) return;
   const s = byName(S.current);
@@ -6279,6 +6401,797 @@ async function sendTyped() {
   }
 }
 
+// ---------- the conductor screen ----------
+// A phone's view of the voice conductor (S.talk): its conversation, a message
+// box, and its answers read aloud. It is S.view on the session marked as the
+// conductor, drawn by renderTalk instead of renderDetail, or on LOBBY while
+// there is none. WebTalk decides what is read and when a message may go.
+const SAY_KEY = 'ondeck.remote.read-aloud';
+const SAY_START_MS = 3000;       // an utterance not started by then never will
+const TALK_AGAIN_MS = 1500;      // a tap sooner after one that showed a reply is not an answer to it
+const TALK_EMPTY_MS = 1000;      // a box empty for less was not emptied by him
+const TALK_LATE_MS = 15000;      // a held message the phone slept on is not sent
+const TALK_LISTED_MS = 30000;
+const TALK_NEWS = 'There is a new reply.';
+const TALK_MANY = 'More than one session is marked as the conductor.';
+// The place in the conversation a message answers (WebTalk.place) is held from
+// when it was begun. NOWHERE is one no reply has: Send asks him to look first.
+const NOWHERE = '';
+const TK = {
+  back: null,         // the view it was opened from: { view, byConductor }
+  name: '',           // the conductor last shown
+  st: WebTalk.create(),
+  seen: NOWHERE,      // the newest reply he has had on screen
+  mine: null,         // the one the text in the box answers; null with no text
+  was: null,          // mine as the box was emptied: { mine, at }
+  asked: 0,           // when Send asked him to look at a new reply; 0 once he has acted
+  out: null,          // his message until the lobby answers: { name, text, mine, at, undo, hushed }
+  start: '',          // starting a conductor: '', 'asking' or 'listing'
+  startBy: 0, startErr: '',
+  ours: false,        // with no conductor on screen: the text in the box is for one, not another session's
+  kept: '',           // this screen's text while it is not open, or has no conductor
+  box: null, boxSig: '',
+};
+// Nothing of a session's answers is drawn on this screen.
+const TALK_DEC = { node: el('div'), holds: false, asks: false };
+
+function conductors() { return S.sessions.filter(s => s.voice); }
+
+// openTalk opens the screen. Text in the box stays with the view it was written
+// in, the conductor's own too: it answers nothing here.
+function openTalk() {
+  S.awaitNew = null;
+  const all = conductors(), to = all.length === 1 ? all[0].name : WebConductor.LOBBY;
+  if (!S.talk) {
+    TK.back = { view: S.view, byConductor: S.viewByConductor };
+    if (S.current && input.value.trim()) {
+      toast('Your draft is kept with ' + S.current, { duration: 4000 });
+      parkDraft(S.current);
+    }
+    if (!S.current && all.length === 1) talkApart();
+  }
+  goView(to, { talk: true });
+  if (S.current) TK.name = S.current;
+  talkHasText(); talkKept();
+  closeSheet(); render(); pollQueue();
+}
+// closeTalk goes back to where it was opened from, as it was, so that the
+// queue's conductor does not take it for a walk-away.
+function closeTalk() {
+  const b = TK.back, there = !!b && !!byName(b.view);
+  goView(there ? b.view : WebConductor.LOBBY, { byConductor: there && b.byConductor });
+  render(); window.scrollTo(0, 0); pollQueue();
+}
+// talkLeave is goView leaving the screen. Its text stays with it, whichever view
+// comes: the conductor's own sends without a look at what the text answers. It
+// returns what it told him, if anything.
+function talkLeave() {
+  let told = '';
+  const unsent = !!TK.out && !!TK.out.undo;
+  if (unsent) TK.out.undo();
+  if (S.current) clearNote(S.current); // it is about the text, or the way to where he goes
+  holdDrop();
+  sayStop();
+  if ((S.current || TK.ours) && input.value.trim()) {
+    talkKeep(input.value);
+    input.value = ''; autosize();
+    told = (unsent ? 'Not sent: you left the conductor. Your message is' : 'Your text is') + ' kept on the conductor screen';
+    toast(told, { err: unsent, duration: unsent ? 6000 : 4000 });
+  }
+  Object.assign(TK, { st: WebTalk.create(), seen: NOWHERE, mine: null, was: null, asked: 0, start: '', startErr: '', ours: false });
+  HD.warmed = false; HD.why = '';
+  $('sendBtn').disabled = false;
+  return told;
+}
+// talkAddress keeps #conductor in the address while the screen is open, for
+// the home screen and a reload.
+function talkAddress() { history.replaceState(null, '', location.pathname + location.search + (S.talk ? '#conductor' : '')); }
+// talkHasText: text that got into the box by itself answers nothing yet.
+function talkHasText() { if (input.value.trim() && TK.mine === null) TK.mine = NOWHERE; }
+
+// talkTick follows the mark after each queue poll. A wide screen has the
+// conductor's own session view instead.
+function talkTick() {
+  const all = conductors(), to = all.length === 1 ? all[0].name : WebConductor.LOBBY;
+  if (all.length) { TK.start = ''; TK.startErr = ''; }
+  if (WIDE.matches) {
+    goView(to);
+    if (all.length !== 1) toast(all.length ? TALK_MANY : 'The conductor is not running.', { err: true });
+    return;
+  }
+  if (to !== S.view) {
+    holdDrop();
+    if (S.current) TK.ours = !!input.value.trim();
+    else if (!TK.ours) talkApart();
+    goView(to, { talk: true });
+    if (input.value.trim()) TK.mine = NOWHERE; // it answered another's reply, if any
+  }
+  if (S.current) { TK.name = S.current; TK.ours = false; }
+  talkKept();
+}
+// talkApart takes text that no session on screen owns out of the box before a
+// conductor gets it, and talkOther gives it back in the first other view with an empty box.
+function talkApart() {
+  const text = input.value;
+  if (!text.trim()) return;
+  S.loose = S.loose ? S.loose + '\n' + text : text;
+  input.value = ''; autosize();
+  toast('Your other text is kept for when you leave the conductor', { duration: 4000 });
+}
+function talkOther(v, left) {
+  const s = byName(v);
+  if (S.talk || s && s.voice || input.value.trim()) return;
+  input.value = S.loose; S.loose = '';
+  autosize();
+  // One toast shows at a time, so it repeats what talkLeave has just said.
+  toast((left ? left + '. ' : '') + (s ? 'Your other text is back in the message box' : 'Your other text is kept; it goes into the box of the session you open next'), { duration: left ? 8000 : 4000 });
+}
+// talkKept puts the text kept for this screen back in its box, and only this
+// screen calls it. It answers no reply: one may have come that he has not seen.
+function talkKept() {
+  if (!TK.kept || !S.current) return;
+  input.value = input.value.trim() ? TK.kept + '\n' + input.value : TK.kept;
+  autosize();
+  TK.kept = ''; TK.mine = NOWHERE; TK.asked = 0;
+}
+function talkKeep(text) { TK.kept = TK.kept ? TK.kept + '\n' + text : text; }
+// talkGone is the conductor's session ending under the screen. What he was
+// writing in its ordinary view goes with his other text (talkOther).
+function talkGone(dropped) {
+  const gone = S.current, own = [S.drafts.get(gone)];
+  S.drafts.delete(gone);
+  for (const [key, o] of [...OTHERS]) if (o.name === gone) { OTHERS.delete(key); own.push(unsentOther(o)); }
+  const text = own.filter(Boolean).join('\n');
+  if (text) S.loose = S.loose ? S.loose + '\n' + text : text;
+  if (TK.out && TK.out.undo) TK.out.undo();
+  holdDrop();
+  sayStop();
+  TK.st = WebTalk.create();
+  TK.ours = !!input.value.trim();
+  goView(WebConductor.LOBBY, { talk: true });
+  toast('The conductor ended' + (dropped ? '; nothing was sent' : '') + (input.value.trim() ? '; your text is kept' : '') + (text ? '; what you were writing in its own view is kept for the session you open next' : ''), { err: true, duration: text ? 8000 : 6000 });
+}
+
+async function talkStart() {
+  if (TK.start) return;
+  TK.start = 'asking'; TK.startErr = '';
+  render();
+  try { await api('/api/remote/voice', {}, NEW_TIMEOUT_MS); }
+  catch (e) {
+    // One that may have started is waited for like one that did.
+    if (e.code !== 'unconfirmed' && e.code !== 'timeout') {
+      TK.start = ''; TK.startErr = e.message;
+      if (isGlobalFailure(e)) handleApiFailure(e);
+    }
+  }
+  if (TK.start) { TK.start = 'listing'; TK.startBy = Date.now() + TALK_LISTED_MS; }
+  render(); pollQueue();
+}
+
+// ---- the message ----
+
+// talkCan is whether a message may go now, and why not. o is the one on its
+// way, if it is that one's turn to be asked about.
+function talkCan(o) {
+  const no = why => ({ ok: false, why });
+  if (!S.online) return no('Offline');
+  if (conductors().length > 1) return no(TALK_MANY);
+  if (S.detailError) return no('Can’t refresh: ' + S.detailError);
+  if (TK.out && TK.out !== o) return no('Sending…');
+  return WebTalk.canSend(S.detail ? S.detail.session : byName(S.current), S.detail, CV.cv);
+}
+function talkPlace() { return S.detail ? WebTalk.place(S.detail.session.turn) : NOWHERE; }
+// talkSee notes the newest reply as seen: it is in the page, its end in view.
+function talkSee() {
+  if (!document.hidden && CV.stick && WebTalk.canSend(S.detail && S.detail.session, S.detail, CV.cv).ok) TK.seen = talkPlace();
+}
+function talkTyped() {
+  if (!input.value.trim()) {
+    if (TK.mine !== null) TK.was = { mine: TK.mine, at: Date.now() };
+    TK.mine = null; TK.asked = 0;
+  } else if (TK.mine === null) {
+    // Dictation can take its words out and put them back.
+    if (TK.was && Date.now() - TK.was.at < TALK_EMPTY_MS) TK.mine = TK.was.mine;
+    else { talkSee(); TK.mine = TK.seen; }
+  }
+  renderTalkBar();
+}
+
+// talkSend is Send, or Return, in a tap or a key press. A reply that came
+// since he began to write is shown first, and only a further tap answers it.
+function talkSend() {
+  const text = input.value.trim();
+  if (text && talkCan().ok) {
+    talkHasText();
+    if (TK.mine !== talkPlace()) {
+      CV.stick = true; CV.size = ''; convoRest();
+      TK.mine = talkPlace(); TK.asked = Date.now();
+    } else if (!TK.asked || Date.now() - TK.asked >= TALK_AGAIN_MS) {
+      input.value = ''; autosize();
+      const mine = TK.mine;
+      TK.mine = null; TK.was = null; TK.asked = 0;
+      talkGo(text, mine);
+    }
+  }
+  renderTalkBar();
+}
+// talkWhyNot is why a message that answers mine may not go now; '' if it may.
+function talkWhyNot(mine, o) {
+  const can = talkCan(o);
+  return !can.ok ? can.why : mine !== talkPlace() ? TALK_NEWS : '';
+}
+// talkGo sends text, the answer to the reply at mine, after the usual time to
+// undo it. Call it in a tap, with talkWhyNot(mine) empty.
+function talkGo(text, mine) {
+  sayStop();
+  if (SAY.on) sayUnlock();
+  const o = TK.out = { name: S.current, text, mine, at: Date.now(), undo: null };
+  sendWithUndo(o.name, text, p => talkPost(o, p), text, undefined, undefined, () => talkBack(o, ''));
+  o.undo = pendingSend.undo;
+  renderTalkBar();
+}
+async function talkPost(o, p) {
+  o.undo = null;
+  const late = Date.now() - o.at > TALK_LATE_MS;
+  const why = late ? 'The phone was asleep.' : !S.talk || S.current !== o.name ? 'The conductor changed.' : talkWhyNot(o.mine, o);
+  if (why) { pendDrop(p); talkBack(o, 'Not sent. ' + why); return; }
+  const s = S.detail.session, held = CV.cv.items;
+  sayStop();
+  TK.st = WebTalk.sent(TK.st, held.length ? held[held.length - 1].id : '', CV.cv.id, !S.detail.conversation);
+  if (o.hushed) TK.st = WebTalk.hush(TK.st);
+  pendGo(p);
+  try {
+    await api('/api/remote/send', { name: o.name, episode: s.episode, turn: s.turn, text: o.text, phone: true });
+    if (TK.out === o) TK.out = null;
+    pendSettle(p, true);
+  } catch (e) {
+    // It may have landed: then its answer is still to be read.
+    const maybe = e.code === 'unconfirmed';
+    pendSettle(p, maybe ? 'unconfirmed' : false);
+    if (!maybe) TK.st = WebTalk.refused(TK.st);
+    // What is in the way there is for its own view: no Replace, no Dismiss.
+    const desk = { draft: 'There is unsent text in the conductor’s prompt', dialog: 'The conductor has a question open', blocked: 'The conductor is stopped on a prompt' }[e.code];
+    talkBack(o, desk ? desk + '; nothing was sent.' : e.message, !!desk || TALK_LOOK.has(e.code));
+    if (handleWriteFailure(e, o.name)) return;
+  }
+  renderTalkBar();
+  pollQueue(); pollDetail();
+}
+const TALK_LOOK = new Set(['vim_normal', 'unrecognized', 'not_cleared', 'partial', 'unconfirmed']);
+// talkBack puts a message that did not go back in the box, ahead of what was
+// typed since, and says why. look offers the session's own view. Once he has
+// left, or with no conductor, it is kept for this screen.
+function talkBack(o, why, look) {
+  if (TK.out === o) TK.out = null;
+  const here = S.talk && (S.current || TK.ours);
+  if (here) {
+    const more = input.value.trim();
+    TK.mine = !more || TK.mine === o.mine ? o.mine : NOWHERE; TK.asked = 0;
+    input.value = more ? o.text + '\n' + input.value : o.text;
+    autosize();
+  } else talkKeep(o.text);
+  if (why && !here) why = why.replace(/[^.]$/, '$&.') + ' Your message is kept on the conductor screen.';
+  if (why) note(o.name, why, true, undefined, look);
+  if (S.talk) renderTalkBar();
+}
+
+// ---- reading aloud ----
+
+// SAY is what is being spoken: queue, one utterance a piece, cur the one at its
+// head. The browser forgets an utterance nothing holds, and its events with it.
+// again is what is left of a speech that failed, for a tap to go on with.
+// open: something was spoken, so later speech needs no tap.
+const SAY = { on: store.get(SAY_KEY) === 'on', queue: [], cur: null, timer: null, again: null, quiet: null, open: false, waited: false, why: '' };
+function sayVoice() {
+  const y = window.speechSynthesis;
+  return y ? WebTalk.pickVoice(y.getVoices(), navigator.language) : null;
+}
+// sayUnlock lets later speech start by itself: iOS drops, without a word, any
+// that comes before one started in a tap. A touchstart is not a tap to it.
+function sayUnlock() {
+  const y = window.speechSynthesis;
+  if (!y || holdMic()) return;
+  const u = SAY.quiet = new SpeechSynthesisUtterance(' '), v = sayVoice();
+  u.volume = 0;
+  if (v) u.voice = v;
+  u.onstart = u.onend = () => { SAY.open = true; };
+  y.speak(u);
+}
+// sayTap unlocks speech at any tap on this screen, or on the button that opens
+// it, for iOS may not count the finger that lifts after a long hold. It adds to
+// what is being said and cuts nothing.
+function sayTap(e) {
+  if (S.talk && SAY.on && !SAY.open && !SAY.cur && !$('holdBtn').contains(e.target)) sayUnlock();
+}
+// sayClear forgets what is spoken before cancelling it, which can fire its
+// error or end event on the spot.
+function sayClear() {
+  clearTimeout(SAY.timer);
+  Object.assign(SAY, { queue: [], cur: null, timer: null, again: null });
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+}
+function sayStop() { sayClear(); if (S.talk) renderTalkBar(); }
+// sayHush is the Stop button: somebody may be near, so the rest of the answer
+// is not read either, as sayStop alone would have it.
+function sayHush() {
+  if (TK.out) TK.out.hushed = true;
+  TK.st = WebTalk.hush(TK.st);
+  sayStop();
+}
+// say speaks conversation items after what is being spoken.
+function say(list) {
+  const pieces = list.flatMap(it => WebTalk.chunks(WebTalk.speech(it))).filter(x => x.trim());
+  if (!pieces.length) return;
+  if (SAY.again) SAY.again.push(...pieces);
+  else if (SAY.cur || SAY.timer || SAY.queue.length) SAY.queue.push(...pieces);
+  else sayFrom(pieces);
+}
+// sayFrom starts afresh: speech can be stuck since the page was last hidden.
+function sayFrom(pieces) { sayClear(); SAY.queue = pieces; sayNext(); }
+function sayNext() {
+  clearTimeout(SAY.timer);
+  SAY.timer = SAY.cur = null;
+  if (holdMic()) return; // holdDone goes on with it
+  const y = window.speechSynthesis, voice = SAY.queue.length ? sayVoice() : null;
+  if (voice) {
+    const u = new SpeechSynthesisUtterance(SAY.queue[0]);
+    u.voice = voice; u.lang = voice.lang;
+    u.onstart = () => { SAY.open = true; if (SAY.cur === u) clearTimeout(SAY.timer); };
+    u.onend = () => { if (SAY.cur === u) { SAY.queue.shift(); sayNext(); } };
+    u.onerror = () => { if (SAY.cur === u) sayFailed(); };
+    SAY.cur = u; SAY.why = '';
+    SAY.timer = setTimeout(() => { if (SAY.cur === u) sayFailed(); }, SAY_START_MS);
+    y.speak(u);
+  } else if (SAY.queue.length && y && !y.getVoices().length && !SAY.waited) {
+    // The voices are still loading.
+    SAY.timer = setTimeout(() => { SAY.waited = true; sayNext(); }, SAY_START_MS);
+  } else if (SAY.queue.length) { SAY.queue = []; sayCheck(true); }
+  if (S.talk) renderTalkBar();
+}
+function sayFailed() {
+  const rest = SAY.queue;
+  sayClear();
+  SAY.again = rest;
+  if (S.talk) renderTalkBar();
+}
+// sayCheck says why nothing can be spoken. Voices load late, so having none
+// counts only once they were waited for.
+function sayCheck(waited) {
+  const y = window.speechSynthesis;
+  SAY.why = !y ? 'This browser can’t read aloud.'
+    : !sayVoice() && (waited || y.getVoices().length) ? 'This phone has no voice of its own for ' + navigator.language + ', so replies are not read aloud.' : '';
+}
+function sayTurn(on) {
+  SAY.on = on;
+  store.set(SAY_KEY, on ? 'on' : 'off');
+  SAY.why = '';
+  if (on) { sayUnlock(); sayCheck(); } else sayClear();
+  renderTalkBar();
+}
+// sayItem is a reply's own button, whatever the switch says.
+function sayItem(it) {
+  sayFrom(WebTalk.chunks(WebTalk.speech(it)).filter(x => x.trim()));
+  if (!SAY.cur) sayUnlock(); // its voice comes after the tap
+}
+// talkListen reads what is new of the answer. A hidden page is silent, and
+// reads on from there once it is looked at.
+function talkListen() {
+  if (document.hidden) return;
+  const got = WebTalk.take(TK.st, CV.cv.items, WebTalk.busy(S.detail, CV.cv), CV.cv.id);
+  TK.st = got.st;
+  if (SAY.on) say(got.say);
+}
+
+// ---- the talk button ----
+// The microphone is on only while a press lasts. Its sound goes to the lobby,
+// which sends back the words and keeps nothing; here it is in memory until then.
+const HOLD_WORKLET = '/remote/talk-worklet.js';
+const HOLD_TAP_MS = 300;         // a shorter press was a tap
+const HOLD_MAX_MS = 60000;       // from the press, whatever was heard
+const HOLD_SOUND_MS = 4000;      // for sound to come once the microphone is granted
+const HOLD_ASK_MS = 1000;        // a grant that took this long may have been asked of him
+const HOLD_WATCH_MS = 250;
+const HOLD_TAIL_MS = 60;         // for sound caught before he let go, still on its way from the worklet
+const HOLD_LEAST = 4800, HOLD_MOST = 960000; // samples the lobby takes: 0.3 s to 60 s
+const HOLD_ANSWER_MS = 170000;   // the lobby can take 160 s, the first time
+const HOLD_SLACK = 16;           // px round the button that still count as on it
+const HOLD_CUT = 'The microphone was cut off, so nothing was sent. Hold to say it again.';
+const HOLD_ALLOWED = 'The microphone is allowed now. Hold to talk.';
+const HOLD_FAILED = 'The microphone could not be started. Hold the button to try again.';
+const HOLD_CHECK = 'Check the words, then tap Send.';
+const HOLD_LONG = 'The 60 seconds ran out. ';
+const HOLD_TEXT = { idle: 'Hold to talk', asking: 'Starting the microphone…', listening: 'Listening. Let go to send', sending: 'Turning it into words…' };
+const HD = {
+  state: 'idle',      // WebTalk.hold
+  h: null,            // the press, until its words are back
+  touch: null,        // the finger on the button
+  lifted: 0,          // when a press last ended: a mouse's click comes right after
+  why: '',            // what became of the last press, if it failed
+  denied: '',         // why the browser gives no microphone, until he has been away
+  allowed: false,     // the browser has granted it since the page loaded
+  slow: false,        // a later grant took so long that he may have been asked, and was stopped for it
+  leave: null,        // the browser's own word on that, kept up to date by it; null if it has none
+  warmed: false, warms: 0,
+  warn: '',           // why the lobby could not get ready
+};
+
+// holdMic: the microphone is on, or being asked for. Nothing is spoken then.
+function holdMic() { return !!HD.h && !HD.h.off; }
+function holdOff() {
+  const md = navigator.mediaDevices;
+  if (!window.isSecureContext) return 'Hold to talk needs HTTPS: the README says how to set it up. You can still type or dictate.';
+  // The content policy can't name such an address, so the worklet can't load.
+  if (/^\[/.test(location.hostname || '')) return 'Hold to talk does not work at an IPv6 address. Open the page by its name.';
+  if (!md || !md.getUserMedia || !window.AudioContext || !window.AudioWorkletNode) return 'This browser gives the page no microphone.';
+  if (!S.online) return 'Offline';
+  if (!S.hear || !S.hear.ok) return S.hear && S.hear.why || 'This lobby can’t turn speech into words yet.';
+  return HD.denied;
+}
+// holdWarm has the lobby start its transcriber, which can take a while the
+// first time. Nothing waits for it, but only it says early that the models are missing.
+async function holdWarm() {
+  const n = ++HD.warms;
+  let warn = '';
+  try { await api('/api/remote/talk/warm', {}, HOLD_ANSWER_MS); }
+  catch (e) { if (e.code === 'earshot' || e.code === 'timeout' || e.code === 'cloudflare') warn = e.message; }
+  if (n !== HD.warms) return;
+  HD.warn = warn;
+  holdDraw();
+}
+
+// holdAsk keeps the browser's word on whether it would have to ask him.
+function holdAsk() {
+  if (HD.leave || !navigator.permissions) return;
+  navigator.permissions.query({ name: 'microphone' }).then(p => { HD.leave = p; }, () => {});
+}
+
+function holdPress() {
+  if (HD.state === 'sending') { HD.why = 'Still working on what you said before.'; holdDraw(); return; }
+  if (HD.state !== 'idle' || holdOff()) return;
+  HD.state = WebTalk.hold(HD.state, 'press');
+  // known: the browser needs no answer from him. Read now, for his answer changes it.
+  // The words answer the reply he sees now, not one that comes while he speaks.
+  talkSee();
+  const h = HD.h = { name: S.current, mine: TK.seen, at: Date.now(), known: !!HD.leave && HD.leave.state === 'granted', granted: 0, heard: 0, chunks: [], stream: null, ctx: null, source: null, node: null, timer: null, off: false, long: false };
+  HD.why = '';
+  sayStop();
+  holdWarm();
+  holdWatch(h);
+  holdListen(h);
+  holdDraw();
+}
+async function holdListen(h) {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true }, video: false });
+    // To answer the browser's question he lifts his finger, and iOS may not
+    // tell the page. So a grant that he may have been asked for starts nothing.
+    // Only once for being slow, for a headset can take that long every time. The
+    // page's first grant is stopped anyway, so it does not use that up.
+    const slow = HD.allowed && !HD.slow && Date.now() - h.at >= HOLD_ASK_MS;
+    const asked = !h.known && (!HD.allowed || slow);
+    HD.allowed = true;
+    if (asked && slow && !h.off) HD.slow = true;
+    if (h.off || asked) {
+      stream.getTracks().forEach(t => t.stop());
+      if (!h.off) holdDrop('hidden', HOLD_ALLOWED);
+      else if (HD.state === 'idle' && !HD.why) { HD.why = HOLD_ALLOWED; holdDraw(); }
+      return;
+    }
+    h.stream = stream; h.granted = Date.now();
+    const cut = () => { if (HD.h === h) holdDrop('failed', HOLD_CUT); };
+    stream.getTracks().forEach(t => { t.onended = cut; t.onmute = () => { if (h.heard) cut(); }; });
+    // Made only now: while the microphone is on, iOS lets an audio context run
+    // without a tap, and it takes the rate of the device in use.
+    const ctx = h.ctx = new AudioContext();
+    ctx.onstatechange = () => { if (h.heard && ctx.state === 'interrupted') cut(); };
+    ctx.resume().catch(() => {});
+    await ctx.audioWorklet.addModule(HOLD_WORKLET);
+    if (h.off) return;
+    h.node = new AudioWorkletNode(ctx, 'talk', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
+    h.node.port.onmessage = e => holdSound(h, e.data);
+    h.source = ctx.createMediaStreamSource(stream);
+    h.source.connect(h.node);
+    // It plays nothing, but a node that leads nowhere may never be run.
+    h.node.connect(ctx.destination);
+  } catch (e) {
+    const denied = e.name === 'NotAllowedError' || e.name === 'SecurityError';
+    if (denied && !h.stream) HD.denied = 'The microphone is not allowed for this page. Allow it in the browser’s settings, then reload.';
+    if (h.off) { holdDraw(); return; }
+    holdDrop(denied ? 'denied' : 'failed', denied && !h.stream ? '' : e.name === 'NotFoundError' ? 'This device has no microphone.' : HOLD_FAILED);
+  }
+}
+function holdSound(h, piece) {
+  if (!h.heard) {
+    if (h.off) return;
+    h.heard = Date.now();
+    HD.state = WebTalk.hold(HD.state, 'granted');
+    holdDraw();
+  }
+  h.chunks.push(piece);
+}
+// holdWatch looks, while the microphone is on, whether it still may be, so that
+// no way off this screen can leave it on.
+function holdWatch(h) {
+  h.timer = setTimeout(() => {
+    if (h.off) return;
+    if (!inside || !S.talk || S.current !== h.name || document.hidden || $('composer').classList.contains('hidden')) holdDrop();
+    else if (Date.now() - h.at >= HOLD_MAX_MS) holdEnd('limit');
+    else if (h.granted && !h.heard && Date.now() - h.granted >= HOLD_SOUND_MS) holdDrop('failed', HOLD_FAILED);
+    else holdWatch(h);
+  }, Math.min(HOLD_WATCH_MS, h.at + HOLD_MAX_MS - Date.now()));
+}
+
+// holdMute turns the microphone off, and holdClose lets go of all the rest.
+function holdMute(h) {
+  h.off = true;
+  clearTimeout(h.timer);
+  if (h.stream) h.stream.getTracks().forEach(t => { t.onended = t.onmute = null; t.stop(); });
+}
+function holdClose(h) {
+  holdMute(h);
+  h.chunks = [];
+  if (h.node) { h.node.port.onmessage = null; h.node.disconnect(); }
+  if (h.source) h.source.disconnect();
+  if (h.ctx) { h.ctx.onstatechange = null; h.ctx.close().catch(() => {}); }
+  h.stream = h.node = h.source = null;
+}
+// holdDrop ends a press and its sound. Words the lobby is working on still come.
+function holdDrop(event, why) {
+  const h = HD.h;
+  if (!h || h.off) return;
+  holdClose(h);
+  holdDone(event || 'hidden', why === undefined && h.heard ? HOLD_CUT : why);
+  holdResume();
+}
+function holdDone(event, why) {
+  HD.h = null; HD.lifted = Date.now();
+  HD.state = WebTalk.hold(HD.state, event);
+  HD.why = why || '';
+  holdDraw();
+  if (S.talk) { renderTalkBar(); renderNote(); }
+}
+// holdResume goes on with what was to be read while the microphone was on.
+function holdResume() { if (SAY.queue.length && !SAY.cur && !SAY.timer) sayNext(); }
+// holdEnd is letting go on the button, or the longest hold.
+function holdEnd(event) {
+  const h = HD.h;
+  if (!h || h.off) return;
+  if (Date.now() - h.at < HOLD_TAP_MS) { holdDrop('slideOff', 'Hold to talk: keep your finger on the button while you speak.'); return; }
+  if (!h.heard) { holdDrop(event, 'The microphone was not on yet. Speak once it says Listening.'); return; }
+  holdMute(h);
+  // The timer may be late, after the page was held up.
+  h.long = event === 'limit' || Date.now() - h.at >= HOLD_MAX_MS;
+  HD.state = WebTalk.hold(HD.state, event);
+  holdDraw();
+  holdSend(h);
+}
+async function holdSend(h) {
+  let words = '', why = '', pcm = null;
+  try {
+    await new Promise(r => setTimeout(r, HOLD_TAIL_MS));
+    const chunks = h.chunks, rate = h.ctx.sampleRate;
+    holdClose(h);
+    pcm = WebTalk.resample(chunks, rate);
+    if (pcm.length > HOLD_MOST) pcm = pcm.subarray(0, HOLD_MOST);
+    if (pcm.length < HOLD_LEAST) why = 'That was too short. Speak once it says Listening.';
+    else {
+      words = (await api('/api/remote/talk', pcm, HOLD_ANSWER_MS)).text;
+      HD.warms++; HD.warn = '';
+    }
+  } catch (e) {
+    why = e.code === 'unconfirmed' ? 'The sound did not reach your computer. Hold the button and say it again.' : e.message || 'That did not work. Hold the button and say it again.';
+    if (e.code !== 'cloudflare' && isGlobalFailure(e)) handleApiFailure(e);
+  } finally {
+    holdClose(h);
+    if (pcm) pcm.fill(0);
+  }
+  holdDone(words ? 'done' : 'failed', why);
+  if (!words || !holdWords(h, words)) holdResume();
+}
+// holdAnswers is what the conductor wrote since his last message, for
+// WebTalk.mayGo. null when some of it is missing here.
+function holdAnswers() {
+  const list = CV.cv.items, his = list.findLastIndex(it => it.kind === 'prompt' && !it.aside && !it.from);
+  if (his < 0 && CV.cv.more) return null;
+  const texts = list.slice(his + 1).filter(it => it.kind === 'text');
+  return texts.some(it => it.cut || it.short) ? null : texts.map(it => it.text).join('\n\n');
+}
+// holdWords sends the words of a press, with the usual time to undo it, and
+// says whether it did. They wait in the box instead when they can't go now,
+// when he has a draft there, and when they could be a yes: that has to be
+// his, not a mistake of the transcriber's. So do those of the longest hold: he
+// may have let go long before, unseen, and they were said near the phone.
+function holdWords(h, words) {
+  if (!S.talk || S.current !== h.name) { talkBack({ text: words, mine: h.mine, name: h.name }, (h.long ? HOLD_LONG : '') + 'What you said was not sent.'); return false; }
+  const draft = input.value.trim(), why = document.hidden ? 'The page was hidden.' : TK.out ? 'Your last message is still on its way.' : talkWhyNot(h.mine);
+  if (!why && !draft && !h.long && WebTalk.mayGo(words, holdAnswers())) { talkGo(words, h.mine); return true; }
+  input.value = draft ? input.value.trimEnd() + ' ' + words : words;
+  if (!draft || TK.mine === h.mine) TK.mine = h.mine; else TK.mine = NOWHERE;
+  TK.asked = 0;
+  autosize();
+  note(h.name, (why ? 'Not sent. ' : draft ? 'Added to your text. ' : '') + (h.long ? HOLD_LONG : '') + (why || HOLD_CHECK), !!why);
+  renderTalkBar();
+  return false;
+}
+
+// holdDraw writes only what changed. While the microphone is on nothing here is
+// announced, since a screen reader's voice would be recorded.
+function holdDraw() {
+  const b = $('holdBtn'), off = holdOff(), quiet = HD.state === 'asking' || HD.state === 'listening';
+  const why = quiet ? '' : off || HD.why || HD.warn, text = HOLD_TEXT[HD.state];
+  if ($('holdText').textContent !== text) $('holdText').textContent = text;
+  b.setAttribute('data-state', HD.state);
+  // Never while he presses: a button that is off may not hear him let go.
+  b.disabled = !!off && HD.state === 'idle';
+  if ($('holdWhy').textContent === why) return;
+  $('holdWhy').textContent = why;
+  $('holdWhy').classList.toggle('hidden', !why);
+  setComposerHeight();
+}
+
+// holdOn is whether a point is on the button, or near enough for a thumb.
+function holdOn(p) {
+  const r = $('holdBtn').getBoundingClientRect();
+  return p.clientX >= r.left - HOLD_SLACK && p.clientX <= r.right + HOLD_SLACK && p.clientY >= r.top - HOLD_SLACK && p.clientY <= r.bottom + HOLD_SLACK;
+}
+// holdLift ends a press in the finger's, the mouse's or the key's own event,
+// which is where iOS lets a page start to speak: the words come back too late.
+function holdLift(on) {
+  if (on) holdEnd('release'); else holdSlide();
+  if (SAY.on) sayUnlock();
+}
+function holdSlide() { holdDrop('slideOff', 'Dropped. Nothing was sent.'); }
+{
+  const b = $('holdBtn'), mine = e => Array.from(e.changedTouches).find(t => t.identifier === HD.touch);
+  b.addEventListener('touchstart', e => {
+    // No long-press menu, no selection, no mouse events after it, and the keyboard stays.
+    e.preventDefault();
+    if (HD.touch !== null && HD.h) return;
+    HD.touch = e.changedTouches[0].identifier;
+    holdPress();
+  }, { passive: false });
+  b.addEventListener('touchmove', e => { const t = mine(e); if (t && !holdOn(t)) holdSlide(); }, { passive: true });
+  b.addEventListener('touchend', e => {
+    e.preventDefault();
+    const t = mine(e);
+    if (!t) return;
+    HD.touch = null;
+    holdLift(holdOn(t));
+  }, { passive: false });
+  b.addEventListener('touchcancel', e => { if (mine(e)) { HD.touch = null; holdDrop(); } });
+  let mouse = false;
+  b.addEventListener('mousedown', e => { if (e.button) return; e.preventDefault(); mouse = true; holdPress(); });
+  window.addEventListener('mousemove', e => { if (mouse && !holdOn(e)) { mouse = false; holdSlide(); } });
+  window.addEventListener('mouseup', e => { if (mouse) { mouse = false; holdLift(holdOn(e)); } });
+  const keys = e => e.key === ' ' || e.key === 'Enter';
+  b.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { holdSlide(); return; }
+    if (!keys(e)) return;
+    e.preventDefault();
+    if (!e.repeat) holdPress();
+  });
+  b.addEventListener('keyup', e => { if (keys(e)) { e.preventDefault(); holdLift(true); } });
+  b.addEventListener('blur', () => holdDrop());
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  // A click that no press came before is a screen reader's, or voice control's.
+  b.onclick = () => {
+    if (HD.h || Date.now() - HD.lifted < 1000) return;
+    HD.why = 'Hold to talk: keep the button pressed while you speak. With VoiceOver, double-tap and keep your finger down.';
+    holdDraw();
+  };
+  window.addEventListener('blur', () => holdDrop());
+}
+
+// ---- drawing ----
+
+function renderTalk() {
+  const s = byName(S.current);
+  if (!s) { renderTalkNone(); return; }
+  fitView(true);
+  const main = $('main'), d = S.detail, m = document.createDocumentFragment();
+  apiBanner(m);
+  const err = S.detailError || (CV.err && CV.cv.id ? CV.err : '');
+  if (err) m.append(el('div', 'banner', 'Refresh failed: ' + err + ' — retrying'));
+  convoScrolled();
+  CV.dialog = false; CV.asked = '';
+  const live = !!CV.card && CV.card.isConnected;
+  renderConvo(d ? d.session : s, d, TALK_DEC);
+  const keep = CV.card.parentNode === main ? CV.card : null;
+  Array.from(main.childNodes).forEach(n => { if (n !== keep) n.remove(); });
+  if (!keep) m.append(CV.card);
+  main.insertBefore(m, keep);
+  if (!live) CV.scroll.scrollTop = CV.top;
+  $('composer').classList.remove('hidden');
+  $('inputRow').classList.remove('hidden');
+  convoRest();
+  talkSee();
+  talkListen();
+  renderNote();
+  renderTalkBar();
+}
+// renderTalkNone is the screen while there is no one conductor to talk to.
+function renderTalkNone() {
+  fitView(false);
+  $('composer').classList.add('hidden');
+  setComposerHeight();
+  if (TK.start === 'listing' && Date.now() > TK.startBy) {
+    TK.start = ''; TK.startErr = 'It was started but isn’t listed yet. Check the list before starting it again.';
+  }
+  const all = conductors(), look = !S.queueAt;
+  const title = !S.online ? 'Lobby not reachable' : look ? 'Looking for the conductor…' : all.length ? TALK_MANY
+    : TK.start ? 'Starting the conductor…' : 'The conductor is not running';
+  const sub = !S.online ? 'Retrying…' : look ? '' : all.length ? 'Nothing can be sent from here until only one is left.'
+    : TK.start ? 'This can take half a minute.' : TK.startErr;
+  const offer = S.online && !look && !all.length && !TK.start;
+  const main = $('main'), sig = JSON.stringify([title, sub, offer, all.map(s => s.name), S.apiError]);
+  if (!TK.box) { TK.box = el('div', 'empty'); TK.box.setAttribute('role', 'status'); }
+  if (TK.box.parentNode !== main || main.childNodes.length > 1) main.replaceChildren(TK.box);
+  if (TK.boxSig === sig) return;
+  TK.boxSig = sig;
+  TK.box.replaceChildren();
+  apiBanner(TK.box);
+  TK.box.append(el('div', 'empty-title', title));
+  if (sub) TK.box.append(el('div', 'empty-sub', sub));
+  if (offer) {
+    const b = el('button', 'cbtn go talk-start', 'Start the conductor');
+    b.onclick = talkStart;
+    TK.box.append(b);
+  }
+  all.forEach(s => {
+    const b = el('button', 'cbtn talk-start', 'Open ' + s.name);
+    b.onclick = () => openSession(s.name);
+    TK.box.append(b);
+  });
+}
+// renderTalkBar is the line over the message box. Each part is written only
+// when it changes, since the state is announced.
+function renderTalkBar() {
+  const set = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+  const show = (id, on) => $(id).classList.toggle('hidden', !on);
+  const can = talkCan(), d = S.detail;
+  const news = can.ok && TK.mine !== null && TK.mine !== talkPlace();
+  // Not while the microphone is on: a screen reader's voice would be recorded.
+  if (!holdMic()) set('talkState', news ? TALK_NEWS + ' Tap Send to go to it.' : can.ok && TK.asked ? 'Read it, then tap Send.'
+    : can.ok ? 'Ready' : can.why === WebTalk.WORKING ? 'Working…' : can.why);
+  $('sendBtn').disabled = !can.ok;
+  show('talkOpen', !!(d && WebTalk.halted(d.session, d)) || !!(NOTE && NOTE.look && NOTE.name === S.current));
+  show('talkStop', !!SAY.cur);
+  show('talkHear', !!SAY.again);
+  $('talkRead').setAttribute('aria-checked', String(SAY.on));
+  if (!holdMic()) set('talkWhy', SAY.why);
+  show('talkWhy', !!SAY.why);
+  if (!HD.warmed && !holdOff()) { HD.warmed = true; holdWarm(); holdAsk(); }
+  holdDraw();
+  setComposerHeight();
+}
+// playButton speaks one reply.
+function playButton(it) {
+  const b = el('button', 'talk-play', '▶');
+  b.setAttribute('aria-label', 'Hear this reply');
+  b.onclick = () => sayItem(it);
+  return b;
+}
+
+$('talkBtn').onclick = () => { if (S.talk) closeTalk(); else openTalk(); };
+$('talkOpen').onclick = () => { if (S.current) openSession(S.current); };
+$('talkStop').onclick = sayHush;
+$('talkHear').onclick = () => { if (SAY.again) sayFrom(SAY.again); };
+$('talkRead').onclick = () => sayTurn(!SAY.on);
+input.addEventListener('input', () => { if (S.talk) talkTyped(); });
+['click', 'touchend'].forEach(ev => document.addEventListener(ev, sayTap));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { holdDrop(); sayStop(); }
+  // He may have been to the settings.
+  else if (HD.denied) { HD.denied = ''; if (S.talk) renderTalkBar(); }
+});
+window.addEventListener('pagehide', () => { holdDrop(); sayStop(); });
+window.addEventListener('hashchange', () => { if (!S.talk && /(^#|&)conductor(&|$)/.test(location.hash)) openTalk(); });
+if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = () => {
+  SAY.waited = false;
+  if (SAY.queue.length && !SAY.cur) sayNext();
+  if (SAY.why) { sayCheck(); if (S.talk) renderTalkBar(); }
+};
+
 // ---------- images in the composer ----------
 // Each session has its own (S.images), so one added here can't be sent
 // elsewhere. An image goes up to the lobby as it is added and waits there; a
@@ -6294,6 +7207,7 @@ function composerDraft() { return $('input').value.trim() || (imagesOf(S.current
 // noImages is why s takes no images now, or ''.
 function noImages(s) {
   if (!s) return 'Open a session first.';
+  if (S.talk) return 'Images can’t be sent from here; open the conductor’s own session for that.';
   if (s.codex) return 'Images can’t be sent to a Codex session yet.';
   if (s.dialog) return 'Answer the open question before sending images.';
   if (s.blocked || s.sleeping || !s.pane) return 'This session can’t take images now.';
@@ -6914,6 +7828,7 @@ function voiceListed() { return S.sessions.some(s => s.voice); }
 // opens once it is listed, unless the reader opened another meanwhile.
 let voiceStarting = false;
 async function startVoice() {
+  if (S.talk) { talkStart(); return; } // it stays on the conductor screen
   if (voiceStarting) { toast('Already starting the voice conductor…', { duration: 2000 }); return; }
   voiceStarting = true;
   const view = S.view, draft = $('input').value;
@@ -7461,13 +8376,17 @@ function measureHead() {
 }
 [WIDE, ROOMY].forEach(m => m.addEventListener('change', () => {
   measureHead();
-  if (m === WIDE) closeSheet();
+  if (m === WIDE) {
+    closeSheet();
+    if (S.talk && inside && S.queueAt) talkTick();
+  }
   render();
   setComposerHeight();
 }));
 window.addEventListener('resize', measureHead);
 measureHead();
 
+if (S.talk) talkAddress(); // a token link's was stripped with the token
 render();
 if (inside) { pollQueue(); openPendingNewSheet(); } else probeSetup();
 if (storeFailed) toast(NO_STORE_MSG, { err: true, duration: 6000 });

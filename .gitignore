@@ -8,6 +8,8 @@
 /claudemux
 # `go build` run inside the package directory drops its binary there.
 /cmd/ondeck-head/ondeck-head
+# SwiftPM build output of the earshot package.
+/earshot/.build/
 
 # Per-user project config. Contains op_env, an ID pointing at your secrets.
 # Gitignored so that neither this repo nor any repo using ondeck can leak it.

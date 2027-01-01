@@ -241,6 +241,7 @@ out.says = [
   says({ dialog: true }, { focus: { kind: 'ask' }, question: 'Which?' }), says({ dialog: true }, { focus: { kind: 'permit' }, question: 'Which?' }),
   says({}, { question: 'Which?' }), says({}, { side: { asks: [{ questions: [{ question: 'Size?' }] }] } }),
   says({}, {}), says({}, { session: { name: 'b' }, question: 'Which?' }),
+  says({ dialog: true, voice: true }, { focus: { kind: 'permit' } }), says({ dialog: true, voice: true }, { focus: { kind: 'ask' } }),
 ];
 console.log(JSON.stringify(out));
 `
@@ -251,7 +252,7 @@ console.log(JSON.stringify(out));
 		"asking": []any{false, ask, false, false, "Esc"}, "askingWide": []any{false, "to a · " + ask},
 		"busy": []any{false, busy, false, false, "Interrupt"}, "busyWide": []any{false, "to a · " + busy},
 		"blocked": []any{false, blocked, true, true, "Esc"}, "blockedWide": []any{false, "to a · " + blocked},
-		"says": []any{noAnswer, ask, noOpen, noOpen, "", ""},
+		"says": []any{noAnswer, ask, noOpen, noOpen, "", "", "answer the prompt first: no message can wait for it", noAnswer},
 	})
 }
 

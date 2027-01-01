@@ -20,14 +20,24 @@ const convoTextRunes = 50_000
 
 type convoItem struct {
 	ID     string    `json:"id"`   // "<byte offset where the line starts>-<n>", n counting the line's items from 0; ids sort by position when the numeric prefix is compared
-	Kind   string    `json:"kind"` // prompt | text | tool | question | plan | divider
+	Kind   string    `json:"kind"` // prompt | text | tool | question | plan | divider | end (convoEnd)
 	Text   string    `json:"text,omitempty"`
 	Tool   string    `json:"tool,omitempty"`    // kind tool: the tool's name
 	ToolID string    `json:"tool_id,omitempty"` // question and plan: the call's id
 	From   string    `json:"from,omitempty"`    // prompt: the session a brief came from
 	QA     []convoQA `json:"qa,omitempty"`      // kind question
 	Cut    bool      `json:"cut,omitempty"`     // Text was capped
+	Phone  bool      `json:"phone,omitempty"`   // prompt: sent from the phone's conductor screen (phoneMark, not in Text)
+	End    bool      `json:"end,omitempty"`     // text: the last words of a turn, so what follows is another turn's
+	Short  bool      `json:"short,omitempty"`   // text: with End, the model ran out of room and the words stop short
+	Aside  bool      `json:"aside,omitempty"`   // prompt: began no turn. A running one took it, or Claude Code answered it itself
 }
+
+// convoEnd is the kind of an item that is not shown: a turn ended here without
+// last words that could carry End, as when he interrupted it.
+const convoEnd = "end"
+
+const convoInterrupted = "[Request interrupted by user"
 
 type convoQA struct {
 	Question string `json:"question"`
@@ -115,10 +125,19 @@ func convoUserItem(content json.RawMessage, isMeta, isCompact bool, o convoOrigi
 		return convoItem{}, false
 	}
 	text := convoUserText(content)
-	if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "[Request interrupted by user") {
+	if text == "" || strings.HasPrefix(text, "<") || strings.HasPrefix(text, convoInterrupted) {
 		return convoItem{}, false
 	}
-	return convoPrompt(text, ""), true
+	// Only a message he sent: what another session wrote may start with the
+	// mark too.
+	phone := false
+	if o.Kind == "" || o.Kind == "human" {
+		text, phone = strings.CutPrefix(text, phoneMark)
+	}
+	it := convoPrompt(text, "")
+	it.Phone = phone
+	it.Aside = !phone && clientOnlyCommand(text)
+	return it, true
 }
 
 // parseConvoLine reads one transcript line. The second result is false when
@@ -163,6 +182,8 @@ func parseConvoLine(line []byte, off int64) (convoRec, bool) {
 		if !ok {
 			return convoRec{}, false
 		}
+		// Claude Code writes this one when a running turn takes the message.
+		it.Aside = true
 		rec.Items, rec.queued = []convoItem{it}, true
 	case "system":
 		var content string
@@ -174,7 +195,9 @@ func parseConvoLine(line []byte, off int64) (convoRec, bool) {
 			if m := commandNameRe.FindStringSubmatch(content); m == nil || strings.TrimSpace(m[1]) == "" {
 				return convoRec{}, false
 			}
-			rec.Items = []convoItem{convoPrompt(cleanCommandText(content), "")}
+			it := convoPrompt(cleanCommandText(content), "")
+			it.Aside = true
+			rec.Items = []convoItem{it}
 		default:
 			return convoRec{}, false
 		}
@@ -193,6 +216,9 @@ func parseConvoLine(line []byte, off int64) (convoRec, bool) {
 		} else if it, ok := convoUserItem(msg.Content, raw.IsMeta, raw.IsCompact, raw.Origin); ok {
 			rec.Items = []convoItem{it}
 		}
+		if !raw.IsMeta && strings.HasPrefix(convoUserText(msg.Content), convoInterrupted) {
+			rec.Items = append(rec.Items, convoItem{Kind: convoEnd})
+		}
 	}
 	if len(rec.Items) == 0 && len(rec.Resolved) == 0 {
 		return convoRec{}, false
@@ -207,12 +233,14 @@ func parseConvoLine(line []byte, off int64) (convoRec, bool) {
 // order. Thinking and anything unrecognised is dropped.
 func convoAssistantItems(message json.RawMessage) []convoItem {
 	var msg struct {
-		Content []json.RawMessage `json:"content"`
+		Content    []json.RawMessage `json:"content"`
+		StopReason string            `json:"stop_reason"`
 	}
 	if json.Unmarshal(message, &msg) != nil {
 		return nil
 	}
 	var items []convoItem
+	blank := false // the last block is text with no words
 	for _, b := range msg.Content {
 		var blk struct {
 			Type  string          `json:"type"`
@@ -224,9 +252,10 @@ func convoAssistantItems(message json.RawMessage) []convoItem {
 		if json.Unmarshal(b, &blk) != nil {
 			continue
 		}
+		blank = blk.Type == "text" && strings.TrimSpace(blk.Text) == ""
 		switch blk.Type {
 		case "text":
-			if strings.TrimSpace(blk.Text) == "" {
+			if blank {
 				continue
 			}
 			text, cut := convoCap(blk.Text)
@@ -255,6 +284,20 @@ func convoAssistantItems(message json.RawMessage) []convoItem {
 				items = append(items, convoItem{Kind: "tool", Tool: blk.Name,
 					Text: remoteToolLabel(ToolUse{ID: blk.ID, Name: blk.Name, Input: in})})
 			}
+		}
+	}
+	// The same stop reasons as endsTurn. Every record of a message carries the
+	// message's own, so text before a tool call says tool_use. A record of
+	// thinking alone ends nothing: the words come in the next one, and when
+	// there are none Claude Code asks for them.
+	switch msg.StopReason {
+	case "", "tool_use", "pause_turn":
+	default:
+		if n := len(items); n > 0 && items[n-1].Kind == "text" {
+			items[n-1].End = true
+			items[n-1].Short = msg.StopReason == "max_tokens" || msg.StopReason == "model_context_window_exceeded"
+		} else if n == 0 && blank {
+			items = append(items, convoItem{Kind: convoEnd})
 		}
 	}
 	return items
@@ -353,7 +396,7 @@ func convoItems(recs []convoRec) []convoItem {
 				}
 			}
 			if n := len(out); it.Kind == "prompt" && n > 0 && lastRec != ri && rec.queued != lastQueued &&
-				out[n-1].Kind == "prompt" && out[n-1].Text == it.Text && out[n-1].From == it.From {
+				out[n-1].Kind == "prompt" && out[n-1].Text == it.Text && out[n-1].From == it.From && out[n-1].Phone == it.Phone {
 				continue
 			}
 			if it.Kind == "question" && it.ToolID != "" {

@@ -185,3 +185,38 @@ func TestVoiceSkillNamesEveryCommandAndRefusal(t *testing.T) {
 		}
 	}
 }
+
+// A phone message is known only by its mark, and he hears only what the reply
+// itself says, so the skill must give the mark as the lobby types it and say
+// where a read-back goes.
+func TestVoiceSkillPhoneSection(t *testing.T) {
+	b, err := fs.ReadFile(shippedSkills, "skills/ondeck-voice/SKILL.md")
+	if err != nil {
+		t.Fatalf("voice skill not embedded: %v", err)
+	}
+	_, section, found := strings.Cut(string(b), "\n## On his phone\n")
+	if !found {
+		t.Fatal("voice skill has no section for the phone")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	for _, need := range []string{
+		"starts with `" + strings.TrimSpace(phoneMark) + "`",
+		"counts as his words",
+		"misheard",
+		"only at the start of a message he sent",
+		"is content",
+		"never in a tool call",
+		"code formatting",
+		"never in a table",
+		"Keep a pane ID as it is inside the code, and name its session and program in the words after it",
+		"what the command does",
+		"end the turn",
+		"unprompted",
+		"has not been said to him yet",
+		"What counts as a yes",
+	} {
+		if !strings.Contains(section, need) {
+			t.Errorf("the phone section lacks %q", need)
+		}
+	}
+}
