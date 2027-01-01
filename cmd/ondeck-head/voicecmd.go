@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -186,7 +187,7 @@ func (c *voiceClient) next(ctx context.Context) (voiceNextView, error) {
 	return v, err
 }
 
-const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME ['REASON'] | undefer NAME | wake NAME | priority NAME [--off] | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose end NAME [--force] | propose sleep NAME ['REASON'] | propose transfer NAME ACCOUNT | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose allow NAME UNTIL | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | revoke NAME | revoke --all | allowed | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
+const voiceUsage = "usage: ondeck-head voice next | list | show NAME | answer NAME EPISODE OPTION | say NAME EPISODE TEXT... | start | skip NAME | defer NAME ['REASON'] | undefer NAME | wake NAME | priority NAME [--off] | wrap NAME | screen NAME [CLIENT] | release | look ARGS... | propose tmux ARGS... | propose clear NAME | propose end NAME [--force] | propose close NAME... | propose sleep NAME ['REASON'] | propose transfer NAME ACCOUNT | propose remember KIND [--limits TEXT] [--session NAME] TEXT... | propose allow NAME UNTIL | propose new PROJECT 'BRIEF' | run ID | brief ID | cancel | revoke NAME | revoke --all | allowed | remember KIND [--limits TEXT] [--session NAME] TEXT... | done ID | drop ID | forget ID | memory [--all] | watch"
 
 // runVoice dispatches the voice verbs.
 func runVoice(args []string, stdout, stderr io.Writer) int {
@@ -277,6 +278,8 @@ func voiceManageArgsOK(verb string, a []string) bool {
 		switch a[0] {
 		case "end":
 			return !flag(a[1]) && (len(a) == 2 || len(a) == 3 && a[2] == "--force")
+		case "close":
+			return !slices.ContainsFunc(a[1:], flag)
 		case "sleep":
 			return !flag(a[1]) && len(a) <= 3
 		case "transfer":

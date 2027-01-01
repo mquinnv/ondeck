@@ -51,6 +51,8 @@ func TestVoiceCmdRunAndLook(t *testing.T) {
 		{"run", 200, `{"result":"started","output":"a"}`, 0, "STARTED, NOT FINISHED\n| a\n", ""},
 		{"run", 200, `{"result":"cleared","note":"a copy is kept"}`, 0, "CLEARED: a copy is kept\n", ""},
 		{"run", 200, `{"result":"not confirmed","note":"text is still there"}`, 0, "NOT CONFIRMED: text is still there\n", ""},
+		{"run", 200, `{"result":"not all ended","note":"ended api-2; still open: web (x)"}`, 0, "NOT ALL ENDED: ended api-2; still open: web (x)\n", ""},
+		{"propose", 409, `{"result":"asleep","lines":["LEFT OUT web (web): it is asleep"]}`, 1, "LEFT OUT web (web): it is asleep\n", "ondeck voice: refused (asleep)\n"},
 		{"run", 409, `{"result":"no_yes","note":"","output":""}`, 1, "", "ondeck voice: refused (no_yes)\n"},
 		{"run", 404, `{"result":"gone"}`, 1, "", "ondeck voice: refused (gone)\n"},
 		{"run", 200, `nonsense`, 1, "", "ondeck voice: the lobby sent something unreadable\n"},

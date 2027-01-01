@@ -139,7 +139,8 @@ func TestVoiceSkillShippedAndInstalled(t *testing.T) {
 		"ondeck-head voice memory [--all]", "MORE <n> not shown, see voice memory --all",
 		"the memory may have changed",
 		"## Standing permission", "Only his own words grant it", "never covers another session", "revoke --all",
-		"What still needs his yes, whatever is printed"} {
+		"What still needs his yes, whatever is printed",
+		"LEFT OUT <name>", "NOT ALL ENDED", "One yes covers exactly the sessions in that read-back"} {
 		if !strings.Contains(s, need) {
 			t.Errorf("voice skill lacks %q", need)
 		}
