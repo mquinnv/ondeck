@@ -31,6 +31,7 @@ ondeck-head voice look ARGS...                  a tmux command that only reads
 ondeck-head voice propose tmux ARGS...          prepare any one tmux command
 ondeck-head voice propose clear NAME            prepare clearing a prompt's unsent text
 ondeck-head voice propose end NAME [--force]    prepare ending a session whose wrap-up finished clean; --force ends it as it is
+ondeck-head voice propose close NAME...         prepare ending one or more sessions whose wrap-ups finished clean, on one yes
 ondeck-head voice propose sleep NAME ['REASON'] prepare closing a session at rest so that it can be woken later
 ondeck-head voice propose transfer NAME ACCOUNT prepare moving a session to another account, or to codex
 ondeck-head voice propose new PROJECT 'BRIEF'   prepare a new session with a brief
@@ -115,7 +116,7 @@ Nothing is always refused. With his yes to that exact action you can run any tmu
 
 **If his answer ends the matter without a yes** ("no, leave it", "never mind", "I'll do it myself"), run `ondeck-head voice cancel` before anything else. Until then the proposal can still be run. It prints `CANCELLED`, or `NOTHING PROPOSED` when there was none, and exits 0 either way. A new session's brief that he already approved stays.
 
-One yes, one `run`. A second action needs its own proposal, its own read-back and its own yes, even if he agreed to both in advance. The one exception is a proposal that prints `STANDING`: see Standing permission.
+One yes, one `run`. A second action needs its own proposal, its own read-back and its own yes, even if he agreed to both in advance. Two things differ: `propose close` puts several finished sessions in one proposal, so one yes covers every `TARGET` in it, and a proposal that prints `STANDING` needs none: see Standing permission.
 
 **One question at a time.** While a read-back waits for his answer, ask nothing else and hold any `NEW` or `DESK` line until it is settled: a yes to something else would let this run too, and the lobby can't tell. If anything else was said in between, read it back again before `run`. The same goes for an `answer` or `say` that rule 4 has you read back. If he uses the pause to ask for an ordinary message, send it, then read the waiting one back again. A message sent through `propose` replaces the waiting proposal, whose ID is then `expired`: propose the first action again, and read that back.
 
@@ -144,6 +145,8 @@ Lines a proposal prints:
 | `TARGET <name> (<spoken name>)` | the session that would be closed |
 | `TARGET terminal <name>, on <session>` | the target is one of his terminals |
 | `END ...`, `END NOW ...` | its wrap-up finished clean, or it would end without that |
+| `CLOSE ...` | every `TARGET` above it would be closed |
+| `LEFT OUT <name> (<spoken name>): <why>` | this one would not be closed; always say so, with the reason |
 | `SLEEP ...`, maybe `REASON <text>` | it closes and can be woken later; a time in the reason is given with its day |
 | `TRANSFER to <account>; ...` | it closes here and carries on there |
 | `COMMAND tmux ...` | the exact command |
@@ -160,7 +163,8 @@ What `run` and `brief` print:
 | Output | Exit | Meaning |
 |---|---|---|
 | `DONE` | 0 | the tmux command ran; its output follows on `\| ` lines |
-| `ENDED`, `ASLEEP NOW` | 0 | the session is closed |
+| `ENDED`, `ASLEEP NOW` | 0 | the session is closed. From `propose close`, `ENDED: <names>`: all of them are. After `already gone:` come any that closed some other way before this ran |
+| `NOT ALL ENDED: ended <names>; still open: <name> (<why>); not confirmed: <name> (<why>); already gone: <names>` | 0 | from `propose close`: say which are gone and which are not, with the reasons. Don't call it done. When it ended none, the same parts follow `FAILED:` or `NOT CONFIRMED:` |
 | `TRANSFERRED: transferred <old> → <new> (<account>)` | 0 | it moved; use the new name from now on. After `, but` comes what failed after the move: say that too |
 | `STARTED, NOT FINISHED` | 0 | still going after 15 seconds, or 80 for a transfer; don't run it again |
 | `FAILED: <why>` | 1 | it ran and failed, or could not start; say why, and look before proposing it again |
@@ -182,14 +186,14 @@ Refusals (`ondeck voice: refused (<result>)`, exit 1) mean nothing was done:
 |---|---|
 | `no_yes` | he hasn't spoken since the proposal. Ask, and run the same ID after his yes. If he did say yes and it is refused again, tell him the lobby can't confirm he spoke, and stop |
 | `expired` | the ID is unknown, used, replaced, cancelled or over ten minutes old. Propose again if he still wants it |
-| `changed` | something new came up since the read-back: another session of that name, its state, a dialog, its unsent text or a warning. Propose again, read all of it back and get a new yes |
-| `gone` | no target of exactly that name. Check with `list`; never use the nearest name |
+| `changed` | something new came up since the read-back: another session of that name, its state, another prompt or a change in the one it shows, its unsent text or a warning. Text that only scrolls by above a prompt normally doesn't count, so take it as real: propose again, read all of it back and get a new yes |
+| `gone` | no target of exactly that name. Check with `list`; never use the nearest name. From the `run` of a `propose close`: every session on it had already closed some other way |
 | `no_target` | the command must name what it acts on, with a separate `-t` |
 | `several` | an argument ends in `;`, which tmux reads as the end of a command. Propose two commands one at a time. If the text itself ends in `;`, write that last one as `\;`: `'select 1\;'`. `COMMAND` shows the `\;`; tmux types a plain `;`, so read it as "semicolon" |
 | `needs_yes` | `look` won't run that. Propose it if he wants it |
 | `asleep` | the session is asleep. Offer `wake` |
-| `desk` | the target is this conductor session. `propose end` also refuses a Codex session and one with no status pane: he closes those at the desk |
-| `not_ready` | its wrap-up has not finished, or has but its work was not checked, or it is not at rest: a background task is enough. Check with `list`; for unchecked work, offer `wrap` |
+| `desk` | the target is this conductor session. `propose end` and `propose close` also refuse a Codex session and one with no status pane: he closes those at the desk |
+| `not_ready` | its wrap-up has not finished, or has but its work was not checked, or it is not at rest: a background task is enough. Check with `list`; for unchecked work, offer `wrap`. From `propose close` it can also be unsent text, a question that may be open or something waiting on the phone: go by the `LEFT OUT` lines |
 | `draft` | its prompt holds unsent text, which `wrap` won't clear. Offer `propose clear` |
 | `awake`, `not_deferred` | there is nothing to wake, or no defer to clear |
 | `which_account` | it can't go there. The `ACCOUNT` lines are where it can; ask which |
@@ -212,9 +216,18 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 
 1. **Wrap up.** When he asks to wrap up or `/done` a session, run `wrap NAME`. His request is the go-ahead for that only: not a yes to the question it asks, nor to ending the session.
 2. **Relay its question.** The wrap-up usually asks before it deletes anything. Bring it up with `show NAME`, then always read the whole message (see Reading a whole message), with or without a `CUT` line. Read out everything that will be deleted, pushed or merged, then the question. Read back an answer that approves any of it, and wait for his yes.
-3. **Check.** Only `ready to end` means finished and clean. Before `propose end`, look with `show` that no question is open: it may ask without a question mark, "say yes to go on", and then nothing warns of it.
-   With a background task still running, `list` says `ready to end` but `propose end` answers `not_ready` for as long as it runs. Offer to have the session stop the task with `say`, then propose again. `--force` ends it with the task running.
-4. **End.** `propose end NAME`, read back, his yes, `run`. It can take over a minute, so say that you're starting. His yes to the wrap-up's question is not a yes to end the session.
+3. **Check.** Only `ready to end` means finished and clean. Before `propose close` or `propose end`, look at each session with `show` to see that no question is open: it may ask without a question mark, "say yes to go on", and then nothing warns of it.
+   With a background task still running, `list` says `ready to end` but `propose end` answers `not_ready` and `propose close` leaves it out, for as long as it runs. Offer to have the session stop the task with `say`, then propose again. `propose end NAME --force` ends it with the task running.
+4. **End.** `propose close NAME`, or with several names when more than one has finished (see below). `propose end NAME` is for a finished one that `close` leaves out because of a warning. Read back, his yes, `run`. It can take over a minute, so say that you're starting. His yes to the wrap-up's question is not a yes to end the session.
+
+**Closing several.** `propose close api-2 web` ends every session it lists on one yes. It takes only what is `ready to end` with nothing to warn of. It can't see a question that has no question mark, so do the check in step 3 for each one first. A session that doesn't fit is left out with the reason: a wrap-up that isn't finished, is unchecked or stopped short, a question that may be open, unsent text, a background task, something waiting on the phone. The others still go on. Name only the sessions he means: with "close everything that's finished", take those that `list` shows as `ready to end` and that pass step 3. Say in the read-back which ones you kept off the list because of step 3, but don't ask their questions yet: relay those one at a time, once this close has been run or cancelled.
+
+> "Close api two and web. Both wrap-ups finished clean. Ondeck three stays open: it has a background task running. Shall I?"
+
+- One yes covers exactly the sessions in that read-back. If he drops one or adds one, propose again with the new list.
+- What was left out needs its own way: finish the wrap-up, or, when only a warning kept it out, `propose end NAME`, which reads out its `WARN`s. Never add `--force` just because `close` refused: offer it where the text below or step 3 says so, and use it only if he takes it up.
+- When it would leave out every one, it is refused: with the refusal that fits them all, else `not_ready`. The `LEFT OUT` lines say why.
+- Each session is checked once more when it runs, and one that has changed stays open without keeping the others.
 
 | `CLOSING` | What to do |
 |---|---|
@@ -231,7 +244,7 @@ A line starting `usage:` (exit 2) means the command was written wrong and never 
 
 **Stopped short of clean.** Say why if `show` tells you: uncommitted or unpushed work, no upstream, an open pull request. If he wants that settled, tell the session with `say` to do it and then finish its wrap-up; a second `wrap` fails while the first is still open. With an open pull request the worktree stays, so the session won't become ready while it is open. Offer to leave it, or `propose end NAME --force`, which ends it as it is.
 
-**An end checks once more.** The session's status pane looks at the work again before it ends anything, and `run` prints `FAILED: <why>` if it finds something:
+**An end checks once more.** The session's status pane looks at the work again before it ends anything, and `run` prints `FAILED: <why>` if it finds something. From `propose close` the same reasons stand in brackets after `still open: <name>`; do the same for each. Another reason there is the lobby's own, such as `something new came up since the read-back`: look with `show`, and propose that session again only if he still wants it:
 
 - `its work is not safe: <what> in <directory>`: something changed since. Say what. The session stays, and becomes `ready to end` again by itself once that is settled.
 - `its work was not checked; wrap it up first`: offer `wrap`.
